@@ -159,6 +159,29 @@ $assert( str_contains( $markup, 'staticSiteImporterListingControl' ), 'Page sort
 $wired    = Static_Site_Importer_Woo_Product_Listing_Materializer::sort_parameter( $entity['controls'][0] );
 $rendered = Static_Site_Importer_Woo_Product_Listing_Materializer::render_control( '<form><select name="sort_by"><option>Featured</option><option>Lowest price</option><option>Surprise me</option></select></form>', array( 'attrs' => array( 'metadata' => array( Static_Site_Importer_Woo_Product_Listing_Materializer::CONTROL_KEY => $wired ) ) ) );
 $assert( str_contains( $rendered, 'name="orderby"' ) && str_contains( $rendered, 'value="price"' ) && str_contains( $rendered, 'disabled' ), 'Select uses orderby; unknown options are disabled, not guessed.' );
+// An owner's edit to the page's options does not shift the orders they ask for.
+$wired_sort = null;
+$find_sort  = static function ( array $blocks ) use ( &$find_sort, &$wired_sort ): void {
+	foreach ( $blocks as $block ) {
+		$wired_sort = isset( $block['attrs']['metadata']['staticSiteImporterListingControl'] ) ? $block : $wired_sort;
+		$find_sort( $block['innerBlocks'] );
+	}
+};
+$find_sort( parse_blocks( $markup ) );
+$values_after = static function ( string $options ) use ( $wired_sort ): array {
+	$html = Static_Site_Importer_Woo_Product_Listing_Materializer::render_control( '<form><select name="sort_by">' . $options . '</select></form>', $wired_sort );
+	preg_match_all( '/<option[^>]*>[^<]*/', $html, $found );
+	return array_map( static fn( string $option ): string => ( preg_match( '/value="([^"]*)"/', $option, $value ) ? $value[1] : '' ) . ( preg_match( '/\sdisabled\b/', $option ) ? ' disabled' : '' ), $found[0] );
+};
+$option_cases = array(
+	'untouched' => array( '<option value="manual">Featured</option><option value="price-ascending">Lowest price</option><option value="surprise">Surprise me</option>', array( 'menu_order', 'price', 'surprise disabled' ) ),
+	'deleted'   => array( '<option value="price-ascending">Lowest price</option><option value="surprise">Surprise me</option>', array( 'price', 'surprise disabled' ) ),
+	'reordered' => array( '<option value="surprise">Surprise me</option><option value="price-ascending">Cheapest</option><option value="manual">Featured</option>', array( 'surprise disabled', 'price', 'menu_order' ) ),
+	'added'     => array( '<option value="popularity">Popular</option><option value="manual">Featured</option>', array( 'popularity', 'menu_order' ) ),
+);
+foreach ( $option_cases as $case => list( $options, $expected_values ) ) {
+	$assert( $expected_values === $values_after( $options ), "Sort options are matched by value when {$case}: " . wp_json_encode( $values_after( $options ) ) );
+}
 $record_method = new ReflectionMethod( Static_Site_Importer_Entity_Materializer_Registry::class, 'block_binding_record' );
 $receipt       = $record_method->invoke( null, 'listing', $region_binding, $markup, $entity, array( 'provider' => 'woocommerce' ) );
 $expected      = Static_Site_Importer_Commerce_Region_Identity::page_region_fallback_identity( 'product-grid', $source, '#items' );

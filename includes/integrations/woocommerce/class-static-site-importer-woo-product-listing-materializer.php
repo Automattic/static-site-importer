@@ -707,11 +707,68 @@ final class Static_Site_Importer_Woo_Product_Listing_Materializer {
 		return ! $tags->is_tag_closer() && ( 'BUTTON' === $tags->get_tag() || 'button' === $tags->get_attribute( 'role' ) );
 	}
 
+	/**
+	 * What each option of a select or radio group submits, in order: its value,
+	 * or an option's text when it has none. Empty for a control whose options
+	 * submit nothing of their own (buttons).
+	 *
+	 * @return array<int,string>
+	 */
+	private static function source_options( string $html, string $shape ): array {
+		$pattern = array(
+			'select' => '#<option\b(?:[^>"\']|"[^"]*"|\'[^\']*\')*>([^<]*)#i',
+			'radio'  => '#<input\b(?:[^>"\']|"[^"]*"|\'[^\']*\')*>()#i',
+		)[ $shape ] ?? '';
+		$html    = 'select' === $shape ? (string) preg_replace( '#</select\s*>.*$#is', '', $html ) : $html;
+		if ( '' === $pattern || ! class_exists( 'WP_HTML_Tag_Processor' ) || ! preg_match_all( $pattern, $html, $found, PREG_SET_ORDER ) ) {
+			return array();
+		}
+		$options = array();
+		foreach ( $found as list( $tag, $text ) ) {
+			$tags = new WP_HTML_Tag_Processor( $tag );
+			if ( ! $tags->next_tag() || ! self::is_option( $tags, $shape ) ) {
+				continue;
+			}
+			$value     = $tags->get_attribute( 'value' );
+			$text      = trim( html_entity_decode( $text, ENT_QUOTES | ENT_HTML5, 'UTF-8' ) );
+			$options[] = is_string( $value ) ? $value : ( true === $value ? '' : $text );
+		}
+		return $options;
+	}
+
+	/**
+	 * The parameter value of each option the control holds now. An owner may
+	 * delete, reorder or add options, so each is found by what it submitted in
+	 * the source; one the source did not have keeps its own value. A control
+	 * wired without `sources` still pairs its options by position.
+	 *
+	 * @param array<string,mixed> $wired Wired parameter.
+	 * @return array<int,string|null>
+	 */
+	private static function live_option_values( string $content, array $wired ): array {
+		$values  = array_values( $wired['values'] );
+		$sources = is_array( $wired['sources'] ?? null ) ? array_values( $wired['sources'] ) : array();
+		if ( array() === $sources || count( $sources ) !== count( $values ) ) {
+			return $values;
+		}
+		return array_map(
+			static function ( string $option ) use ( $sources, $values ): ?string {
+				$at = array_search( $option, $sources, true );
+				return false === $at ? $option : $values[ $at ];
+			},
+			self::source_options( $content, (string) ( $wired['shape'] ?? '' ) )
+		);
+	}
+
 	/** The source control block, carrying the parameter it sets. */
 	private static function wired_source_markup( string $source, array $wired ): string {
 		$blocks = parse_blocks( $source );
 		if ( 1 !== count( $blocks ) || ! is_string( $blocks[0]['blockName'] ?? null ) ) {
 			return '';
+		}
+		$sources = isset( $wired['values'] ) ? self::source_options( $source, (string) ( $wired['shape'] ?? '' ) ) : array();
+		if ( array() !== $sources && count( $sources ) === count( $wired['values'] ) && count( array_unique( $sources ) ) === count( $sources ) ) {
+			$wired['sources'] = $sources;
 		}
 		$blocks[0]['attrs']['metadata'][ self::CONTROL_KEY ] = $wired;
 		return serialize_block( $blocks[0] );
@@ -804,7 +861,7 @@ final class Static_Site_Importer_Woo_Product_Listing_Materializer {
 		// phpcs:ignore WordPress.Security.NonceVerification.Recommended -- A public archive filter, read like WooCommerce reads it.
 		$requested = isset( $_GET[ $param ] ) && is_string( $_GET[ $param ] ) ? sanitize_text_field( wp_unslash( $_GET[ $param ] ) ) : '';
 		$shape     = (string) ( $wired['shape'] ?? '' );
-		$values    = is_array( $wired['values'] ?? null ) ? array_values( $wired['values'] ) : array();
+		$values    = is_array( $wired['values'] ?? null ) ? self::live_option_values( $content, $wired ) : array();
 		if ( 'buttons' === $shape && 'categories' === $param ) {
 			list( $content, $values ) = self::live_category_buttons( $content, $values, (string) ( $wired['state_class'] ?? '' ) );
 		}

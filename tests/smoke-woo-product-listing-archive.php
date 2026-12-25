@@ -477,18 +477,20 @@ $assert(
 );
 $assert(
 	array(
-		'param'  => 'filter_shade',
-		'shape'  => 'select',
-		'values' => array( '', 'Deep', 'pale' ),
+		'param'   => 'filter_shade',
+		'shape'   => 'select',
+		'values'  => array( '', 'Deep', 'pale' ),
+		'sources' => array( 'any', 'Deep', 'pale' ),
 	) === $wire( $filters[3] ),
 	'select-facet-keeps-its-source-select-wired-to-the-attribute-filter',
 	(string) json_encode( $wire( $filters[3] ) )
 );
 $assert(
 	array(
-		'param'  => 'filter_tone',
-		'shape'  => 'radio',
-		'values' => array( 'warm', 'cool' ),
+		'param'   => 'filter_tone',
+		'shape'   => 'radio',
+		'values'  => array( 'warm', 'cool' ),
+		'sources' => array( 'warm', 'cool' ),
 	) === $wire( $filters[4] ),
 	'radio-facet-keeps-its-source-radios-wired-to-the-attribute-filter',
 	(string) json_encode( $wire( $filters[4] ) )
@@ -511,9 +513,10 @@ $assert(
 );
 $assert(
 	array(
-		'param'  => 'orderby',
-		'shape'  => 'select',
-		'values' => array( 'menu_order', 'date', 'price', 'price-desc', 'title-asc' ),
+		'param'   => 'orderby',
+		'shape'   => 'select',
+		'values'  => array( 'menu_order', 'date', 'price', 'price-desc', 'title-asc' ),
+		'sources' => array( 'featured', 'new', 'cheap', 'dear', 'az' ),
 	) === $wire( $toolbar_blocks[1] ) && str_contains( (string) ( $toolbar_blocks[1]['innerHTML'] ?? '' ), 'data-sort' ),
 	'sort-keeps-its-source-select-wired-to-the-catalog-order',
 	(string) json_encode( $wire( $toolbar_blocks[1] ) )
