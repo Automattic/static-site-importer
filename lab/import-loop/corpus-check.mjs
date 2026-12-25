@@ -15,8 +15,8 @@
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { INSTRUCTIONS_CELL, metricChanges, metricRegressions, metricSummary, metricUnmeasured } from './corpus-metrics.mjs';
-import { baselineDir, phpMatches, staleBaselines, wordpressMatches } from './corpus.mjs';
+import { INSTRUCTIONS_CELL, metricChanges, metricRegressions, metricSummary, metricUnmeasured, phpMatches } from './corpus-metrics.mjs';
+import { baselineDir, staleBaselines, wordpressMatches } from './corpus.mjs';
 import { useStudio, wordpressVersion } from './studio.mjs';
 import { pooled, running } from './lib.mjs';
 import { splitFlaky } from './flake.mjs';

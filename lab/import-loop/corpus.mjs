@@ -11,7 +11,7 @@ import { compareInvocation, visualCells } from './visual.mjs';
 import { assertClientBrowser, installClient } from './playwright.mjs';
 import { logSourceObservations } from './source-observations.mjs';
 import { classCounts, visualScoreRegressed } from './progress.mjs';
-import { mergeRuns, metricRegressions, metricUnmeasured, routeCss, siteStructure } from './corpus-metrics.mjs';
+import { mergeRuns, metricRegressions, metricUnmeasured, phpMatches, routeCss, siteStructure } from './corpus-metrics.mjs';
 import { routeWeight, siteImportTime } from './performance.mjs';
 import { captureProvenance } from './provenance.mjs';
 import { STUDIO_WP, deleteSite, stopSite, useWordPress, wordpressVersion } from './studio.mjs';
@@ -92,10 +92,6 @@ export function wordpressMatches(expected, wordpress = wordpressVersion()) {
 }
 // The corpus baseline for a Blocks Engine trunk and an importer release.
 export const baselineDir = (corpus, trunk, release) => path.join(path.resolve(corpus), '.baselines', `${String(trunk).slice(0, 12)}-${String(release).slice(0, 12)}`);
-// Whether a baseline's instruction count was made by `php`, the build a replay
-// just counted with: another build runs other instructions for the same code.
-// A replay that counted nothing names no build and matches any baseline.
-export const phpMatches = (expected, php) => !php || expected?.metrics?.import?.php === php;
 // Sites whose baseline under `baseline` was recorded from another capture than
 // the corpus now holds (a recapture made them stale), on another WordPress
 // version than `wordpress` (a rebaseline), or, given `php`, with another PHP
