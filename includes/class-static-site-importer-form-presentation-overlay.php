@@ -1322,6 +1322,9 @@ class Static_Site_Importer_Form_Presentation_Overlay {
 		if ( isset( $grammar['label_reset'] ) && preg_match( $grammar['label_reset'], $rule ) ) {
 			return true;
 		}
+		if ( isset( $grammar['form_body_flow'] ) && preg_match( $grammar['form_body_flow'], $rule ) ) {
+			return true;
+		}
 		// Provider dropdown chrome may only be suppressed within a generated
 		// select hook. Do not admit arbitrary declarations on provider icons.
 		if ( isset( $grammar['dropdown_reset'] ) && preg_match( $grammar['dropdown_reset'], $rule ) ) {
