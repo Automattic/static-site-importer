@@ -157,13 +157,23 @@ function newFailures(before, after, { tiles, classes }) {
 // A check that could not run: its findings are missing, not fixed.
 export const unmeasuredFindings = (findings) => findings.filter((f) => f.measured === false);
 
+// A derived page: the capture built it from its template group's representative,
+// so it has no browser reference. An evaluation lists those its import holds in
+// `derived_routes`, apart from `routes`, each with the checks that measured it;
+// one written before that field reads as holding none.
+export const derivedPage = (state, route) => state.derived_routes?.find((page) => page.route === route);
+export const holdsRoute = (state, route) => Boolean(state.routes?.includes(route) || derivedPage(state, route));
+// Whether finding nothing on a route is evidence: a derived page counts only for
+// the checks (`measurementOf`) that measured it.
+export const readsRoute = (state, route, measurement) => Boolean(state.routes?.includes(route) || derivedPage(state, route)?.checks.includes(measurement));
+
 // Blockers are compared only in the cells (route x width x measurement) both
 // imports measured. A cell the other import did not measure is not a change:
 // a route outside its scope (a capture client that keeps routes the release
-// folded away), a parity cell it never scored or skipped for capture reference
-// drift, or a cell one of its unmeasured findings covers. A defect in a cell
-// only the later import measured existed unseen: it is newly measured, not a
-// regression. Site-wide occurrences (no route) count wherever their check ran.
+// folded away), a derived page the finding's check did not open, a parity cell
+// it never scored or skipped for capture reference drift, or a cell one of its
+// unmeasured findings covers. A defect in a cell only the later import
+// measured existed unseen: it is newly measured, not a regression. Site-wide occurrences (no route) count wherever their check ran.
 // An unmeasured finding is itself the gap, compared as is.
 const covers = (gap, o) => (gap.route == null || (gap.source_route ?? gap.route) === (o.source_route ?? o.route)) && (gap.width == null || gap.width === o.width);
 // Whether two cells can be the same one: a missing route or width matches any.
@@ -177,7 +187,7 @@ function measuredIn(state) {
     if (finding.measured === false) return true;
     const measurement = measurementOf(finding);
     const route = o.source_route ?? o.route;
-    if (state.routes && route != null && !state.routes.includes(route)) return false;
+    if (state.routes && route != null && !readsRoute(state, route, measurement)) return false;
     if (measurement === 'visual_parity' && o.width != null && !scored.has(`${route}@${o.width}`)) return false;
     return !gaps.some((gap) => gap.measurement === measurement && covers(gap, o));
   };

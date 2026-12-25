@@ -682,6 +682,8 @@ async function measureImport(args, getClient, freezeReference) {
   for (const { route, severity, subject, evidence } of sourceDeviceDocuments(captureRoot)) report({ stage: 'capture', check: 'source_device_documents', owner_repo: compareClient.owner_repo, subject, evidence, route, severity });
 
   let sourceRoutes = new Map();
+  // The source routes of the posts the owner metadata check read.
+  let ownerRoutes = [];
   let viewports = new Map();
   // Block slugs the import report names as raw HTML: the editor check leaves
   // them to that finding, whether or not the scope reports it.
@@ -712,6 +714,7 @@ async function measureImport(args, getClient, freezeReference) {
       // Once other checks have run against the receipt's route mapping, do
       // not replace it with a mapping from the retry.
       if (firstAttempt) sourceRoutes = snapshotRoutes;
+      ownerRoutes = [...importedSourceRoutes(desired, snapshot).values()];
       cover({ check: 'owner_metadata', status: 'measured' });
     }, { needed: true });
     for (const finding of scorecardFindings(imported)) report({ ...finding, measurement: 'import_report' });
@@ -736,7 +739,7 @@ async function measureImport(args, getClient, freezeReference) {
   const byUrl = new Map((receipt.routes || []).filter(({ url }) => url).map(({ url, path: file }) => [sourceKey(url), receiptRoute(file)]));
   const routeForUrl = (url) => byUrl.get(sourceKey(url));
   if (resolveScope) {
-    scope = await resolveScope({ digests: servedDigests, routes, templateReport, routeForUrl });
+    scope = await resolveScope({ digests: servedDigests, routes, derivedRoutes, templateReport, routeForUrl });
     routes = allRoutes.filter((route) => scopedCell(route, route));
     const entries = deferred;
     deferred = null;
@@ -899,7 +902,10 @@ async function measureImport(args, getClient, freezeReference) {
   timings.editor = Date.now() - mark; mark = Date.now();
   let authoring = [];
   await runCheck({ stage: 'editability', check: 'authoring_parity', subject: 'authoring_parity' }, 'authoring_parity', async (report, cover) => {
-    const rows = await authoringParity(args.site, args['wp-cli'], wholeSite('authoring_parity') ? undefined : routes.map((route) => importedRoutes.get(route) ?? route));
+    // It compares pages of the import with each other, so it needs no
+    // reference and opens the derived pages of its scope too.
+    const selected = [...routes, ...derivedRoutes.filter((route) => scopedCell(route, route, null, { check: 'authoring_parity' }))];
+    const rows = await authoringParity(args.site, args['wp-cli'], wholeSite('authoring_parity') ? undefined : selected.map((route) => importedRoutes.get(route) ?? route));
     if (!Array.isArray(rows)) throw new Error('No authoring parity evidence');
     // WooCommerce-assigned pages come back as not-applicable rows with their
     // reason; only compared clusters are measured or can fail.
@@ -946,11 +952,18 @@ async function measureImport(args, getClient, freezeReference) {
   timings.captured_popups = Date.now() - mark;
   for (const retry of retries) await retry();
 
+  // The derived pages the import holds, each with the checks that measured it
+  // (progress.mjs derivedPage). The receipt check reads every captured page.
+  const authored = new Set(authoring.filter((row) => !notApplicable(row)).flatMap((row) => [row, ...(row.siblings || [])]).filter(({ sibling }) => sibling)
+    .map(({ sibling }) => new URL(sibling, args['wp-url']).pathname).map((route) => sourceRoutes.get(route) ?? route));
+  const derivedPages = derivedRoutes.filter((route) => importedRoutes.has(route) || ownerRoutes.includes(route)).map((route) => ({ route,
+    checks: ['source_device_documents', ...(ownerRoutes.includes(route) ? ['owner_metadata'] : []), ...(authored.has(route) ? ['authoring_parity'] : [])] }));
+
   const measuredList = [...findings.values()].sort((a, b) => a.signature.localeCompare(b.signature));
 
   // `host`: pixel scores are comparable only between evaluations on one host;
   // an acceptance gate elsewhere re-measures its base beside the candidate.
-  let result = { timings_ms: timings, ...(retries.length ? { check_attempts: checkAttempts } : {}), authoring_parity_evidence: authoring, editor_not_applicable: editorNotApplicable, purchase_flow_evidence: purchase, schema: 'import-loop/findings/v1', host: os.hostname(), url: args.url, site: args.site, wp_url: args['wp-url'], routes, widths: WIDTHS, import_report: reportFile, performance, verdict: measuredList.some((f) => f.severity === 'blocker') ? 'findings' : 'accepted', findings: measuredList, coverage, visual, parity_command: compareCommand, compare_routes: compareRoutes, served_digests: servedDigests };
+  let result = { timings_ms: timings, ...(retries.length ? { check_attempts: checkAttempts } : {}), authoring_parity_evidence: authoring, editor_not_applicable: editorNotApplicable, purchase_flow_evidence: purchase, schema: 'import-loop/findings/v1', host: os.hostname(), url: args.url, site: args.site, wp_url: args['wp-url'], routes, derived_routes: derivedPages, widths: WIDTHS, import_report: reportFile, performance, verdict: measuredList.some((f) => f.severity === 'blocker') ? 'findings' : 'accepted', findings: measuredList, coverage, visual, parity_command: compareCommand, compare_routes: compareRoutes, served_digests: servedDigests };
   const measuredResult = result;
   if (args.inherit && scope) result = inheritRoutes(args.inherit, result, allRoutes, scopedCell, scopedVisual);
   const list = result.findings;
