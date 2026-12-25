@@ -960,6 +960,10 @@ site fails with `gh_site_undeclared`. The function replaces:
 - the site's names: the host's label (`example-bakery` in
   `example-bakery.test`), the site title, the theme name and the theme slug.
 
+`redact` does not see the output of a Cook's gates, which can hold page text and
+paths of the site. Homeboy withholds that output from the pull request.
+`homeboy agent-task status` and `homeboy agent-task diagnose` still show it.
+
 `imported-names.mjs` reads the title from the capture (its documents and
 `capture-receipt.json`) and the theme's name and slug from the import receipt
 (`<site>/.studio-import/receipt.log`). Triage records them as `triage.json`
