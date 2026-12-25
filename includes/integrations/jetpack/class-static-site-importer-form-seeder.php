@@ -991,8 +991,9 @@ class Static_Site_Importer_Form_Seeder {
 		if ( isset( $state->choice_pairs[ $control_index ] ) ) {
 			$carrier         = $state->controls[ $state->choice_pairs[ $control_index ] ];
 			$control         = array_merge( $carrier, array_intersect_key( $control, array_flip( array( 'label', 'label_class', 'required_text', 'required_indicator', 'description' ) ) ) );
-			$control['tag']  = 'select';
-			$control['type'] = 'select';
+			$control['tag']     = 'select';
+			$control['type']    = 'select';
+			$control['options'] = self::shown_choice_options( $carrier['options'], $state->controls[ $control_index ] );
 			// The source carrier was hidden; its class cannot follow the new
 			// visitor-facing provider input.
 			unset( $control['class'] );
@@ -1950,13 +1951,55 @@ class Static_Site_Importer_Form_Seeder {
 			}
 			$carrier_index = $index + 1;
 			$carrier       = $controls[ $carrier_index ] ?? null;
-			if ( ! is_array( $carrier ) || 'select' !== ( $carrier['tag'] ?? null ) || ( $carrier['selector'] ?? null ) !== $trigger['choice_source_selector'] || ( $parents[ $carrier_index ] ?? null ) !== $parents[ $index ] || isset( $used[ $carrier_index ] ) || empty( $carrier['options'] ) || ! isset( $trigger['options'] ) || $carrier['options'] !== $trigger['options'] ) {
+			if ( ! is_array( $carrier ) || 'select' !== ( $carrier['tag'] ?? null ) || ( $carrier['selector'] ?? null ) !== $trigger['choice_source_selector'] || ( $parents[ $carrier_index ] ?? null ) !== $parents[ $index ] || isset( $used[ $carrier_index ] ) || empty( $carrier['options'] ) || ! isset( $trigger['options'] ) || self::unselected_options( $carrier['options'] ) !== self::unselected_options( $trigger['options'] ) ) {
 				continue;
 			}
 			$pairs[ $index ]        = $carrier_index;
 			$used[ $carrier_index ] = true;
 		}
 		return $pairs;
+	}
+
+	/**
+	 * A choice list without its selection. A hidden carrier with no authored
+	 * selection reports its first option as selected; its trigger does not.
+	 *
+	 * @param array<int,mixed> $options Producer option rows.
+	 * @return array<int,mixed>
+	 */
+	private static function unselected_options( array $options ): array {
+		return array_map( static fn( $option ) => is_array( $option ) ? array_diff_key( $option, array( 'selected' => true ) ) : $option, $options );
+	}
+
+	/**
+	 * The carrier's options with the selection its visible trigger shows: the
+	 * option the trigger names, or the trigger's own text as an unanswered prompt.
+	 *
+	 * @param array<int,mixed>    $options Carrier option rows.
+	 * @param array<string,mixed> $trigger Visible choice trigger.
+	 * @return array<int,mixed>
+	 */
+	private static function shown_choice_options( array $options, array $trigger ): array {
+		$text = is_string( $trigger['text'] ?? null ) ? trim( $trigger['text'] ) : '';
+		if ( '' === $text || array() !== array_filter( $trigger['options'], static fn( $option ): bool => is_array( $option ) && ! empty( $option['selected'] ) ) ) {
+			return $options;
+		}
+		$options = self::unselected_options( $options );
+		$shown   = array_search( $text, array_map( static fn( $option ): string => is_array( $option ) ? trim( (string) ( $option['label'] ?? '' ) ) : '', $options ), true );
+		if ( false !== $shown ) {
+			$options[ $shown ]['selected'] = true;
+			return $options;
+		}
+		array_unshift(
+			$options,
+			array(
+				'label'       => $text,
+				'value'       => '',
+				'selected'    => true,
+				'placeholder' => true,
+			)
+		);
+		return $options;
 	}
 
 	/**

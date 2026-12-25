@@ -144,6 +144,7 @@
     { "path": "tests/smoke-form-visible-copy.php", "environment": "standalone-php" },
     { "path": "tests/smoke-form-sibling-caption.php", "environment": "standalone-php" },
     { "path": "tests/smoke-form-decorated-control-frame.php", "environment": "standalone-php" },
+    { "path": "tests/smoke-form-linked-choice-select.php", "environment": "standalone-php" },
     { "path": "tests/smoke-form-listbox-control-frame.php", "environment": "standalone-php" },
     { "path": "tests/smoke-form-phone-country-frame.php", "environment": "standalone-php" },
     { "path": "tests/smoke-form-phone-country-icon.php", "environment": "standalone-php" },

@@ -1742,6 +1742,7 @@ class Static_Site_Importer_Form_Readable_Substitution {
 		// field that consumes the trigger renders its own popup, so the captured
 		// panel leaves with the trigger.
 		$consumed_trigger = false;
+		$popup            = self::linked_choice_popup( $block, $state );
 		// Whether every child this wrapper loses left no box in the source
 		// wrapper's place: a label its provider field now renders (a grid's
 		// label cell), or a hidden input.
@@ -1759,7 +1760,7 @@ class Static_Site_Importer_Form_Readable_Substitution {
 				continue;
 			}
 			$source = $block['innerBlocks'][ $index++ ];
-			if ( isset( $consumed[ $index - 1 ] ) ) {
+			if ( isset( $consumed[ $index - 1 ] ) || isset( $popup[ $index - 1 ] ) ) {
 				$keeps_box = false;
 				continue;
 			}
@@ -2601,6 +2602,32 @@ class Static_Site_Importer_Form_Readable_Substitution {
 				return;
 			}
 		}
+	}
+
+	/**
+	 * The children between a visible choice trigger and its hidden native select.
+	 *
+	 * The producer links that pair only across the trigger's captured popup, and
+	 * the provider select renders its own option list in its place.
+	 *
+	 * @param array<string,mixed>                  $block Readable block.
+	 * @param Static_Site_Importer_Form_Plan_State $state Plan state.
+	 * @return array<int,true> Child positions.
+	 */
+	private static function linked_choice_popup( array $block, Static_Site_Importer_Form_Plan_State $state ): array {
+		$positions = array();
+		foreach ( $block['innerBlocks'] ?? array() as $position => $child ) {
+			if ( is_int( $child['form_control_index'] ?? null ) ) {
+				$positions[ $child['form_control_index'] ] = $position;
+			}
+		}
+		$popup = array();
+		foreach ( $state->choice_pairs as $trigger => $carrier ) {
+			if ( isset( $positions[ $trigger ], $positions[ $carrier ] ) && $positions[ $carrier ] - $positions[ $trigger ] > 1 ) {
+				$popup += array_fill( $positions[ $trigger ] + 1, $positions[ $carrier ] - $positions[ $trigger ] - 1, true );
+			}
+		}
+		return $popup;
 	}
 
 	/**
