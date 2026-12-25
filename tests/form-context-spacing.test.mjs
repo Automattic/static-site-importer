@@ -33,6 +33,13 @@ test( 'trailing context copy keeps the source submit spacing', async () => {
 			.grunion-field-wrap,.wp-block-paragraph{flex-basis:100%}
 			</style>${ markup }` );
 			assert.equal( await spacing(), expected, `submit-to-note spacing at ${ width }px` );
+			// The source form is a plain block, so its first child's margin leaves the form.
+			const first = await page.evaluate( () => {
+				const box = document.querySelector( '.wp-block-jetpack-contact-form > .wp-block-group' );
+				box.firstElementChild.style.marginTop = '30px';
+				return box.firstElementChild.getBoundingClientRect().top - box.parentElement.getBoundingClientRect().top;
+			} );
+			assert.equal( first, 0 );
 			await page.close();
 		}
 	} finally {

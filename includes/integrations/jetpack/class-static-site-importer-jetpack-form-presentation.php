@@ -46,11 +46,16 @@ final class Static_Site_Importer_Jetpack_Form_Presentation {
 	 * by specificity. Source labels with their own classes stay with the
 	 * source cascade, whose class rules already follow the provider stylesheet.
 	 * A step button the provider hides stays hidden over its authored display.
+	 * The provider's flex form body holds only the source form's box; as a block
+	 * it lets that box's first and last margins collapse out as they do in the
+	 * source.
 	 */
 	private static function provider_base_rules( string $scope, bool $is_steps ): array {
 		$rules = array( '.' . $scope . ' .grunion-field-wrap .contact-form__input-error:not(.has-errors){display:none}', '.' . $scope . ' .grunion-field-wrap .grunion-field::placeholder{color:revert-layer}', '.' . $scope . ' label:where([class*="grunion-"],[class*="jetpack-field"],:not([class])){font-weight:inherit;margin-bottom:0}' );
 		if ( $is_steps ) {
 			$rules[] = '.' . $scope . ' .wp-block-jetpack-form-step-navigation .wp-block-button.is-hidden{display:none}';
+		} else {
+			$rules[] = '.' . $scope . '.' . $scope . ':where(:has(> .wp-block-group:first-child)){display:block}';
 		}
 		return $rules;
 	}
