@@ -87,6 +87,7 @@ final class Static_Site_Importer_Theme_Hygiene {
 		'single_source_images',
 		'social_link_attribution',
 		'source_text',
+		'source_text_restyle',
 		'stylesheet_attributes',
 		'stylesheets',
 		'template_assets',
