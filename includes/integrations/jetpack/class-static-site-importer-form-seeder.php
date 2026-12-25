@@ -989,8 +989,8 @@ class Static_Site_Importer_Form_Seeder {
 	private static function map_control( Static_Site_Importer_Form_Plan_State $state, int $control_index, array $control ): void {
 		$form = $state->form;
 		if ( isset( $state->choice_pairs[ $control_index ] ) ) {
-			$carrier         = $state->controls[ $state->choice_pairs[ $control_index ] ];
-			$control         = array_merge( $carrier, array_intersect_key( $control, array_flip( array( 'label', 'label_class', 'required_text', 'required_indicator', 'description' ) ) ) );
+			$carrier            = $state->controls[ $state->choice_pairs[ $control_index ] ];
+			$control            = array_merge( $carrier, array_intersect_key( $control, array_flip( array( 'label', 'label_class', 'required_text', 'required_indicator', 'description' ) ) ) );
 			$control['tag']     = 'select';
 			$control['type']    = 'select';
 			$control['options'] = self::shown_choice_options( $carrier['options'], $state->controls[ $control_index ] );
