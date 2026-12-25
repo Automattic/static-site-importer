@@ -861,7 +861,7 @@ class Static_Site_Importer_Form_Seeder {
 	 *
 	 * @param array<string,mixed>            $form     Provider form manifest row.
 	 * @param array<int,array<string,mixed>> $controls Source control metadata in document order.
-	 * @return array<int,string> Attribute counts keyed by control index.
+	 * @return array<int,string> Attribute counts keyed by control index, empty for the browser default count.
 	 */
 	private static function intrinsic_width_counts( array $form, array $controls ): array {
 		$source = self::intrinsic_width_source_controls( $form, $controls );
@@ -879,9 +879,39 @@ class Static_Site_Importer_Form_Seeder {
 			};
 			if ( '' !== $attribute && preg_match( '/^0*([1-9][0-9]{0,8})$/D', trim( $element->getAttribute( $attribute ) ), $match ) ) {
 				$counts[ $index ] = $match[1];
+			} elseif ( '' !== $attribute && self::sits_in_flow( $form, $index ) ) {
+				// Without the attribute the browser draws its default count.
+				$counts[ $index ] = '';
 			}
 		}
 		return $counts;
+	}
+
+	/**
+	 * Whether a control sits in normal flow, where an automatic width is its
+	 * native one. A flex or grid parent can stretch or grow the control. The
+	 * graph leaves out boxes without styles: a control it does not place counts
+	 * as in flow only when no box in the form is flex or grid.
+	 *
+	 * @param array<string,mixed> $form          Provider form manifest row.
+	 * @param int                 $control_index Control index.
+	 */
+	private static function sits_in_flow( array $form, int $control_index ): bool {
+		$nodes   = array_column( $form['layout_graph']['nodes'] ?? array(), null, 'id' );
+		$parent  = $nodes[ 'control-' . $control_index ]['parent'] ?? null;
+		$parents = null === $parent ? $nodes : array_intersect_key( $nodes, array( $parent => true ) );
+		$layouts = array_column( $parents, 'layout' );
+		foreach ( $form['layout_graph']['variants'] ?? array() as $variant ) {
+			if ( isset( $parents[ $variant['node'] ?? '' ] ) ) {
+				$layouts[] = $variant['layout_patch'] ?? array();
+			}
+		}
+		foreach ( $layouts as $layout ) {
+			if ( 1 === preg_match( '/flex|grid|box/', (string) ( $layout['display'] ?? '' ) ) ) {
+				return false;
+			}
+		}
+		return true;
 	}
 
 	/**
@@ -938,10 +968,10 @@ class Static_Site_Importer_Form_Seeder {
 		// Hidden inputs have no width, and the plan lists them after the visible
 		// controls wherever the source put them: match the others in order.
 		$visible = array_filter( $controls, static fn ( array $control ): bool => 'input' !== ( $control['tag'] ?? '' ) || 'hidden' !== strtolower( trim( (string) ( $control['type'] ?? '' ) ) ) );
-		foreach ( self::source_form_markup( $form ) as $html ) {
-			if ( ! preg_match( '/\b(?:size|cols)\s*=/i', $html ) ) {
-				continue;
-			}
+		// A diagnostic copy can lack the attributes, so markup that states them goes first.
+		$markup = self::source_form_markup( $form );
+		$stated = preg_grep( '/\b(?:size|cols)\s*=/i', $markup );
+		foreach ( array_merge( $stated, array_diff_key( $markup, $stated ) ) as $html ) {
 			$document = new DOMDocument();
 			$document->loadHTML( '<?xml encoding="UTF-8">' . $html, LIBXML_NONET | LIBXML_NOERROR | LIBXML_NOWARNING );
 			$xpath  = new DOMXPath( $document );
