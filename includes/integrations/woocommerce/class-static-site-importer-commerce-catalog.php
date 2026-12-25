@@ -282,8 +282,18 @@ final class Static_Site_Importer_Commerce_Catalog {
 				'reason'  => 'source_catalog_schema',
 			);
 		}
+		$listed    = array_values( array_filter( $data['products'], 'is_array' ) );
+		$kept      = self::without_product_page_cards( $listed );
+		$dropped   = count( $listed ) - count( $kept );
+		$omissions = array_slice( is_array( $data['omissions'] ?? null ) ? $data['omissions'] : array(), 0, 20 );
+		if ( $dropped > 0 ) {
+			$omissions[] = array(
+				'reason' => 'product_page_card',
+				'detail' => $dropped . ' card(s) read from the page of a product that declares itself were left out',
+			);
+		}
 		$products = array();
-		foreach ( array_slice( array_values( array_filter( $data['products'], 'is_array' ) ), 0, self::MAX_PRODUCTS ) as $product ) {
+		foreach ( array_slice( $kept, 0, self::MAX_PRODUCTS ) as $product ) {
 			$variants = array();
 			foreach ( is_array( $product['variants'] ?? null ) ? array_filter( $product['variants'], 'is_array' ) : array() as $variant ) {
 				$variants[] = array(
@@ -315,10 +325,36 @@ final class Static_Site_Importer_Commerce_Catalog {
 			'platform'        => self::text( $data['platform'] ?? '' ),
 			'extractors_used' => array_values( array_filter( array_map( array( self::class, 'text' ), is_array( $data['extractors_used'] ?? null ) ? $data['extractors_used'] : array() ) ) ),
 			'complete'        => true === ( $data['complete'] ?? null ),
-			'product_count'   => is_numeric( $data['product_count'] ?? null ) ? (int) $data['product_count'] : count( $data['products'] ),
-			'omissions'       => array_slice( is_array( $data['omissions'] ?? null ) ? $data['omissions'] : array(), 0, 20 ),
+			'product_count'   => is_numeric( $data['product_count'] ?? null ) ? max( 0, (int) $data['product_count'] - $dropped ) : count( $data['products'] ) - $dropped,
+			'omissions'       => $omissions,
 			'products'        => $products,
 		);
+	}
+
+	/**
+	 * The records without the cards read from another product's own page.
+	 *
+	 * A `cards` record is inferred from markup, and one without a link of its
+	 * own carries the URL of the page it was read from. On a product page that
+	 * card is the page's purchase panel, named after whatever heading it holds
+	 * (a delivery note). The product the page declares as data, under a URL that
+	 * names it, owns the page. Cards on a listing and cards that link to their
+	 * own page stay.
+	 *
+	 * @param array<int,array<string,mixed>> $products Catalog records.
+	 * @return array<int,array<string,mixed>>
+	 */
+	private static function without_product_page_cards( array $products ): array {
+		$is_card = static fn( array $product ): bool => 'cards' === ( $product['evidence']['extractor'] ?? null );
+		$page    = static fn( array $product ): string => rtrim( strtolower( rawurldecode( (string) preg_replace( '/[?#].*$/s', '', self::text( $product['source_url'] ?? '' ) ) ) ), '/' );
+		$named   = static fn( array $product ): bool => '' !== self::source_route( self::text( $product['source_url'] ?? '' ), self::text( $product['slug'] ?? '' ), self::text( $product['name'] ?? '' ) );
+		$owned   = array();
+		foreach ( $products as $product ) {
+			if ( ! $is_card( $product ) && $named( $product ) ) {
+				$owned[ $page( $product ) ] = true;
+			}
+		}
+		return array_values( array_filter( $products, static fn( array $product ): bool => ! $is_card( $product ) || $named( $product ) || ! isset( $owned[ $page( $product ) ] ) ) );
 	}
 
 	/** A scalar as trimmed text. */

@@ -14,6 +14,9 @@ final class Static_Site_Importer_Product_Presentation {
 		'quantity-button'  => 'form.cart .quantity .wc-block-components-quantity-selector__button',
 		'quantity-minus'   => 'form.cart .quantity .wc-block-components-quantity-selector__button--minus',
 		'quantity-plus'    => 'form.cart .quantity .wc-block-components-quantity-selector__button--plus',
+		'quantity-icons'   => 'form.cart .quantity .wc-block-components-quantity-selector__button',
+		'minus-icon'       => 'form.cart .quantity .wc-block-components-quantity-selector__button--minus::before',
+		'plus-icon'        => 'form.cart .quantity .wc-block-components-quantity-selector__button--plus::before',
 		'quantity-caption' => 'form.cart .ssi-purchase-quantity-label',
 		'submit'           => '.single_add_to_cart_button',
 		'submit-host'      => '.single_add_to_cart_button',
@@ -146,7 +149,7 @@ final class Static_Site_Importer_Product_Presentation {
 				$layers = self::icon_rules( $entity['presentation_graph']['visual_parts'] ?? array(), $index, $styles );
 			}
 			// Woo's floor for the number gives way to the source's width.
-			if ( 'quantity' === $role && self::stepper_fits_members( $stepper ) ) {
+			if ( 'quantity' === $role && ( isset( $stepper['styles']['width'] ) || self::stepper_fits_members( $stepper ) ) ) {
 				$styles['min_width'] ??= '0';
 			}
 			$purchase[ $role ] = $styles;
@@ -633,29 +636,53 @@ final class Static_Site_Importer_Product_Presentation {
 
 	/**
 	 * Draw the one icon the source shows beside the button's caption. Woo prints
-	 * the caption as text, so the icon is a generated box in a flex row. An icon
-	 * painted only in `currentColor` is a mask, which keeps following the
-	 * button's text color; any other icon is an image with its own colors.
+	 * the caption as text, so the icon is a generated box in a flex row.
 	 *
 	 * @param array<mixed>         $parts  Presentation graph visual parts.
 	 * @param array<string,string> $button Captured button styles.
 	 * @return array<string,string> Slot => declarations.
 	 */
 	private static function icon_rules( array $parts, int $index, array $button ): array {
+		$part = self::control_icon( $parts, $index );
+		$icon = self::icon_paint( $part );
+		$gap  = self::scaled_length( $button['column_gap'] ?? $button['gap'] ?? '' );
+		$flex = in_array( $button['display'] ?? '', array( 'flex', 'inline-flex' ), true );
+		$row  = self::icon_row_declarations( $flex ? ( '' !== $gap ? $gap : '0' ) : '.25em', $flex ? (string) ( $button['justify_content'] ?? 'flex-start' ) : 'center' );
+		return '' === $icon ? array() : array(
+			'submit-row' => $row,
+			( 'after' === ( $part['label_side'] ?? '' ) ? 'submit-after' : 'submit-before' ) => $icon,
+		);
+	}
+
+	/**
+	 * The only visual a control shows, when it is an inline icon.
+	 *
+	 * @param array<mixed> $parts Presentation graph visual parts.
+	 * @return array<string,mixed>
+	 */
+	private static function control_icon( array $parts, int $index ): array {
 		$parts = array_values( array_filter( $parts, static fn( $part ): bool => is_array( $part ) && ( $part['index'] ?? null ) === $index ) );
-		if ( 1 !== count( $parts ) || 'inline_svg' !== ( $parts[0]['kind'] ?? '' ) || ! is_string( $parts[0]['markup'] ?? null ) ) {
-			return array();
-		}
-		$part   = $parts[0];
-		$markup = trim( $part['markup'] );
+		return 1 === count( $parts ) && 'inline_svg' === ( $parts[0]['kind'] ?? '' ) ? $parts[0] : array();
+	}
+
+	/**
+	 * An inline icon as a generated box, or '' when its markup or size is not
+	 * known. An icon painted only in `currentColor` is a mask, which keeps
+	 * following the button's text color; any other icon is an image with its
+	 * own colors.
+	 *
+	 * @param array<string,mixed> $part Presentation graph visual part.
+	 */
+	private static function icon_paint( array $part ): string {
+		$markup = is_string( $part['markup'] ?? null ) ? trim( $part['markup'] ) : '';
 		if ( ! preg_match( '/^<svg\b[^>]*>/i', $markup, $root ) ) {
-			return array();
+			return '';
 		}
 		$box = array();
 		foreach ( array( 'width', 'height' ) as $side ) {
 			$box[ $side ] = self::icon_length( $part, $side );
 			if ( '' === $box[ $side ] ) {
-				return array();
+				return '';
 			}
 		}
 		if ( ! preg_match( '/\sxmlns\s*=/i', $root[0] ) ) {
@@ -663,14 +690,33 @@ final class Static_Site_Importer_Product_Presentation {
 		}
 		preg_match_all( '/\b(?:fill|stroke|stop-color|flood-color)\s*[=:]\s*["\']?\s*([^"\';>]+)/i', $markup, $paints );
 		$paints = array_diff( array_unique( array_map( static fn( string $paint ): string => strtolower( trim( $paint ) ), $paints[1] ) ), array( 'none', 'transparent' ) );
-		$icon   = self::icon_declarations( array( 'currentcolor' ) === array_values( $paints ), $box['width'], $box['height'], rawurlencode( $markup ) );
-		$gap    = self::scaled_length( $button['column_gap'] ?? $button['gap'] ?? '' );
-		$flex   = in_array( $button['display'] ?? '', array( 'flex', 'inline-flex' ), true );
-		$row    = self::icon_row_declarations( $flex ? ( '' !== $gap ? $gap : '0' ) : '.25em', $flex ? (string) ( $button['justify_content'] ?? 'flex-start' ) : 'center' );
-		return '' === $icon ? array() : array(
-			'submit-row' => $row,
-			( 'after' === ( $part['label_side'] ?? '' ) ? 'submit-after' : 'submit-before' ) => $icon,
+		return self::icon_declarations( array( 'currentcolor' ) === array_values( $paints ), $box['width'], $box['height'], rawurlencode( $markup ) );
+	}
+
+	/**
+	 * Draw the source's minus and plus icons on Woo's stepper buttons. Both or
+	 * neither: one drawn icon beside one of Woo's glyphs matches no source.
+	 *
+	 * @param array<mixed>        $parts   Presentation graph visual parts.
+	 * @param array<string,mixed> $stepper Recognised stepper row.
+	 * @return array<string,string> Slot => declarations.
+	 */
+	private static function stepper_icon_rules( array $parts, array $stepper ): array {
+		$minus = self::icon_paint( self::control_icon( $parts, $stepper['members'][0]['index'] ) );
+		$plus  = self::icon_paint( self::control_icon( $parts, $stepper['members'][2]['index'] ) );
+		return '' === $minus || '' === $plus ? array() : array(
+			'quantity-icons' => self::stepper_icon_declarations(),
+			'minus-icon'     => $minus,
+			'plus-icon'      => $plus,
 		);
+	}
+
+	/**
+	 * The button holds its icon, and Woo's glyph takes no room and no paint. The
+	 * glyph stays in the markup, and the button's `aria-label` still names it.
+	 */
+	private static function stepper_icon_declarations(): string {
+		return 'display:inline-grid !important;flex:none !important;grid-template-columns:auto 0 !important;align-items:center !important;justify-content:center !important;-webkit-text-fill-color:transparent !important;';
 	}
 
 	/**
@@ -705,7 +751,9 @@ final class Static_Site_Importer_Product_Presentation {
 
 	/** Rebuild an icon slot from its own values; null when it is not one this class wrote. */
 	private static function validated_icon( string $slot, string $css ): ?string {
-		if ( 'submit-row' === $slot ) {
+		if ( 'quantity-icons' === $slot ) {
+			$valid = self::stepper_icon_declarations();
+		} elseif ( 'submit-row' === $slot ) {
 			$valid = preg_match( '/justify-content:([a-z-]+) !important;gap:(0|\d*\.?\d+(?:px|rem|em)) !important;$/D', $css, $row ) ? self::icon_row_declarations( $row[2], $row[1] ) : '';
 		} else {
 			$valid = preg_match( '/;width:(0|\d*\.?\d+(?:px|rem|em)) !important;height:(0|\d*\.?\d+(?:px|rem|em)) !important;background:(currentColor)?.*?url\(data:image\/svg\+xml,([^)]+)\)/', $css, $icon ) ? self::icon_declarations( '' !== $icon[3], $icon[1], $icon[2], $icon[4] ) : '';
@@ -773,8 +821,8 @@ final class Static_Site_Importer_Product_Presentation {
 	}
 
 	/**
-	 * The stepper row's own frame (base and media variants) and the paint its
-	 * flanking buttons project onto Woo's native stepper buttons.
+	 * The stepper row's own frame (base and media variants) and the paint and
+	 * icons its flanking buttons project onto Woo's native stepper buttons.
 	 *
 	 * @return array<string,string> Slot => declarations.
 	 */
@@ -829,7 +877,8 @@ final class Static_Site_Importer_Product_Presentation {
 		if ( '' !== $buttons ) {
 			$rules['quantity-button'] = $buttons;
 		}
-		return $own_borders ? array_merge( $rules, array_filter( $borders ) ) : $rules;
+		$rules = $own_borders ? array_merge( $rules, array_filter( $borders ) ) : $rules;
+		return array_merge( $rules, self::stepper_icon_rules( $entity['presentation_graph']['visual_parts'] ?? array(), $stepper ) );
 	}
 
 	/** Only the border of one button. */
@@ -911,6 +960,10 @@ final class Static_Site_Importer_Product_Presentation {
 			if ( in_array( $property, array( 'width', 'height', 'box_sizing', 'background', 'background_color' ), true ) || str_starts_with( $property, 'border' ) || str_starts_with( $property, 'padding' ) ) {
 				$frame[ $property ] = $value;
 			}
+		}
+		// Woo floors its stepper at 107px; the captured width replaces that floor.
+		if ( isset( $frame['width'] ) ) {
+			$frame['min_width'] = $styles['min_width'] ?? $styles['min-width'] ?? '0';
 		}
 		return self::declarations( $frame );
 	}
@@ -1570,7 +1623,7 @@ final class Static_Site_Importer_Product_Presentation {
 			) ) ) {
 				return null;
 			}
-			if ( in_array( $slot, array( 'submit-row', 'submit-before', 'submit-after' ), true ) ) {
+			if ( in_array( $slot, array( 'submit-row', 'submit-before', 'submit-after', 'quantity-icons', 'minus-icon', 'plus-icon' ), true ) ) {
 				$icon = is_string( $css ) ? self::validated_icon( $slot, $css ) : null;
 				if ( null === $icon ) {
 					return null;

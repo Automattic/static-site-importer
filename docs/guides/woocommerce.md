@@ -88,6 +88,8 @@ A captured (not generated) term archive that no post declares is bound the same 
 
 These routes join the producer's own `product_categories`, `product_tags` and `store_pages` (`role: shop`) declarations. Redirection then writes them through the same listing-route path the category and brand routes use (`/collections/cookies` → `/product-category/cookies/`), and in-content links to them are rewritten the same way. No rule targets a generated `/terms/*.html` path. The commerce scorecard's `url_continuity` check measures each of these routes as a `collection` URL.
 
+A record the capture inferred from a visible card (`evidence.extractor: cards`) is left out when its `source_url` is the page of a product that declares itself (JSON-LD, microdata or a platform catalog, under a URL that ends in its slug) and the card is not that URL's product: it is the page's purchase panel, named after a heading inside it. The scorecard compares the same reduced list, and the catalog's `omissions` records it as `product_page_card`.
+
 Catalog variants carry no attribute axes, so they are not seeded as variations. Rows the products-manifest validator rejects (for example an unpriced product) become `commerce_catalog_product_skipped` intake findings, and the outcome is recorded on the `commerce_catalog` arg as `declaration` (`declared` or `skipped`, with counts).
 
 ## Commerce scorecard

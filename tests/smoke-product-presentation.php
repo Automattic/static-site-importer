@@ -1013,6 +1013,39 @@ foreach ( array(
 if ( str_contains( $css, 'javascript' ) ) {
 	throw new RuntimeException( 'Unsafe caption image reached the stylesheet.' );
 }
+// Icon buttons show the source's icons on Woo's stepper. Woo's glyph gives up its
+// room and paint, not its place in the markup. One icon alone is not drawn.
+$icon_part  = static fn( int $index, string $path ): array => array(
+	'index'      => $index,
+	'kind'       => 'inline_svg',
+	'markup'     => '<svg viewBox="0 0 24 24" fill="currentColor"><path d="' . $path . '"/></svg>',
+	'source_css' => array( 'styles' => array( 'width' => 'calc((24/16)*1em)', 'height' => 'calc((24/16)*1em)' ) ),
+);
+$icon_steps = $frame_cases['quantity stepper'];
+$icon_steps['presentation_graph']['visual_parts'] = array( $icon_part( 1, 'M5 12h15' ), $icon_part( 3, 'M12 5v15' ) );
+$icon_capture = Static_Site_Importer_Product_Presentation::capture( $icon_steps );
+foreach ( array(
+	'quantity-icons' => array( '__button{', 'flex:none !important;grid-template-columns:auto 0 !important;' ),
+	'minus-icon'     => array( '__button--minus::before{', 'M5%2012h15' ),
+	'plus-icon'      => array( '__button--plus::before{', 'M12%205v15' ),
+) as $slot => list( $selector, $declaration ) ) {
+	$rule = $icon_capture['rules'][ $slot ] ?? '';
+	if ( ! str_contains( $rule, $declaration ) || ! str_contains( $icon_capture['css'], $selector . $rule . '}' ) || ( 'quantity-icons' !== $slot && ! str_contains( $rule, 'width:1.5em !important;height:1.5em !important;background:currentColor !important;-webkit-mask:' ) ) ) {
+		throw new RuntimeException( 'Stepper icon not drawn: ' . $slot . ': ' . $rule );
+	}
+}
+if ( $icon_capture !== Static_Site_Importer_Product_Presentation::validate_overlay( $icon_capture ) ) {
+	throw new RuntimeException( 'Stepper icon receipt rejected.' );
+}
+$bad = $icon_capture;
+$bad['rules']['quantity-icons'] .= 'position:fixed !important;';
+if ( null !== Static_Site_Importer_Product_Presentation::validate_overlay( $bad ) ) {
+	throw new RuntimeException( 'Stepper icon slot accepted an unsupported declaration.' );
+}
+array_pop( $icon_steps['presentation_graph']['visual_parts'] );
+if ( array_intersect_key( Static_Site_Importer_Product_Presentation::capture( $icon_steps )['rules'], array_flip( array( 'quantity-icons', 'minus-icon', 'plus-icon' ) ) ) ) {
+	throw new RuntimeException( 'One icon alone replaced a glyph.' );
+}
 // SSI #3239: Cornerstone-shaped stepper (tel qty[] between two default buttons)
 // renders a padded pill with source-sized buttons and a bold number.
 $cornerstone = array(
@@ -1046,8 +1079,8 @@ $cornerstone = array(
 $stepper_capture = Static_Site_Importer_Product_Presentation::capture( $cornerstone );
 $stepper_scope   = '.' . ( $stepper_capture['className'] ?? '' ) . '.' . ( $stepper_capture['className'] ?? '' );
 foreach ( array(
-	'quantity'                         => array( ' input.qty{', array( 'width:37px', 'padding:0px', 'font-weight:700', 'text-align:center' ) ),
-	'quantity-frame'                   => array( ' form.cart .quantity{', array( 'width:109px', 'height:43px', 'box-sizing:border-box', 'padding-inline:12px', 'padding-top:9px', 'padding-bottom:9px', 'border-radius:999px' ) ),
+	'quantity'                         => array( ' input.qty{', array( 'width:37px', 'padding:0px', 'font-weight:700', 'text-align:center', 'min-width:0' ) ),
+	'quantity-frame'                   => array( ' form.cart .quantity{', array( 'width:109px', 'height:43px', 'box-sizing:border-box', 'padding-inline:12px', 'padding-top:9px', 'padding-bottom:9px', 'border-radius:999px', 'min-width:0' ) ),
 	'quantity-frame@(max-width:767px)' => array( ' form.cart .quantity{', array( 'padding:6px 10px' ) ),
 	'quantity-button'                  => array( ' form.cart .quantity .wc-block-components-quantity-selector__button{', array( 'font-size:18px', 'padding:0px', 'width:24px', 'background-color:rgba(0,0,0,0)', 'border:0px none rgb(242,101,34)', 'min-width:0' ) ),
 ) as $slot => list( $selector, $expected ) ) {
