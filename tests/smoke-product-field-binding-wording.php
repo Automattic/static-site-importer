@@ -10,6 +10,7 @@ function wp_json_encode( $value ) { return json_encode( $value ); }
 function is_wp_error( $value ) { return $value instanceof WP_Error; }
 function wp_mkdir_p( $path ) { return mkdir( $path, 0777, true ); }
 function wp_normalize_path( $path ) { return $path; }
+require_once __DIR__ . '/fixtures/core-html-api.php';
 require_once __DIR__ . '/fixtures/core-block-parser.php';
 ssi_test_require_core_block_parser( require __DIR__ . '/fixtures/wordpress-core-root.php' );
 require_once ABSPATH . 'includes/integrations/woocommerce/class-static-site-importer-product-field-blocks.php';
@@ -71,6 +72,17 @@ foreach ( array(
 foreach ( array( '2 150 €', '1.2.34 €', '1,234.567 €', '1.50.00 €' ) as $figure ) {
 	$assert( $paragraph( $figure ) === Static_Site_Importer_Product_Field_Blocks::bind_document( $paragraph( $figure ), array( 'price' => '150.00' ) ), $figure . ' is not the price 150.00' );
 }
+// The SKU line and the end of a breadcrumb trail follow the product with their own look.
+$trail    = static fn( string $last ): string => '<!-- wp:group {"tagName":"nav"} --><nav class="wp-block-group">' . $paragraph( '<a href="/">Home</a>' ) . $group( 'item', $last ) . $group( 'end', '' ) . '</nav><!-- /wp:group -->';
+$styled   = '<!-- wp:paragraph {"className":"current","textColor":"accent"} --><p class="current has-accent-color">Sticker</p><!-- /wp:paragraph -->';
+$named    = array( 'name' => 'Sticker', 'sku' => 'ST-0012' );
+$bind     = static fn( string $markup ): string => Static_Site_Importer_Product_Field_Blocks::bind_document( $markup, $named );
+$assert( $trail( '<!-- wp:post-title {"className":"current","textColor":"accent","level":0} /-->' ) === $bind( $trail( $styled ) ), 'A trail ends in the live product name' );
+$assert( '<!-- wp:woocommerce/product-sku {"className":"code","textColor":"accent","prefix":"Ref. :"} /-->' === $bind( '<!-- wp:paragraph {"className":"code","textColor":"accent"} --><p class="code has-accent-color">Ref. : ST-0012</p><!-- /wp:paragraph -->' ), 'A labelled SKU is the live SKU' );
+foreach ( array( $styled, $trail( $paragraph( '<a href="/sticker">Sticker</a>' ) ), $trail( $styled . $paragraph( 'Next' ) ), $paragraph( 'ST-0012' ), $paragraph( 'SKU: XST-0012' ), $paragraph( 'Ask us about item number ST-0012' ), '<!-- wp:paragraph {"align":"right"} --><p class="has-text-align-right">SKU: ST-0012</p><!-- /wp:paragraph -->' ) as $kept ) {
+	$assert( $kept === $bind( $kept ), 'Text that is no trail end or SKU line stays: ' . $kept );
+}
+$assert( $paragraph( 'Stock 12' ) === Static_Site_Importer_Product_Field_Blocks::bind_document( $paragraph( 'Stock 12' ), array( 'sku' => '12' ) ), 'A short number is not a SKU' );
 $existing = '<!-- wp:woocommerce/product-image-gallery /-->' . $group( 'gallery-lightbox-wrapper', '<!-- wp:image --><figure><img src="/other.jpg" /></figure><!-- /wp:image -->' );
 $assert( $existing === Static_Site_Importer_Product_Field_Blocks::bind_document( $existing, array( 'images' => array( array( 'src' => '/product.jpg' ) ) ) ), 'Unrelated lightbox photos survive' );
 echo "PASS product field binding\n";
