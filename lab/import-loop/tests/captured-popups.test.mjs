@@ -23,10 +23,11 @@ ${lost ? '' : [['menu', 'Our story'], ['a', 'Morning class form'], ['b', 'Evenin
 <script>if (/iPhone/.test(navigator.userAgent) && navigator.maxTouchPoints) document.querySelector('[data-for=menu]').hidden = false;
 document.querySelectorAll('button').forEach((b) => b.onclick = () => document.getElementById(b.dataset.for)?.showModal());</script>`;
 
-test('captured popups are opened on the imported page', { timeout: 180_000 }, async (t) => {
+// Serve the imported pages; returns a function that evaluates routes whose
+// captured page is `captured`.
+async function serve(t, pages, captured) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'captured-popups-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
-  const pages = { '/lost/': imported({ lost: true }), '/unseen/': imported({ unseen: true }), '/working/': imported() };
   const server = http.createServer((request, response) => {
     response.writeHead(pages[request.url] ? 200 : 404, { 'content-type': 'text/html' });
     response.end(pages[request.url] ?? 'Not found');
@@ -35,11 +36,11 @@ test('captured popups are opened on the imported page', { timeout: 180_000 }, as
   t.after(() => server.close());
 
   const capture = path.join(dir, 'source/example.test');
-  const evaluate = async (routes) => {
+  return async (routes) => {
     fs.rmSync(capture, { recursive: true, force: true });
     for (const route of routes) {
       fs.mkdirSync(path.join(capture, 'website', route), { recursive: true });
-      fs.writeFileSync(path.join(capture, 'website', route, 'index.html'), source);
+      fs.writeFileSync(path.join(capture, 'website', route, 'index.html'), captured);
     }
     fs.writeFileSync(path.join(capture, 'capture-receipt.json'), JSON.stringify({
       producer: { name: 'data-liberation', version: '0.52.7' }, reports: [],
@@ -51,7 +52,11 @@ test('captured popups are opened on the imported page', { timeout: 180_000 }, as
     }, { serve: false });
     return result.findings.filter((f) => f.check === 'popup_does_not_open');
   };
+}
 
+test('captured popups are opened on the imported page', { timeout: 180_000 }, async (t) => {
+  const pages = { '/lost/': imported({ lost: true }), '/unseen/': imported({ unseen: true }), '/working/': imported() };
+  const evaluate = await serve(t, pages, source);
   const findings = await evaluate(Object.keys(pages));
   const seen = Object.fromEntries(findings.map((f) => [f.subject, f.occurrences.map(({ route, width, evidence }) => [route, width, evidence.controls.map((c) => c.label)])]));
   const failing = (route) => [[route, 390, ['Open menu', 'Join', 'Join']], [route, 1440, ['Join', 'Join']]];
@@ -62,4 +67,27 @@ test('captured popups are opened on the imported page', { timeout: 180_000 }, as
   // A page that is not served is unmeasured, for the tools lane.
   const gone = await evaluate(['/gone/']);
   assert.deepEqual(gone.map((f) => [f.measured, f.owner_repo, f.occurrences.map((o) => o.width)]), [[false, 'static-site-importer', [390, 1440]]]);
+});
+
+test('a control the pointer passes through is judged by what a click there opens', { timeout: 180_000 }, async (t) => {
+  const captured = `<!doctype html><meta name="viewport" content="width=device-width"><button ${at}dialog-trigger="join">Join</button><div hidden ${at}dialog-panel="join">Morning class form</div>`;
+  // The button lets the pointer through to the block that holds it.
+  const page = ({ style = '.wp-block-acme-popup button { pointer-events: none }', opener = 'button' } = {}) => `<!doctype html><meta name="viewport" content="width=device-width"><style>${style}</style>
+<div class="wp-block-acme-popup"><button><span>Join</span></button></div><dialog>Morning class form</dialog>
+<script>document.querySelector('${opener}').onclick = () => document.querySelector('dialog').showModal();</script>`;
+  const evaluate = await serve(t, {
+    '/dead/': page(),
+    '/holder/': page({ opener: '.wp-block-acme-popup' }),
+    '/covered/': page({ style: 'body::after { content: ""; position: fixed; inset: 0 }' }),
+  }, captured);
+
+  const [dead, ...others] = await evaluate(['/dead/', '/holder/']);
+  assert.deepEqual(others, []);
+  assert.deepEqual([dead.subject, dead.owner_repo, dead.measured], ['popup_opens_nothing', 'blocks-engine', undefined]);
+  const control = { label: 'Join', block: '.wp-block-acme-popup', reason: 'opens_nothing', pointer_events: 'none' };
+  assert.deepEqual(dead.occurrences.map(({ route, width, evidence }) => [route, width, evidence.controls]), [['/dead/', 390, [control]], ['/dead/', 1440, [control]]]);
+
+  // Something else on top of the control is not the control's own state: unmeasured.
+  const covered = await evaluate(['/covered/']);
+  assert.deepEqual(covered.map((f) => [f.subject, f.measured, f.evidence.unjudged.map((c) => c.reason)]), [['captured_popups', false, ['click_failed']]]);
 });
