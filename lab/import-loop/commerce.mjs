@@ -135,7 +135,8 @@ export async function purchaseFlow({ wpUrl, site, wpCli, inventory = null, brows
     const response = await page.goto(product.url, { waitUntil: 'load', timeout: NAVIGATION_TIMEOUT_MS });
     if (!step('product_page', !!response && response.status() < 400, { url: product.url, status: response?.status() ?? null, product: product.name, skipped_products: skipped.length })) return { status: 'fail', product, skipped, steps };
     // Choose the first option of every variation select (classic form).
-    const selects = page.locator('form.variations_form select');
+    // A page can carry one product form per device and show only its own.
+    const selects = page.locator('form.variations_form select').filter({ visible: true });
     const chosen = [];
     for (let i = 0; i < await selects.count(); i++) {
       const select = selects.nth(i);
@@ -149,8 +150,8 @@ export async function purchaseFlow({ wpUrl, site, wpCli, inventory = null, brows
       return id && id !== '0' ? id : null;
     }, null, { timeout: 5_000 }).then((handle) => handle.jsonValue(), () => null) : null;
     if (product.type === 'variable') step('choose_variant', chosen.length > 0, { chosen, variation_id: variation });
-    const button = page.locator(ADD_TO_CART).first();
-    if (!await button.count()) { step('add_to_cart', false, { reason: 'no add-to-cart control', selectors: ADD_TO_CART }); return { status: 'fail', product, skipped, steps }; }
+    const button = page.locator(ADD_TO_CART).filter({ visible: true }).first();
+    if (!await button.count()) { step('add_to_cart', false, { reason: 'no visible add-to-cart control', selectors: ADD_TO_CART }); return { status: 'fail', product, skipped, steps }; }
     const control = await button.evaluate((el) => `${el.tagName.toLowerCase()}.${[...el.classList].join('.')}`);
     await Promise.all([page.waitForLoadState('networkidle').catch(() => {}), button.click()]);
     let cart = await cartApi();
