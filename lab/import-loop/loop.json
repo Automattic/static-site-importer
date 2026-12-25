@@ -198,7 +198,8 @@
         ],
         "publish-incomplete-draft": true,
         "timeout-ms": 2400000,
-        "gate-timeout-seconds": "{{inputs.gate_timeout_seconds}}"
+        "gate-timeout-seconds": "{{inputs.gate_timeout_seconds}}",
+        "withhold-gate-output": true
       }
     },
     {
@@ -378,7 +379,8 @@
         ],
         "publish-incomplete-draft": true,
         "timeout-ms": 2400000,
-        "gate-timeout-seconds": "{{inputs.gate_timeout_seconds}}"
+        "gate-timeout-seconds": "{{inputs.gate_timeout_seconds}}",
+        "withhold-gate-output": true
       }
     },
     {
