@@ -1757,7 +1757,7 @@ class Static_Site_Importer_Form_Presentation_Overlay {
 	 * @param array<string,array<string,mixed>> $precedence Responsive cascade ranks.
 	 * @return array<string,string>
 	 */
-	private static function resolve_presentation_cascade( array $styles, array $provenance, array $precedence = array() ): array {
+	public static function resolve_presentation_cascade( array $styles, array $provenance, array $precedence = array() ): array {
 		$ranks = array();
 		foreach ( $provenance as $fact ) {
 			$selector = $fact['selector'] ?? '';

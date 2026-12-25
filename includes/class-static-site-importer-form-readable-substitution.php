@@ -1358,7 +1358,8 @@ class Static_Site_Importer_Form_Readable_Substitution {
 		$depth  = count( $wrappers );
 		while ( 0 < $depth-- && is_string( $parent ) && isset( $nodes[ $parent ], $layout[ $parent ] ) && 'wrapper' === ( $nodes[ $parent ]['kind'] ?? '' ) ) {
 			foreach ( array_intersect_key( is_array( $layout[ $parent ]['layout'] ?? null ) ? $layout[ $parent ]['layout'] : array(), self::CONTROL_BOX_ITEM_FACTS ) as $fact => $value ) {
-				if ( is_string( $value ) && '' !== trim( $value ) ) {
+				// An outer frame without a margin takes none away from an inner one.
+				if ( is_string( $value ) && '' !== trim( $value ) && ! ( isset( $facts[ $fact ] ) && self::is_zero_margin( (string) $fact, $value ) ) ) {
 					$facts[ $fact ] = trim( $value );
 				}
 			}
@@ -1589,11 +1590,129 @@ class Static_Site_Importer_Form_Readable_Substitution {
 			}
 			foreach ( $graph['controls'] ?? array() as $key => $control ) {
 				if ( ( $control['index'] ?? null ) === $index && is_array( $control['control']['styles'] ?? null ) ) {
-					$graph['controls'][ $key ]['control']['styles'] = array_merge( $control['control']['styles'], $facts );
+					$graph['controls'][ $key ]['control']['styles'] = array_merge( $control['control']['styles'], self::folded_box_facts( $facts, $control, $graph['variants'] ?? array() ) );
 				}
 			}
 		}
 		return $graph;
+	}
+
+	/**
+	 * The editor's presentation graph. The editor renders no box around a
+	 * wrapped control, so the box's facts state on the control itself
+	 * (with_control_box_destinations()) and share its margin. A phone field
+	 * takes them on its shell, a box apart from the input that keeps the margin.
+	 *
+	 * @param array<string,mixed>            $graph       Presentation graph with control-box rows.
+	 * @param array<int,array<string,mixed>> $descriptors Presentation descriptors by control index.
+	 * @return array<string,mixed>
+	 */
+	public static function with_editor_control_box_margins( array $graph, array $descriptors ): array {
+		foreach ( $graph['controls'] ?? array() as $key => $control ) {
+			if ( ! isset( $control['control_box']['styles'], $control['control']['styles'] ) || ! empty( $descriptors[ $control['index'] ]['phone_destinations'] ) ) {
+				continue;
+			}
+			$graph['controls'][ $key ]['control_box']['styles'] = self::folded_box_facts( $control['control_box']['styles'], $control, $graph['variants'] ?? array() );
+		}
+		return $graph;
+	}
+
+	/**
+	 * A frame's box facts as they apply on the control it framed, where one
+	 * element stands for both boxes. The control keeps its own margin: a frame
+	 * side of zero adds nothing to it, and any other frame side joins it as the
+	 * two nested boxes would. Every other fact replaces the control's own.
+	 *
+	 * @param array<string,string>           $facts    Frame facts.
+	 * @param array<string,mixed>            $control  Presentation graph row of the framed control.
+	 * @param array<int,array<string,mixed>> $variants Presentation graph variants.
+	 * @return array<string,string>
+	 */
+	private static function folded_box_facts( array $facts, array $control, array $variants ): array {
+		$styles = Static_Site_Importer_Form_Presentation_Overlay::resolve_presentation_cascade( $control['control']['styles'], $control['control']['provenance'] ?? array() );
+		$own    = self::own_margin_sides( $styles );
+		$stated = array_filter( $own );
+		foreach ( $variants as $variant ) {
+			if ( ( $variant['index'] ?? null ) === $control['index'] && 'control' === ( $variant['role'] ?? null ) && is_array( $variant['style_patch'] ?? null ) ) {
+				$stated += array_filter( self::own_margin_sides( $variant['style_patch'] ) );
+			}
+		}
+		$aliases = array(
+			'margin_block_start' => 'margin_top',
+			'margin_block_end'   => 'margin_bottom',
+		);
+		// Which physical side an inline-logical one is depends on the text direction.
+		$inline      = array(
+			'margin_left'         => array( 'margin_left', 'margin_inline_start', 'margin_inline_end' ),
+			'margin_right'        => array( 'margin_right', 'margin_inline_start', 'margin_inline_end' ),
+			'margin_inline_start' => array( 'margin_inline_start', 'margin_left', 'margin_right' ),
+			'margin_inline_end'   => array( 'margin_inline_end', 'margin_left', 'margin_right' ),
+		);
+		$block_level = in_array( $styles['display'] ?? '', array( 'block', 'flex', 'grid', 'table', 'flow-root' ), true );
+		foreach ( $facts as $fact => $value ) {
+			if ( ! in_array( $fact, Static_Site_Importer_Form_Presentation::MARGIN_SIDE_FACTS, true ) ) {
+				continue;
+			}
+			$side = $aliases[ $fact ] ?? $fact;
+			if ( self::is_zero_margin( $side, $value ) ) {
+				if ( array() !== array_intersect_key( $stated, array_flip( $inline[ $side ] ?? array( $side ) ) ) ) {
+					unset( $facts[ $fact ] );
+				}
+			} elseif ( ! empty( $own[ $side ] ) ) {
+				$facts[ $fact ] = self::joined_margin( $own[ $side ], trim( $value ), $block_level && ! isset( $inline[ $side ] ) );
+			}
+		}
+		return $facts;
+	}
+
+	/**
+	 * The margin each side of a control states, `''` where it is zero. Later
+	 * declarations own a side, so styles come in cascade order.
+	 *
+	 * @param array<string,mixed> $styles Presentation facts.
+	 * @return array<string,string>
+	 */
+	private static function own_margin_sides( array $styles ): array {
+		$groups = array(
+			'margin'        => array( 'margin_top', 'margin_right', 'margin_bottom', 'margin_left' ),
+			'margin_block'  => array( 'margin_top', 'margin_bottom' ),
+			'margin_inline' => array( 'margin_inline_start', 'margin_inline_end' ),
+		);
+		$sides  = array();
+		foreach ( $styles as $fact => $value ) {
+			if ( ! is_string( $value ) || ! str_starts_with( (string) $fact, 'margin' ) ) {
+				continue;
+			}
+			$names  = $groups[ $fact ] ?? array( str_replace( array( 'block_start', 'block_end' ), array( 'top', 'bottom' ), (string) $fact ) );
+			$values = isset( $groups[ $fact ] ) ? \Automattic\BlocksEngine\PhpTransformer\Css\CssValueSplitter::splitTopLevelWhitespace( trim( $value ) ) : array( trim( $value ) );
+			foreach ( $names as $position => $name ) {
+				// CSS repeats a shorthand's opposite side, then its first value.
+				$side           = $values[ $position ] ?? $values[ $position - 2 ] ?? $values[0] ?? '0';
+				$sides[ $name ] = self::is_zero_margin( $name, $side ) ? '' : $side;
+			}
+		}
+		return $sides;
+	}
+
+	/** Whether a margin side adds no space. A block-axis `auto` is zero in block flow. */
+	private static function is_zero_margin( string $fact, string $value ): bool {
+		return str_starts_with( $fact, 'margin' ) && ( 1 === preg_match( '/^(?:[+-]?(?:0+(?:\.0*)?|\.0+)(?:[a-z]+|%)?|initial|unset)$/iD', trim( $value ) )
+			|| ( 'auto' === trim( $value ) && 1 === preg_match( '/_(?:top|bottom|block_start|block_end)$/D', $fact ) ) );
+	}
+
+	/**
+	 * One margin for a control and the frame around it: the larger where the
+	 * nested block margins collapse, their sum elsewhere. A control's or a
+	 * frame's inline `auto` has no sum, so the control's own margin stands.
+	 */
+	private static function joined_margin( string $own, string $frame, bool $collapses ): string {
+		if ( 'auto' === $own || 'auto' === $frame ) {
+			return $own;
+		}
+		if ( ! $collapses || str_starts_with( $own, '-' ) !== str_starts_with( $frame, '-' ) ) {
+			return 'calc(' . $own . ' + ' . $frame . ')';
+		}
+		return ( str_starts_with( $own, '-' ) ? 'min(' : 'max(' ) . $own . ', ' . $frame . ')';
 	}
 
 	/**
