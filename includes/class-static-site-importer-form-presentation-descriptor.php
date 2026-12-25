@@ -144,7 +144,7 @@ final class Static_Site_Importer_Form_Presentation_Descriptor {
 		$control = $nodes[ 'control-' . $index ] ?? null;
 		$label   = current( array_filter( $nodes, static fn( array $node ): bool => 'label' === ( $node['kind'] ?? '' ) && 'control-' . $index === ( $node['for_control'] ?? null ) ) );
 		$parent  = is_array( $control ) ? ( $nodes[ $control['parent'] ?? '' ] ?? null ) : null;
-		if ( ! is_array( $label ) || ! is_array( $parent ) || ( $label['parent'] ?? null ) !== $control['parent'] || 2 !== ( $parent['in_flow_children'] ?? null ) || '100%' !== ( $control['layout']['width'] ?? null ) ) {
+		if ( ! is_array( $label ) || ! is_array( $parent ) || $control['parent'] !== ( $label['parent'] ?? null ) || 2 !== ( $parent['in_flow_children'] ?? null ) || '100%' !== ( $control['layout']['width'] ?? null ) ) {
 			return false;
 		}
 		// Anything that states either box's flow, at any width, decides it instead.
@@ -159,9 +159,9 @@ final class Static_Site_Importer_Form_Presentation_Descriptor {
 			}
 		}
 		$flow = array( 'display', 'float', 'position' );
-		return array() === array_intersect( $facts[ $label['id'] ], array_merge( $flow, Static_Site_Importer_Form_Presentation::MARGIN_FACTS ) )
-			&& array() === array_intersect( $facts[ $parent['id'] ], array( 'display' ) )
-			&& array() === array_intersect( $facts[ $control['id'] ], array_merge( $flow, array( 'width' ) ) );
+		return ! array_intersect( $facts[ $label['id'] ], array_merge( $flow, Static_Site_Importer_Form_Presentation::MARGIN_FACTS ) )
+			&& ! array_intersect( $facts[ $parent['id'] ], array( 'display' ) )
+			&& ! array_intersect( $facts[ $control['id'] ], array_merge( $flow, array( 'width' ) ) );
 	}
 
 	/** The source markup of the label text the producer reports for a control's field block. */
