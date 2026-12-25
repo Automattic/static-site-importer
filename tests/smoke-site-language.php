@@ -268,7 +268,9 @@ $vendor_pages = array(
 	),
 );
 $canonical = "<?php\n" . Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\DocumentRootContext::bootstrap( $vendor_pages );
-function add_filter( ...$args ): void {}
+$GLOBALS['ssi_filters'] = array();
+function add_filter( string $hook, callable $callback, int ...$args ): void {
+	$GLOBALS['ssi_filters'][ $hook ] = $callback; }
 function apply_filters( string $hook, mixed $value ): mixed {
 	return $value; }
 function is_singular(): bool {
@@ -326,5 +328,57 @@ Static_Site_Importer_Site_Language::compose_runtime_ownership( $canonical_state 
 $write = $canonical_state['resolved']['writes'][0];
 $assert( str_contains( (string) $write['payload']['data'], "['attributes']['lang']" ) && hash_equals( (string) $write['payload_hash'], hash( 'sha256', (string) $write['payload']['data'] ) ), 'A canonical-only bootstrap is patched with its payload hash kept consistent.' );
 $assert ( str_contains( (string) $canonical_state['composed_theme_writes']['/tmp/ssi-language-theme/functions.php'], "['attributes']['lang']" ), 'The patched canonical write is registered as composed content.' );
+
+// Second-language pages: WordPress has one site language, so a page in another
+// language keeps its own lang; pages in the imported language follow the option.
+$render_roots = static function ( array $pages, array $args = array(), int $passes = 1 ) use ( $compose_state ): array {
+	$plan_pages = array();
+	foreach ( $pages as $index => $row ) {
+		$plan_pages[] = $row + array(
+			'reconciliation_identity' => 'website/' . $row['source_path'],
+			'route'                   => array( 'path' => 0 === $index ? '/' : '/' . basename( $row['source_path'], '.html' ) . '/' ),
+		);
+	}
+	$bootstrap = "<?php\n" . Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\DocumentRootContext::bootstrap( $plan_pages );
+	$state     = $compose_state( array(), array( '/tmp/ssi-language-theme/functions.php' => $bootstrap ) ) + array( 'ordered_pages' => $pages, 'args' => $args );
+	for ( $pass = 0; $pass < $passes; $pass++ ) {
+		Static_Site_Importer_Site_Language::compose_runtime_ownership( $state );
+	}
+	$code = $state['composed_theme_writes']['/tmp/ssi-language-theme/functions.php'];
+	foreach ( array_keys( $GLOBALS ) as $name ) {
+		if ( str_starts_with( (string) $name, 'blocks_engine_' ) ) {
+			unset( $GLOBALS[ $name ] ); }
+	}
+	$file = tempnam( sys_get_temp_dir(), 'ssi-language-bootstrap-' );
+	file_put_contents( $file, $code );
+	require $file;
+	unlink( $file );
+	$front = $editor = array();
+	foreach ( $GLOBALS['blocks_engine_document_roots'] as $identity => $root ) {
+		$path           = substr( $identity, strlen( 'website/' ) );
+		$front[ $path ] = $root['attributes']['lang'] ?? null;
+		$GLOBALS['ssi_post_meta'][99]['_blocks_engine_reconciliation_identity'] = $identity;
+		$settings        = $GLOBALS['ssi_filters']['block_editor_settings_all']( array(), (object) array( 'post' => (object) array( 'ID' => 99 ) ) );
+		$editor[ $path ] = $settings['blocksEngineDocumentContext']['html']['lang'] ?? null;
+	}
+	return array( 'code' => $code, 'front' => $front, 'editor' => $editor );
+};
+$arabic_site = array( $html_lang_page( 'index.html', 'ar', true ), $html_lang_page( 'contact.html', 'ar-SA' ), $html_lang_page( 'english.html', 'en' ), $html_lang_page( 'american.html', 'EN-us' ) );
+$kept        = array( 'index.html' => null, 'contact.html' => null, 'english.html' => 'en', 'american.html' => 'EN-us' );
+$reset_runtime();
+$arabic = $render_roots( $arabic_site );
+$assert( $kept === $arabic['front'], 'Only pages in another language than the imported site language keep their lang; regional variants do not differ.' );
+$assert( $kept === $arabic['editor'], 'The editor canvas gets the same lang as the front end.' );
+$assert( $render_roots( $arabic_site, array(), 2 )['code'] === $arabic['code'], 'Composing twice gives the same bytes.' );
+$GLOBALS['ssi_options']['WPLANG'] = 'en_US';
+$assert( $render_roots( $arabic_site )['code'] === $arabic['code'], 'The imported language, not the current site option, decides which pages keep their lang.' );
+$reset_runtime();
+$preserved_entry                            = $arabic_site;
+$preserved_entry[0]['skip_materialization'] = true;
+$assert( $kept === $render_roots( $preserved_entry )['front'], 'An entry page the import does not write still states the imported language.' );
+$assert( array( 'index.html' => 'ar', 'contact.html' => 'ar-SA', 'english.html' => null, 'american.html' => null ) === $render_roots( $arabic_site, array( 'site_language' => 'en' ) )['front'], 'An explicit site language is the imported language.' );
+$assert( array( 'index.html' => null, 'contact.html' => null ) === $render_roots( array_slice( $arabic_site, 0, 2 ) )['front'], 'A single-language site leaves every lang to the option.' );
+$GLOBALS['ssi_options']['WPLANG'] = 'ar';
+$assert( array( 'contact.html' => null, 'english.html' => 'en' ) === $render_roots( array_slice( $arabic_site, 1, 2 ) )['front'], 'A batch without an entry page uses the site language it was imported into.' );
 
 echo "site language ownership smoke passed\n";

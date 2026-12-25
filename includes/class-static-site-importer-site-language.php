@@ -21,8 +21,9 @@ if ( ! class_exists( 'Static_Site_Importer_Site_Plan_Persistence' ) ) {
  * language owner — `WPLANG`, installed through the core language-pack path —
  * and route-level languages that differ from the site language are recorded on
  * the route's owner (the imported post). Core emits `<html lang>` from the site
- * locale, so the generated runtime never echoes a source lang attribute; this
- * class also composes that runtime ownership into the theme bootstrap.
+ * locale, so the generated runtime echoes a source lang attribute only for pages
+ * in another language than the imported one; this class also composes that
+ * runtime ownership into the theme bootstrap.
  *
  * Language failures are owner-handoff decisions, never import failures: when a
  * language pack cannot be installed the site keeps its default and the receipt
@@ -167,26 +168,36 @@ final class Static_Site_Importer_Site_Language {
 	}
 
 	/**
-	 * The composed theme bootstrap with source-lang replay removed.
+	 * The composed theme bootstrap with site-language lang replay removed.
 	 *
 	 * The Blocks Engine document-root runtime replays authored `<html>`
 	 * attributes, including `lang`, through a `language_attributes` filter.
-	 * `lang` has an owner — the site language option — so the composed runtime
-	 * strips it from the replayed rows and core's `language_attributes()`
-	 * remains the only `<html lang>` emitter. The section is idempotent so
-	 * overlay chains that each carry the bootstrap stay byte-stable.
+	 * For pages in the site's language `lang` has an owner — the site language
+	 * option — so the composed runtime strips it from their replayed rows and
+	 * core's `language_attributes()` emits it. WordPress has one site language,
+	 * so a page in another language keeps its own `lang`. The comparison uses
+	 * the primary subtag of the language the site was imported with, written
+	 * into the section: a later change of the option must reach the pages of
+	 * the original language. The section is idempotent so overlay chains that
+	 * each carry the bootstrap stay byte-stable.
 	 *
-	 * @param string $bootstrap Composed theme functions.php content.
+	 * @param string $bootstrap         Composed theme functions.php content.
+	 * @param string $imported_language Language tag or locale the site was imported with; '' strips every row.
 	 * @return string
 	 */
-	public static function with_runtime_ownership( string $bootstrap ): string {
+	public static function with_runtime_ownership( string $bootstrap, string $imported_language = '' ): string {
 		if ( str_contains( $bootstrap, self::RUNTIME_MARKER ) || ! str_contains( $bootstrap, 'blocks_engine_document_roots' ) ) {
 			return $bootstrap;
 		}
+		$primary = 1 === preg_match( '/^[a-z]{2,3}(?=[-_]|$)/i', $imported_language, $match ) ? strtolower( $match[0] ) : '';
+		$differs = '' === $primary ? '' : "\t\t\tif ( isset( \$static_site_importer_root['attributes']['lang'] ) && 1 === preg_match( '/^(?!{$primary}(?:-|$))[a-z]{2,3}(?:-|$)/i', \$static_site_importer_root['attributes']['lang'] ) ) {\n"
+			. "\t\t\t\tcontinue;\n"
+			. "\t\t\t}\n";
 		$section = "\n" . self::RUNTIME_MARKER . "\n"
 			. "if ( isset( \$blocks_engine_document_roots ) && is_array( \$blocks_engine_document_roots ) ) {\n"
 			. "\tforeach ( \$blocks_engine_document_roots as \$static_site_importer_root_key => \$static_site_importer_root ) {\n"
 			. "\t\tif ( is_array( \$static_site_importer_root ) && isset( \$static_site_importer_root['attributes'] ) && is_array( \$static_site_importer_root['attributes'] ) ) {\n"
+			. $differs
 			. "\t\t\tunset( \$blocks_engine_document_roots[ \$static_site_importer_root_key ]['attributes']['lang'] );\n"
 			. "\t\t}\n"
 			. "\t}\n"
@@ -206,7 +217,31 @@ final class Static_Site_Importer_Site_Language {
 	 * @param array<string,mixed> $state Prepared materialization state.
 	 */
 	public static function compose_runtime_ownership( array &$state ): void {
-		self::compose_theme_bootstrap( $state, array( self::class, 'with_runtime_ownership' ) );
+		$language = self::imported_language( $state );
+		self::compose_theme_bootstrap( $state, static fn( string $bootstrap ): string => self::with_runtime_ownership( $bootstrap, $language ) );
+	}
+
+	/**
+	 * The language this import's site is in: the explicit argument, else the
+	 * entry document's language (also when the import leaves that page alone),
+	 * else the locale of the site the pages are imported into.
+	 *
+	 * @param array<string,mixed> $state Prepared materialization state.
+	 */
+	private static function imported_language( array $state ): string {
+		$decision = self::decision( $state );
+		if ( '' !== $decision['source_tag'] ) {
+			return $decision['source_tag'];
+		}
+		foreach ( $state['ordered_pages'] ?? array() as $page ) {
+			if ( is_array( $page ) && ! empty( $page['entrypoint'] ) ) {
+				$language = self::language_from_page( $page );
+				if ( '' !== $language ) {
+					return $language;
+				}
+			}
+		}
+		return self::effective_locale( $decision );
 	}
 
 	/**

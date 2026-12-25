@@ -63,11 +63,15 @@ on the route's own owner (post meta `_static_site_importer_route_language`) so a
 later multilingual owner can claim them without re-parsing sources. Matching
 routes stay unwritten.
 
-The composed theme runtime no longer replays the source `lang` attribute into
-`<html>`; the appended ownership section strips `lang` from the replayed document
-roots so core's `language_attributes()` — fed by the site language owner — is the
-sole emitter. Core formats (e.g. `nl-NL`) replace bare source tags on every
-rendered route.
+For pages in the site's language, the composed theme runtime does not replay the
+source `lang` attribute into `<html>`: the appended ownership section strips it
+from the replayed document roots, so core's `language_attributes()` — fed by the
+site language owner — emits it in core form (e.g. `nl-NL`) and follows a later
+change of the option. WordPress has one site language, so a page whose primary
+language differs from the language the site was imported with keeps its own
+`lang`, on the front end and in the editor canvas. Regional variants (`en`,
+`en-US`) do not differ. The imported language is written into the section and
+never read from the option at runtime.
 
 ### Verification-only script retirement
 
@@ -93,8 +97,9 @@ installs the source language through the core language-pack path; the owner's
 language then survives reimport, rollback and the switch. Route languages that
 differ from the site language persist on their post owners. Fresh anonymous HTTP
 requests verify rendered content, singleton metadata, site icons, public media
-and native alias redirects before and after switching, that exactly one `lang`
-owner emits `<html lang>` in the core form, and that the font-readiness probe
+and native alias redirects before and after switching, that each page has exactly
+one `lang` (the core form, or the page's own second language while the imported
+theme is active), and that the font-readiness probe
 renders only on a verification-signal request, never on the public front end.
 The platform-field fixture registers the actual Jetpack storage contract; it does
 not simulate Jetpack's head emitter or claim full platform integration coverage.

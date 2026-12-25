@@ -981,8 +981,8 @@ final class Static_Site_Importer_Site_Plan_Preparation {
 		$state['viewport_metadata']     = Static_Site_Importer_Viewport_Metadata::report( $font_resolved );
 		$state['internal_link_overlay'] = $internal_link_overlay;
 		$state['composed_theme_writes'] = array_merge( $overlay_writes, Static_Site_Importer_Asset_Publication::font_overlay_writes( $state['theme_dir'], $font_overlay ), Static_Site_Importer_Site_Plan_Persistence::overlay_writes( $state['theme_dir'], $internal_link_overlay ) );
-		// Language ownership: the composed runtime never replays a source
-		// <html lang>; core's language_attributes() emits the site language.
+		// Language ownership: core emits <html lang> from the site language; only
+		// pages in another language replay their source lang.
 		Static_Site_Importer_Site_Language::compose_runtime_ownership( $state );
 		Static_Site_Importer_Site_Identity::compose_title_separator( $state );
 		foreach ( $state['resolved']['writes'] as $write ) {
