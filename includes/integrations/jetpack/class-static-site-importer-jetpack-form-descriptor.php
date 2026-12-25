@@ -144,8 +144,9 @@ final class Static_Site_Importer_Jetpack_Form_Descriptor {
 	 * @param string            $caption_display           How a wrapping source label's text sits beside its control: `inline`, `inline-block` or `block`.
 	 * @param string            $source_tag                Tag of the source control: a link that submits has no browser button look to restore.
 	 * @param string            $link_margin_block         Block margins of the rendered submit link: negative where the source link's padding added no height.
+	 * @param bool              $inline_label_line         Whether the source label is inline text on a line of its own.
 	 */
-	public static function presentation_descriptor( string $scope, int $index, string $type, array $roles, bool $has_caption = false, bool $choice_box = false, bool $wrapping_label = false, array $row_carried_label_margins = array(), string $caption_display = 'inline', string $source_tag = '', string $link_margin_block = '0' ): array {
+	public static function presentation_descriptor( string $scope, int $index, string $type, array $roles, bool $has_caption = false, bool $choice_box = false, bool $wrapping_label = false, array $row_carried_label_margins = array(), string $caption_display = 'inline', string $source_tag = '', string $link_margin_block = '0', bool $inline_label_line = false ): array {
 		$control_class      = isset( $roles['control'] ) ? Static_Site_Importer_Form_Presentation_Descriptor::presentation_node_class( $scope, $index, 'control' ) : '';
 		$label_class        = isset( $roles['label'] ) || isset( $roles['required_marker'] ) ? Static_Site_Importer_Form_Presentation_Descriptor::presentation_node_class( $scope, $index, 'label' ) : '';
 		$phone_destinations = array();
@@ -429,6 +430,19 @@ final class Static_Site_Importer_Jetpack_Form_Descriptor {
 					'properties' => array(),
 					'resets'     => array_fill_keys( $row_carried_label_margins, '0' ),
 					'priority'   => 'important',
+				);
+			}
+			if ( $inline_label_line && ! $choice_box ) {
+				// Jetpack makes every label a block, whose height is its own text's.
+				// The source label sits in its parent's line. The editor's label
+				// block has no such line, so the rule stays off that surface.
+				$destinations[] = array(
+					'part'       => 'inline_label_line',
+					'role'       => 'label',
+					'selector'   => '.' . $scope . ' .' . $label_class,
+					'properties' => array(),
+					'resets'     => array( 'display' => 'inline' ),
+					'editor'     => array( 'drop' => true ),
 				);
 			}
 			if ( $choice_box && $wrapping_label && 'block' !== $caption_display ) {

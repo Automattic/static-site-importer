@@ -132,6 +132,38 @@ final class Static_Site_Importer_Form_Presentation_Descriptor {
 		return 'inline';
 	}
 
+	/**
+	 * Whether the control's source label is inline text on a line of its own: a
+	 * sibling in a block parent, before a control that fills the next line. That
+	 * line is as tall as the parent's text, however small the label's.
+	 *
+	 * @param array<string,mixed> $form Provider form manifest row.
+	 */
+	public static function source_label_is_inline_line( array $form, int $index ): bool {
+		$nodes   = array_column( $form['layout_graph']['nodes'] ?? array(), null, 'id' );
+		$control = $nodes[ 'control-' . $index ] ?? null;
+		$label   = current( array_filter( $nodes, static fn( array $node ): bool => 'label' === ( $node['kind'] ?? '' ) && 'control-' . $index === ( $node['for_control'] ?? null ) ) );
+		$parent  = is_array( $control ) ? ( $nodes[ $control['parent'] ?? '' ] ?? null ) : null;
+		if ( ! is_array( $label ) || ! is_array( $parent ) || ( $label['parent'] ?? null ) !== $control['parent'] || 2 !== ( $parent['in_flow_children'] ?? null ) || '100%' !== ( $control['layout']['width'] ?? null ) ) {
+			return false;
+		}
+		// Anything that states either box's flow, at any width, decides it instead.
+		$facts = array(
+			$label['id']   => array_keys( ( $label['layout'] ?? array() ) + ( $label['presentation']['styles'] ?? array() ) ),
+			$parent['id']  => array_keys( ( $parent['layout'] ?? array() ) + ( $parent['presentation']['styles'] ?? array() ) ),
+			$control['id'] => array(),
+		);
+		foreach ( $form['layout_graph']['variants'] ?? array() as $variant ) {
+			if ( isset( $facts[ $variant['node'] ?? '' ] ) ) {
+				$facts[ $variant['node'] ] = array_merge( $facts[ $variant['node'] ], array_keys( $variant['layout_patch'] ?? array() ) );
+			}
+		}
+		$flow = array( 'display', 'float', 'position' );
+		return array() === array_intersect( $facts[ $label['id'] ], array_merge( $flow, Static_Site_Importer_Form_Presentation::MARGIN_FACTS ) )
+			&& array() === array_intersect( $facts[ $parent['id'] ], array( 'display' ) )
+			&& array() === array_intersect( $facts[ $control['id'] ], array_merge( $flow, array( 'width' ) ) );
+	}
+
 	/** The source markup of the label text the producer reports for a control's field block. */
 	private static function source_label_markup( array $form, int $index ): string {
 		$blocks = is_array( $form['readable_blocks'] ?? null ) ? $form['readable_blocks'] : array();
