@@ -19,7 +19,7 @@ const CAPTURE_ORIGIN = 'http://capture.invalid';
 const PAGES_PER_CONTROL = 3;
 // Clicks per page and width. Pages hold a menu and a few popups; a longer list
 // is one component repeated per card, and its first copies show the defect. A
-// dead control costs up to about 6 s, so one page stays near a minute.
+// dead control costs up to about 10 s, so one page stays within two minutes.
 const CLICKS_PER_PAGE = 12;
 
 // An imported page can choose its phone document by user agent and touch, so
@@ -101,6 +101,27 @@ function openState(index) {
   return { panels, expanded: Boolean(control?.matches('[aria-expanded="true"]') || control?.querySelector('[aria-expanded="true"]')) };
 }
 
+// Click a control. Playwright never clicks one whose styles let the pointer
+// through (`pointer-events: none`), but a visitor still clicks there: once it
+// stays so past any entrance effect, do the same at its centre, so what opens
+// is judged. Returns what the finding says about how the control was clicked.
+async function clickControl(page, control, touch) {
+  const passedThrough = () => control.evaluate((el) => [el, ...el.querySelectorAll('*')].every((node) => getComputedStyle(node).pointerEvents === 'none'), null, { timeout: 5_000 });
+  let through = await passedThrough();
+  for (const deadline = Date.now() + SETTLE_MS; through && Date.now() < deadline;) {
+    await page.waitForTimeout(100);
+    through = await passedThrough();
+  }
+  const box = through && await control.boundingBox({ timeout: 5_000 });
+  if (!box) {
+    await (touch ? control.tap({ timeout: 5_000 }) : control.click({ timeout: 5_000 }));
+    return {};
+  }
+  const centre = [box.x + box.width / 2, box.y + box.height / 2];
+  await (touch ? page.touchscreen.tap(...centre) : page.mouse.click(...centre));
+  return { pointer_events: 'none' };
+}
+
 // Click one control and wait for something its captured panel holds to appear.
 async function openPopup(page, index, { texts }, touch) {
   const count = async () => (await page.evaluate(countVisible, { states: [texts] }))[0];
@@ -109,11 +130,11 @@ async function openPopup(page, index, { texts }, touch) {
   // Scrolled to first: content that enters with the scroll is not the popup.
   await control.scrollIntoViewIfNeeded({ timeout: 5_000 });
   const [before, rest] = [await count(), await page.evaluate(openState, index)];
-  await (touch ? control.tap({ timeout: 5_000 }) : control.click({ timeout: 5_000 }));
+  const how = await clickControl(page, control, touch);
   let opens = false;
   for (const deadline = Date.now() + SETTLE_MS; !opens && Date.now() < deadline;) {
     await page.waitForTimeout(100);
-    if (page.url().split('#')[0] !== address) return { reason: 'opens_nothing', navigated_to: page.url() };
+    if (page.url().split('#')[0] !== address) return { reason: 'opens_nothing', ...how, navigated_to: page.url() };
     opens = (await count()).some((n, t) => n > before[t]);
   }
   const state = await page.evaluate(openState, index);
@@ -129,7 +150,7 @@ async function openPopup(page, index, { texts }, touch) {
     return { closed };
   }
   const opened = state.panels.length > rest.panels.length;
-  return opened || (state.expanded && !rest.expanded) ? { reason: 'opens_invisibly', ...(opened ? { panel: state.panels.at(-1) } : {}) } : { reason: 'opens_nothing' };
+  return opened || (state.expanded && !rest.expanded) ? { reason: 'opens_invisibly', ...how, ...(opened ? { panel: state.panels.at(-1) } : {}) } : { reason: 'opens_nothing', ...how };
 }
 
 // Serve the captured website to a context, so the captured page shows which
