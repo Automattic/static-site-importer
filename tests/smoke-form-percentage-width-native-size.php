@@ -19,9 +19,9 @@ require_once __DIR__ . '/fixtures/form-jetpack-render.php';
 
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler;
 
-$seed = static function ( string $css ): array {
+$seed = static function ( string $css, string $hidden = '' ): array {
 	$html        = '<!doctype html><html><head><style>*{margin:0;box-sizing:border-box}.row{display:flex;flex-wrap:wrap;width:360px}' . $css . '</style></head><body>'
-		. '<div class="row"><div class="col"><form action="/contact" method="post">'
+		. '<div class="row"><div class="col"><form action="/contact" method="post">' . $hidden
 		. '<label>Name <input type="text" name="n" size="40"></label>'
 		. '<label>Message <textarea name="m" cols="40"></textarea></label>'
 		. '<button>Send</button></form></div></div></body></html>';
@@ -110,8 +110,12 @@ $expect   = static function ( string $name, mixed $actual, mixed $expected ) use
 		$failures[] = $name . ': expected ' . json_encode( $expected ) . ', got ' . json_encode( $actual );
 	}
 };
-foreach ( $cases as $name => list( $css, $phone, $desktop, $font_size ) ) {
-	$row     = $seed( $css );
+// The plan lists hidden inputs after the visible controls, wherever the source put them.
+$cases['percentage beside hidden inputs'] = array_merge( $cases['percentage'], array( '<fieldset style="display:none"><input type="hidden" name="form_id" value="65"><input type="HIDDEN" name="form_version" value="6"></fieldset>' ) );
+foreach ( $cases as $name => $case ) {
+	list( $css, $phone, $desktop, $font_size ) = $case;
+
+	$row     = $seed( $css, $case[4] ?? '' );
 	$overlay = $row['provider_layout_overlay_css'];
 	$expect( "$name: form maps without losses", array( $row['status'], $row['mapping_decision']['losses'] ?? array() ), array( 'mapped', array() ) );
 	$expect( "$name: overlay admitted", null !== Static_Site_Importer_Form_Presentation_Overlay::validate_overlay( $overlay ), true );
@@ -131,7 +135,7 @@ foreach ( $cases as $name => list( $css, $phone, $desktop, $font_size ) ) {
 		}
 	};
 	$walk( $blocks );
-	foreach ( array( array( 'input[@type="text"]', 'size' ), array( 'textarea', 'cols' ) ) as $index => list( $query, $attribute ) ) {
+	foreach ( array( array( 'input[@type="text" and not(contains(concat(" ", @class, " "), " hidden "))]', 'size' ), array( 'textarea', 'cols' ) ) as $index => list( $query, $attribute ) ) {
 		$node = $xpath->query( '//' . $query )->item( 0 );
 		$expect( "$name: rendered $attribute", $node instanceof DOMElement ? $node->getAttribute( $attribute ) : null, '40' );
 		$classes = $node instanceof DOMElement ? preg_split( '/\s+/', trim( $node->getAttribute( 'class' ) ) ) : array();

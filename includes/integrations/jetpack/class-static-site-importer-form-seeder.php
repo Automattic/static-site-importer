@@ -913,12 +913,15 @@ class Static_Site_Importer_Form_Seeder {
 	 *
 	 * @param array<string,mixed>            $form     Provider form manifest row.
 	 * @param array<int,array<string,mixed>> $controls Source control metadata in document order.
-	 * @return list<DOMElement>|null
+	 * @return array<int,DOMElement>|null Visible controls keyed by control index.
 	 */
 	private static function intrinsic_width_source_controls( array $form, array $controls ): ?array {
 		if ( ! class_exists( 'DOMDocument' ) || empty( $controls ) ) {
 			return null;
 		}
+		// Hidden inputs have no width, and the plan lists them after the visible
+		// controls wherever the source put them: match the others in order.
+		$visible = array_filter( $controls, static fn ( array $control ): bool => 'input' !== ( $control['tag'] ?? '' ) || 'hidden' !== strtolower( trim( (string) ( $control['type'] ?? '' ) ) ) );
 		foreach ( self::source_form_markup( $form ) as $html ) {
 			if ( ! preg_match( '/\b(?:size|cols)\s*=/i', $html ) ) {
 				continue;
@@ -927,16 +930,21 @@ class Static_Site_Importer_Form_Seeder {
 			$document->loadHTML( '<?xml encoding="UTF-8">' . $html, LIBXML_NONET | LIBXML_NOERROR | LIBXML_NOWARNING );
 			$xpath  = new DOMXPath( $document );
 			$source = $xpath->query( '//form[count(//form) = 1]//*[self::input or self::textarea or self::button or self::select]' );
-			if ( false === $source || count( $controls ) !== $source->length ) {
+			$source = array_values( array_filter(
+				false === $source ? array() : iterator_to_array( $source, false ),
+				static fn ( $element ): bool => $element instanceof DOMElement && ( 'input' !== $element->tagName || 'hidden' !== strtolower( trim( $element->getAttribute( 'type' ) ) ) )
+			) );
+			if ( count( $visible ) !== count( $source ) ) {
 				continue;
 			}
 			$matched = array();
-			foreach ( $source as $index => $element ) {
-				$control = $controls[ $index ] ?? array();
-				if ( ! $element instanceof DOMElement || ( $control['tag'] ?? '' ) !== $element->tagName || ( $control['name'] ?? '' ) !== $element->getAttribute( 'name' ) || ( $control['id'] ?? '' ) !== $element->getAttribute( 'id' ) ) {
+			foreach ( array_keys( $visible ) as $position => $index ) {
+				$control = $visible[ $index ];
+				$element = $source[ $position ];
+				if ( ( $control['tag'] ?? '' ) !== $element->tagName || ( $control['name'] ?? '' ) !== $element->getAttribute( 'name' ) || ( $control['id'] ?? '' ) !== $element->getAttribute( 'id' ) ) {
 					continue 2;
 				}
-				$matched[] = $element;
+				$matched[ $index ] = $element;
 			}
 			return $matched;
 		}
