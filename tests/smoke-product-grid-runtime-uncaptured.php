@@ -25,6 +25,14 @@ ssi_test_require_core_block_parser( dirname( $wp_includes ) );
 require_once __DIR__ . '/fixtures/core-charset.php';
 /** Core diagnostic stub. */
 function _doing_it_wrong(): void {}
+/** Core filter callback. */
+function __return_true(): bool {
+	return true;
+}
+/** Core filter callback. */
+function __return_false(): bool {
+	return false;
+}
 /** Core charset stub. */
 function is_utf8_charset(): bool {
 	return true;
@@ -440,4 +448,14 @@ if ( $failures ) {
 	fwrite( STDERR, implode( "\n", $failures ) . "\n" );
 	exit( 1 );
 }
+
+// Zoom would cover the product photo and take its click from the larger view.
+Static_Site_Importer_Product_Grid_Runtime::register();
+// WooCommerce's gallery block does this when it renders.
+add_filter( 'woocommerce_single_product_zoom_enabled', '__return_true' );
+if ( false !== apply_filters( 'woocommerce_single_product_zoom_enabled', true ) ) {
+	fwrite( STDERR, "FAIL: hover zoom stays off after the gallery block turns it on.\n" );
+	exit( 1 );
+}
+
 echo "OK: product grid runtime uncaptured smoke passed.\n";

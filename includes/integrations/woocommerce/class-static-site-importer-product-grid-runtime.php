@@ -76,6 +76,10 @@ final class Static_Site_Importer_Product_Grid_Runtime {
 		add_filter( 'render_block_woocommerce/cart', array( self::class, 'render_device_view' ), 20, 2 );
 		add_filter( 'render_block_woocommerce/checkout', array( self::class, 'render_device_view' ), 20, 2 );
 		add_filter( 'post_class', array( self::class, 'item_classes' ), 10, 2 );
+		// Hover zoom covers the photo, so a click on it no longer opens the larger
+		// view, and adds its own button on top. A captured photo has neither.
+		// WooCommerce's gallery block turns it on at the default priority.
+		add_filter( 'woocommerce_single_product_zoom_enabled', '__return_false', 20 );
 		add_filter( 'woocommerce_get_price_html', array( self::class, 'price_affixes' ), 10, 2 );
 		add_action( 'wp_enqueue_scripts', array( self::class, 'enqueue_layout' ), 20 );
 		add_action( 'enqueue_block_assets', array( self::class, 'enqueue_editor_layout' ) );
