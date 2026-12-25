@@ -140,13 +140,23 @@ final class Static_Site_Importer_Form_Presentation_Descriptor {
 	 * @param array<string,mixed> $form Provider form manifest row.
 	 */
 	public static function source_label_is_inline_line( array $form, int $index ): bool {
-		$nodes   = array_column( $form['layout_graph']['nodes'] ?? array(), null, 'id' );
-		$control = $nodes[ 'control-' . $index ] ?? null;
-		$label   = current( array_filter( $nodes, static fn( array $node ): bool => 'label' === ( $node['kind'] ?? '' ) && 'control-' . $index === ( $node['for_control'] ?? null ) ) );
-		$parent  = is_array( $control ) ? ( $nodes[ $control['parent'] ?? '' ] ?? null ) : null;
-		if ( ! is_array( $label ) || ! is_array( $parent ) || $control['parent'] !== ( $label['parent'] ?? null ) || 2 !== ( $parent['in_flow_children'] ?? null ) || '100%' !== ( $control['layout']['width'] ?? null ) ) {
+		$nodes      = array_column( $form['layout_graph']['nodes'] ?? array(), null, 'id' );
+		$control_id = 'control-' . $index;
+		$control    = $nodes[ $control_id ] ?? array();
+		$parent_id  = $control['parent'] ?? '';
+		$parent     = $nodes[ $parent_id ] ?? array();
+		$labels     = array();
+		foreach ( $nodes as $node ) {
+			$labelled = $node['for_control'] ?? null;
+			$beside   = $node['parent'] ?? null;
+			if ( 'label' === ( $node['kind'] ?? '' ) && $control_id === $labelled && $parent_id === $beside ) {
+				$labels[] = $node;
+			}
+		}
+		if ( 1 !== count( $labels ) || 2 !== ( $parent['in_flow_children'] ?? null ) || '100%' !== ( $control['layout']['width'] ?? null ) ) {
 			return false;
 		}
+		$label = $labels[0];
 		// Anything that states either box's flow, at any width, decides it instead.
 		$facts = array(
 			$label['id']   => array_keys( ( $label['layout'] ?? array() ) + ( $label['presentation']['styles'] ?? array() ) ),
