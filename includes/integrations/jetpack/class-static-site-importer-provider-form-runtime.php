@@ -744,7 +744,9 @@ final class Static_Site_Importer_Provider_Form_Runtime_V1 {
 	 * moves the markers and the hook onto a new element around the control;
 	 * the frame's classes name it, so the source stylesheet paints the box
 	 * whatever it draws. Jetpack's shell repeats every control class with its
-	 * `-wrap` suffix, so the suffixed marker copies are dropped. A field whose
+	 * `-wrap` suffix, so the suffixed marker copies are dropped there; a source
+	 * class may itself end in `-wrap`, so the control's own markers all stay. A
+	 * frame without classes is a box too: its hook alone names it. A field whose
 	 * rendered control carries the markers but is no bare input or textarea
 	 * keeps its markers converted in place, which leaves the frame classes
 	 * where the control itself is.
@@ -753,7 +755,7 @@ final class Static_Site_Importer_Provider_Form_Runtime_V1 {
 	 * @return string
 	 */
 	private static function with_control_box( string $html ): string {
-		if ( ! str_contains( $html, 'ssi-source-box--' ) || strlen( $html ) > 262144 ) {
+		if ( ! self::carries_control_box( $html ) || strlen( $html ) > 262144 ) {
 			return $html;
 		}
 		// The shell's suffixed copies of the box classes and the box hook name no rule.
@@ -761,8 +763,11 @@ final class Static_Site_Importer_Provider_Form_Runtime_V1 {
 			'/\bclass=("|\')(.*?)\1/s',
 			static function ( array $matches ): string {
 				$tokens = preg_split( '/\s+/', trim( $matches[2] ) );
-				$keep   = array();
-				foreach ( false === $tokens ? array() : $tokens as $token ) {
+				if ( false === $tokens || array() === preg_grep( '/^grunion-field(?:-[A-Za-z0-9_-]+)?-wrap$/D', $tokens ) ) {
+					return $matches[0];
+				}
+				$keep = array();
+				foreach ( $tokens as $token ) {
 					if ( preg_match( '/^(?:ssi-source-(?:box|prefix)--[A-Za-z_][A-Za-z0-9_-]{0,79}|' . self::NODE_PATTERN . '-destination-box)-wrap$/D', $token ) ) {
 						continue;
 					}
@@ -782,7 +787,7 @@ final class Static_Site_Importer_Provider_Form_Runtime_V1 {
 			'/<input\b[^>]*>|<textarea\b[^>]*>.*?<\/textarea>/is',
 			static function ( array $matches ) use ( &$classes, &$hook ): string {
 				$element = $matches[0];
-				if ( ! str_contains( $element, 'ssi-source-box--' ) || preg_match( '/\btype\s*=\s*("|\')(?:checkbox|radio|hidden|file|submit|button|image|reset)\1/i', $element ) ) {
+				if ( ! self::carries_control_box( $element ) || preg_match( '/\btype\s*=\s*("|\')(?:checkbox|radio|hidden|file|submit|button|image|reset)\1/i', $element ) ) {
 					return $element;
 				}
 				$control = preg_replace_callback(
@@ -805,7 +810,7 @@ final class Static_Site_Importer_Provider_Form_Runtime_V1 {
 					},
 					$element
 				);
-				if ( ! is_string( $control ) || array() === $classes ) {
+				if ( ! is_string( $control ) || ( array() === $classes && '' === $hook ) ) {
 					return $element;
 				}
 				// The box is the frame: its hook names the overlay's rule, and the
@@ -818,7 +823,7 @@ final class Static_Site_Importer_Provider_Form_Runtime_V1 {
 		if ( ! is_string( $wrapped ) ) {
 			return $html;
 		}
-		if ( ! str_contains( $wrapped, 'ssi-source-box--' ) ) {
+		if ( ! self::carries_control_box( $wrapped ) ) {
 			return $wrapped;
 		}
 		$wrapped = self::with_phone_shell_box( $wrapped );
@@ -846,6 +851,11 @@ final class Static_Site_Importer_Provider_Form_Runtime_V1 {
 		return is_string( $converted ) ? $converted : $html;
 	}
 
+	/** Whether provider HTML still holds a control box's markers or its hook. */
+	private static function carries_control_box( string $html ): bool {
+		return str_contains( $html, 'ssi-source-box--' ) || 1 === preg_match( '/(?<![A-Za-z0-9_-])' . self::NODE_PATTERN . '-destination-box(?![A-Za-z0-9_-])/', $html );
+	}
+
 	/**
 	 * Wrap a country-selector telephone's phone shell in its control box.
 	 *
@@ -861,7 +871,7 @@ final class Static_Site_Importer_Provider_Form_Runtime_V1 {
 	 * @param string $html Provider field HTML.
 	 */
 	private static function with_phone_shell_box( string $html ): string {
-		if ( ! preg_match( '/<div\b[^>]*\bclass=("|\')([^"\']*\bjetpack-field__input-phone-wrapper\b[^"\']*)\1[^>]*>/i', $html, $match, PREG_OFFSET_CAPTURE ) || ! str_contains( $match[2][0], 'ssi-source-box--' ) ) {
+		if ( ! preg_match( '/<div\b[^>]*\bclass=("|\')([^"\']*\bjetpack-field__input-phone-wrapper\b[^"\']*)\1[^>]*>/i', $html, $match, PREG_OFFSET_CAPTURE ) || ! self::carries_control_box( $match[2][0] ) ) {
 			return $html;
 		}
 		$start = $match[0][1];
