@@ -99,9 +99,9 @@ function openedIn(before, after, measurement) {
 // `open`: the gaps the retry could not settle. Occurrences the first run saw
 // there are `unsettled`, and `unfixed` leaves them out: whether the rest already
 // shows too little improvement (or the reduced page still reproduces).
-function ownProof(before, after, signature, scope, repro, gaps = [], pair = null, open = []) {
+function ownProof(before, after, signature, scope, repro, gaps = [], pair = null, open = [], finding = findingFor(before, signature)) {
   const ownBefore = findingFor(before, signature);
-  const measurement = ownBefore && measurementOf(ownBefore);
+  const measurement = finding && measurementOf(finding);
   const ownCells = (flags) => flags.flatMap((flag) => {
     if (flag.kind === 'visual_unmeasured') return measurement === 'visual_parity' ? [flag.cell] : [];
     return flag.kind === 'measurement' && flag.measurement === measurement ? flag.cells : [];
@@ -248,14 +248,15 @@ const flagsOf = ({ blockers, visual, unmeasured }) => [...blockers, ...visual, .
 // measurement already shows no regression), failed (the candidate retry could
 // not measure it) or open. `cells` are the open flags' cells, to measure on
 // trunk (every retried cell for a count that depends on the selected routes);
-// none when a failed flag already decides the verdict (`skipped`).
-export function trunkConfirmation(before, scope, flags, candidate) {
+// none when a failed flag already decides the verdict (`skipped`). A pass
+// from another host cannot clear a client flag on its own.
+export function trunkConfirmation(before, scope, flags, candidate, { sameHost = true } = {}) {
   const base = scopedEvaluation(before, scope.cells);
   const judge = judgeAgainst('first', base, candidate);
   const all = flagsOf(flags);
   const failed = all.filter((flag) => candidateFailed(candidate, flag));
   const rest = all.filter((flag) => !failed.includes(flag));
-  const open = rest.filter((flag) => judge(flag).outcome !== 'noise');
+  const open = rest.filter((flag) => !sameHost || judge(flag).outcome !== 'noise');
   return { cleared: rest.length - open.length, failed: failed.length, open: open.length,
     cells: failed.length ? [] : uniqueCells(open.flatMap((flag) => (countsBySelection([base, candidate], flag) ? flags.cells : flag.cells ?? [flag.cell]))),
     skipped: failed.length ? 'candidate_unmeasured' : open.length ? null : 'all_cleared' };
@@ -270,7 +271,7 @@ function confirm(result, firstBase, firstAfter, pair, own) {
   const judgeRetry = pair.before && judgeAgainst('retry', pair.before, pair.after, own);
   for (const flag of flagsOf(pair)) {
     const initial = judgeFirst(flag);
-    const { trunk, outcome, paired, observed, load: loaded } = initial.outcome === 'noise' || !judgeRetry ? initial : judgeRetry(flag);
+    const { trunk, outcome, paired, observed, load: loaded } = (!pair.otherHost && initial.outcome === 'noise') || !judgeRetry ? initial : judgeRetry(flag);
     load.push(...loaded);
     const { signature, cells, measurement, ...seen } = flag;
     const entry = flag.cell ? { ...flag, trunk, paired }
@@ -291,8 +292,9 @@ function confirm(result, firstBase, firstAfter, pair, own) {
 }
 
 // `pair`: the confirmation's flags with the candidate retry (`after`) and the
-// trunk retry (`before`, null when trunkConfirmation needed none).
-export function acceptanceVerdict(before, measured, inherited, signature, scope, repro = null, siteBase = before, pair = null) {
+// trunk retry (`before`, null when trunkConfirmation needed none). `clientBase`
+// is the release re-export measured on the finding's own cells as well.
+export function acceptanceVerdict(before, measured, inherited, signature, scope, repro = null, siteBase = before, pair = null, clientBase = null) {
   const base = scopedEvaluation(before, scope.cells);
   const first = compareCandidate(base, measured, signature, scope.finding_cells);
   const confirmation = pair && confirm(first, base, measured, pair, signature);
@@ -303,11 +305,25 @@ export function acceptanceVerdict(before, measured, inherited, signature, scope,
   const gaps = allGaps.map((gap) => ({ ...gap, occurrences: gap.occurrences.filter((o) => !onBase(gap, o)) })).filter((gap) => gap.occurrences.length);
   const unmeasured = scope.cells.filter((cell) => routeOf(cell) != null && cell.width != null && !visualFor(measured, cell)?.verified && !shared.visual(asCell(cell)));
   const openGaps = pair ? [...pair.visual, ...pair.unmeasured] : [];
-  const { own, proved: proof, unsettled, unfixed, viewGone: ownViewGone, retried, measurement: ownMeasurement } = ownProof(before, measured, signature, scope, repro, confirmation?.noise, pair, openGaps);
+  const finding = findingFor(before, signature);
+  const firstProof = ownProof(before, measured, signature, scope, repro, confirmation?.noise, pair, openGaps);
+  // A client must improve on the release's re-export too. Keep the original
+  // measurement identity even if that re-export no longer has the finding.
+  const { own, proved: proof, unsettled, unfixed, viewGone, retried, measurement: ownMeasurement } = clientBase
+    ? ownProof(clientBase, measured, signature, scope, repro, confirmation?.noise, pair, openGaps, finding) : firstProof;
+  const ownViewGone = viewGone || firstProof.viewGone;
+  const trunkOwn = clientBase && flagEvidence(clientBase, { measurement: ownMeasurement, cells: scope.finding_cells });
+  const missingTrunkView = clientBase && ownMeasurement === 'visual_parity' && (finding?.occurrences ?? []).some((cell) =>
+    inScope(scope.finding_cells, cell) && viewLoss(finding, cell, visualFor(before, cell), visualFor(clientBase, cell)));
+  const trunkUnmeasured = trunkOwn && (incomplete(trunkOwn) || missingTrunkView || (ownMeasurement === 'visual_parity' && scope.finding_cells.some((cell) =>
+    cell.width != null && (!visualFor(clientBase, cell)?.verified || (finding?.check !== 'capture_reference_drift' && driftedIn(clientBase, cell))) && !reportsGap(finding, cell))));
+  const sharedClear = !trunkUnmeasured && clientBase && firstProof.proved && !proof && own.before === 0 && own.after === 0;
+  const ownReason = trunkUnmeasured ? 'the unchanged client’s re-export did not measure the finding’s cells'
+    : sharedClear ? 'the unchanged client also clears the finding when it re-exports the same capture' : undefined;
   const recoveredVisual = confirmation?.noise.filter((flag) => flag.kind === 'visual_unmeasured').map((flag) => flag.cell) ?? [];
   // A retry can open a derived page the first run held but did not open.
   const ownRead = (cell) => readsRoute(measured, routeOf(cell), ownMeasurement) || (holdsRoute(measured, routeOf(cell)) && retried(cell));
-  const ownUnmeasured = ownViewGone || scope.finding_cells.some((cell) => (routeOf(cell) != null && !ownRead(cell))
+  const ownUnmeasured = Boolean(trunkUnmeasured) || ownViewGone || scope.finding_cells.some((cell) => (routeOf(cell) != null && !ownRead(cell))
     || unmeasured.some((missing) => inScope([cell], missing) && !recoveredVisual.some((recovered) => keyOf(recovered) === keyOf(missing)))
     || gaps.some((gap) => measurementOf(gap) === ownMeasurement && gap.occurrences.some((o) => inScope([cell], o) && !retried(o))))
     || (unobserved(measured, ownMeasurement)
@@ -325,10 +341,11 @@ export function acceptanceVerdict(before, measured, inherited, signature, scope,
   const skipped = Boolean(unretried) && !unretried.provable;
   const unconfirmed = confirmation?.unconfirmed ?? { blockers: skipped ? result.blockers.regressed : [], visual: skipped ? result.visual_regressions : [] };
   const reported = skipped ? { ...result, blockers: { ...result.blockers, regressed: [] }, warnings: [], visual_regressions: [] } : result;
-  return { ...reported, unconfirmed, own_proved: proof, pass: proof && !ownUnmeasured && !(pair ? confirmationUnmeasured.length : gaps.length) && !regressed
+  const ownProved = proof && firstProof.proved && !trunkUnmeasured;
+  return { ...reported, unconfirmed, own_proved: ownProved, own_reason: ownReason, pass: ownProved && !ownUnmeasured && !(pair ? confirmationUnmeasured.length : gaps.length) && !regressed
       && !result.visual_regressions.length && !visualUnmeasured.length && !unconfirmed.blockers.length && !unconfirmed.visual.length,
     own, own_site: { ...siteOwn, delta: siteOwn.after - siteOwn.before }, own_repro: repro,
-    own_unmeasured: ownUnmeasured, own_unsettled: unsettled, own_unfixed: unretried ? unretried.unfixed : unfixed, own_view_gone: ownViewGone, visual_unmeasured: visualUnmeasured, unmeasured_on_base: [...new Set([...[...sharedVisual].map((key) => `visual_parity:${key}`), ...sharedGaps])], noise: confirmation?.noise ?? [], confirmation_unmeasured: confirmationUnmeasured,
+    own_unmeasured: ownUnmeasured, own_unsettled: unsettled, own_unfixed: clientBase ? !trunkUnmeasured && (Boolean(sharedClear) || unfixed) : unretried ? unretried.unfixed : unfixed, own_view_gone: ownViewGone, visual_unmeasured: visualUnmeasured, unmeasured_on_base: [...new Set([...[...sharedVisual].map((key) => `visual_parity:${key}`), ...sharedGaps])], noise: confirmation?.noise ?? [], confirmation_unmeasured: confirmationUnmeasured,
     acceptance_scope: { ...scope, measured_cells: measured.visual.filter((cell) => cell.verified).length } };
 }
 

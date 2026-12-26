@@ -204,7 +204,7 @@ const lost = { ...evaluation(['/', '/contact/'].map((route) => ({ ...cell(route,
 // The finding's own check (`own`) sees what `after` does unless it is given.
 // A list holds a measurement's successive runs; "outage" is one during which
 // the site stops, so it loses every page.
-async function runAccept(t, { before, measurements, cells, repro, wpCli = 'false', zip, signature = own, baseSite, candidate }) {
+async function runAccept(t, { before, measurements, cells, repro, wpCli = 'false', zip, signature = own, baseSite, candidate, client }) {
   // The imports the gate is given answer; a stopped one is a case of its own.
   const served = await passSite(t);
   candidate ??= served;
@@ -212,7 +212,17 @@ async function runAccept(t, { before, measurements, cells, repro, wpCli = 'false
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const file = (name, content, mode) => { const to = path.join(dir, name); fs.mkdirSync(path.dirname(to), { recursive: true }); fs.writeFileSync(to, content, { mode }); return to; };
   const log = file('calls.log', '');
-  file('bin/bash', `#!/bin/sh\necho reimport >> ${log}\necho ${served.url}\n`, 0o755);
+  file('bin/bash', `#!/bin/sh
+if [ "\${1##*/}" = client-candidate.sh ]; then
+  echo "client $2 $3 $4 \${5##*/} \${6##*/} \${7##*/}" >> ${log}
+  mkdir -p "$5" "$7"
+  printf '%s' '{"producer":{"package":"@demo/client@1.0.0"}}' > "$5/capture-receipt.json"
+  ${client?.fail ? 'exit 1' : ':'}
+else
+  echo reimport >> ${log}
+fi
+echo ${served.url}
+`, 0o755);
   file('bin/node', `#!/bin/sh\necho predicate >> ${log}\nexit "$(basename "$2")"\n`, 0o755);
   // macOS has no flock: a stand-in that runs the command without the lock.
   if (spawnSync('flock', ['--version']).error) file('bin/flock', '#!/bin/sh\n[ "$1" = --version ] && exit\nshift 2\nexec "$@"\n', 0o755);
@@ -224,6 +234,12 @@ const measurements = ${JSON.stringify({ own: measurements.after, ...measurements
 export const checkImport = (args, { serve = true } = {}) => whileServed(args, async () => {
   const phase = basename(args.out), scope = args['check-scope'], turns = join(dirname(args.site), 'turns.log');
   fs.appendFileSync(${JSON.stringify(log)}, phase + '\\n');
+  if (${Boolean(client)}) {
+    const trunk = phase === 'confirm-before';
+    const capture = fs.realpathSync(join(args.source, fs.readdirSync(args.source)[0]));
+    const receipt = JSON.parse(fs.readFileSync(join(capture, 'capture-receipt.json')));
+    if (receipt.producer.package !== (trunk ? '@demo/client@1.0.0' : '@demo/client@2.0.0') || (trunk ? args['client-package'] !== null || capture !== join(${JSON.stringify(dir)}, 'base-site-capture') : args['client-package'] === null)) throw new Error('wrong source or package');
+  }
   const selected = typeof scope !== 'function' ? scope : scope({ digests: { site: 'same', routes: {} }, routes: ['/', '/contact/'], templateReport: null, routeForUrl: (route) => route });
   if (fs.existsSync(turns)) {
     fs.appendFileSync(turns, 'start ' + process.pid + '\\n');
@@ -246,18 +262,20 @@ registerHooks({ resolve: (specifier, context, next) => ((specifier === '../check
   ? { url: ${JSON.stringify(`file://${checks}`)}, shortCircuit: true } : next(specifier, context)) });`);
   const out = path.join(dir, 'out');
   const child = spawn(process.execPath, [new URL('../gates/accept.mjs', import.meta.url).pathname,
-    '--base-findings', file('base.json', JSON.stringify(before)), '--capture', path.dirname(file('capture/capture-receipt.json', '{}')), '--url', 'https://example.com/',
+    '--base-findings', file('base.json', JSON.stringify(before)), '--capture', path.dirname(file('capture/capture-receipt.json', JSON.stringify({ producer: { package: '@demo/client@2.0.0' } }))), '--url', 'https://example.com/',
+    ...(client ? ['--base-capture', path.dirname(file('frozen/capture-receipt.json', JSON.stringify({ producer: { package: '@demo/client@1.0.0' } })))] : []),
     '--candidate-url', candidate.url, '--candidate-site', candidate.site, '--signature', signature, '--cells', JSON.stringify(cells), '--wp-cli', wpCli, '--out', out,
     '--prepare-base-transformer', path.join(dir, 'trunk'), '--prepare-base-site', path.join(dir, 'base-site'),
     ...(baseSite ? ['--base-site', path.join(dir, 'other-base'), '--base-url', served.url] : []),
     // The stand-in predicate exits with its transformer's name.
     ...(repro ? ['--repro', file('repro.json', JSON.stringify({ subject: 'text_content', check: 'visual_parity', cell: cells[0] })), '--base-transformer', `/${repro[0]}`, '--candidate-transformer', `/${repro[1]}`, ...(zip ? ['--ssi-zip', zip] : [])] : []),
-  ], { env: { ...process.env, NODE_OPTIONS: `--import=${stub}`, PATH: `${path.join(dir, 'bin')}${path.delimiter}${process.env.PATH}`, IMPORT_LOOP_STUDIO_HOME: dir } });
+  ], { env: { ...process.env, NODE_OPTIONS: `--import=${stub}`, PATH: `${path.join(dir, 'bin')}${path.delimiter}${process.env.PATH}`, IMPORT_LOOP_STUDIO_HOME: dir, ...(client ? { IMPORT_LOOP_CLIENT_PACKAGE: '@demo/client@2.0.0', IMPORT_LOOP_STUDIO: '/dev/null' } : {}) } });
   const run = { stdout: '', stderr: '' };
   for (const stream of ['stdout', 'stderr']) child[stream].on('data', (chunk) => { run[stream] += chunk; });
   run.status = await new Promise((resolve) => child.on('close', resolve));
   const verdict = path.join(out, 'acceptance.json');
-  assert.ok(fs.existsSync(verdict) || /site_not_serving/.test(run.stderr), run.stderr);
+  assert.ok(fs.existsSync(verdict) || /gate transport failed/.test(run.stderr), run.stderr);
+  if (client) for (const name of ['base-site', 'base-site-capture']) assert.equal(fs.existsSync(path.join(dir, name)), false, `${name} was cleaned up`);
   const scopeOf = (name) => { const at = path.join(out, name, 'scope.json'); return fs.existsSync(at) ? JSON.parse(fs.readFileSync(at, 'utf8')) : null; };
   const trunkCells = scopeOf('confirm-before')?.flatMap((entry) => entry.cells.map((c) => `${c.route}@${c.width ?? '*'}`)) ?? null;
   return { run, trunkCells, ownScope: scopeOf('own'), calls: fs.readFileSync(log, 'utf8').trim().split('\n'), result: fs.existsSync(verdict) ? JSON.parse(fs.readFileSync(verdict, 'utf8')) : null };
@@ -324,6 +342,49 @@ test('acceptance confirms on the pass\'s own trunk site, and imports trunk only 
     const [first, second, third, fourth] = fs.readFileSync(turns, 'utf8').trim().split('\n').map((line) => line.split(' '));
     assert.deepEqual([first[0], second, third[0], fourth], ['start', ['end', first[1]], 'start', ['end', third[1]]]);
     assert.deepEqual(pass.studio(), ['site start', 'site stop', 'site start', 'site stop']);
+  });
+});
+
+test('client acceptance attributes differences to the candidate only against the release re-export', async (t) => {
+  const contact = { route: '/contact/', width: 390 };
+  const state = ({ finding, extra } = {}) => evaluation([cell('/', 390, extra ? [pixelFailure] : []), cell('/contact/', 390, finding ? [textFailure] : [])], { routes: ['/', '/contact/'] });
+  const pass = await passSite(t);
+  for (const { label, extra = true, base, fail, otherHost, unfixed, exit, regressions = [], shared } of [
+    { label: 'both re-exports show the difference', base: { finding: true, extra: true }, exit: 0 },
+    { label: 'only the candidate shows the difference', base: { finding: true }, exit: 1, regressions: ['/@390'] },
+    { label: 'only the candidate clears the own finding, with no flags', extra: false, base: { finding: true }, exit: 0 },
+    { label: 'the unchanged client also clears the own finding', extra: false, base: {}, exit: 1, shared: true },
+    { label: 'the release cannot re-export or import', fail: true, exit: 2 },
+    { label: 'the pass ran on another host', otherHost: true, base: { finding: true, extra: true }, exit: 0 },
+    { label: 'the candidate does not improve its own finding', unfixed: true, exit: 1 },
+  ]) await t.test(label, async (t) => {
+    const before = { ...state({ finding: true }), host: otherHost ? 'the-controller' : os.hostname(), site: pass.site, wp_url: pass.url };
+    const after = state({ extra, finding: unfixed });
+    const { run, calls, trunkCells, result } = await runAccept(t, { client: { fail }, before, cells: [contact], wpCli: pass.wpCli,
+      measurements: { after, 'confirm-after': after, 'confirm-before': state(base) } });
+    const { exit: compared, report } = collateralResult(run);
+    assert.equal(compared, exit, run.stdout + run.stderr);
+    assert.deepEqual(calls.filter((call) => call.startsWith('client ')).map((call) => call.replace(/\S+\/frozen/, 'frozen')),
+      unfixed ? [] : ['client @demo/client@1.0.0 https://example.com/ frozen base-site-capture trunk base-site']);
+    if (fail) {
+      assert.equal(result, null);
+      assert.match(run.stderr, /Error: gate transport failed: base_client_reexport/);
+      return;
+    }
+    assert.deepEqual(result.visual_regressions, regressions);
+    if (unfixed) { assert.deepEqual(calls, ['own']); return; }
+    assert.match(run.stdout, /phase=confirmation_trunk trunk=base_client_reexport seconds=\d+/);
+    if (otherHost) assert.match(run.stdout, /phase=base_reimport reason=other_host seconds=\d+/);
+    assert.ok(trunkCells.includes('/contact/@390'), 'trunk also measured the own finding');
+    assert.equal(calls.includes('confirm-after'), extra);
+    if (extra) assert.ok(calls.indexOf('confirm-after') < calls.indexOf('confirm-before'));
+    assert.equal(result.pass, exit === 0);
+    assert.equal(result.own_proved, !shared);
+    if (shared) {
+      const reason = 'the unchanged client also clears the finding when it re-exports the same capture';
+      assert.equal(result.own_reason, reason);
+      assert.match(refusalFeedback({ url: 'https://example.com/pull/1', headRefOid: 'a1b2c3d4e5f6' }, report).join('\n'), new RegExp(reason));
+    }
   });
 });
 
