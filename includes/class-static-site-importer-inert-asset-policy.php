@@ -66,4 +66,33 @@ final class Static_Site_Importer_Inert_Asset_Policy {
 		}
 		return $result['svg'];
 	}
+
+	/** Reject generated PHP that does not parse. The code is read, never run. */
+	public static function validate_php( string $code, string $target ): ?WP_Error {
+		if ( ! function_exists( 'token_get_all' ) ) {
+			return null;
+		}
+		try {
+			$tokens = token_get_all( $code, TOKEN_PARSE );
+			unset( $tokens );
+		} catch ( ParseError $error ) {
+			$detail = sprintf( 'Generated %1$s does not parse: %2$s on line %3$d', $target, $error->getMessage(), $error->getLine() );
+			return new WP_Error(
+				'generated_php_parse_error',
+				$detail,
+				array(
+					'target'      => $target,
+					'diagnostics' => array(
+						array(
+							'reason_code' => 'generated_php_parse_error',
+							'severity'    => 'error',
+							'source_path' => $target,
+							'detail'      => $detail,
+						),
+					),
+				)
+			);
+		}
+		return null;
+	}
 }
