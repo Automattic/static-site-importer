@@ -1384,7 +1384,9 @@ of it, the site keeps its previous capture and baseline and is reported
 used and, per site, `status` (`recaptured`, `current` or `failed`),
 `old_client` and `new_client` versions, and the baseline scores `before` and
 `after` (`cells`, `measured`, `passed`). Any failed site exits 1. `--out`
-keeps each site's capture log and record artifacts. A later `replay` measures
+keeps each site's capture log and record artifacts. Visual cells cover the
+pages the capture rendered; a page composed from a template sibling has no
+source rendering to compare, so it counts for weight and structure only. A later `replay` measures
 the new capture with its own client, the one its receipt names. Each run
 reports its `baseline` directory per site.
 
