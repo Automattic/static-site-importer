@@ -42,7 +42,7 @@ Degrade codes SSI and Blocks Engine own are classified by code, before any expli
 | `provider_purchase_action_omitted` | `omitted_unit` | `control` | `static-site-importer` |
 | `omitted_artifact_files`, `omitted_artifact_file` | `omitted_unit` | `file` | `blocks-engine` |
 
-A source form a provider replaced on the persisted page (`fallback_resolution.state` `resolved_by_provider`, receipt role `form` or `order_lookup`) keeps its `html_form_fallback` row for audit, but the row is reported as a conversion: severity `info`, loss class and repair bucket `native_conversion`, and a message that says the form now works as a WordPress form block. It does not count as a warning.
+A source form a provider replaced on the persisted page (`fallback_resolution.state` `resolved_by_provider`, receipt role `form` or `order_lookup`) keeps its `html_form_fallback` row for audit, but the row is reported as a conversion: severity `info`, loss class and repair bucket `native_conversion`, and a message that says the provider replaced the form with a WordPress block. The message does not say the form works yet: setup that is still needed, such as a payment account for donations, is in the form's `handoff_items`. It does not count as a warning.
 
 A finalized import reports `<provider>_missing` once per registered provider when declared import intent has an unavailable, unwaived adapter dependency. Inactive plugins that the import does not use do not fail this gate. `commerce_dependency_failures` remains a legacy report field, and `companion_plugin_missing` remains separate because generated companions belong to the import, not to provider adapters.
 
