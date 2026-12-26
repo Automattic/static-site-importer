@@ -75,7 +75,7 @@ final class Static_Site_Importer_Owner_Handoff_Evidence {
 	);
 
 	private const ACTIONS = array(
-		'route_content_completeness'      => 'Supply a completed materialization receipt bound to the canonical plan hash.',
+		'route_content_completeness'      => 'Supply a completed materialization receipt with route observations bound to the canonical plan hash.',
 		'visual_acceptance'               => 'Provide desktop and mobile visual acceptance evidence for every materialized route.',
 		'editability_shared_regions'      => 'Record the Blocks Engine editability policy decision for the canonical plan.',
 		'editor_presentation_persistence' => 'Provide editor presentation coverage and persisted edit/save/reload evidence.',
@@ -253,10 +253,8 @@ final class Static_Site_Importer_Owner_Handoff_Evidence {
 		$action    = self::ACTIONS[ $id ];
 		$reference = self::reference( $evidence );
 		if ( 'route_content_completeness' === $id ) {
-			$evidence  = array() !== $receipt ? $receipt : $evidence;
-			$reference = self::reference( $evidence );
-			$status    = self::receipt_status( $evidence );
-			return self::dimension( $id, $status, $owner, $action, $reference, '', 'materialization_receipt' );
+			$evidence = array() !== $receipt ? $receipt : $evidence;
+			return self::route_dimension( self::object( $evidence ), $owner, $action );
 		}
 		if ( 'visual_acceptance' === $id ) {
 			$status = self::visual_status( $evidence );
@@ -304,6 +302,109 @@ final class Static_Site_Importer_Owner_Handoff_Evidence {
 			'findings'           => self::owner_task_findings( $owner_tasks, $owner, $action, $reference ),
 			'owner_tasks'        => $owner_tasks,
 		);
+	}
+
+	/** Project the owning runtime's observations without probing the site again. */
+	private static function route_dimension( array $receipt, string $owner, string $action ): array {
+		$id        = 'route_content_completeness';
+		$reference = self::reference( $receipt );
+		$status    = self::receipt_status( $receipt );
+		if ( 'pass' !== $status ) {
+			return self::dimension( $id, $status, $owner, $action, $reference, '', 'materialization_receipt' );
+		}
+		$observations = self::object( $receipt['route_content_evidence'] ?? null );
+		$routes       = $observations['routes'] ?? null;
+		$targets      = self::route_targets( $receipt, $observations );
+		if ( null === $targets || ! is_array( $routes ) || ! array_is_list( $routes ) ||
+			count( $routes ) !== count( $targets ) || count( $routes ) !== ( $observations['route_count'] ?? null ) ) {
+			return self::dimension( $id, 'evidence_gap', $owner, $action, $reference, '', 'route_content_evidence' );
+		}
+
+		$result = self::dimension( $id, 'pass', $owner, $action, $reference, '', 'route_content_evidence' );
+		$seen   = array();
+		foreach ( $routes as $observation ) {
+			$row             = self::object( $observation );
+			$source          = is_string( $row['source_path'] ?? null ) ? $row['source_path'] : '';
+			$route           = is_string( $row['route'] ?? null ) ? $row['route'] : '';
+			$status          = $row['status'] ?? null;
+			$reason          = $row['reason'] ?? null;
+			$saved           = is_string( $row['saved_status'] ?? null ) ? $row['saved_status'] : 'unknown';
+			$planned         = is_string( $row['expected_status'] ?? null ) ? $row['expected_status'] : 'unknown';
+			$target          = $targets[ $source ] ?? null;
+			$published_proof = is_string( $row['permalink_path'] ?? null ) && '' !== $row['permalink_path'] &&
+				( $row['expected_permalink_path'] ?? null ) === $row['permalink_path'] &&
+				( $row['post_id'] ?? null ) === ( $row['resolved_post_id'] ?? null );
+			if ( null === $target || isset( $seen[ $source ] ) ||
+				$route !== $target['route'] || ( $row['post_id'] ?? null ) !== $target['post_id'] ||
+				! in_array( $status, array( 'pass', 'hard_failure', 'evidence_gap' ), true ) ||
+				! is_string( $reason ) || ( 'pass' === $status ) !== ( '' === $reason ) ||
+				( 'pass' === $status && ( '' === $route || $row['post_id'] < 1 ||
+					'unknown' === $saved || '' === $saved || $saved !== $planned ||
+					( 'publish' === $saved && ! $published_proof ) ) ) ) {
+				$status = 'evidence_gap';
+				$reason = 'invalid_route_evidence';
+			}
+			$seen[ $source ]  = true;
+			$result['status'] = self::worse( $result['status'], $status );
+			if ( 'pass' !== $status ) {
+				$detail               = sprintf(
+					'Reason %s. Saved status %s, expected %s. Permalink path %s.',
+					$reason,
+					$saved,
+					$planned,
+					is_string( $row['permalink_path'] ?? null ) ? $row['permalink_path'] : 'unknown'
+				);
+				$result['findings'][] = self::finding( $id, $status, $route, $source, $owner, $detail, $reference );
+			}
+		}
+		return $result;
+	}
+
+	/** Bind selected source targets back to the completed destination map. */
+	private static function route_targets( array $receipt, array $observations ): ?array {
+		$targets   = $observations['targets'] ?? null;
+		$excluded  = $observations['excluded_source_paths'] ?? null;
+		$completed = $receipt['completed']['pages'] ?? null;
+		if ( ! is_array( $targets ) || ! array_is_list( $targets ) || ! is_array( $excluded ) ||
+			! array_is_list( $excluded ) || ! is_array( $completed ) ) {
+			return null;
+		}
+		$excluded_paths = array();
+		foreach ( $excluded as $path ) {
+			if ( ! is_string( $path ) || '' === $path ) {
+				return null;
+			}
+			$excluded_paths[ $path ] = true;
+		}
+		$by_source = array();
+		foreach ( $targets as $row ) {
+			$target = self::object( $row );
+			$source = $target['source_path'] ?? null;
+			if ( ! is_string( $source ) || '' === $source || isset( $by_source[ $source ] ) ||
+				isset( $excluded_paths[ $source ] ) || ! is_string( $target['route'] ?? null ) ||
+				! is_int( $target['post_id'] ?? null ) || $target['post_id'] < 0 ) {
+				return null;
+			}
+			$by_source[ $source ] = $target;
+		}
+		$matched = array();
+		foreach ( $completed as $source => $id ) {
+			$source = (string) $source;
+			$source = str_starts_with( $source, 'website/' ) ? substr( $source, strlen( 'website/' ) ) : $source;
+			if ( isset( $excluded_paths[ $source ] ) ) {
+				continue;
+			}
+			if ( ( $by_source[ $source ]['post_id'] ?? null ) !== $id ) {
+				return null;
+			}
+			$matched[ $source ] = true;
+		}
+		foreach ( $by_source as $source => $target ) {
+			if ( $target['post_id'] > 0 && ! isset( $matched[ $source ] ) ) {
+				return null;
+			}
+		}
+		return $by_source;
 	}
 
 	/**

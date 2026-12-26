@@ -885,8 +885,108 @@ final class Static_Site_Importer_Site_Plan_Persistence {
 				}
 			}
 		}
-		$state['deferred_media'] = Static_Site_Importer_Deferred_Media_Stage::register( $state );
+		$state['deferred_media']         = Static_Site_Importer_Deferred_Media_Stage::register( $state );
+		$state['route_content_evidence'] = self::observe_imported_routes( $state );
 		return Static_Site_Importer_Site_Plan_Receipt::receipt( 'completed', $state );
+	}
+
+	/** Record what WordPress saved and serves after all route and theme writes. */
+	private static function observe_imported_routes( array $state ): array {
+		$rows     = array();
+		$targets  = array();
+		$excluded = array();
+		$written  = array_column( $state['applied']['posts'], 'id', 'source_path' );
+		foreach ( $state['ordered_pages'] as $page ) {
+			$source = (string) ( $page['source_path'] ?? '' );
+			if ( '' === $source ) {
+				continue;
+			}
+			$source_path = Static_Site_Importer_Source_Route::public_source_route( $source );
+			if ( ! empty( $page['synthetic'] ) || ( ! empty( $page['skip_materialization'] ) && empty( $page['provider_owned'] ) ) ) {
+				$excluded[] = $source_path;
+				continue;
+			}
+			$id    = (int) ( $written[ $source ] ?? 0 );
+			$route = (string) ( $page['route']['path'] ?? '' );
+			if ( ! isset( $state['args']['page_routes'][ $source ] ) &&
+				( 'post' === ( $page['post_type'] ?? 'page' ) || ! empty( $page['serve_source_route'] ) ) ) {
+				$route = Static_Site_Importer_Route_Link_Rewriter::normalized_route_path(
+					'/' . Static_Site_Importer_Source_Route::public_source_route( $source )
+				);
+			}
+			// A committed whole-page provider destination is admitted as published.
+			$expected  = (string) ( $state['args']['post_status'] ??
+				( ! empty( $page['provider_owned'] ) ? 'publish' : ( $page['materialized_post_status'] ?? 'publish' ) ) );
+			$target    = array(
+				'source_path' => $source_path,
+				'route'       => $route,
+				'post_id'     => $id,
+			);
+			$targets[] = $target;
+			$saved     = $id > 0 ? get_post( $id ) : null;
+			$row       = $target + array(
+				'expected_status'         => $expected,
+				'saved_status'            => $saved instanceof WP_Post ? $saved->post_status : null,
+				'permalink_path'          => null,
+				'expected_permalink_path' => null,
+				'resolved_post_id'        => null,
+				'status'                  => 'evidence_gap',
+				'reason'                  => 'missing_saved_post',
+			);
+			if ( $saved instanceof WP_Post ) {
+				$row = self::observe_saved_route( $row, $page, $saved, $state );
+			}
+			$rows[] = $row;
+		}
+		return array(
+			'route_count'           => count( $targets ),
+			'targets'               => $targets,
+			'excluded_source_paths' => $excluded,
+			'routes'                => $rows,
+		);
+	}
+
+	/** An intentional non-public record has stored route identity, not a public URL. */
+	private static function observe_saved_route( array $row, array $page, WP_Post $saved, array $state ): array {
+		if ( '' === $saved->post_status || '' === $row['route'] ) {
+			$row['reason'] = '' === $saved->post_status ? 'missing_saved_status' : 'missing_intended_route';
+			return $row;
+		}
+		if ( $row['expected_status'] !== $saved->post_status ) {
+			$row['status'] = 'hard_failure';
+			$row['reason'] = 'status_mismatch';
+			return $row;
+		}
+		if ( 'publish' !== $saved->post_status ) {
+			$parent_source = $page['parent_source_path'] ?? '';
+			$parent_id     = (int) ( $page['chosen_parent_id'] ?? $state['source_ids'][ $parent_source ] ?? 0 );
+			$matches       = $saved->post_name === $page['slug'] && (int) $saved->post_parent === $parent_id;
+			$row['status'] = $matches ? 'pass' : 'hard_failure';
+			$row['reason'] = $matches ? '' : 'stored_route_mismatch';
+			return $row;
+		}
+
+		if ( ! function_exists( 'url_to_postid' ) ) {
+			$row['reason'] = 'missing_route_resolver';
+			return $row;
+		}
+		$url       = home_url( $row['route'] );
+		$expected  = wp_parse_url( $url );
+		$permalink = wp_parse_url( (string) get_permalink( $saved ) );
+		if ( empty( $permalink['host'] ) || ! is_array( $expected ) ) {
+			$row['reason'] = 'missing_permalink';
+			return $row;
+		}
+		$row['expected_permalink_path'] = Static_Site_Importer_Route_Link_Rewriter::normalized_route_path( rawurldecode( $expected['path'] ?? '/' ) );
+		$row['permalink_path']          = Static_Site_Importer_Route_Link_Rewriter::normalized_route_path( rawurldecode( $permalink['path'] ?? '/' ) );
+		$same_url                       = $row['expected_permalink_path'] === $row['permalink_path'] &&
+			( $expected['host'] ?? '' ) === $permalink['host'] &&
+			( $expected['port'] ?? null ) === ( $permalink['port'] ?? null );
+		$row['resolved_post_id']        = $same_url ? (int) url_to_postid( $url ) : 0;
+		$resolves_to_post               = (int) $saved->ID === $row['resolved_post_id'];
+		$row['status']                  = $resolves_to_post ? 'pass' : 'hard_failure';
+		$row['reason']                  = $resolves_to_post ? '' : ( $same_url ? 'route_target_mismatch' : 'permalink_mismatch' );
+		return $row;
 	}
 
 	/** Apply only a complete provider proof; otherwise normal page writes proceed. */

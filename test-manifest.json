@@ -280,6 +280,7 @@
     { "path": "tests/smoke-plugin-materializer-lifecycle.php", "environment": "standalone-php" },
     { "path": "tests/smoke-plugin-materializer-wp-cli-process.php", "environment": "operator-only", "reason": "Requires a manually provisioned WP-CLI v2.12.0 PHAR; set STATIC_SITE_IMPORTER_WP_CLI_2_12_0_PHAR to the locally provisioned binary from https://github.com/wp-cli/wp-cli/releases/download/v2.12.0/wp-cli-2.12.0.phar." },
     { "path": "tests/smoke-owner-handoff-evidence.php", "environment": "standalone-php" },
+    { "path": "tests/smoke-owner-handoff-wordpress.php", "environment": "operator-only", "command": ["env", "SSI_V159_DISPOSABLE=1", "node", "tools/run-wordpress-runtime-test.mjs", "tests/smoke-owner-handoff-wordpress.php"], "reason": "Starts a fresh pinned SQLite WordPress site. Run each mode separately as documented in the owner handoff contract." },
     { "path": "tests/smoke-product-handoff-contract.php", "environment": "standalone-php" },
     { "path": "tests/smoke-materialization-coverage.php", "environment": "standalone-php" },
     { "path": "tests/smoke-tec-event-seeder.php", "environment": "standalone-php" },
