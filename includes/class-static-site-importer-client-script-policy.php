@@ -383,9 +383,10 @@ class Static_Site_Importer_Client_Script_Policy {
 	}
 
 	private static function filter_html( string $html, string $path, bool $preserve, Static_Site_Importer_Client_Script_Policy_Report $report ): string {
-		$html = self::replace_scripts(
+		$empty_ids = null;
+		$html      = self::replace_scripts(
 			$html,
-			static function ( array $matches ) use ( $path, $preserve, $report ): string {
+			static function ( array $matches ) use ( $html, &$empty_ids, $path, $preserve, $report ): string {
 				$attributes = $matches[1];
 				$source     = self::attribute( $attributes, 'src' );
 				$type       = strtolower( trim( (string) self::attribute( $attributes, 'type' ) ) );
@@ -406,6 +407,14 @@ class Static_Site_Importer_Client_Script_Policy {
 					$row['class'] = 'device_selection';
 					self::record( $report, 'preserved', $row );
 					return $matches[0];
+				}
+				// An element left empty in the source that a dropped inline script selects imports empty.
+				if ( null === $source && 'data' !== $row['class'] ) {
+					$empty_ids ??= self::empty_element_ids( $html );
+					$targets     = array_values( array_unique( array_intersect( $empty_ids, self::selected_ids( $matches[2] ) ) ) );
+					if ( array() !== $targets ) {
+						$row['content_targets'] = array_map( static fn( string $id ): string => '#' . $id, $targets );
+					}
 				}
 				self::record( $report, 'data' === $row['class'] ? 'quarantined' : 'dropped', $row );
 				return '';
@@ -712,6 +721,45 @@ class Static_Site_Importer_Client_Script_Policy {
 			return $matches[2];
 		}
 		return isset( $matches[3] ) ? $matches[3] : '';
+	}
+
+	/**
+	 * Ids of body elements with no child element, no text and no media source, other than inputs, text areas, links and breaks.
+	 *
+	 * @return array<int,string>
+	 */
+	private static function empty_element_ids( string $html ): array {
+		$dom      = new DOMDocument();
+		$previous = libxml_use_internal_errors( true );
+		$dom->loadHTML( $html, LIBXML_NONET );
+		libxml_clear_errors();
+		libxml_use_internal_errors( $previous );
+		$nodes = ( new DOMXPath( $dom ) )->query( '//body//*[@id][not(*)][normalize-space() = ""][not(@src or @srcset or @srcdoc or @poster or @data)][not(self::input or self::textarea or self::a or self::br or self::hr or self::wbr)]' );
+		$ids   = array();
+		foreach ( false === $nodes ? array() : $nodes as $node ) {
+			$id = $node instanceof DOMElement ? $node->getAttribute( 'id' ) : '';
+			// Only plain ids: the ones selected_ids() can read, and safe in the report message.
+			if ( 1 === preg_match( '/^[\w-]+$/', $id ) ) {
+				$ids[] = $id;
+			}
+		}
+		return $ids;
+	}
+
+	/**
+	 * Ids a script selects: `getElementById()` arguments and `#id` parts of `querySelector()`, `querySelectorAll()`, `$()` and `jQuery()` selectors, outside block comments, whole-line comments and quoted attribute values.
+	 *
+	 * @return array<int,string>
+	 */
+	private static function selected_ids( string $script ): array {
+		// Only comments that open a line: telling a later `//` from a URL in a string takes a JavaScript parser.
+		$script = (string) preg_replace( array( '#/\*.*?\*/#s', '#^\s*//.*$#m' ), '', $script );
+		preg_match_all( '/getElementById\(\s*([\'"`])([\w-]+)\1/', $script, $by_id );
+		preg_match_all( '/(?:querySelector(?:All)?|(?<![\w$])\$|jQuery)\(\s*([\'"`])((?:(?!\1).)*)\1/', $script, $selectors );
+		// `a[href="#top"]` selects the link, not #top. The quote may stay open: `'a[href="#' + id`.
+		$selectors = (array) preg_replace( '/=(["\']).*?(?:\1|$)/', '', $selectors[2] );
+		preg_match_all( '/#([\w-]+)/', implode( ' ', $selectors ), $in_selectors );
+		return array_merge( $by_id[2], $in_selectors[1] );
 	}
 
 	private static function script_class( ?string $source, string $type, string $content ): string {

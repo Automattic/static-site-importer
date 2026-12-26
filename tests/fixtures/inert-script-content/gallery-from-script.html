@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Work</title>
+<style>
+body{margin:0;font-family:Georgia,serif}
+.work{padding:64px}
+.grid{display:grid;grid-template-columns:repeat(3,1fr);gap:16px}
+.grid figure{margin:0}.grid img{width:100%;aspect-ratio:4/5;object-fit:cover;display:block}
+</style></head>
+<body>
+<section class="work" id="work">
+  <h2>Selected work</h2>
+  <div class="grid" id="gallery-grid" aria-live="polite"></div>
+  <div class="filters"><button type="button" data-filter="all">All</button><button type="button" data-filter="wedding">Weddings</button><button type="button" data-filter="portrait">Portraits</button></div>
+</section>
+<script>
+var PHOTOS=[
+ {src:'https://images.unsplash.com/photo-1519741497674-611481863552?w=800',alt:'Couple running across a square',tag:'wedding'},
+ {src:'https://images.unsplash.com/photo-1494790108377-be9c29b29330?w=800',alt:'Portrait in a black turtleneck',tag:'portrait'},
+ {src:'https://images.unsplash.com/photo-1465495976277-4387d4b0b4c6?w=800',alt:'Bride dancing',tag:'wedding'}
+];
+function render(tag){
+  var g=document.getElementById('gallery-grid');g.innerHTML='';
+  PHOTOS.filter(function(p){return tag==='all'||p.tag===tag;}).forEach(function(p){
+    var f=document.createElement('figure');var im=document.createElement('img');im.src=p.src;im.alt=p.alt;f.appendChild(im);g.appendChild(f);
+  });
+}
+document.querySelectorAll('[data-filter]').forEach(function(b){b.addEventListener('click',function(){render(b.dataset.filter);});});
+render('all');
+</script>
+</body></html>

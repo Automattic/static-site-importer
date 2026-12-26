@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Studio</title>
+<style>
+body{margin:0;font-family:Georgia,serif;color:#000;background:#fff}
+header{display:flex;justify-content:space-between;padding:20px 0;border-bottom:1px solid;margin:0 1vw}
+header nav a{font:11px Arial;text-transform:uppercase;margin-left:40px;color:#000;text-decoration:none}
+main,.split{display:grid;grid-template-columns:1fr 1fr;gap:1vw;margin:0 1vw}
+h1{font-size:7vw;font-weight:400;line-height:.95}
+.cta{display:inline-block;background:#000;color:#fff;padding:16px 22px;font:12px Arial;letter-spacing:.1em;text-transform:uppercase;text-decoration:none}
+.photo{display:block;width:100%;aspect-ratio:1;border:0;background:white url(sheet.png) var(--p,0% 0%)/201% auto;cursor:zoom-in}
+.grid{display:grid;grid-template-columns:repeat(3,1fr);gap:1vw}
+.frame{margin:0}.frame aside{display:flex;justify-content:space-between;align-items:center;font:11px Arial;text-transform:uppercase}
+.frame aside button,#dialog button{background:white;border:0;color:black;padding:12px;font-size:20px;cursor:pointer}
+#dialog{width:min(90vw,80vh);border:none;margin:auto}#dialog::backdrop{background:#000c}
+section,article{border-top:1px solid;margin:5vw 1vw}
+#inquiry label{display:block;margin-bottom:20px}
+#inquiry :is(input,select,textarea){display:block;width:100%;font:16px Arial;border:0;border-bottom:1px solid;padding:12px 0}
+#inquiry button{background:black;color:white;padding:16px;border:0;cursor:pointer}
+.row{display:flex;justify-content:space-between;padding:20px 0;border-top:1px solid #aaa;color:#000;text-decoration:none}
+@media(max-width:720px){main,.split,.grid{grid-template-columns:1fr}}
+</style></head>
+<body>
+<header><a href="#" style="font-style:italic;font-size:28px;color:#000;text-decoration:none">Studio Name</a>
+<nav><a href="#gallery">Gallery</a><a href="#about">About</a><a href="#packages">Packages</a><a href="#contact">Inquire ↗</a></nav></header>
+<main>
+  <div><p><small>City, Country</small></p><h1>Wedding<br><i>&amp; portrait</i><br>photography</h1><a class="cta" href="#contact">Check availability ↗</a></div>
+  <figure class="frame"><button class="photo" id="hero"></button><aside><span id="count"></span>Sample images <div><button aria-label="Previous">←</button><button aria-label="Next">→</button></div></aside></figure>
+</main>
+<article id="gallery">
+  <p><small>Gallery · sample images</small></p>
+  <h2>Selected work</h2>
+  <div class="grid">
+    <button class="photo" aria-label="Enlarge sample 1"></button>
+    <button class="photo" aria-label="Enlarge sample 2"></button>
+    <button class="photo" aria-label="Enlarge sample 3"></button>
+  </div>
+</article>
+<section id="about" class="split"><h2>About <i>me</i></h2><p>I'm a freelance wedding and portrait photographer. Tell me what you have in mind.</p></section>
+<article id="packages"><h2>Packages</h2>
+  <a class="row" href="#contact">Elopement · 4 hours<span>€1,200 ↗</span></a>
+  <a class="row" href="#contact">Full Day<span>€2,900 ↗</span></a>
+  <a class="row" href="#contact">Portrait session<span>€250 ↗</span></a>
+</article>
+<section id="contact" class="split">
+  <div><h2>Tell me about<br><i>your plans.</i></h2><p><a href="mailto:hello@example.com">hello@example.com</a></p></div>
+  <form id="inquiry">
+    <label>Your name or names<input required name="names" autocomplete="name"></label>
+    <label>Email<input required type="email" name="email" autocomplete="email"></label>
+    <label>Package<select name="package"><option>Still deciding</option><option>Elopement</option><option>Full Day</option><option>Portrait session</option></select></label>
+    <label>Date and location<input name="when" placeholder="A rough idea is fine"></label>
+    <label>What would you like me to photograph?<textarea rows="3" required name="details"></textarea></label>
+    <button>Open email draft ↗</button>
+    <p>Review and send in your email app.</p>
+  </form>
+</section>
+<dialog id="dialog"><button>Close ×</button><div class="photo"></div></dialog>
+<script>(()=>{
+let hero=document.getElementById('hero'),count=document.getElementById('count'),n=0,box=document.querySelector('#dialog'),form=document.querySelector('#inquiry'),titles=['One','Two','Three','Four'];
+function setPhoto(el,i){el.style.setProperty('--p',(i%2*100)+'% '+(i>1?100:0)+'%');el.setAttribute('aria-label','Sample: '+titles[i])}
+function openPhoto(i){setPhoto(box.lastElementChild,i);box.showModal()}
+function show(i){n=i%4;setPhoto(hero,n);count.textContent='0'+(n+1)+' / 04';hero.onclick=()=>openPhoto(n)}
+show(0);document.querySelectorAll('.grid button').forEach((b,i)=>{setPhoto(b,i+1);b.onclick=()=>openPhoto(i+1)});
+document.querySelectorAll('.frame aside button').forEach((b,i)=>b.onclick=()=>show(n+(i?1:3)));box.onclick=()=>box.close();
+form.onsubmit=e=>{e.preventDefault();let f=Object.fromEntries(new FormData(form));location.href='mailto:hello@example.com?subject='+encodeURIComponent('Photography inquiry — '+f.package)+'&body='+encodeURIComponent([f.details,f.when,f.names,f.email].join('\n\n'))}
+})()</script>
+</body></html>

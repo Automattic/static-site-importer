@@ -227,6 +227,12 @@ class Static_Site_Importer_Diagnostic_Loss_Classes {
 			'unit'         => 'file',
 			'owning_layer' => self::OWNING_LAYER_STATIC_SITE_IMPORTER,
 		),
+		// A dropped inline script changed page elements, which import without its changes.
+		'static_site_importer_script_content_dropped'     => array(
+			'loss_class'   => self::DEGRADED_UNIT,
+			'unit'         => 'block',
+			'owning_layer' => self::OWNING_LAYER_STATIC_SITE_IMPORTER,
+		),
 		// An archive entry skipped unread at a per-entry size or ratio limit.
 		'static_site_importer_archive_entry_skipped'      => array(
 			'loss_class'   => self::OMITTED_UNIT,
