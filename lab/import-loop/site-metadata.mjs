@@ -132,12 +132,29 @@ const titleEdges = (title) => {
   return parts.length >= 2 ? [parts[0].trim(), parts.at(-1).trim()] : [];
 };
 
-// The Site Title SSI's evidence order yields (Static_Site_Importer_Site_Identity::
+// The site title the capture recorded in its receipt, as SSI reads it
+// (Static_Site_Importer_Site_Identity::site_title_from_capture_title): trimmed
+// to the one title segment the entry title repeats, and no evidence when it only
+// repeats the entry title.
+const recordedSiteTitle = (receipt, entryTitle) => {
+  const title = typeof receipt.title === 'string' ? titleText(receipt.title) : '';
+  if (title === entryTitle) return '';
+  const segments = (value) => { const parts = value.split(titleSeparator); return parts.length >= 2 ? parts.map((part) => part.trim()).filter(Boolean) : []; };
+  const entrySegments = segments(entryTitle);
+  const shared = new Set(segments(title).filter((segment) => entrySegments.includes(segment)));
+  return shared.size === 1 ? [...shared][0] : title;
+};
+
+// The Site Title SSI's evidence order yields: the capture receipt's title
+// (docs/guides/cli.md), then the source documents (Static_Site_Importer_Site_Identity::
 // site_title_from_website_artifact): the entrypoint's og:site_name, its JSON-LD
 // Organization or WebSite name, then the one title edge segment a majority of
 // routes share, else a lone route's leading segment, else the entry title.
 export const expectedSiteTitle = (captureRoot, receipt) => {
   const html = entrypointHtml(captureRoot, receipt);
+  // A capture without its entry document stays a capture defect.
+  const recorded = html ? recordedSiteTitle(receipt, documentTitle(html)) : '';
+  if (recorded) return { title: recorded, source: 'capture_receipt_title' };
   const doc = documentOf(html);
   const siteName = elements(doc, 'meta').map(([m]) => m).find((m) => String(attr(m, 'property') || attr(m, 'name') || '').toLowerCase() === 'og:site_name' && normalizeText(attr(m, 'content')));
   if (siteName) return { title: normalizeText(attr(siteName, 'content')), source: 'og_site_name' };
