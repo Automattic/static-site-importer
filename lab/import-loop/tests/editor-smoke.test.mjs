@@ -63,8 +63,9 @@ function png(file, [r, g, b], size = 64) {
 // Its grouped paragraph holds a link the site's global link colour paints, as
 // an import's `a{color:…}` projects to theme.json: the blocks around it own
 // that link through their native link colour control, not their text colour.
-// The heading in its details summary is the same case: the global level 3
-// heading colour paints it, and the group's heading colour control owns it.
+// The heading in the twin's details summary is the same case: the global level
+// 3 heading colour paints it, and the group's heading colour control owns it.
+// It sits in the twin because the style probe takes only the first three groups.
 // The page opens as many imports do, with content its owner cannot see: a
 // "top of page" anchor paragraph and a mobile-only image inside a group the
 // site's CSS hides (display:none, as an import reproduces the source), and a
@@ -109,7 +110,13 @@ const goodPage = (image, hidden) => `<!-- wp:group {"className":"smoke-hidden","
 <div class="wp-block-group smoke-twin-over"><!-- wp:paragraph -->
 <p>Experience drawn twice by the source</p>
 <!-- /wp:paragraph --></div>
-<!-- /wp:group --></div>
+<!-- /wp:group -->
+
+<!-- wp:details -->
+<details class="wp-block-details"><summary><h3>Summary heading with <a href="#smoke">a link</a></h3></summary><!-- wp:paragraph -->
+<p>Answer text.</p>
+<!-- /wp:paragraph --></details>
+<!-- /wp:details --></div>
 <!-- /wp:group -->
 
 <!-- wp:paragraph {"className":"smoke-logo"} -->
@@ -139,13 +146,7 @@ const goodPage = (image, hidden) => `<!-- wp:group {"className":"smoke-hidden","
 <!-- wp:group {"style":{"color":{"background":"#f4f1ea","text":"#1d1d1f"},"spacing":{"padding":{"top":"20px","bottom":"20px"}}},"layout":{"type":"constrained"}} -->
 <div class="wp-block-group has-text-color has-background" style="color:#1d1d1f;background-color:#f4f1ea;padding-top:20px;padding-bottom:20px"><!-- wp:paragraph -->
 <p>Grouped paragraph with set style controls and <a href="#smoke">a link</a>.</p>
-<!-- /wp:paragraph -->
-
-<!-- wp:details -->
-<details class="wp-block-details"><summary><h3>Summary heading</h3></summary><!-- wp:paragraph -->
-<p>Answer text.</p>
-<!-- /wp:paragraph --></details>
-<!-- /wp:details --></div>
+<!-- /wp:paragraph --></div>
 <!-- /wp:group -->
 
 <!-- wp:image {"id":${image.id},"sizeSlug":"full","linkDestination":"none"} -->
