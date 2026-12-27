@@ -1273,6 +1273,10 @@ final class Static_Site_Importer_Product_Presentation {
 
 	/** Admit only positive numeric ratios, including the cascade's spaced form. */
 	private static function aspect_ratio( mixed $value ): string {
+		// A square ratio may be written as one number: `1` is `1/1`.
+		if ( is_string( $value ) && preg_match( '/^\d+(?:\.\d+)?$/D', $value ) ) {
+			$value .= '/1';
+		}
 		if ( ! is_string( $value ) || ! preg_match( '/^(\d+(?:\.\d+)?)\s*\/\s*(\d+(?:\.\d+)?)$/D', $value, $parts ) || (float) $parts[1] <= 0 || (float) $parts[2] <= 0 ) {
 			return '';
 		}
