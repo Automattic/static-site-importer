@@ -216,13 +216,11 @@ const SOURCE_UNREADY = /\bSource evidence unready\b/;
 const SOURCE_PENDING = [SOURCE_UNOBSERVED, SOURCE_UNREADY];
 const pendingReasons = (cell, pattern) => [...new Set((cell.pending || []).map((p) => String(p.reason || '')).filter((reason) => pattern.test(reason)))];
 
-// One per-class report per cell: deduplicated failure strings are the count,
-// so a fix that clears some instances moves the finding before the class is
-// fully gone. A cell with failures but no measured state keeps its classes; a
-// cell that failed without any failure string (pending or missing evidence)
-// stays one unverified finding.
+// A cell with failures but no measured state keeps its classes; a cell that
+// failed without any failure string (pending or missing evidence) stays one
+// unverified finding. Pass the width to distinguish distant pixel bands.
 export const parityCellReports = (cell) => {
-  const reports = parityClassReports(cell.scores);
+  const reports = parityClassReports(cell.scores, cell.width);
   // A cell with no frozen reference at all (the capture deferred it and
   // freezing it failed) measured nothing.
   if (!reports.length && cell.reference_missing && !cell.scores.length) return [{ measured: false, subject: 'reference_missing', evidence: { route: cell.route, reasons: [...new Set((cell.pending || []).map((p) => p.reason))] } }];
