@@ -288,6 +288,23 @@ test('tools gate: the unchanged Cook base is evaluated once per scope and never 
   assert.deepEqual(calls(), ['candidate']);
 });
 
+test('tools gate: only a real occurrence change needs a second site sample', async (t) => {
+  const { tree, corpus, capture, transformer, passFindings, replay, calls, toolsGate } = await gateFixture(t);
+  const cell = other.occurrences[0], narrow = { ...cell, width: 390 };
+  const collateral = { ...other, occurrences: [cell, narrow, cell] };
+  const before = [wrong, collateral];
+  const at = { base: tree('base', 'base', before), corpus, capture, transformer, replay,
+    findings: passFindings(before), signature: wrong.signature };
+  for (const [name, occurrences, pass, expectedCalls] of [
+    ['reordered', [cell, cell, narrow], true, ['reordered', 'base', 'reordered']], // One site evaluation, then the corpus pair.
+    ['changed', [cell, cell, { ...narrow, width: 768 }], false, ['changed', 'base', 'changed']], // Second site sample, no corpus replay.
+    ['fewer', [cell, narrow], false, ['fewer', 'fewer']], // Reuses the base's second site sample.
+  ]) {
+    const verdict = await toolsGate({ ...at, candidate: tree(name, name, [{ ...collateral, occurrences }]) });
+    assert.deepEqual([verdict.site.pass, verdict.corpus.length, calls()], [pass, pass ? 1 : 0, expectedCalls], name);
+  }
+});
+
 test('tools gate: two candidates share the pinned base second sample on the pass', async (t) => {
   const { tree, corpus, capture, transformer, passFindings, calls, toolsGate } = await gateFixture(t);
   const base = tree('base', 'base', [wrong, other]);

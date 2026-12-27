@@ -110,7 +110,14 @@ function siteVerdict(outcomes) {
 // A finding's identity: what it measured and where, without its evidence or retry history.
 // Evidence carries the measurement's raw output (pixel regions, tile counts),
 // which differs between two evaluations of one materialization.
-const identity = ({ evidence, attempts, occurrences, ...finding }) => ({ ...finding, occurrences: (occurrences || []).map(({ evidence: _, source_route, ...cell }) => ({ ...cell, route: source_route ?? cell.route })) });
+// Sort only the comparison copy, using every retained field as a sort key.
+const occurrenceKey = (cell) => JSON.stringify(cell, (_, value) => value && typeof value === 'object' && !Array.isArray(value)
+  ? Object.fromEntries(Object.keys(value).sort().map((key) => [key, value[key]])) : value);
+const identity = ({ evidence, attempts, occurrences, ...finding }) => ({ ...finding, occurrences: (occurrences || [])
+  .map(({ evidence: _, source_route, ...cell }) => ({ ...cell, route: source_route ?? cell.route }))
+  .map((cell) => [occurrenceKey(cell), cell])
+  .sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)
+  .map(([, cell]) => cell) });
 
 // The finding a difference names; reasons without one name their check.
 const signatureOf = (reason) => reason.match(/finding ([0-9a-f]{12})/)?.[1] ?? reason.split(':')[0];
