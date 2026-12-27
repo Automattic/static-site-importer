@@ -33,6 +33,25 @@ $assert( $bound === Static_Site_Importer_Product_Field_Blocks::bind_document( $b
 $assert( str_contains( $bound, 'wp:woocommerce/product-price' ) && ! str_contains( $bound, 'from $3.50' ), 'Prefixed price is dynamic' );
 $assert( str_contains( $bound, serialize_block( parse_blocks( $breadcrumb )[0] ) ), 'Engine breadcrumb keeps its source trail and presentation' );
 $assert( ! str_contains( $bound, '/media/' ) && ! str_contains( $bound, 'lightbox' ), 'Gallery owns images and lightbox' );
+// A captured viewer that only enlarges the product's photo repeats the live gallery's own, so it and the icon that opens it go.
+$viewer = static function ( string $content, string $control = '<p></p>' ) use ( $group, $gallery ): string {
+	$dialog = '<!-- wp:group {"metadata":{"blocksEngineDialog":{"tagName":"dialog","attributes":{"id":"viewer","data-blocks-engine-triggers":"open-viewer"}}},"anchor":"viewer"} --><div id="viewer"><header><button type="button">Close</button></header>' . $content . '</div><!-- /wp:group -->';
+	$icon   = '<!-- wp:group {"className":"enlarge","metadata":{"blocksEngineControlBox":{"role":"button","aria-label":"Enlarge","id":"open-viewer"}}} --><div class="enlarge">' . $control . '</div><!-- /wp:group -->';
+	return $group( 'product-detail', $gallery . $icon ) . $dialog;
+};
+$enlarged = '<!-- wp:image --><figure><img src="/media/enlarged.jpg" alt="Image: Sticker" /></figure><!-- /wp:image -->';
+$other    = '<!-- wp:image --><figure><img src="/media/size-chart.jpg" alt="Size chart" /></figure><!-- /wp:image -->';
+$bound    = Static_Site_Importer_Product_Field_Blocks::bind_document( $viewer( $enlarged, '<img src="/media/zoom.svg" alt="" />' ), $product );
+$assert( str_contains( $bound, 'woocommerce/product-image-gallery' ) && ! str_contains( $bound, 'viewer' ) && ! str_contains( $bound, 'enlarge' ), 'The live gallery replaces the captured photo viewer and its icon: ' . $bound );
+foreach ( array(
+	'a viewer with text'                => $viewer( $enlarged . $paragraph( 'Care instructions' ) ),
+	'a viewer with another picture'     => $viewer( $enlarged . $other ),
+	'a viewer opened by a text control' => $viewer( $enlarged, '<p>See it larger</p>' ),
+	'a viewer opened by a photo'        => $viewer( $enlarged, '<img src="/media/enlarged.jpg" alt="Sticker" /><img src="/media/zoom.svg" alt="" />' ),
+) as $case => $source ) {
+	$bound = Static_Site_Importer_Product_Field_Blocks::bind_document( $source, $product );
+	$assert( str_contains( $bound, '"blocksEngineDialog"' ) && str_contains( $bound, '"id":"open-viewer"' ), $case . ' stays with its control' );
+}
 foreach ( array( 'price', 'regular_price', 'sale_price' ) as $key ) {
 	$assert( str_contains( Static_Site_Importer_Product_Field_Blocks::bind_document( $paragraph( '$27.99 USD' ), array( $key => '27.99' ) ), 'woocommerce/product-price' ), $key . ': suffixed price' );
 }

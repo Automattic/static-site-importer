@@ -600,6 +600,84 @@ final class Static_Site_Importer_Product_Field_Blocks {
 		return false;
 	}
 
+	/** The id a block renders, as the captured dialog that it opens names it. */
+	private static function block_id( array $node ): string {
+		return (string) ( $node['attrs']['metadata']['blocksEngineControlBox']['id'] ?? $node['attrs']['anchor'] ?? '' );
+	}
+
+	/**
+	 * Block paths of the captured image viewers that only enlarge the product's
+	 * own photos, and of the icons that open them. The live gallery enlarges
+	 * its images itself, so beside it they are a second, frozen copy. A viewer
+	 * with other content, or opened by a control that shows text or a photo,
+	 * is left as captured.
+	 *
+	 * @return array<string,true>
+	 */
+	private static function photo_viewer_paths( array $blocks, array $images, array $labels, callable $identity ): array {
+		$viewers  = array();
+		$controls = array();
+		$walk     = static function ( array $nodes, string $parent_path = '' ) use ( &$walk, &$viewers, &$controls, $images, $labels, $identity ): void {
+			foreach ( $nodes as $index => $node ) {
+				$path   = $parent_path . '/' . $index;
+				$dialog = $node['attrs']['metadata']['blocksEngineDialog']['attributes'] ?? null;
+				if ( is_array( $dialog ) ) {
+					if ( self::shows_only_photos( serialize_block( $node ), $images, $labels, $identity ) ) {
+						$triggers         = preg_split( '/\s+/', (string) ( $dialog['data-blocks-engine-triggers'] ?? '' ), -1, PREG_SPLIT_NO_EMPTY );
+						$viewers[ $path ] = false === $triggers ? array() : $triggers;
+					}
+					continue;
+				}
+				$id = self::block_id( $node );
+				if ( '' !== $id ) {
+					$html                     = serialize_block( $node );
+					$controls[ $id ][ $path ] = '' === self::text( $html ) && ! str_contains( $html, 'wp:woocommerce/' ) && ! in_array( true, self::product_photos( $html, $images, $labels, $identity ), true );
+				}
+				$walk( $node['innerBlocks'] ?? array(), $path );
+			}
+		};
+		$walk( $blocks );
+		$paths = array();
+		foreach ( $viewers as $path => $triggers ) {
+			$icons = array();
+			foreach ( $triggers as $id ) {
+				$icons += $controls[ $id ] ?? array( '' => false );
+			}
+			if ( $icons && ! in_array( false, $icons, true ) ) {
+				$paths += array( $path => true ) + $icons;
+			}
+		}
+		return $paths;
+	}
+
+	/** Whether a viewer's only content, apart from its buttons, is photos of the product. */
+	private static function shows_only_photos( string $html, array $images, array $labels, callable $identity ): bool {
+		$html = (string) preg_replace( '/<button\b.*?<\/button>/is', '', $html );
+		if ( preg_match( '/<(?:form|input|select|textarea|video|audio|iframe|canvas)\b/i', $html ) || ! in_array( self::text( $html ), array_merge( array( '' ), $labels ), true ) ) {
+			return false;
+		}
+		$photos = self::product_photos( $html, $images, $labels, $identity );
+		// More photos than the gallery holds are not a copy of it.
+		return $photos && ! in_array( false, $photos, true ) && count( $photos ) <= max( 1, count( $images ) );
+	}
+
+	/**
+	 * The images in markup, and whether each is the product's own photo: a
+	 * catalog image, or one labelled with the product.
+	 *
+	 * @return array<string,bool>
+	 */
+	private static function product_photos( string $html, array $images, array $labels, callable $identity ): array {
+		$tags   = new WP_HTML_Tag_Processor( $html );
+		$photos = array();
+		while ( $tags->next_tag( array( 'tag_name' => 'img' ) ) ) {
+			$source            = $identity( (string) $tags->get_attribute( 'src' ) );
+			$alt               = self::text( (string) $tags->get_attribute( 'alt' ) );
+			$photos[ $source ] = in_array( $source, $images, true ) || (bool) array_filter( $labels, static fn( string $label ): bool => str_contains( $alt, $label ) );
+		}
+		return $photos;
+	}
+
 	/**
 	 * Text of a block tree with block boundaries as word breaks, so copy split
 	 * across sibling blocks reads as one passage.
@@ -743,6 +821,7 @@ final class Static_Site_Importer_Product_Field_Blocks {
 			};
 			$photos( $blocks );
 		}
+		$viewer_paths = $has_gallery || null !== $gallery_path || $photo_paths ? self::photo_viewer_paths( $blocks, $images, $labels, $identity ) : array();
 		// A breadcrumb trail ends in the current page's own, unlinked name.
 		$trail_ends = array();
 		$trails     = static function ( array $nodes, string $parent_path = '' ) use ( &$trails, &$trail_ends ): void {
@@ -763,7 +842,10 @@ final class Static_Site_Importer_Product_Field_Blocks {
 			}
 		}
 		$references = array_values( array_filter( array_unique( $references ) ) );
-		$visit      = static function ( array $node, string $path ) use ( &$visit, $product, $gallery_path, $photo_paths, $trail_ends, $labels, $references, $has_gallery, &$presentations, $images, $identity ): ?array {
+		$visit      = static function ( array $node, string $path ) use ( &$visit, $product, $gallery_path, $photo_paths, $viewer_paths, $trail_ends, $labels, $references, $has_gallery, &$presentations, $images, $identity ): ?array {
+			if ( isset( $viewer_paths[ $path ] ) ) {
+				return null;
+			}
 			if ( ( $has_gallery || null !== $gallery_path || $photo_paths ) && ( self::hidden_root( $node ) || self::lightbox_root( $node ) ) ) {
 				$html = serialize_block( $node );
 				preg_match_all( '/<img\b[^>]*\bsrc=["\x27]([^"\x27]+)["\x27]/i', $html, $sources );
