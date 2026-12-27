@@ -94,6 +94,7 @@ final class Static_Site_Importer_Theme_Hygiene {
 		'template_assets',
 		'template_frame',
 		'template_parts',
+		'transform_toggles',
 		'viewport_entrances',
 		'wordmark',
 	);
