@@ -1441,6 +1441,12 @@ by check even when the retry leaves no finding. Browser installation failures st
 measurement. The authoring probe buffers PHP output so a warning can be reported as
 JSON evidence without invalidating the response.
 
+An editor probe that ends in a Playwright timeout is repeated once, after all pages'
+probes have finished, alone on a freshly loaded editor page over the original content.
+Only the second result counts, and its evidence says the probe was tried twice; a retry
+that cannot reach the probe is `measured: false`. A probe that ran and read a wrong
+result is reported at once.
+
 Cook's repro gate and the confirm step run `gates/tools.mjs` on the pass's
 existing served import. The repro gate must fail on the unchanged base, where
 the target is still unmeasured or its measurement is unchanged, and pass on

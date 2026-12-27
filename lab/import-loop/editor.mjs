@@ -11,6 +11,7 @@
 // password for the session. `wpCli` runs WP-CLI against `site` by path.
 import { wordpressRunner } from './wordpress.mjs';
 import { randomBytes } from 'node:crypto';
+import { unlinkSync, writeFileSync } from 'node:fs';
 import { chromium } from 'playwright';
 import { listViewFailure } from './list-view.mjs';
 import { NAVIGATION_TIMEOUT_MS } from './navigation.mjs';
@@ -194,6 +195,12 @@ const BLOCK_CONTROL_PROBES = 3;
 // the front end and reads as a block that does not render.
 const ENTITY_BLOCK = /^core\/(template-part|block|navigation)$/;
 
+// A Playwright timeout, also one loadFront rethrew: a busy machine causes it as
+// well as a defect. A probe that ran and read a wrong result is not one.
+const timedOut = (error) => /Timeout \d+ms exceeded/.test(error?.message);
+const TRIED_TWICE = 'Tried twice, the second time alone on a freshly loaded editor page; the first attempt timed out.';
+const triedTwice = (evidence) => typeof evidence === 'string' ? `${TRIED_TWICE} ${evidence}` : { ...evidence, tried_twice: TRIED_TWICE };
+
 const unobserved = (message) => Object.assign(new Error(message), { unmeasured: true });
 async function loadFront(page, url) {
   const response = await page.goto(url, { waitUntil: 'load', timeout: NAVIGATION_TIMEOUT_MS }).catch((error) => { throw unobserved(error.message); });
@@ -317,15 +324,21 @@ export function notApplicableProbes(role, blocks, content) {
 // and its tab moves on in a fresh page: one page must not reject the whole
 // run, which closed the browser under the other tabs and reported their
 // in-flight checks as "Target page, context or browser has been closed".
+//
+// `checkPage` hands a probe that timed out to its third argument. Each such
+// probe runs once more after every tab has finished and closed, alone in a
+// fresh page: `checkPage(page, item, null, retry)` sets `retry.ran` when it
+// starts the probe. A retry that throws goes to `failed` with the retry.
 export async function checkPagesInTabs(todo, tabs, open, checkPage, failed) {
   const result = new Array(todo.length);
+  const retries = [];
   let next = 0;
   const tab = async () => {
     let own = await open();
     try {
       while (next < todo.length) {
         const at = next++;
-        try { result[at] = await checkPage(own, todo[at]); } catch (error) {
+        try { result[at] = await checkPage(own, todo[at], (retry) => retries.push({ ...retry, item: todo[at] })); } catch (error) {
           failed(todo[at], error);
           await own.close().catch(() => {});
           own = await open();
@@ -334,6 +347,14 @@ export async function checkPagesInTabs(todo, tabs, open, checkPage, failed) {
     } finally { await own.close().catch(() => {}); }
   };
   await Promise.all(Array.from({ length: Math.min(todo.length, tabs) }, tab));
+  for (const retry of retries) {
+    let own;
+    try {
+      own = await open();
+      await checkPage(own, retry.item, null, retry);
+      if (!retry.ran) throw new Error('the repeated page did not offer this probe');
+    } catch (error) { failed(retry.item, error, retry); } finally { await own?.close().catch(() => {}); }
+  }
   return result.filter(Boolean);
 }
 
@@ -401,7 +422,19 @@ export async function editorPages(wpUrl, site, wpCli, report = () => {}, cells, 
       const sourceRoute = sourceRoutes.get(route) ?? route;
       return !derived.has(routeKey(sourceRoute)) && (!cells || cells.some((c) => c.route == null || ((c.source_route ?? c.route) === sourceRoute && (c.width == null || c.width === 1440))));
     });
-    const checkPage = async (page, { ID, url }) => {
+    // An empty page_template keeps the page's template as it is.
+    // WooCommerce reports its Shop page's template as `archive-product`,
+    // which is no page template, and wp_update_post refuses to save a
+    // post given one ("Invalid page template").
+    const restore = (ID, content) => {
+      const file = `${site}/.import-loop-restore-${ID}.html`;
+      writeFileSync(file, content);
+      try { wp('post', 'update', String(ID), file, '--page_template='); } finally { unlinkSync(file); }
+    };
+    const checkPage = async (page, { ID, url }, retryLater, retry) => {
+      // The first attempt restored the post before its tab closed. Restore it
+      // again: a save still in flight then could have landed since.
+      if (retry) restore(ID, retry.original);
       await loadFront(page, new URL(`/wp-admin/post.php?post=${ID}&action=edit`, wpUrl).href);
       // Ready, not non-empty: a page with no content (WooCommerce's Shop page)
       // opens with zero blocks, and that is what an editor gets. The wait
@@ -435,24 +468,35 @@ export async function editorPages(wpUrl, site, wpCli, report = () => {}, cells, 
       const route = new URL(url).pathname;
       // The saved content before any probe edits it, rendered at each width:
       // content saved twice and shown at disjoint widths (duplicated-content.mjs).
-      const original = wp('post', 'get', String(ID), '--field=post_content');
+      const original = retry?.original ?? wp('post', 'get', String(ID), '--field=post_content');
       let duplicates;
-      try { duplicates = await duplicatedContentOnPage(browser, url, original, widths); }
+      if (!retry) try { duplicates = await duplicatedContentOnPage(browser, url, original, widths); }
       catch (error) { duplicates = { error: String(error.message || error) }; }
       // The subject is the check, so a finding's signature stays stable across
       // imports; `image` names the failing image in the evidence, so a Replace
       // failure is never anonymous. Upload paths carry the month and
       // WordPress's -1/-2 duplicate suffixes, so they cannot be a signature.
+      const probes = new Map();
       const check = async (name, action, image) => {
+        // Block client IDs change on every load: a retry finds its probe by
+        // name, image and place among the probes that share both.
+        const probe = JSON.stringify([name, image]);
+        probes.set(probe, (probes.get(probe) ?? 0) + 1);
+        const key = `${probe}#${probes.get(probe)}`;
+        if (retry && retry.key !== key) return;
+        if (retry) retry.ran = true;
         try { await action(); } catch (error) {
           // A Playwright call log ends with why an action failed (the element
           // that intercepts pointer events, say): keep its head and its tail.
           const text = String(error.message || error);
-          const evidence = error.evidence ?? (text.length > 1000 ? `${text.slice(0, 400)} … ${text.slice(-600)}` : text);
+          const found = error.evidence ?? (text.length > 1000 ? `${text.slice(0, 400)} … ${text.slice(-600)}` : text);
+          const evidence = retry ? triedTwice(found) : found;
           // The style probe can count failures only after it sampled the
           // saved blocks. An interrupted probe is not one failing block.
           const measured = !error.unmeasured && (name !== 'editor_block_controls' || Number.isInteger(error.evidence?.count));
-          report({ stage: 'editability', check: name, measured, owner_repo: 'blocks-engine', subject: name, route, width: 1440, evidence: image ? { image, error: evidence } : evidence });
+          const finding = { stage: 'editability', check: name, measured, owner_repo: 'blocks-engine', subject: name, route, width: 1440, evidence: image ? { image, error: evidence } : evidence };
+          if (!retry && timedOut(error)) retryLater({ key, original, image, finding });
+          else report(finding);
         }
       };
 
@@ -648,20 +692,19 @@ export async function editorPages(wpUrl, site, wpCli, report = () => {}, cells, 
           } finally { await front.close(); }
         });
       } finally {
-        const file = `${site}/.import-loop-restore-${ID}.html`;
-        const { writeFileSync, unlinkSync } = await import('node:fs');
-        writeFileSync(file, original);
-        // An empty page_template keeps the page's template as it is.
-        // WooCommerce reports its Shop page's template as `archive-product`,
-        // which is no page template, and wp_update_post refuses to save a
-        // post given one ("Invalid page template").
-        try { wp('post', 'update', String(ID), file, '--page_template='); } finally { unlinkSync(file); }
+        restore(ID, original);
       }
       return { id: ID, route, blocks, duplicates, templateBlocks, canvas_width: canvasWidth, ...(skipped ? { not_applicable: skipped } : {}) };
     };
     const open = async () => { const own = await context.newPage(); own.setDefaultTimeout(10_000); return own; };
     // Without `inspect`, the pages are only listed, for the theme checks.
-    const result = !inspect ? todo.map(({ url }) => ({ route: new URL(url).pathname })) : await checkPagesInTabs(todo, Number(process.env.IMPORT_LOOP_EDITOR_TABS) || 4, open, checkPage, ({ url }, error) => {
+    const result = !inspect ? todo.map(({ url }) => ({ route: new URL(url).pathname })) : await checkPagesInTabs(todo, Number(process.env.IMPORT_LOOP_EDITOR_TABS) || 4, open, checkPage, ({ url }, error, retry) => {
+      // The probe never ran again, so nothing measured it: neither a pass nor a defect.
+      if (retry && !retry.ran) {
+        const evidence = triedTwice(`The second attempt did not reach the probe: ${error.message || error}`);
+        report({ ...retry.finding, measured: false, evidence: retry.image ? { image: retry.image, error: evidence } : evidence });
+        return;
+      }
       report({ stage: 'editability', check: 'editor', measured: false, subject: 'block_editor', route: new URL(url).pathname, width: 1440, evidence: String(error.message || error) });
     });
     if (!theme) return result;
