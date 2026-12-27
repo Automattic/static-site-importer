@@ -156,6 +156,8 @@ foreach ( array( 'filled-cart-block', 'cart-items-block', 'cart-line-items-block
 }
 $grouped = '<!-- wp:group --><div class="wp-block-group"><!-- wp:heading --><h2 class="wp-block-heading">Your basket is empty</h2><!-- /wp:heading -->' . $message . '</div><!-- /wp:group -->';
 $assert( str_contains( $markup_for( $grouped ), $grouped ), 'captured-empty-message-keeps-its-heading-and-group' );
+$linked = '<!-- wp:group --><div class="wp-block-group"><!-- wp:paragraph --><p>Your cart is empty. <a href="/shop/">Start shopping</a></p><!-- /wp:paragraph --></div><!-- /wp:group -->';
+$assert( str_contains( $markup_for( $linked ), $linked ), 'captured-empty-message-keeps-its-shop-link' );
 $bare_cart = '<!-- wp:woocommerce/cart --><div class="wp-block-woocommerce-cart alignwide is-loading"></div><!-- /wp:woocommerce/cart -->';
 foreach (
 	array(

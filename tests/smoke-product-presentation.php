@@ -764,7 +764,10 @@ foreach ( $replacement_cases as $label => list( $classes, $scope ) ) {
 	if ( 'woocommerce/product-image-gallery' !== $block['blockName'] || str_contains( $bound, '<img' ) || 1 !== count( $overlays ) ) {
 		throw new RuntimeException( $label . ': public replacement path lost the native gallery.' );
 	}
-	$overlay = Static_Site_Importer_Product_Presentation::capture( array( 'gallery' => Static_Site_Importer_Product_Presentation::gallery_attrs( $node ) ) );
+	$overlay = Static_Site_Importer_Product_Presentation::capture( array( 'gallery' => Static_Site_Importer_Product_Presentation::gallery_attrs( $node ) + array( 'reset_outer_margin' => true ) ) );
+	if ( ! str_contains( $overlay['rules']['gallery'] ?? '', 'margin:0' ) ) {
+		throw new RuntimeException( $label . ': WooCommerce space remains below the source photos.' );
+	}
 	foreach ( array_merge( array( 'existing', $overlay['className'] ), explode( ' ', $classes ) ) as $class ) {
 		if ( ! in_array( $class, explode( ' ', $block['attrs']['className'] ), true ) ) {
 			throw new RuntimeException( $label . ': missing replacement class ' . $class );

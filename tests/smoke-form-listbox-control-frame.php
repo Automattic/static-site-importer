@@ -64,14 +64,17 @@ if ( in_array( '--browser-fixture', $argv, true ) ) {
 	exit( 0 );
 }
 
-$checks = array();
-$front  = $form['front'];
-$hook   = preg_match( '/<span class="pill ([a-z0-9_-]+-destination-frame)"/', $front, $match ) ? $match[1] : 'missing-frame-hook';
+// Blocks Engine lowers the frame to a core Group or to a shell that keeps the
+// source tag. Either is one element that carries the source class.
+$element = static fn ( string $class ): string => '<(?:div|span) class="(?:[^"]*\s)?' . $class . '(?:\s[^"]*)?"[^>]*>';
+$checks  = array();
+$front   = $form['front'];
+$hook    = preg_match( '/<(?:div|span) class="(?:[^"]*\s)?pill (?:[^"]*\s)?([a-z0-9_-]+-destination-frame)(?:\s[^"]*)?"/', $front, $match ) ? $match[1] : 'missing-frame-hook';
 $paint  = 'background-color:rgb(250,250,240);border:1px solid rgb(51,51,51);border-radius:4px';
 
 // Front end.
-$checks['the caption renders before the painted box'] = 1 === preg_match( '/<label[^>]*>Country\*<\/label>\s*<div class="slot"><span class="pill\b/', $front );
-$checks['the box holds the control, its list and its icon alone'] = 1 === preg_match( '/<span class="pill\b[^>]*><div class="[^"]*\bentry\b[^"]*">\s*<input\b[^>]*name=\'g1-field-0\'[^>]*>\s*<div class="[^"]*\bchoices\b[^"]*" hidden>.*?<\/div><\/div><\/div><div class="[^"]*\btrail\b[^"]*"><figure\b.*?<\/figure><\/div><\/span><\/div>/s', $front );
+$checks['the caption renders before the painted box'] = 1 === preg_match( '/<label[^>]*>Country\*<\/label>\s*(?:' . $element( 'slot' ) . ')?' . $element( 'pill' ) . '/', $front );
+$checks['the box holds the control, its list and its icon alone'] = 1 === preg_match( '/' . $element( 'pill' ) . $element( 'entry' ) . '\s*<input\b[^>]*name=\'g1-field-0\'[^>]*>\s*<div class="[^"]*\bchoices\b[^"]*" hidden>.*?<\/div><\/div><\/div><div class="[^"]*\btrail\b[^"]*"><figure\b.*?<\/figure><\/div><\/(?:div|span)>/s', $front );
 $checks['the marker does not reach the front end'] = str_contains( $form['markup'], $marker ) && ! str_contains( $front, $marker );
 $checks['the frame alone takes the frame paint']  = str_contains( $form['css'], ' .' . $hook . '{' ) && 1 === substr_count( $form['css'], 'rgb(250,250,240)' );
 
@@ -83,12 +86,12 @@ $checks['the saved option list stays hidden'] = 1 === preg_match( '/<!-- wp:core
 
 // A frame whose own outermost element is the painted span.
 $span = $seed( str_replace( array( '<div class="slot">', '</span></span></div></div>' ), array( '', '</span></span></div>' ), $fixture ) );
-$checks['a span frame moves around its control'] = 1 === preg_match( '/<\/label>\s*<span class="pill\b[^>]*><div class="[^"]*\bentry\b/', $span['front'] ) && ! str_contains( $span['front'], $marker );
+$checks['a span frame moves around its control'] = 1 === preg_match( '/<\/label>\s*' . $element( 'pill' ) . $element( 'entry' ) . '/', $span['front'] ) && ! str_contains( $span['front'], $marker );
 
 // A field past the excerpt of the form's markup a fallback carries.
 $late = str_replace( '<div class="field">', '<p>' . str_repeat( 'Tell us about the site. ', 200 ) . '</p><div class="field">', $fixture );
 $long = $seed( $late );
-$checks['a frame late in a long form moves around its control'] = 1 === preg_match( '/<label[^>]*>Country\*<\/label>\s*<div class="slot"><span class="pill\b[^>]*><div class="[^"]*\bentry\b/', $long['front'] ) && ! str_contains( $long['front'], $marker );
+$checks['a frame late in a long form moves around its control'] = 1 === preg_match( '/<label[^>]*>Country\*<\/label>\s*(?:' . $element( 'slot' ) . ')?' . $element( 'pill' ) . $element( 'entry' ) . '/', $long['front'] ) && ! str_contains( $long['front'], $marker );
 
 // Frames that keep their place.
 $negatives = array(
@@ -101,7 +104,7 @@ $negatives = array(
 foreach ( $negatives as $label => $html ) {
 	$kept = $seed( $html );
 	$checks[ 'a frame holding ' . $label . ' keeps its place' ] = $html !== $fixture && ! str_contains( $kept['markup'], $marker ) && ! str_contains( $kept['editor'], '-destination-frame' )
-		&& 1 === preg_match( '/<span class="pill"[^>]*><div class="[^"]*\bentry\b[^"]*">\s*<div style="" class=\'[^\']*grunion-field-wrap/', $kept['front'] );
+		&& 1 === preg_match( '/' . $element( 'pill' ) . $element( 'entry' ) . '\s*<div style="" class=\'[^\']*grunion-field-wrap/', $kept['front'] );
 }
 
 $failures = array_keys( array_filter( $checks, static fn( bool $ok ): bool => ! $ok ) );

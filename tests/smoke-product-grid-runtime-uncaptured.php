@@ -300,6 +300,33 @@ foreach ( $edit_cases as $case => list( $first, $second, $expected_text, $keeps_
 	}
 	$assert( $keeps_copies === ( array() !== $edit_slot['values'] ), $case . ': only text the live product cannot supply is stored' );
 }
+// A picture the owner replaces in a template slot shows for every product that
+// showed the same one (a card's icon), and leaves a product's own picture alone.
+$plan_photo = static fn( string $src, string $text ): string => '<!-- wp:group --><div class="wp-block-group"><!-- wp:image {"className":"icon"} --><figure class="wp-block-image icon"><img src="' . $src . '" alt=""/></figure><!-- /wp:image --><!-- wp:paragraph --><p>' . $text . '</p><!-- /wp:paragraph --></div><!-- /wp:group -->';
+$photo_node = parse_blocks( $plan_photo( '/images/icon.svg', 'First' ) )[0];
+$photo_args = array(
+	&$photo_node,
+	array(),
+	array( 'id' => 'badge', 'role' => 'field' ),
+	array(
+		11 => array( 'badge' => array( 'markup' => $plan_photo( '/images/icon.svg', 'First' ) ) ),
+		12 => array( 'badge' => array( 'markup' => $plan_photo( '/images/icon.svg', 'Second' ) ) ),
+		13 => array( 'badge' => array( 'markup' => $plan_photo( '/images/own.jpg', 'Third' ) ) ),
+	),
+);
+$method->invokeArgs( null, $photo_args );
+$photo_edit = $photo_node;
+$replaced   = parse_blocks( '<!-- wp:image {"id":77,"sizeSlug":"full","className":"icon"} --><figure class="wp-block-image size-full icon"><img src="/images/new.png" alt="New icon" class="wp-image-77"/></figure><!-- /wp:image -->' )[0];
+$photo_edit['innerBlocks'][0] = $replaced;
+foreach ( array( 11 => array( 'First', true ), 12 => array( 'Second', true ), 13 => array( 'Third', false ) ) as $product_id => list( $text, $follows ) ) {
+	$GLOBALS['ssi_current_product'] = $product_id;
+	$unedited                       = Static_Site_Importer_Product_Grid_Runtime::render_slot( '', $photo_node );
+	$assert( str_contains( $unedited, $follows ? 'src="/images/icon.svg"' : 'src="/images/own.jpg"' ), 'unedited picture stays for product ' . $product_id . ': ' . $unedited );
+	$printed = Static_Site_Importer_Product_Grid_Runtime::render_slot( '', $photo_edit );
+	$assert( str_contains( $printed, '<p>' . $text . '</p>' ), 'product ' . $product_id . ' keeps its text beside a replaced picture: ' . $printed );
+	$assert( $follows === ( str_contains( $printed, 'src="/images/new.png"' ) && str_contains( $printed, 'alt="New icon"' ) && ! str_contains( $printed, 'icon.svg' ) ), 'replaced picture for product ' . $product_id . ': ' . $printed );
+	$assert( $follows || ( str_contains( $printed, 'src="/images/own.jpg" alt=""' ) && ! str_contains( $printed, 'wp-image-77' ) ), 'own picture stays for product ' . $product_id . ': ' . $printed );
+}
 // Exercise the public collection binding, not just the field mapper.
 require_once dirname( __DIR__ ) . '/includes/integrations/woocommerce/class-static-site-importer-woo-product-seeder.php';
 foreach ( array( 'wrapper', 'image', 'native' ) as $crop_source ) {

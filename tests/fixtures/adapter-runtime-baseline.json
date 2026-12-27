@@ -37,6 +37,7 @@
     ["woocommerce_single_product_zoom_enabled", ["Static_Site_Importer_Product_Grid_Runtime", "photo_zoom"], 20, 1],
     ["woocommerce_get_price_html", ["Static_Site_Importer_Product_Grid_Runtime", "price_affixes"], 10, 2],
     ["wp_enqueue_scripts", ["Static_Site_Importer_Product_Grid_Runtime", "enqueue_layout"], 20, 1],
+    ["page_template_hierarchy", ["Static_Site_Importer_Product_Grid_Runtime", "imported_store_page_templates"], 20, 1],
     ["enqueue_block_assets", ["Static_Site_Importer_Product_Grid_Runtime", "enqueue_editor_layout"], 10, 1],
     ["loop_shop_per_page", ["Static_Site_Importer_Woo_Product_Listing_Materializer", "archive_per_page"], 20, 1],
     ["query_loop_block_query_vars", ["Static_Site_Importer_Woo_Product_Listing_Materializer", "page_ordering"], 100, 2],

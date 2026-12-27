@@ -51,6 +51,9 @@ final class Static_Site_Importer_Product_Grid_Runtime {
 	/** Block attributes an owner's design edit changes; none of them holds product data. */
 	private const DESIGN_ATTRIBUTES = array( 'className', 'align', 'textAlign', 'textColor', 'backgroundColor', 'gradient', 'borderColor', 'fontSize', 'fontFamily', 'style', 'layout' );
 
+	/** Image block attributes that name the picture or its size. */
+	private const PICTURE_ATTRIBUTES = array( 'id', 'sizeSlug', 'width', 'height', 'aspectRatio', 'scale' );
+
 	/** Register the shared runtime hooks once. */
 	public static function register(): void {
 		// Every copy (the importer's own, each generated companion's renamed one)
@@ -80,6 +83,7 @@ final class Static_Site_Importer_Product_Grid_Runtime {
 		add_filter( 'woocommerce_single_product_zoom_enabled', array( self::class, 'photo_zoom' ), 20 );
 		add_filter( 'woocommerce_get_price_html', array( self::class, 'price_affixes' ), 10, 2 );
 		add_action( 'wp_enqueue_scripts', array( self::class, 'enqueue_layout' ), 20 );
+		add_filter( 'page_template_hierarchy', array( self::class, 'imported_store_page_templates' ), 20 );
 		add_action( 'enqueue_block_assets', array( self::class, 'enqueue_editor_layout' ) );
 	}
 
@@ -661,6 +665,8 @@ final class Static_Site_Importer_Product_Grid_Runtime {
 	 * Repeat on one product's captured block what the owner changed in the
 	 * template's design since import. The captured block keeps its content and
 	 * its own classes and styles; without an edit it is returned as captured.
+	 * A replaced picture shows for every product that showed the same picture
+	 * (a card's icon); a product's own picture stays.
 	 *
 	 * @param array<string,mixed> $captured Product's captured block.
 	 * @param array<string,mixed> $source   Template block as imported.
@@ -671,7 +677,11 @@ final class Static_Site_Importer_Product_Grid_Runtime {
 		if ( ( $edited['blockName'] ?? null ) !== $source['blockName'] || $captured['blockName'] !== $source['blockName'] ) {
 			return $captured;
 		}
-		$design            = array_flip( self::DESIGN_ATTRIBUTES );
+		$design  = array_flip( self::DESIGN_ATTRIBUTES );
+		$picture = self::picture( $source );
+		if ( 'core/image' === $source['blockName'] && null !== $picture && self::picture( $captured ) === $picture ) {
+			$design += array_flip( self::PICTURE_ATTRIBUTES );
+		}
 		$captured['attrs'] = self::with_changes( $captured['attrs'], array_intersect_key( $source['attrs'], $design ), array_intersect_key( $edited['attrs'] ?? array(), $design ) );
 		// The first chunk holds the block's own elements, before any inner block.
 		if ( is_string( $captured['innerContent'][0] ?? null ) && is_string( $source['innerContent'][0] ?? null ) && is_string( $edited['innerContent'][0] ?? null ) ) {
@@ -679,7 +689,26 @@ final class Static_Site_Importer_Product_Grid_Runtime {
 			$before = new WP_HTML_Tag_Processor( $source['innerContent'][0] );
 			$after  = new WP_HTML_Tag_Processor( $edited['innerContent'][0] );
 			while ( $tags->next_tag() && $before->next_tag() && $after->next_tag() && $tags->get_tag() === $before->get_tag() && $after->get_tag() === $before->get_tag() ) {
+				$own_picture = 'IMG' === $tags->get_tag() && $tags->get_attribute( 'src' ) !== $before->get_attribute( 'src' );
+				if ( 'IMG' === $tags->get_tag() && ! $own_picture ) {
+					foreach ( array( 'src', 'alt', 'width', 'height' ) as $name ) {
+						$value = $after->get_attribute( $name );
+						if ( $value === $before->get_attribute( $name ) ) {
+							continue;
+						}
+						if ( null === $value ) {
+							$tags->remove_attribute( $name );
+						} else {
+							$tags->set_attribute( $name, $value );
+						}
+					}
+				}
 				foreach ( array( 'class', 'style' ) as $name ) {
+					if ( $own_picture && 'class' === $name ) {
+						// The class naming the replacement's attachment describes another picture.
+						$after->set_attribute( 'class', (string) preg_replace( '/\bwp-image-\d+\b/', '', (string) $after->get_attribute( 'class' ) ) );
+						$before->set_attribute( 'class', (string) preg_replace( '/\bwp-image-\d+\b/', '', (string) $before->get_attribute( 'class' ) ) );
+					}
 					$own     = self::attribute_parts( $name, $tags->get_attribute( $name ) );
 					$changed = self::with_changes( $own, self::attribute_parts( $name, $before->get_attribute( $name ) ), self::attribute_parts( $name, $after->get_attribute( $name ) ) );
 					if ( $changed === $own ) {
@@ -702,6 +731,17 @@ final class Static_Site_Importer_Product_Grid_Runtime {
 			}
 		}
 		return $captured;
+	}
+
+	/**
+	 * The address of the picture a block's own markup shows.
+	 *
+	 * @param array<string,mixed> $block Parsed block.
+	 */
+	private static function picture( array $block ): ?string {
+		$tags = new WP_HTML_Tag_Processor( (string) ( $block['innerContent'][0] ?? '' ) );
+		$src  = $tags->next_tag( array( 'tag_name' => 'IMG' ) ) ? $tags->get_attribute( 'src' ) : null;
+		return is_string( $src ) ? $src : null;
 	}
 
 	/**
@@ -1097,6 +1137,8 @@ JS;
 	 * them inside a cascade layer instead: the unlayered source rules then win
 	 * wherever they set a property, and every WooCommerce rule still applies
 	 * where the source says nothing (store notice, select2, cart tables).
+	 * A source that layers its own rules must still win, and later layers beat
+	 * earlier ones, so the WooCommerce layer is declared before any stylesheet.
 	 * Surfaces WooCommerce renders itself keep the plain stylesheets.
 	 */
 	public static function layer_store_styles(): void {
@@ -1105,6 +1147,11 @@ JS;
 		}
 		$handles = array( 'woocommerce-layout', 'woocommerce-smallscreen', 'woocommerce-general', 'woocommerce-blocktheme' );
 		$styles  = wp_styles();
+		$order   = 'static-site-importer-woocommerce-order';
+		wp_register_style( $order, false, array(), '1' );
+		wp_enqueue_style( $order );
+		wp_add_inline_style( $order, '@layer woocommerce;' );
+		$styles->queue = array_values( array_unique( array_merge( array( $order ), $styles->queue ) ) );
 		foreach ( $handles as $handle ) {
 			$style = $styles->registered[ $handle ] ?? null;
 			if ( ! wp_style_is( $handle, 'enqueued' ) || ! is_object( $style ) || ! is_string( $style->src ) || '' === $style->src ) {
@@ -1150,9 +1197,47 @@ JS;
 		return str_starts_with( $template, 'woocommerce/woocommerce//' );
 	}
 
-	/** Size native product links relative to the imported image box. */
+	/**
+	 * Render an imported cart or checkout page with the theme's page template.
+	 *
+	 * WooCommerce puts its own template first for both pages, and that adds a
+	 * page title above a page that already carries the source's. A template the
+	 * theme or the site owner supplies for the page still applies.
+	 *
+	 * @param mixed $templates Template hierarchy, most specific first.
+	 * @return mixed
+	 */
+	public static function imported_store_page_templates( mixed $templates ): mixed {
+		$id = get_queried_object_id();
+		if ( ! is_array( $templates ) || $id <= 0 || '' === (string) get_post_meta( $id, '_static_site_importer_source_route', true ) ) {
+			return $templates;
+		}
+		foreach ( array( 'cart', 'checkout' ) as $page ) {
+			if ( (int) wc_get_page_id( $page ) !== $id ) {
+				continue;
+			}
+			// WooCommerce answers for the theme's id too, with its own template.
+			$supplied  = static function ( string $slug ): bool {
+				foreach ( array( get_stylesheet(), 'woocommerce/woocommerce' ) as $owner ) {
+					$template = get_block_template( $owner . '//' . $slug );
+					if ( null !== $template && 'plugin' !== $template->source ) {
+						return true;
+					}
+				}
+				return false;
+			};
+			$templates = array_values( array_filter( $templates, static fn( $template ): bool => ! in_array( preg_replace( '/\.php$/', '', (string) $template ), array( $page, 'page-' . $page ), true ) || $supplied( (string) preg_replace( '/\.php$/', '', (string) $template ) ) ) );
+		}
+		return $templates;
+	}
+
+	/**
+	 * Size native product links relative to the imported image box, and let
+	 * WooCommerce's controls use the page's font width as the source's do:
+	 * a browser resets it on form controls, which can select another font face.
+	 */
 	public static function layout_css(): string {
-		return '.ssi-purchase-quantity{display:contents;}.ssi-purchase-quantity-label{display:block;}.ssi-pinned-resting{visibility:hidden;}'
+		return ':where(button,input,select,textarea){font-stretch:inherit;}.ssi-purchase-quantity{display:contents;}.ssi-purchase-quantity-label{display:block;}.ssi-pinned-resting{visibility:hidden;}'
 			. '.' . self::CARD_CLASS . '.' . self::CARD_CLASS . '.wc-block-components-product-image > a{display:block;width:100%;height:100%;}';
 	}
 }

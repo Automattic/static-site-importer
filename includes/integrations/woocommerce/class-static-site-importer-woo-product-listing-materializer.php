@@ -330,7 +330,7 @@ final class Static_Site_Importer_Woo_Product_Listing_Materializer {
 	 * @param array<int,int>      $placed Products another listing already ordered in this run.
 	 * @return array<int,int> Each reordered product's previous menu order, by id.
 	 */
-	private static function apply_source_order( array $grid, ?int $floor = null, array $placed = array() ): array {
+	public static function apply_source_order( array $grid, ?int $floor = null, array $placed = array() ): array {
 		$products = array();
 		foreach ( is_array( $grid['items'] ?? null ) ? $grid['items'] : array() as $item ) {
 			$slug    = is_array( $item ) ? sanitize_title( (string) ( $item['product'] ?? '' ) ) : '';
@@ -377,6 +377,21 @@ final class Static_Site_Importer_Woo_Product_Listing_Materializer {
 				}
 			}
 		}
+		$failures = array_merge( $failures, self::restore_order( $report ) );
+		return array() === $failures ? array( 'status' => 'rolled_back' ) : array(
+			'status'   => 'partial',
+			'failures' => $failures,
+		);
+	}
+
+	/**
+	 * Put back each reordered product's previous menu order.
+	 *
+	 * @param array<string,mixed> $report Import report.
+	 * @return array<int,int> Products that could not be restored.
+	 */
+	public static function restore_order( array $report ): array {
+		$failures = array();
 		foreach ( is_array( $report['rollback']['menu_order'] ?? null ) ? $report['rollback']['menu_order'] : array() as $id => $menu_order ) {
 			$product = get_post( (int) $id );
 			if ( ! $product instanceof WP_Post || (int) $product->menu_order === (int) $menu_order ) {
@@ -393,10 +408,7 @@ final class Static_Site_Importer_Woo_Product_Listing_Materializer {
 				$failures[] = (int) $id;
 			}
 		}
-		return array() === $failures ? array( 'status' => 'rolled_back' ) : array(
-			'status'   => 'partial',
-			'failures' => $failures,
-		);
+		return $failures;
 	}
 
 	public static function binding_block_markup( array $entity, array $result ): string {
