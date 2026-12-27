@@ -16,7 +16,7 @@ function is_wp_error( $value ) { return $value instanceof WP_Error; }
 class WP_Post {
 	public function __construct( public int $ID ) {}
 }
-class WC_Product {}
+class WC_Product { public function get_name() { return 'Ceramic Cup'; } public function get_price() { return '24.00'; } }
 function wc_get_product( $id ) { return new WC_Product(); }
 function get_page_by_path( $slug, $output = OBJECT, $type = 'page' ) {
 	return new WP_Post( 'cup' === $slug ? 41 : 42 );
