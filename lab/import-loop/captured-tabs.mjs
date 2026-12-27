@@ -1,11 +1,13 @@
-// tabs_do_not_switch: the tabs the capture recorded still switch on the
-// imported front end. Labels and panel text come from the capture's
-// interaction-states.json, so the check does not depend on which block or
+// tabs_do_not_switch: the source's tabs still switch on the imported front
+// end. Labels and panel text come from the capture's interaction-states.json,
+// or from the captured page's own ARIA tabs when that recorded fewer states
+// than the page has panels, so the check does not depend on which block or
 // markup the import used. One page load per route, one click per state.
 import fs from 'node:fs';
 import path from 'node:path';
 import { chromium } from 'playwright';
 import { readCaptureHtml } from './capture-includes.mjs';
+import { CAPTURE_ORIGIN, serveCapture } from './capture-pages.mjs';
 import { routeDocument } from './lib.mjs';
 import { NAVIGATION_TIMEOUT_MS } from './navigation.mjs';
 
@@ -15,21 +17,24 @@ const SETTLE_MS = 2_000;
 // Stands for a visible image, video, frame or field in countVisible().
 export const MEDIA = '\u0000media';
 
-// Each captured page's tabs components with two or more states. A component
+// Widths at which the captured page is searched for ARIA tab sets.
+const WIDTHS = [1440, 390];
+
+// Each captured page's tabs and carousel components. A component
 // several pages share is a `ref` into `sharedComponents`; one that does not
 // resolve is listed in `unresolved`, because nothing says what it was.
-export function capturedTabs(report) {
+function capturedTabs(report) {
   if (!Array.isArray(report?.pages)) throw new Error(`${EVIDENCE} has no pages`);
   return report.pages.map(({ sourceUrl, components }) => {
     const unresolved = [];
-    const tabs = (components || []).flatMap((component) => {
+    const recorded = (components || []).flatMap((component) => {
       if (component.ref == null) return [component];
       if (Object.hasOwn(report.sharedComponents || {}, component.ref)) return [report.sharedComponents[component.ref]];
       unresolved.push(component.ref);
       return [];
-    }).filter(({ kind, states }) => kind === 'tabs' && states?.length > 1);
-    return { sourceUrl, tabs, unresolved };
-  }).filter(({ tabs, unresolved }) => tabs.length || unresolved.length);
+    }).filter(({ kind }) => kind === 'tabs' || kind === 'carousel');
+    return { sourceUrl, recorded, unresolved };
+  });
 }
 
 // In a blank page: each state's label and its panel's texts. A
@@ -61,10 +66,97 @@ function readStates({ component, document: html }) {
   return states.filter(({ id, label, texts }) => label || texts.length || id !== 'initial');
 }
 
+// In the captured page, rendered with its styles: each ARIA tab set a visitor
+// sees at this width whose panels are in the document and partly hidden, as the
+// states switchTabs() takes. `recorded` is the index of the component that
+// recorded the set. `link` is the panel of a tab that links to another page.
+// Not tab sets: a carousel's dots (no words of their own), and tabs that share
+// one panel or whose panel is empty, because the page fills it later.
+function readTabSets({ components }) {
+  const shown = (el) => { const { width, height } = el.getBoundingClientRect(); return el.checkVisibility({ checkVisibilityCSS: true }) && width > 0 && height > 0; };
+  const nameOf = (el) => (el.getAttribute('aria-label') || el.textContent).replace(/\s+/g, ' ').trim();
+  const named = (tab) => /\p{L}/u.test(tab.textContent) || (nameOf(tab) && tab.querySelector('img,svg'));
+  const elsewhere = (el) => el.matches('a[href]') && (el.origin !== location.origin || el.pathname !== location.pathname || el.search !== location.search);
+  const textsOf = (root) => {
+    const texts = [], walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    while (walker.nextNode()) if (!walker.currentNode.parentElement.closest('script,style,template,noscript')) texts.push(walker.currentNode.data.replace(/\s+/g, '').toLowerCase());
+    return [...new Set(texts)].filter((text) => text.length > 2);
+  };
+  const roots = components.map(({ selector }) => { try { return document.querySelector(selector); } catch { return null; } });
+  const sets = Map.groupBy(document.querySelectorAll('[role="tab"][aria-controls]'), (tab) => tab.closest('[role="tablist"]') ?? tab.parentElement);
+  return [...sets].flatMap(([list, tabs]) => {
+    if (list.closest('[aria-roledescription="carousel"]') || components.some(({ kind }, i) => kind === 'carousel' && roots[i]?.contains(list))) return [];
+    const all = tabs.filter((tab) => shown(tab) && named(tab)).flatMap((tab) => {
+      const id = tab.getAttribute('aria-controls');
+      // Device copies of one panel share its id.
+      const copies = [...document.querySelectorAll(`[id="${CSS.escape(id)}"]`)];
+      const panel = copies.find(shown) ?? copies[0];
+      const texts = panel ? textsOf(panel) : [];
+      return texts.length ? [{ id, label: nameOf(tab), texts, open: shown(panel), selected: tab.getAttribute('aria-selected') === 'true', link: elsewhere(tab) }] : [];
+    });
+    const initial = all.find(({ open, selected }) => open && selected) ?? all.find(({ open }) => open);
+    const states = all.filter((state) => state === initial || !state.open);
+    if (states.length < 2 || new Set(all.map(({ id }) => id)).size < all.length) return [];
+    const recorded = components.findIndex(({ kind, states: seen }, i) => kind === 'tabs' && (roots[i] === list || roots[i]?.querySelector('[role="tablist"]') === list
+      || seen?.some(({ html }) => states.some(({ id }) => html?.includes(`id="${id}"`)))));
+    return [{ states: states.map(({ id, label, texts }) => ({ id, label, texts })), initial: initial?.id ?? null, recorded, link: states.find((state) => state.link && state !== initial)?.id ?? null }];
+  });
+}
+
+// Scroll the imported page through once: a control that enters with the scroll
+// is transparent until then.
+async function scrollThrough() {
+  const frame = () => new Promise((resolve) => requestAnimationFrame(() => setTimeout(resolve)));
+  for (let y = 0; y < Math.min(document.documentElement.scrollHeight, 100 * innerHeight); y += innerHeight) {
+    scrollTo({ top: y, behavior: 'instant' });
+    await frame();
+  }
+  scrollTo({ top: 0, behavior: 'instant' });
+  await frame();
+}
+
+// Answer every later attempt of the page to leave its address with "no
+// content", which keeps the page as it is, and list where it wanted to go.
+async function holdPage(page) {
+  const left = [];
+  const leaves = (request) => {
+    if (!request.isNavigationRequest()) return false;
+    try { return !request.frame().parentFrame(); } catch { return true; } // A new tab has no frame yet.
+  };
+  await page.context().route('**/*', (route) => {
+    if (!leaves(route.request())) return route.fallback();
+    left.push(route.request().url());
+    return route.fulfill({ status: 204 });
+  });
+  return left;
+}
+
+// Whether a tab that is a link follows it on the source: click it in the
+// captured page that kept its scripts (`html/`). Without that page, or without
+// the script that would stop the link, the answer is yes.
+async function sourceFollows(browser, website, html, sourceRoute, id) {
+  if (!html) return true;
+  const context = await browser.newContext({ viewport: { width: WIDTHS[0], height: 900 } });
+  try {
+    await serveCapture(context, website, new Map([[sourceRoute, html]]));
+    const page = await context.newPage();
+    await page.goto(CAPTURE_ORIGIN + sourceRoute, { waitUntil: 'load', timeout: NAVIGATION_TIMEOUT_MS });
+    const left = await holdPage(page);
+    const clicked = await page.evaluate((panel) => {
+      const tab = document.querySelector(`[role="tab"][aria-controls="${CSS.escape(panel)}"]`);
+      tab?.click();
+      return Boolean(tab);
+    }, id);
+    await page.waitForTimeout(500);
+    return !clicked || left.length > 0;
+  } finally { await context.close(); }
+}
+
 // In the imported page: mark the control for each label with
 // `data-loop-tab="<component>-<state>"` and name the block that holds it. The
 // controls of one tab set are the ones that sit closest together. Controls
-// already marked for another component are taken.
+// already marked for another component are taken. Links to other pages count
+// only when no label has another control: then the import made links of the tabs.
 function markTriggers({ labels, component }) {
   const mark = 'data-loop-tab';
   for (const el of document.querySelectorAll(`[${mark}^="${component}-"]`)) el.removeAttribute(mark);
@@ -74,7 +166,7 @@ function markTriggers({ labels, component }) {
   const tier = (el) => {
     if (el.matches('[role="tab"]')) return 0;
     if (el.matches('button,summary,label,[role="button"],[role="radio"],[role="option"]')) return 1;
-    if (el.matches('a')) return elsewhere(el) ? null : 2;
+    if (el.matches('a')) return elsewhere(el) ? 4 : 2;
     return !el.closest('a') && getComputedStyle(el).cursor === 'pointer' ? 3 : null;
   };
   const wanted = labels.map(norm);
@@ -88,7 +180,9 @@ function markTriggers({ labels, component }) {
     const rank = tier(el);
     if (rank != null) for (const i of hits) found[i].push({ el, rank });
   }
-  const best = found.map((list) => {
+  const onlyLinks = found.every((list) => list.every(({ el }) => elsewhere(el)));
+  const best = found.map((all) => {
+    const list = all.filter(({ rank }) => onlyLinks || rank < 4);
     const rank = Math.min(...list.map((c) => c.rank));
     const same = list.filter((c) => c.rank === rank).map((c) => c.el);
     return same.filter((el) => !same.some((other) => other !== el && el.contains(other)));
@@ -162,13 +256,14 @@ function onlyIn(texts, others) {
 // Click every state's control once, the resting state's last, and compare the
 // visible text before and after with the last state that did open: text only
 // the new panel has must appear, and most of the visible text only the old
-// panel has must go.
-async function switchTabs(page, component, states, initial) {
+// panel has must go. `initial` is null when no panel is open at rest. `left`
+// lists the pages a click tried to leave for (holdPage).
+async function switchTabs(page, component, states, initial, left) {
   const labels = states.map(({ label }) => label);
   const failures = [], unjudged = [];
-  let previous = Math.max(0, states.findIndex(({ id }) => id === initial));
+  let previous = initial === null ? -1 : Math.max(0, states.findIndex(({ id }) => id === initial));
   const order = states.map((_, i) => i).filter((i) => i !== previous);
-  if (states[previous].id === initial) order.push(previous);
+  if (states[previous]?.id === initial) order.push(previous);
   for (const i of order) {
     const { label, texts } = states[i];
     if (!label) { unjudged.push({ state: states[i].id, reason: 'no_label' }); continue; }
@@ -177,11 +272,13 @@ async function switchTabs(page, component, states, initial) {
     if (!found) { failures.push({ label, reason: 'trigger_missing', block }); continue; }
     // Every other tab failed, so this one is still open.
     if (i === previous) continue;
-    const arriving = onlyIn(texts, states[previous].texts), old = onlyIn(states[previous].texts, texts);
+    const open = states[previous]?.texts ?? [];
+    const arriving = onlyIn(texts, open), old = onlyIn(open, texts);
     const count = () => page.evaluate(countVisible, { states: [arriving, old] });
     const before = await count();
     const leaving = before[1].flatMap((n, t) => (n ? [t] : []));
     let error = null;
+    left.length = 0;
     try { await page.locator(`[data-loop-tab="${component}-${i}"]`).click({ timeout: 5_000 }); } catch (cause) { error = cause.message.split('\n')[0]; }
     let shows, hides;
     for (const deadline = Date.now() + SETTLE_MS; ;) {
@@ -191,58 +288,96 @@ async function switchTabs(page, component, states, initial) {
       if (error || (shows && hides) || Date.now() > deadline) break;
       await page.waitForTimeout(100);
     }
-    if (error || !shows || !hides) failures.push({ label, reason: error ? 'click_failed' : 'does_not_switch', block, panel_shown: shows, previous_panel_hidden: hides, ...(error ? { error } : {}) });
+    for (const other of page.context().pages()) if (other !== page) await other.close();
+    if (error || !shows || !hides) failures.push({ label, reason: error ? 'click_failed' : 'does_not_switch', block, panel_shown: shows, previous_panel_hidden: hides, ...(left.length ? { navigates_to: left[0] } : {}), ...(error ? { error } : {}) });
     else if (!arriving.length && !leaving.length) unjudged.push({ state: states[i].id, label, reason: 'no_panel_text' });
     if (!error && shows && hides) previous = i;
   }
   return { failures, unjudged };
 }
 
-// One finding per route whose captured tabs are missing or dead, and one
-// unmeasured finding per route whose page or evidence could not be read.
-// `routeForUrl` maps a captured page's URL to its route. A capture whose
-// receipt lists no interaction evidence has no tabs to test.
+// The captured page that kept its scripts, named by the client after its URL.
+function scriptedDocument(captureRoot, url) {
+  const file = path.join(captureRoot, 'html', `${new URL(url).pathname.replace(/^\//, '').replaceAll('/', '--') || 'homepage'}.html`);
+  return fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : null;
+}
+
+// One finding per route and owner whose tabs are missing or dead, and one
+// unmeasured finding per route whose page or evidence could not be read. Tabs
+// the capture recorded with fewer states than the page has panels belong to the
+// capture client: the importer was not told what they do. `routeForUrl` maps a
+// captured page's URL to its route. `notJudged` lists the tabs with nothing to
+// compare. A capture whose receipt lists no interaction evidence is checked by
+// its pages alone.
 export async function capturedTabsFindings({ wpUrl, captureRoot, receipt, routes, routeForUrl, importedRoutes = new Map() }) {
   const file = path.join(captureRoot, EVIDENCE);
-  if (!fs.existsSync(file) && !receipt.reports?.includes(EVIDENCE)) return { findings: [], measured: false };
-  const pages = capturedTabs(JSON.parse(fs.readFileSync(file, 'utf8')))
-    .map((page) => ({ ...page, sourceRoute: routeForUrl(page.sourceUrl) }))
-    .filter(({ sourceRoute }) => routes.includes(sourceRoute));
-  const findings = [];
-  if (!pages.length) return { findings, measured: true };
-  const website = path.join(captureRoot, 'website');
+  const hasEvidence = fs.existsSync(file) || Boolean(receipt.reports?.includes(EVIDENCE));
+  const evidence = new Map((hasEvidence ? capturedTabs(JSON.parse(fs.readFileSync(file, 'utf8'))) : []).map((page) => [routeForUrl(page.sourceUrl), page]));
+  const website = path.resolve(captureRoot, 'website');
+  const pages = routes.map((sourceRoute) => {
+    const source = routeDocument(website, sourceRoute);
+    return { sourceRoute, recorded: [], unresolved: [], ...evidence.get(sourceRoute), document: source ? readCaptureHtml(website, source) : '' };
+  }).map((page) => ({ ...page, aria: /role=["']?tab["'\s>]/i.test(page.document) && page.document.includes('aria-controls') }))
+    .filter(({ recorded, unresolved, aria }) => aria || unresolved.length || recorded.some(({ kind }) => kind === 'tabs'));
+  const findings = [], notJudged = [];
+  if (!pages.length) return { findings, notJudged, measured: hasEvidence };
   const browser = await chromium.launch();
   try {
     const blank = await browser.newPage();
-    for (const { sourceRoute, tabs, unresolved } of pages) {
+    const captured = await browser.newContext();
+    await serveCapture(captured, website, new Map(pages.map(({ sourceRoute, document }) => [sourceRoute, document])));
+    for (const { sourceRoute, recorded, unresolved, document, aria } of pages) {
       const route = importedRoutes.get(sourceRoute) ?? sourceRoute;
       const finding = (evidence, rest) => findings.push({ stage: 'materialization', check: CHECK, subject: 'captured_tabs', route, source_route: sourceRoute, evidence, ...rest });
       const unmeasured = (evidence) => finding({ route, ...evidence }, { measured: false });
       const page = await browser.newPage();
+      const sourcePage = await captured.newPage();
       try {
-        const failures = [], unjudged = unresolved.map((ref) => ({ reason: 'unresolved_component', ref }));
-        if (tabs.length) {
-          const source = routeDocument(website, sourceRoute);
-          const document = source ? readCaptureHtml(website, source) : '';
-          const width = (component) => component.viewport?.width ?? 1440;
-          await page.setViewportSize({ width: width(tabs[0]), height: 900 });
-          const response = await page.goto(new URL(route, wpUrl).href, { waitUntil: 'load', timeout: NAVIGATION_TIMEOUT_MS });
-          if (!response?.ok()) { unmeasured({ error: `HTTP ${response?.status() ?? 'no response'}` }); continue; }
-          for (const [index, component] of tabs.entries()) {
-            if (page.viewportSize().width !== width(component)) await page.setViewportSize({ width: width(component), height: 900 });
-            const states = await blank.evaluate(readStates, { component, document });
-            const result = states.length ? await switchTabs(page, index, states, component.initial) : { failures: [], unjudged: [{ reason: 'no_label' }] };
-            failures.push(...result.failures.map((failure) => ({ ...failure, width: width(component) })));
-            // A dead set already has its finding.
-            if (!result.failures.length) unjudged.push(...result.unjudged.map((state) => ({ tabs: component.selector, ...state })));
+        // Each set once, at the widest width that shows it.
+        const sets = new Map();
+        for (const width of aria ? WIDTHS : []) {
+          await sourcePage.setViewportSize({ width, height: 900 });
+          await sourcePage.goto(CAPTURE_ORIGIN + sourceRoute, { waitUntil: 'load', timeout: NAVIGATION_TIMEOUT_MS });
+          for (const set of await sourcePage.evaluate(readTabSets, { components: recorded })) {
+            const key = set.states.map(({ id }) => id).sort().join(' ');
+            if (!sets.has(key)) sets.set(key, { ...set, width });
           }
         }
-        if (failures.length) finding({ count: failures.length, tabs: failures }, { owner_repo: 'blocks-engine' });
+        const tabs = [], accounted = new Set();
+        for (const { recorded: index, link, ...set } of sets.values()) {
+          const component = recorded[index];
+          if (component?.states?.length >= set.states.length) continue;
+          accounted.add(component);
+          const labels = set.states.map(({ label }) => label);
+          const url = receipt.routes?.find((entry) => routeForUrl(entry.url) === sourceRoute)?.url;
+          if (link && await sourceFollows(browser, website, url && scriptedDocument(captureRoot, url), sourceRoute, link)) notJudged.push({ route, tabs: labels, reason: 'source_tabs_are_links' });
+          else tabs.push({ ...set, name: component?.selector ?? labels.join(', '), owner: component ? 'data-liberation-agent' : 'blocks-engine' });
+        }
+        for (const component of recorded.filter((entry) => entry.kind === 'tabs' && !accounted.has(entry))) {
+          if (!(component.states?.length > 1)) { notJudged.push({ route, tabs: component.selector, reason: component.reason ?? 'one_state' }); continue; }
+          tabs.push({ states: await blank.evaluate(readStates, { component, document }), initial: component.initial, width: component.viewport?.width ?? 1440, name: component.selector, owner: 'blocks-engine' });
+        }
+        const failures = [], unjudged = unresolved.map((ref) => ({ reason: 'unresolved_component', ref }));
+        if (tabs.length) {
+          await page.setViewportSize({ width: tabs[0].width, height: 900 });
+          const response = await page.goto(new URL(route, wpUrl).href, { waitUntil: 'load', timeout: NAVIGATION_TIMEOUT_MS });
+          if (!response?.ok()) { unmeasured({ error: `HTTP ${response?.status() ?? 'no response'}` }); continue; }
+          await page.evaluate(scrollThrough);
+          const left = await holdPage(page);
+          for (const [index, { states, initial, width, name, owner }] of tabs.entries()) {
+            if (page.viewportSize().width !== width) await page.setViewportSize({ width, height: 900 });
+            const result = states.length ? await switchTabs(page, index, states, initial, left) : { failures: [], unjudged: [{ reason: 'no_label' }] };
+            failures.push(...result.failures.map((failure) => ({ owner, evidence: { ...failure, width } })));
+            // A dead set already has its finding.
+            if (!result.failures.length) unjudged.push(...result.unjudged.map((state) => ({ tabs: name, ...state })));
+          }
+        }
+        for (const [owner, dead] of Map.groupBy(failures, (failure) => failure.owner)) finding({ count: dead.length, tabs: dead.map((failure) => failure.evidence) }, { owner_repo: owner });
         if (unjudged.length) unmeasured({ unjudged });
       } catch (error) {
         unmeasured({ error: error.message });
-      } finally { await page.close(); }
+      } finally { await page.close(); await sourcePage.close(); }
     }
   } finally { await browser.close(); }
-  return { findings, measured: !findings.some((f) => f.measured === false) };
+  return { findings, notJudged, measured: !findings.some((f) => f.measured === false) };
 }
