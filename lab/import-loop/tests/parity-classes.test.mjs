@@ -72,6 +72,12 @@ test('capture parity attributes each failure in its own view', (t) => {
   const larger = 'pixel region 144,768 144x96 (6 tiles) in img';
   const heading = (copy) => `text typography differs for 1 matched text run(s): "Demo heading" source 24px, copy ${copy}px`;
   const shift = [failures.pageHeight, failures.textPosition];
+  const geometry = (details) => `image geometry differs for ${details.length} matched image(s): ${details.join('; ')}`;
+  const bareImage = geometry(['demo-image source 170x113 at (519,2454), copy 170x113 at (519,2469)']);
+  const exportedImages = geometry([
+    'another-image source 80x64 at (0,100), copy 80x64 at (0,70)',
+    'demo-image source 170x113 at (519,2678), copy 170x113 at (519,2454)',
+  ]);
   const cases = [
     ['image', 768, 'mobile', [image], [image], [image], []],
     ...[768, 1440].map((width) => ['late widget', width, 'tablet', [heading(18), ...shift, tiles], [heading(20), ...shift], [heading(18), ...shift, tiles], []]),
@@ -82,6 +88,8 @@ test('capture parity attributes each failure in its own view', (t) => {
     ['other view', 768, 'mobile', [image], [image, ...shift], [], [image], true],
     ['text count', 768, 'mobile', [image, failures.textContent], [failures.textContent], [], [image, failures.textContent]],
     ['named defects', 768, 'mobile', [failures.motion, 'image geometry differs for 1 matched image(s): img:/demo.svg source 80x64 at (0,100), copy 120x50 at (20,70)'], [failures.motion, 'image geometry differs for 1 matched image(s): img:/demo.svg source 80x64 at (0,100), copy 60x50 at (0,70)'], null, []],
+    ['bare image key', 768, 'mobile', [bareImage], [exportedImages], [bareImage], []],
+    ['different image key', 768, 'mobile', [bareImage], [exportedImages.replace('demo-image', 'different-image')], [], [bareImage]],
     ['unavailable', 768, 'mobile', [image], null, [], [image]],
     ['passing', 1440, 'tablet', [], [], [], []],
   ];
