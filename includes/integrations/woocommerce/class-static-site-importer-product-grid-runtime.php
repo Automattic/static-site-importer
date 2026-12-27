@@ -51,6 +51,9 @@ final class Static_Site_Importer_Product_Grid_Runtime {
 	/** Block attributes an owner's design edit changes; none of them holds product data. */
 	private const DESIGN_ATTRIBUTES = array( 'className', 'align', 'textAlign', 'textColor', 'backgroundColor', 'gradient', 'borderColor', 'fontSize', 'fontFamily', 'style', 'layout' );
 
+	/** Image block attributes that name the picture or its size. */
+	private const PICTURE_ATTRIBUTES = array( 'id', 'sizeSlug', 'width', 'height', 'aspectRatio', 'scale' );
+
 	/** Register the shared runtime hooks once. */
 	public static function register(): void {
 		// Every copy (the importer's own, each generated companion's renamed one)
@@ -661,6 +664,8 @@ final class Static_Site_Importer_Product_Grid_Runtime {
 	 * Repeat on one product's captured block what the owner changed in the
 	 * template's design since import. The captured block keeps its content and
 	 * its own classes and styles; without an edit it is returned as captured.
+	 * A replaced picture shows for every product that showed the same picture
+	 * (a card's icon); a product's own picture stays.
 	 *
 	 * @param array<string,mixed> $captured Product's captured block.
 	 * @param array<string,mixed> $source   Template block as imported.
@@ -671,7 +676,11 @@ final class Static_Site_Importer_Product_Grid_Runtime {
 		if ( ( $edited['blockName'] ?? null ) !== $source['blockName'] || $captured['blockName'] !== $source['blockName'] ) {
 			return $captured;
 		}
-		$design            = array_flip( self::DESIGN_ATTRIBUTES );
+		$design  = array_flip( self::DESIGN_ATTRIBUTES );
+		$picture = self::picture( $source );
+		if ( 'core/image' === $source['blockName'] && null !== $picture && self::picture( $captured ) === $picture ) {
+			$design += array_flip( self::PICTURE_ATTRIBUTES );
+		}
 		$captured['attrs'] = self::with_changes( $captured['attrs'], array_intersect_key( $source['attrs'], $design ), array_intersect_key( $edited['attrs'] ?? array(), $design ) );
 		// The first chunk holds the block's own elements, before any inner block.
 		if ( is_string( $captured['innerContent'][0] ?? null ) && is_string( $source['innerContent'][0] ?? null ) && is_string( $edited['innerContent'][0] ?? null ) ) {
@@ -679,7 +688,26 @@ final class Static_Site_Importer_Product_Grid_Runtime {
 			$before = new WP_HTML_Tag_Processor( $source['innerContent'][0] );
 			$after  = new WP_HTML_Tag_Processor( $edited['innerContent'][0] );
 			while ( $tags->next_tag() && $before->next_tag() && $after->next_tag() && $tags->get_tag() === $before->get_tag() && $after->get_tag() === $before->get_tag() ) {
+				$own_picture = 'IMG' === $tags->get_tag() && $tags->get_attribute( 'src' ) !== $before->get_attribute( 'src' );
+				if ( 'IMG' === $tags->get_tag() && ! $own_picture ) {
+					foreach ( array( 'src', 'alt', 'width', 'height' ) as $name ) {
+						$value = $after->get_attribute( $name );
+						if ( $value === $before->get_attribute( $name ) ) {
+							continue;
+						}
+						if ( null === $value ) {
+							$tags->remove_attribute( $name );
+						} else {
+							$tags->set_attribute( $name, $value );
+						}
+					}
+				}
 				foreach ( array( 'class', 'style' ) as $name ) {
+					if ( $own_picture && 'class' === $name ) {
+						// The class naming the replacement's attachment describes another picture.
+						$after->set_attribute( 'class', (string) preg_replace( '/\bwp-image-\d+\b/', '', (string) $after->get_attribute( 'class' ) ) );
+						$before->set_attribute( 'class', (string) preg_replace( '/\bwp-image-\d+\b/', '', (string) $before->get_attribute( 'class' ) ) );
+					}
 					$own     = self::attribute_parts( $name, $tags->get_attribute( $name ) );
 					$changed = self::with_changes( $own, self::attribute_parts( $name, $before->get_attribute( $name ) ), self::attribute_parts( $name, $after->get_attribute( $name ) ) );
 					if ( $changed === $own ) {
@@ -702,6 +730,17 @@ final class Static_Site_Importer_Product_Grid_Runtime {
 			}
 		}
 		return $captured;
+	}
+
+	/**
+	 * The address of the picture a block's own markup shows.
+	 *
+	 * @param array<string,mixed> $block Parsed block.
+	 */
+	private static function picture( array $block ): ?string {
+		$tags = new WP_HTML_Tag_Processor( (string) ( $block['innerContent'][0] ?? '' ) );
+		$src  = $tags->next_tag( array( 'tag_name' => 'IMG' ) ) ? $tags->get_attribute( 'src' ) : null;
+		return is_string( $src ) ? $src : null;
 	}
 
 	/**
