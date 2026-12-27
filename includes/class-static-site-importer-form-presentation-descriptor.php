@@ -262,6 +262,30 @@ final class Static_Site_Importer_Form_Presentation_Descriptor {
 		return implode( ' ', array_map( static fn( string $value ): string => 0.0 === (float) $value ? '0' : '-' . $value, $padding ) );
 	}
 
+	/**
+	 * Whether a source button without a width of its own is as wide as its
+	 * content. A native button is, even with `display:block`, where the
+	 * provider's wrapper `<div>` would fill the row. A flex or grid container
+	 * sizes its items itself, at any width it applies.
+	 *
+	 * @param array<string,mixed> $form Provider form manifest row.
+	 */
+	public static function source_button_shrinks_to_content( array $form, int $index ): bool {
+		$tag = strtolower( trim( (string) ( $form['controls'][ $index ]['tag'] ?? '' ) ) );
+		if ( ! in_array( $tag, array( 'button', 'input' ), true ) ) {
+			return false;
+		}
+		$nodes    = array_column( $form['layout_graph']['nodes'] ?? array(), null, 'id' );
+		$parent   = $nodes[ 'control-' . $index ]['parent'] ?? null;
+		$displays = array( $nodes[ $parent ?? '' ]['layout']['display'] ?? '' );
+		foreach ( $form['layout_graph']['variants'] ?? array() as $variant ) {
+			if ( ( $variant['node'] ?? null ) === $parent ) {
+				$displays[] = $variant['layout_patch']['display'] ?? '';
+			}
+		}
+		return isset( $nodes[ $parent ?? '' ] ) && array() === preg_grep( '/flex|grid/', $displays );
+	}
+
 	/** A source implicit choice label owns the complete field, not just its input. */
 	public static function source_choice_label( array $form, int $index ): ?array {
 		if ( 'checkbox' !== ( $form['controls'][ $index ]['type'] ?? '' ) || ! empty( $form['controls'][ $index ]['options'] ) ) {

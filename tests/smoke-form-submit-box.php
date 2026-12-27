@@ -41,6 +41,26 @@ $checks           = array(
 	'link owns base source height'       => (bool) preg_match( '/> \.wp-block-button__link\{[^}]*[;{]height:2\.25rem/', $overlay ),
 	'link owns responsive source height' => (bool) preg_match( '/> \.wp-block-button__link\{(?:[^}]*;)?height:2rem/', $overlay ),
 );
+// A block-level source button is as wide as its text, unless its container or
+// its own rule sizes it.
+foreach ( array(
+	'block flow'          => array( 'form{display:block}.send{display:block}', true ),
+	'flex column'         => array( 'form{display:flex;flex-direction:column}.send{display:block}', false ),
+	'flex from a width'   => array( '@media(min-width:700px){form{display:flex}}.send{display:block}', false ),
+	'authored full width' => array( '.send{display:block;width:100%}', false ),
+) as $name => list( $style, $shrinks ) ) {
+	$plan        = ( new ArtifactCompiler() )->compile(
+		array(
+			'entrypoint' => 'index.html',
+			'files'      => array( 'index.html' => '<style>' . $style . '</style><form action="/x" method="post"><label for="n">Name</label><input id="n" name="n"><button class="send" type="submit">Send</button></form>' ),
+		)
+	)->toArray()['source_reports']['wordpress_site_plan'];
+	$declaration = current( array_filter( $plan['runtime_declarations'], static fn( array $row ): bool => 'forms' === ( $row['type'] ?? null ) ) );
+	$validated   = Static_Site_Importer_Form_Manifest_Validator::validate_forms_manifest( array( 'forms' => Static_Site_Importer_Entity_Materializer_Registry::with_form_source_html( $declaration['payload']['entities'], $plan ) ) );
+	$css         = Static_Site_Importer_Form_Seeder::seed( array( 'forms' => $validated['forms'] ) )['forms'][0]['provider_layout_overlay_css']['css'];
+
+	$checks[ 'submit wrapper width: ' . $name ] = $shrinks === (bool) preg_match( '/' . $wrapper_selector . '\\{[^}]*width:fit-content/', $css );
+}
 $failures = array_keys( array_filter( $checks, static fn( bool $ok ): bool => ! $ok ) );
 foreach ( $failures as $failure ) {
 	fwrite( STDERR, 'FAIL: ' . $failure . "\n" );
