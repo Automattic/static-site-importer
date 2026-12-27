@@ -1901,6 +1901,17 @@ class Static_Site_Importer_Form_Presentation_Overlay {
 					}
 				}
 			}
+			// The control's display lays out its own label and icon. The provider
+			// box around a select holds one child instead, which a flex or grid
+			// box would shrink to the longest option: keep the outer type only.
+			if ( isset( $emit_styles['display'] ) && in_array( $destination['selector'] . ' select', array_column( $destinations, 'selector' ), true ) ) {
+				$emit_styles['display'] = array(
+					'flex'        => 'block',
+					'grid'        => 'block',
+					'inline-flex' => 'inline-block',
+					'inline-grid' => 'inline-block',
+				)[ $emit_styles['display'] ] ?? $emit_styles['display'];
+			}
 			// A `revert` fact asks for the browser default (Blocks Engine states a
 			// native button's unstated border this way). When this rule's own
 			// reset already covers that property, the reset is the surface's
