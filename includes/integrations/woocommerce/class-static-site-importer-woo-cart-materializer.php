@@ -174,19 +174,19 @@ final class Static_Site_Importer_Woo_Cart_Materializer {
 	 *
 	 * The producer binds two kinds of cart view. A filled one holds totals and
 	 * a checkout control; an empty one is the text saying the cart is empty. So
-	 * an anchor made only of text blocks is that message, while anything else
-	 * is provider state and is not repeated.
+	 * an anchor made only of text blocks, which may link back to the shop, is
+	 * that message, while anything else is provider state and is not repeated.
 	 */
 	private static function captured_empty_message( array $entity ): string {
 		$markup = trim( (string) ( $entity['bindings'][0]['search_block_markup'] ?? '' ) );
 		if ( 1 !== count( $entity['bindings'] ?? array() ) || ! preg_match_all( '/<!--\s+wp:([a-z0-9\/-]+)/', $markup, $blocks ) ) {
 			return '';
 		}
-		$text = trim( html_entity_decode( (string) preg_replace( '/<[^>]*>/', '', (string) preg_replace( '/<!--.*?-->/s', '', $markup ) ), ENT_QUOTES | ENT_HTML5, 'UTF-8' ) );
+		$text = trim( html_entity_decode( (string) preg_replace( '/<[^>]*>/', '', (string) preg_replace( array( '/<!--.*?-->/s', '/<a\b.*?<\/a>/is' ), '', $markup ) ), ENT_QUOTES | ENT_HTML5, 'UTF-8' ) );
 		return array() === array_diff( $blocks[1], self::MESSAGE_BLOCKS )
 			&& '' !== $text
 			&& ! preg_match( '/\d/', $text )
-			&& ! preg_match( '/<(?:a|button|form|input|select|textarea|script|iframe)\b/i', $markup ) ? $markup : '';
+			&& ! preg_match( '/<(?:button|form|input|select|textarea|script|iframe)\b/i', $markup ) ? $markup : '';
 	}
 
 	/**
