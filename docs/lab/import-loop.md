@@ -1337,8 +1337,9 @@ itself (`structure.php` through `wp eval-file`: `parse_blocks` over published
 pages, templates and template parts): `groups`, `single_child_groups`
 (`core/group` with exactly one non-null inner block), `max_depth`, and theme CSS
 bytes per captured route (`css.max_route`, `css.max_route_bytes`,
-`css.total_bytes` over routes; theme stylesheet files and non-core inline styles,
-as `theme_css_weight` counts them). Record stores them in each baseline beside
+`css.total_bytes` over routes; theme stylesheet files and inline styles,
+except those that a plugin or WordPress core supplies, as `theme_css_weight`
+counts them). Record stores them in each baseline beside
 `cells`; replay reports the baseline's as `baseline_metrics`. A failure to
 measure them is `metrics_error`, never a lost cell verdict. Performance
 metrics sit beside them: `page.max_route_bytes` and `page.max_route_requests`

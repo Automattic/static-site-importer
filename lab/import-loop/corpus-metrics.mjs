@@ -12,7 +12,7 @@ import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { themeSheets } from './quality.mjs';
+import { inlinedSource, themeSheets } from './quality.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 export const STRUCTURE_PHP = path.join(here, 'structure.php');
@@ -42,7 +42,7 @@ export function pageSheets(html, base) {
     const href = attr(tag, 'href');
     if (rel.includes('stylesheet') && href) sheets.push({ href: new URL(href, base).href });
   }
-  for (const [, open, body] of html.matchAll(/<style\b([^>]*)>([\s\S]*?)<\/style>/gi)) sheets.push({ id: attr(open, 'id') || '', bytes: Buffer.byteLength(body) });
+  for (const [, open, body] of html.matchAll(/<style\b([^>]*)>([\s\S]*?)<\/style>/gi)) sheets.push({ id: attr(open, 'id') || '', ...inlinedSource(body, base), bytes: Buffer.byteLength(body) });
   return sheets;
 }
 

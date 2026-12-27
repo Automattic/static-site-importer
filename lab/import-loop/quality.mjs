@@ -37,11 +37,26 @@ export const QUALITY = {
   compose_step_ms: 300_000,
 };
 
-// The stylesheets a rendered page loads, as `{ href, id, bytes }`: a theme
-// stylesheet file or a non-core inline <style> counts toward the theme's CSS.
-// Global Styles (theme.json), core block CSS and plugin stylesheets do not.
+// The stylesheets a rendered page loads, as `{ href, id, source, runtime, bytes }`:
+// a theme stylesheet file or a non-core inline <style> counts toward the
+// theme's CSS. Global Styles (theme.json), core block CSS and plugin
+// stylesheets do not, however WordPress delivers them: it inlines small files
+// and names each one's URL in a sourceURL comment (`source`), and the packages
+// it ships insert their components' styles from script (`runtime`). An inline
+// style that names no file stays counted: nothing proves it is not the theme's.
 const CORE_STYLE = /^(global-styles|core-|wp-|classic-theme|block-style-variation|admin-bar|dashicons)/;
-export const themeSheets = (sheets) => sheets.filter(({ href, id }) => (href ? href.includes('/wp-content/themes/') : !CORE_STYLE.test(id || '')));
+const THEME_FILE = '/wp-content/themes/';
+const isThemeSheet = ({ href, id, source, runtime }) => {
+  const file = href || source;
+  return file ? file.includes(THEME_FILE) : !runtime && !CORE_STYLE.test(id || '');
+};
+export const themeSheets = (sheets) => sheets.filter(isThemeSheet);
+// The file an inline <style> was inlined from; WordPress writes the style's
+// handle there instead when it has no single file.
+export const inlinedSource = (css, base) => {
+  const file = css.match(/\/\*# sourceURL=(\S+) \*\/\s*$/)?.[1];
+  return file?.includes('/') && URL.canParse(file, base) ? { source: new URL(file, base).href } : {};
+};
 export function themeCss(sheets, provenance) {
   const theme = themeSheets(sheets);
   const label = ({ href, id }) => href ? new URL(href).pathname : `<style id="${id || ''}">`;
@@ -50,7 +65,7 @@ export function themeCss(sheets, provenance) {
   const counted = new Set(theme);
   return { ...evidence, sheets: sheets.map((s) => ({
     source: label(s), bytes: s.bytes, counted: counted.has(s),
-    ...(s.href && provenance(s.href) || { producer: 'unknown', origin: null }),
+    ...((s.href || s.source) && provenance(s.href || s.source) || { producer: 'unknown', origin: null }),
   })) };
 }
 //

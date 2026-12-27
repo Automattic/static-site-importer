@@ -8,7 +8,7 @@
 // plugin's block theme scorecard; checks.mjs reads its findings from the
 // import report.
 import { NAVIGATION_TIMEOUT_MS } from './navigation.mjs';
-import { themeCss, QUALITY } from './quality.mjs';
+import { inlinedSource, themeCss, QUALITY } from './quality.mjs';
 import { sourceCss, themeCssProvenance, themeCssWeight } from './source-css.mjs';
 
 export async function themeChecks(page, wpUrl, routes, report, captureRoot, site, sourceRoutes = new Map(), tabs = Number(process.env.IMPORT_LOOP_EDITOR_TABS) || 4) {
@@ -74,12 +74,12 @@ export async function themeChecks(page, wpUrl, routes, report, captureRoot, site
         };
         return [
           ...await Promise.all([...document.querySelectorAll('link[rel=stylesheet]')].map(async (l) => ({ href: l.href, bytes: await size(l.href) }))),
-          ...[...document.querySelectorAll('style')].map((s) => ({ id: s.id, bytes: new TextEncoder().encode(s.textContent).byteLength })),
+          ...[...document.querySelectorAll('style')].map((s) => ({ id: s.id, runtime: s.hasAttribute('data-wp-hash'), css: s.textContent })),
         ];
       }),
     }));
     routes.forEach((route, at) => {
-      const evidence = themeCssWeight(themeCss(before[at].css, provenance), sourceCss(captureRoot, sourceRoutes.get(route) ?? route));
+      const evidence = themeCssWeight(themeCss(before[at].css.map(({ css, ...sheet }) => (css === undefined ? sheet : { ...sheet, ...inlinedSource(css, wpUrl), bytes: Buffer.byteLength(css) })), provenance), sourceCss(captureRoot, sourceRoutes.get(route) ?? route));
       if (evidence.kb > evidence.limit_kb) report({ stage: 'theme', check: 'theme_css_weight', owner_repo: evidence.measured_owner ?? 'blocks-engine', subject: 'theme_css_weight', route, evidence });
     });
     const styles = restyledStyles(original.styles);
