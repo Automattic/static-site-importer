@@ -26,6 +26,9 @@ class Static_Site_Importer_Form_Readable_Substitution {
 	/** The properties a painted frame states: its fill, border and radius. */
 	private const FRAME_PAINT = '/^(?:background(?:_color)?$|border(?:_|$))/D';
 
+	/** The space a painted frame keeps between its border and its control. */
+	private const FRAME_PADDING = '/^padding(?:_|$)/D';
+
 	/**
 	 * The box and flex-item facts of a control box's source frames that the
 	 * control they framed states on itself once the frames are gone. The
@@ -1766,9 +1769,10 @@ class Static_Site_Importer_Form_Readable_Substitution {
 			if ( 'control_container' !== ( $destination['part'] ?? null ) ) {
 				continue;
 			}
-			$destinations[ $key ]['part']     = 'control_box_container';
-			$destinations[ $key ]['editor']   = $editor;
-			$destinations[ $key ]['selector'] = '.' . $scope . ' .' . $box_class;
+			$destinations[ $key ]['part']       = 'control_box_container';
+			$destinations[ $key ]['editor']     = $editor;
+			$destinations[ $key ]['selector']   = '.' . $scope . ' .' . $box_class;
+			$destinations[ $key ]['properties'] = array_values( array_unique( array_merge( $destination['properties'], self::frame_padding_properties() ) ) );
 		}
 		return $destinations;
 	}
@@ -1828,17 +1832,73 @@ class Static_Site_Importer_Form_Readable_Substitution {
 		return $graph;
 	}
 
+	/** @return array<int,string> The padding properties a frame can state. */
+	private static function frame_padding_properties(): array {
+		return array_values( array_filter( array_keys( Static_Site_Importer_Form_Presentation_Overlay::presentation_property_map() ), static fn( string $property ): bool => 1 === preg_match( self::FRAME_PADDING, $property ) ) );
+	}
+
+	/**
+	 * Keep a painted frame's padding only where a rendered box stands for the
+	 * frame. Anywhere else the paint lands on the control itself, and the
+	 * frame's padding would replace the control's own.
+	 *
+	 * @param array<string,mixed>            $graph       Presentation graph.
+	 * @param array<int,array<string,mixed>> $descriptors Presentation descriptors by control index.
+	 * @return array<string,mixed>
+	 */
+	public static function with_boxed_frame_padding( array $graph, array $descriptors ): array {
+		$unboxed = array_diff( array_column( $graph['control_containers'] ?? array(), 'index' ), self::boxed_frames( $descriptors ) );
+		return self::without_frame_padding( $graph, $unboxed );
+	}
+
+	/**
+	 * @param array<int,array<string,mixed>> $descriptors Presentation descriptors by control index.
+	 * @return array<int,int> The controls whose painted frame is a rendered box.
+	 */
+	private static function boxed_frames( array $descriptors ): array {
+		return array_keys( array_filter( $descriptors, static fn( array $descriptor ): bool => in_array( 'control_box_container', array_column( $descriptor['destinations'] ?? array(), 'part' ), true ) ) );
+	}
+
+	/**
+	 * @param array<string,mixed> $graph   Presentation graph.
+	 * @param array<int,int>      $indexes Controls whose frame states no padding.
+	 * @return array<string,mixed>
+	 */
+	private static function without_frame_padding( array $graph, array $indexes ): array {
+		$padding = array_flip( self::frame_padding_properties() );
+		foreach ( $graph['control_containers'] ?? array() as $key => $container ) {
+			if ( in_array( $container['index'], $indexes, true ) ) {
+				$graph['control_containers'][ $key ]['styles'] = array_diff_key( $container['styles'], $padding );
+			}
+		}
+		foreach ( $graph['variants'] ?? array() as $key => $variant ) {
+			if ( 'control_container' !== ( $variant['role'] ?? null ) || ! in_array( $variant['index'], $indexes, true ) ) {
+				continue;
+			}
+			$graph['variants'][ $key ]['style_patch'] = array_diff_key( $variant['style_patch'], $padding );
+			if ( array() === $graph['variants'][ $key ]['style_patch'] ) {
+				unset( $graph['variants'][ $key ] );
+			}
+		}
+		if ( isset( $graph['variants'] ) ) {
+			$graph['variants'] = array_values( $graph['variants'] );
+		}
+		return $graph;
+	}
+
 	/**
 	 * The editor's presentation graph. The editor renders no box around a
 	 * wrapped control, so the box's facts state on the control itself
 	 * (with_control_box_destinations()) and share its margin. A phone field
 	 * takes them on its shell, a box apart from the input that keeps the margin.
+	 * The frame's padding has no box there, so the control keeps its own.
 	 *
 	 * @param array<string,mixed>            $graph       Presentation graph with control-box rows.
 	 * @param array<int,array<string,mixed>> $descriptors Presentation descriptors by control index.
 	 * @return array<string,mixed>
 	 */
 	public static function with_editor_control_box_margins( array $graph, array $descriptors ): array {
+		$graph = self::without_frame_padding( $graph, self::boxed_frames( $descriptors ) );
 		foreach ( $graph['controls'] ?? array() as $key => $control ) {
 			if ( ! isset( $control['control_box']['styles'], $control['control']['styles'] ) || ! empty( $descriptors[ $control['index'] ]['phone_destinations'] ) ) {
 				continue;
