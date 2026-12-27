@@ -61,14 +61,30 @@ function wp_json_encode( mixed $value ): string|false {
 
 // Seeded products resolve by slug.
 class WP_Post {
-	public function __construct( public int $ID ) {}
+	public function __construct( public int $ID, public int $menu_order = 0 ) {}
 }
+$GLOBALS['ssi_test_order'] = array();
 $GLOBALS['ssi_test_products'] = array(
 	'alpha-item' => 11,
 	'beta-item'  => 12,
 );
 function get_page_by_path( string $slug ): ?WP_Post {
-	return isset( $GLOBALS['ssi_test_products'][ $slug ] ) ? new WP_Post( $GLOBALS['ssi_test_products'][ $slug ] ) : null;
+	return isset( $GLOBALS['ssi_test_products'][ $slug ] ) ? get_post( $GLOBALS['ssi_test_products'][ $slug ] ) : null;
+}
+function get_post( int $id ): WP_Post {
+	return new WP_Post( $id, $GLOBALS['ssi_test_order'][ $id ] ?? 0 );
+}
+function get_post_field( string $field, int $id ): int {
+	return get_post( $id )->$field;
+}
+function wp_update_post( array $post ): int {
+	$GLOBALS['ssi_test_order'][ $post['ID'] ] = $post['menu_order'];
+	return $post['ID'];
+}
+if ( ! function_exists( 'get_post_meta' ) ) {
+	function get_post_meta(): string {
+		return '1';
+	}
 }
 
 require_once dirname( __DIR__ ) . '/includes/integrations/woocommerce/class-static-site-importer-woo-product-seeder.php';
@@ -238,6 +254,10 @@ $mapped = Static_Site_Importer_Entity_Materializer_Registry::materialize( $adapt
 $assert( 'mapped' === ( $mapped['product_grids'][0]['status'] ?? '' ), 'retirable-grid-maps', (string) wp_json_encode( $mapped ) );
 $bindings = Static_Site_Importer_Entity_Materializer_Registry::block_bindings( array( 'entities' => array( $grid_id => $adopted['entities'][ $grid_id ] ) ), array( $grid_id => $mapped ) );
 $record   = is_array( $bindings ) ? ( $bindings[0] ?? array() ) : array();
+$assert( 2 === ( $record['archive_product_count'] ?? null ), 'grid-binding-counts-its-products', (string) wp_json_encode( $record['archive_product_count'] ?? null ) );
+$assert( array( 11 => 1, 12 => 2 ) === $GLOBALS['ssi_test_order'], 'grid-sets-the-shop-archive-order', (string) wp_json_encode( $GLOBALS['ssi_test_order'] ) );
+Static_Site_Importer_Woo_Product_Grid_Materializer::rollback( $mapped );
+$assert( array( 11 => 0, 12 => 0 ) === $GLOBALS['ssi_test_order'], 'rollback-restores-the-order', (string) wp_json_encode( $GLOBALS['ssi_test_order'] ) );
 $markup   = (string) ( $record['replacement_block_markup'] ?? '' );
 $assert( 1 === count( (array) $bindings ) && $grid_raw === ( $record['search_block_markup'] ?? '' ) && 'commerce_product_grid' === ( $record['role'] ?? '' ), 'grid-binding-replaces-the-whole-grid-region', (string) wp_json_encode( $bindings ) );
 $assert( array( '[data-shop-grid]' ) === ( $record['superseded_runtime_selectors'] ?? null ) && '' !== ( $record['fallback_reconciliation_identity'] ?? '' ), 'grid-binding-retires-the-script-hook-and-resolves-the-grid-fallback' );

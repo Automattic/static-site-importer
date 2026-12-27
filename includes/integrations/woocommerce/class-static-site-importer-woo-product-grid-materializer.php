@@ -71,6 +71,7 @@ final class Static_Site_Importer_Woo_Product_Grid_Materializer {
 			'rollback_callback'        => array( self::class, 'rollback' ),
 			'binding_callback'         => array( self::class, 'binding_block_markup' ),
 			'classic_binding_callback' => array( self::class, 'binding_classic_render' ),
+			'binding_receipt_callback' => array( self::class, 'decorate_binding_receipt' ),
 			'report_callback'          => array( self::class, 'new_report' ),
 			'dependencies'             => array(
 				array(
@@ -105,6 +106,7 @@ final class Static_Site_Importer_Woo_Product_Grid_Materializer {
 				'error'   => 0,
 			),
 			'product_grids' => array(),
+			'rollback'      => array( 'menu_order' => array() ),
 		);
 	}
 
@@ -128,6 +130,7 @@ final class Static_Site_Importer_Woo_Product_Grid_Materializer {
 		if ( ! $available ) {
 			$report['reason'] = 'woocommerce_inactive';
 		}
+		$largest = null;
 		foreach ( $grids as $grid ) {
 			$reason = $available ? '' : 'woocommerce_inactive';
 			if ( '' === $reason && null === self::retirable_hooks( $grid['bindings'][0]['superseded_runtime_selectors'] ?? array() ) ) {
@@ -144,19 +147,56 @@ final class Static_Site_Importer_Woo_Product_Grid_Materializer {
 				static fn( string $value ): bool => '' !== $value
 			);
 			++$report['counts'][ $status ];
+			if ( 'mapped' === $status && ( null === $largest || count( $grid['items'] ?? array() ) > count( $largest['items'] ?? array() ) ) ) {
+				$largest = $grid;
+			}
+		}
+		// The largest grid becomes the shop archive, which WooCommerce sorts by
+		// menu order, then title. A listing that already ordered the catalog wins.
+		if ( null !== $largest && ! self::has_ordered_products( $largest ) ) {
+			$report['rollback']['menu_order'] = Static_Site_Importer_Woo_Product_Listing_Materializer::apply_source_order( $largest );
 		}
 		return $report;
 	}
 
 	/**
-	 * The loop reads seeded products; this adapter created nothing to restore.
+	 * Whether any product of a grid already has a catalog position.
+	 *
+	 * @param array<string,mixed> $grid Grid entity.
+	 */
+	private static function has_ordered_products( array $grid ): bool {
+		foreach ( array_keys( self::product_ids( $grid ) ) as $id ) {
+			if ( 0 !== (int) get_post_field( 'menu_order', $id ) ) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/**
+	 * Restore product ordering; the loop itself created nothing.
 	 *
 	 * @param array<string,mixed> $report Import report.
 	 * @return array<string,mixed> Rollback status.
 	 */
 	public static function rollback( array $report ): array {
-		unset( $report );
-		return array( 'status' => 'rolled_back' );
+		$failures = Static_Site_Importer_Woo_Product_Listing_Materializer::restore_order( $report );
+		return array() === $failures ? array( 'status' => 'rolled_back' ) : array(
+			'status'   => 'partial',
+			'failures' => $failures,
+		);
+	}
+
+	/**
+	 * Carry the grid's size, which decides the page the shop archive shows.
+	 *
+	 * @param array<string,mixed> $record Binding receipt.
+	 * @param array<string,mixed> $entity Grid entity.
+	 * @return array<string,mixed> Binding receipt.
+	 */
+	public static function decorate_binding_receipt( array $record, array $entity ): array {
+		$record['archive_product_count'] = count( is_array( $entity['items'] ?? null ) ? $entity['items'] : array() );
+		return $record;
 	}
 
 	/**
