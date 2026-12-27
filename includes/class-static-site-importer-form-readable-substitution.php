@@ -2822,10 +2822,11 @@ class Static_Site_Importer_Form_Readable_Substitution {
 	}
 
 	/**
-	 * The children between a visible choice trigger and its hidden native select.
+	 * The captured option list of a visible choice trigger.
 	 *
 	 * The producer links that pair only across the trigger's captured popup, and
-	 * the provider select renders its own option list in its place.
+	 * the provider select renders its own option list in its place. Without a
+	 * native select, the list is the next child that writes only the choices.
 	 *
 	 * @param array<string,mixed>                  $block Readable block.
 	 * @param Static_Site_Importer_Form_Plan_State $state Plan state.
@@ -2844,7 +2845,34 @@ class Static_Site_Importer_Form_Readable_Substitution {
 				$popup += array_fill( $positions[ $trigger ] + 1, $positions[ $carrier ] - $positions[ $trigger ] - 1, true );
 			}
 		}
+		// A dropdown without a native select owns the option list right after it.
+		foreach ( $positions as $trigger => $position ) {
+			$control = $state->controls[ $trigger ] ?? array();
+			$options = is_array( $control['options'] ?? null ) ? array_column( $control['options'], 'label' ) : array();
+			$next    = $block['innerBlocks'][ $position + 1 ] ?? null;
+			if ( 'button' === ( $control['tag'] ?? null ) && 'combobox' === ( $control['role'] ?? null ) && array() !== $options && is_array( $next ) && self::written_text( $next ) === self::text_without_spaces( implode( '', $options ) ) ) {
+				$popup[ $position + 1 ] = true;
+			}
+		}
 		return $popup;
+	}
+
+	/**
+	 * The words a readable block and its children write, without white space.
+	 *
+	 * @param array<string,mixed> $block Readable block.
+	 */
+	private static function written_text( array $block ): string {
+		$content = $block['attrs']['content'] ?? '';
+		$text    = self::text_without_spaces( html_entity_decode( wp_strip_all_tags( is_string( $content ) ? $content : '' ), ENT_QUOTES | ENT_HTML5, 'UTF-8' ) );
+		foreach ( $block['innerBlocks'] ?? array() as $child ) {
+			$text .= is_array( $child ) ? self::written_text( $child ) : '';
+		}
+		return $text;
+	}
+
+	private static function text_without_spaces( string $text ): string {
+		return (string) preg_replace( '/\s+/u', '', $text );
 	}
 
 	/**
