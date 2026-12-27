@@ -114,6 +114,8 @@ $action = array( 'tag' => 'button', 'type' => 'submit', 'text' => 'Add to Cart',
 foreach ( array(
 	'button only'              => array( array( $action ), true ),
 	'options and button'       => array( array( array( 'tag' => 'select', 'name' => 'size' ), array( 'tag' => 'input', 'type' => 'radio', 'name' => 'color' ), $action ), true ),
+	'option buttons'           => array( array( array( 'tag' => 'button', 'type' => 'submit', 'text' => '19"' ), array( 'tag' => 'button', 'type' => 'submit', 'text' => 'Gloss Black' ), $action ), true ),
+	'worded stepper'           => array( array( array( 'tag' => 'button', 'type' => 'button', 'text' => 'Increase quantity' ), $action ), false ),
 	'number field'             => array( array( array( 'tag' => 'input', 'type' => 'number', 'name' => 'count' ), $action ), false ),
 	'quantity select'          => array( array( array( 'tag' => 'select', 'name' => 'quantity' ), $action ), false ),
 	'button-only stepper'      => array( array( array( 'tag' => 'button', 'type' => 'button', 'text' => '-' ), array( 'tag' => 'button', 'type' => 'button', 'text' => '+' ), $action ), false ),

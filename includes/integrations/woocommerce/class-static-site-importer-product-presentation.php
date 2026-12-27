@@ -405,8 +405,9 @@ final class Static_Site_Importer_Product_Presentation {
 
 	/**
 	 * Whether the captured purchase form shows no quantity control: beside its
-	 * marked cart action it holds only product options. Any other control may be
-	 * a quantity or one of its steppers.
+	 * marked cart action it holds only product options. A button naming a choice
+	 * (`19"`, `Gloss Black`) is an option too; any other control may be a
+	 * quantity or one of its steppers.
 	 */
 	public static function lacks_quantity( array $entity ): bool {
 		$action = self::purchase_action( $entity );
@@ -417,6 +418,10 @@ final class Static_Site_Importer_Product_Presentation {
 			$tag  = strtolower( (string) ( $control['tag'] ?? '' ) );
 			$type = strtolower( (string) ( $control['type'] ?? '' ) );
 			$name = strtolower( (string) ( $control['name'] ?? '' ) );
+			$text = (string) ( $control['text'] ?? '' );
+			if ( 'button' === $tag && preg_match( '/[\\p{L}\\p{N}]/u', $text ) && ! preg_match( '/quantity|qty|^\\s*\\d+\\s*$|increase|decrease|^\\s*(?:plus|minus)\\s*$/iu', $text . ' ' . ( $control['label'] ?? '' ) ) ) {
+				continue;
+			}
 			if ( $index !== $action && ( 'quantity' === $name || ! ( 'select' === $tag || ( 'input' === $tag && in_array( $type, array( 'radio', 'checkbox' ), true ) ) ) ) ) {
 				return false;
 			}
