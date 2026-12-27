@@ -952,11 +952,11 @@ async function measureImport(args, getClient, freezeReference) {
   }, { browser: true });
   timings.purchase_flow = Date.now() - mark; mark = Date.now();
   // Captured tabs (captured-tabs.mjs): compare sees each page only at rest,
-  // so the tabs the capture recorded are clicked here.
+  // so the source's tabs are clicked here.
   await runCheck({ stage: 'materialization', check: 'tabs_do_not_switch', subject: 'captured_tabs' }, 'captured_tabs', async (report, cover) => {
     const tabs = await capturedTabsFindings({ wpUrl: args['wp-url'], captureRoot, receipt, routes, routeForUrl, importedRoutes });
     for (const finding of tabs.findings) report(finding);
-    if (tabs.measured) cover({ check: 'tabs_do_not_switch', status: 'measured' });
+    if (tabs.measured) cover({ check: 'tabs_do_not_switch', status: 'measured', ...(tabs.notJudged.length ? { not_judged: tabs.notJudged } : {}) });
   }, { browser: true });
   timings.captured_tabs = Date.now() - mark; mark = Date.now();
   // Captured popups and menus (captured-popups.mjs), clicked for the same reason.
