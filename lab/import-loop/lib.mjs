@@ -735,7 +735,7 @@ export function mergedHead(item, pr, { clone, candidate, base, work }) {
 // candidate runs on the pass's trunk transformer (`at.transformer`). A client
 // candidate (the capture and compare client) re-exports the pass's frozen
 // capture with itself and imports it on the trunk transformer
-// (gates/client-candidate.sh); it compares with itself too (`compareRun`).
+// (gates/client-candidate.sh); confirmation pairs it with the release's re-export.
 const servedRun = (dir, { candidate, transformer, reimport, url }) => candidate.slot === 'client'
   ? [new URL('./gates/client-candidate.sh', import.meta.url).pathname, dir, url, reimport.capture, `${dir}-capture`, transformer, `${dir}-site`, { env: privateGateEnv(path.dirname(dir), { ...process.env, SSI_ZIP: reimport.ssi_zip, IMPORT_LOOP_STUDIO: useStudio(reimport.studio), ...pinned(reimport.plugins) }) }]
   : candidate.slot === 'transformer'
@@ -806,9 +806,9 @@ const notEnough = ({ before, after, excess } = {}) => `the finding's own cells c
 export function refusalFeedback(pr, report) {
   const verdict = printedVerdict(report[0]);
   const head = `${pr.url} (head \`${pr.headRefOid.slice(0, 8)}\`)`;
-  const unproved = verdict?.own_view_gone ? 'the candidate capture dropped the reference view that showed the finding, so its absence proves nothing'
+  const unproved = verdict?.own_reason ?? (verdict?.own_view_gone ? 'the candidate capture dropped the reference view that showed the finding, so its absence proves nothing'
     : verdict?.own_repro ? 'the reduced page does not go from failing to passing'
-      : notEnough(verdict?.own);
+      : notEnough(verdict?.own));
   const regressed = (verdict?.blockers_regressed?.length ?? 0) - (verdict?.warnings?.length ?? 0) + (verdict?.visual_regressions?.length ?? 0);
   const rest = verdict?.skipped
     ? 'The check stopped there. What `skipped` names was not measured, so nothing is known about it: it is neither cleared nor unchanged:'
@@ -825,13 +825,13 @@ export function refusalFeedback(pr, report) {
 export const acceptanceCells = (cells) => cells.map(({ route, source_route, width }) => ({ route, source_route, width }));
 
 // The candidate's scoped acceptance against the pass's evaluation (gates/accept.mjs).
-// A client candidate is compared on its own capture with its own package.
+// Each client side compares on its own re-export with its own package.
 export function compareRun(item, head, { reimport, base_findings, candidate, url, transformer }) {
   const client = candidate.slot === 'client';
   const argv = [new URL('./gates/accept.mjs', import.meta.url).pathname, '--base-findings', base_findings, '--candidate-url', heads.get(head), '--candidate-site', `${head}-site`, '--capture', client ? `${head}-capture` : reimport.capture, '--url', url, '--signature', item.signature, '--cells', JSON.stringify(acceptanceCells(item.cells)), '--wp-cli', STUDIO_WP, '--out', `${head}-checks-${item.signature}`];
   if (candidate.slot === 'transformer' && item.repro) argv.push('--repro', item.repro, '--ssi-zip', reimport.ssi_zip, '--base-transformer', transformer, '--candidate-transformer', path.join(head, candidate.paths[0]));
-  if (transformer && reimport.ssi_zip) argv.push('--prepare-base-transformer', transformer, '--prepare-base-site', `${head}-checks-${item.signature}-base-site`, '--base-capture', reimport.capture);
-  return [argv, privateGateEnv(path.dirname(head), { ...process.env, SSI_ZIP: reimport.ssi_zip, ...pinned(reimport.plugins), ...(client ? { IMPORT_LOOP_CLIENT_PACKAGE: `${head}-capture/.client.tgz` } : {}) })];
+  if (client || (transformer && reimport.ssi_zip)) argv.push('--prepare-base-transformer', transformer, '--prepare-base-site', `${head}-checks-${item.signature}-base-site`, '--base-capture', reimport.capture);
+  return [argv, privateGateEnv(path.dirname(head), { ...process.env, SSI_ZIP: reimport.ssi_zip, ...pinned(reimport.plugins), ...(client ? { IMPORT_LOOP_CLIENT_PACKAGE: `${head}-capture/.client.tgz`, IMPORT_LOOP_STUDIO: useStudio(reimport.studio) } : {}) })];
 }
 
 // Each head check is its own merge, re-import, and server, so independent

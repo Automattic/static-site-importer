@@ -1,6 +1,6 @@
 #!/usr/bin/env node
-// Compare a disposable candidate with the pass's evaluation. On another host
-// re-measure the base in the same scope: pixel scores are host-dependent.
+// Compare a disposable candidate with the pass's evaluation. For a client,
+// confirm on the release's re-export, not the original import.
 import fs from 'node:fs';
 import { execFileSync, spawnSync } from 'node:child_process';
 import os from 'node:os';
@@ -30,28 +30,30 @@ function phase(line) {
     try { fs.writeSync(3, `${line}\n`); } catch (error) { if (error.code !== 'EBADF') throw error; }
   }
 }
-// A site that stopped answering is a fault of the tools or the host. No verdict
-// is printed, so triage does not count it against the head (collateralResult),
-// and Homeboy reads "gate transport failed" as an environment failure.
+// A site that stopped answering or a release re-export that failed is a tools
+// failure. There is no verdict for triage, and Homeboy reads "gate transport
+// failed" as an environment failure.
 process.on('uncaughtException', (error) => {
   process.exitCode = 1;
   if (!/^site_not_serving: /.test(error?.message)) { console.error(error); return; }
   phase(`import-loop-gate phase=acceptance_stopped reason=site_not_serving side=${error.message.includes(args['candidate-url']) ? 'candidate' : 'trunk'}`);
   console.error(`Error: gate transport failed: ${error.message}`);
 });
-const baseSite = args['base-site'];
+const client = Boolean(process.env.IMPORT_LOOP_CLIENT_PACKAGE);
+const otherHost = before.host !== os.hostname();
+const baseSite = client ? null : args['base-site'];
 const baseSource = path.join(args.out, 'base-source');
-linkCapture(args['base-capture'] || args.capture, path.join(baseSource, captureName(args.url)));
+if (!client) linkCapture(args['base-capture'] || args.capture, path.join(baseSource, captureName(args.url)));
 const baseInputs = (out, scope) => ({ ...common, source: baseSource, 'client-package': null, out: path.join(args.out, out), 'check-scope': scope });
 // Both sides must answer (whileServed). Trunk answering 5xx cannot be compared
 // with; a candidate answering 5xx is measured, and refused, as its own failure.
-const measureBase = async (out, scope, site = baseSite, url = args['base-url']) => (await checkImport({ ...baseInputs(out, scope), site, 'wp-url': url }, { serve: 'required' })).measuredResult;
+const measureBase = async (out, scope, site = baseSite, url = args['base-url'], source = baseSource) => (await checkImport({ ...baseInputs(out, scope), source, site, 'wp-url': url }, { serve: 'required' })).measuredResult;
 const checkCandidate = (out, extra) => checkImport({ ...common, site: args['candidate-site'], 'wp-url': args['candidate-url'], out: path.join(args.out, out), ...extra }, { serve: 'answering' });
 // Measures the candidate, selecting the scope once the import's digests are read.
 let decision, checks;
 const measureCandidate = (out, select) => checkCandidate(out, { inherit: before,
   'check-scope': ({ digests, routes, derivedRoutes, templateReport, routeForUrl }) => {
-    decision = compareScope(before, digests, routes, templateReport, cells, before.widths ?? WIDTHS, routeForUrl, Boolean(process.env.IMPORT_LOOP_CLIENT_PACKAGE), derivedRoutes);
+    decision = compareScope(before, digests, routes, templateReport, cells, before.widths ?? WIDTHS, routeForUrl, client, derivedRoutes);
     return [select(decision)];
   },
 });
@@ -66,7 +68,7 @@ function finish(result, sides, pair = null) {
   // Homeboy records a failure with this whole line at once instead of running the gate again.
   if (refusalIsFinal(result, pair)) console.log('homeboy-gate-verdict final');
   const count = (f) => `${f.signature}:${f.after}`;
-  console.log(JSON.stringify({ pass: result.pass, skipped: result.skipped, own: result.own, own_proved: result.own_proved, own_repro: result.own_repro, own_unmeasured: result.own_unmeasured, own_view_gone: result.own_view_gone, unmeasured_on_base: result.unmeasured_on_base, own_site: result.own_site, blockers_regressed: result.blockers.regressed.map(count), warnings: result.warnings, visual_regressions: result.visual_regressions, visual_dropped: result.visual_dropped.map((v) => `${v.route}@${v.width}:${v.profile}:${v.state}`), unconfirmed: { blockers: result.unconfirmed.blockers.map(count), visual: result.unconfirmed.visual }, visual_unmeasured: result.visual_unmeasured, confirmation_unmeasured: result.confirmation_unmeasured.length, noise: result.noise.length, measured_cells: result.acceptance_scope.measured_cells }));
+  console.log(JSON.stringify({ pass: result.pass, skipped: result.skipped, own: result.own, own_proved: result.own_proved, own_reason: result.own_reason, own_repro: result.own_repro, own_unmeasured: result.own_unmeasured, own_view_gone: result.own_view_gone, unmeasured_on_base: result.unmeasured_on_base, own_site: result.own_site, blockers_regressed: result.blockers.regressed.map(count), warnings: result.warnings, visual_regressions: result.visual_regressions, visual_dropped: result.visual_dropped.map((v) => `${v.route}@${v.width}:${v.profile}:${v.state}`), unconfirmed: { blockers: result.unconfirmed.blockers.map(count), visual: result.unconfirmed.visual }, visual_unmeasured: result.visual_unmeasured, confirmation_unmeasured: result.confirmation_unmeasured.length, noise: result.noise.length, measured_cells: result.acceptance_scope.measured_cells }));
   process.exitCode = result.pass ? 0 : 1;
 }
 async function stop(result, sides = []) {
@@ -136,7 +138,7 @@ const after = await measureCandidate('after', (scope) => {
   return selection;
 });
 // Why the pass's own trunk site cannot be measured here, or null.
-const passSiteRefusal = () => (before.host !== os.hostname() ? 'other_host'
+const passSiteRefusal = () => (otherHost ? 'other_host'
   : !before.site || !before.wp_url || !fs.existsSync(path.join(before.site, 'wp-config.php')) ? 'site_missing'
     : spawnSync('flock', ['--version']).error ? 'flock_missing' : null);
 async function importTrunk(out, scope, reason) {
@@ -152,12 +154,61 @@ async function importTrunk(out, scope, reason) {
     if (fs.existsSync(site)) deleteSite(site);
   }
 }
-// The trunk side of a confirmation: the base site the gate was given, else the
-// site the pass imported and evaluated, else a new import of the same trunk.
+// Run after the candidate re-export and retry, never alongside its live capture.
+async function measureBaseClient(out, scope) {
+  const started = Date.now();
+  const site = args['prepare-base-site'] && path.resolve(args['prepare-base-site']);
+  const capture = site && `${site}-capture`;
+  const frozen = args['base-capture'];
+  let work;
+  const cleanup = () => {
+    try { if (site && fs.existsSync(site)) deleteSite(site); }
+    finally {
+      for (const temporary of [capture, work, path.join(args.out, out, 'parity-capture')]) {
+        if (temporary) fs.rmSync(temporary, { recursive: true, force: true });
+      }
+    }
+  };
+  const interrupt = () => process.exit(130);
+  const terminate = () => process.exit(143);
+  process.once('exit', cleanup);
+  process.once('SIGINT', interrupt);
+  process.once('SIGTERM', terminate);
+  try {
+    if (!site || !frozen || !args['prepare-base-transformer']) throw new Error('missing frozen capture or trunk import inputs');
+    const { producer } = JSON.parse(fs.readFileSync(path.join(frozen, 'capture-receipt.json'), 'utf8'));
+    if (typeof producer?.package !== 'string' || !producer.package.trim()) throw new Error('capture receipt has no producer.package');
+    fs.mkdirSync(path.dirname(site), { recursive: true });
+    work = fs.mkdtempSync(`${site}-work-`);
+    const gate = new URL('./client-candidate.sh', import.meta.url).pathname;
+    const url = execFileSync('bash', [gate, producer.package, args.url, frozen, capture, args['prepare-base-transformer'], site], {
+      encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'], env: privateGateEnv(work, { ...process.env, SSI_SOURCE: '' }),
+    }).trim().split('\n').at(-1);
+    if (!url) throw new Error('base import returned no URL');
+    if (otherHost) phase(`import-loop-gate phase=base_reimport reason=other_host seconds=${Math.round((Date.now() - started) / 1000)}`);
+    const source = path.join(work, 'source');
+    linkCapture(capture, path.join(source, captureName(args.url)));
+    return await measureBase(out, scope, site, url, source);
+  } catch (error) {
+    phase('import-loop-gate phase=acceptance_stopped reason=base_client_reexport_unmeasured side=trunk');
+    throw new Error(`gate transport failed: base_client_reexport: ${error.message}`);
+  } finally {
+    process.removeListener('exit', cleanup);
+    process.removeListener('SIGINT', interrupt);
+    process.removeListener('SIGTERM', terminate);
+    cleanup();
+  }
+}
+// For other candidates, use the given base, the pass site, or a fresh import.
 // The pass's site is only measured: never deleted, no plugin installed on it.
 async function confirmTrunk(out, scope) {
   const started = Date.now();
   const measured = (trunk) => phase(`import-loop-gate phase=confirmation_trunk trunk=${trunk} seconds=${Math.round((Date.now() - started) / 1000)}`);
+  if (client) {
+    const result = await measureBaseClient(out, scope);
+    measured('base_client_reexport');
+    return result;
+  }
   if (baseSite) {
     const result = await measureBase(out, scope);
     measured('import reason=base_site_given');
@@ -182,18 +233,34 @@ async function confirmTrunk(out, scope) {
 const base = baseSite ? await measureBase('before', checks) : before;
 const flags = acceptanceConfirmation(base, after.measuredResult, args.signature, decision, repro);
 const sides = [{ side: 'candidate', state: after.measuredResult, cells: decision.cells }, { side: 'trunk', state: base, cells: decision.cells }];
+const routed = (list) => list.filter((cell) => routeOf(cell) != null);
+const ownScope = client && finding ? [ownFindingScope(finding, decision)] : [];
 let pair = null;
+let trunkScope = [];
+let trunkCells = [];
 if (flags.cells.length && !flags.provable) phase('import-loop-gate phase=acceptance_confirmation skipped=own_finding_not_proved');
 else if (flags.cells.length) {
-  const routed = (list) => list.filter((cell) => routeOf(cell) != null);
   const retry = [{ cells: routed(flags.cells) }];
   phase(`import-loop-gate phase=acceptance_confirmation selected_cells=${retry[0].cells.length}`);
-  const candidate = (await checkCandidate('confirm-after', { 'check-scope': retry })).measuredResult;
-  const trunk = trunkConfirmation(base, decision, flags, candidate);
+  const candidate = (await checkCandidate('confirm-after', { 'check-scope': [...retry, ...ownScope] })).measuredResult;
+  const trunk = trunkConfirmation(base, decision, flags, candidate, { sameHost: !client || !otherHost });
   phase(`import-loop-gate phase=confirmation_candidate confirmed_cells=${retry[0].cells.length} trunk_cells=${routed(trunk.cells).length} flags_cleared=${trunk.cleared} flags_failed=${trunk.failed} flags_open=${trunk.open}${trunk.skipped ? ` trunk_skipped=${trunk.skipped}` : ''}`);
   sides.unshift({ side: 'candidate_retry', state: candidate, cells: flags.cells });
-  pair = { ...flags, before: trunk.skipped ? null : await confirmTrunk('confirm-before', [{ cells: routed(trunk.cells) }]), after: candidate };
-  if (pair.before) sides.splice(1, 0, { side: 'trunk_retry', state: pair.before, cells: trunk.cells });
+  trunkCells = trunk.cells;
+  trunkScope = trunk.skipped ? [] : [{ cells: routed(trunkCells) }];
+  pair = { ...flags, before: null, after: candidate, otherHost: client && otherHost };
 }
-const result = acceptanceVerdict(base, after.measuredResult, after.result, args.signature, decision, repro, before, pair);
-finish(result, sides, pair);
+const verdict = (clientBase) => acceptanceVerdict(base, after.measuredResult, after.result, args.signature, decision, repro, before, pair, clientBase);
+const provisional = client ? verdict(null) : null;
+let clientBase = null;
+if (!client && trunkScope.length) pair.before = await confirmTrunk('confirm-before', trunkScope);
+// An open gap on the finding itself can still be resolved by the paired retry.
+else if (client && (provisional.pass || (trunkScope.length && !provisional.own_unfixed && !provisional.own_view_gone))) {
+  const hasOpenFlags = trunkScope.length > 0;
+  trunkScope.push(...ownScope);
+  clientBase = await confirmTrunk('confirm-before', trunkScope);
+  if (hasOpenFlags) pair.before = clientBase;
+}
+const trunkState = clientBase || pair?.before;
+if (trunkState) sides.splice(pair ? 1 : 0, 0, { side: 'trunk_retry', state: trunkState, cells: [...trunkCells, ...(clientBase ? ownScope.flatMap(({ cells }) => cells) : [])] });
+finish(trunkState || !provisional ? verdict(clientBase) : provisional, sides, pair);
