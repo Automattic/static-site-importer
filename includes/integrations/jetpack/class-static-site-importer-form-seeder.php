@@ -2132,7 +2132,9 @@ class Static_Site_Importer_Form_Seeder {
 	 * @return array<int,mixed>
 	 */
 	private static function shown_choice_options( array $options, array $trigger ): array {
-		$text = is_string( $trigger['text'] ?? null ) ? trim( $trigger['text'] ) : '';
+		// `text` is the accessible name; the producer adds `visible_text` when the trigger shows something else.
+		$text = $trigger['visible_text'] ?? $trigger['text'] ?? '';
+		$text = is_string( $text ) ? trim( $text ) : '';
 		if ( '' === $text || array() !== array_filter( $trigger['options'], static fn( $option ): bool => is_array( $option ) && ! empty( $option['selected'] ) ) ) {
 			return $options;
 		}
