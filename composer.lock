@@ -43,16 +43,16 @@
         },
         {
             "name": "automattic/blocks-engine-php-transformer",
-            "version": "v0.65.108",
+            "version": "v0.65.109",
             "source": {
                 "type": "git",
                 "url": "https://github.com/Automattic/blocks-engine-php-transformer.git",
-                "reference": "eabf82f1dba28a8727383d544b48dc8b694dd020"
+                "reference": "aa695b4c51c363458f7765992de45ed0772541be"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/Automattic/blocks-engine-php-transformer/zipball/eabf82f1dba28a8727383d544b48dc8b694dd020",
-                "reference": "eabf82f1dba28a8727383d544b48dc8b694dd020",
+                "url": "https://api.github.com/repos/Automattic/blocks-engine-php-transformer/zipball/aa695b4c51c363458f7765992de45ed0772541be",
+                "reference": "aa695b4c51c363458f7765992de45ed0772541be",
                 "shasum": ""
             },
             "require": {
@@ -95,8 +95,8 @@
                 "issues": "https://github.com/Automattic/blocks-engine/issues",
                 "source": "https://github.com/Automattic/blocks-engine-php-transformer"
             },
-            "time": "2026-12-27T14:23:11+00:00",
-            "published-time": "2026-12-27T14:25:43+00:00"
+            "time": "2026-12-27T14:41:36+00:00",
+            "published-time": "2026-12-27T14:44:34+00:00"
         },
         {
             "name": "dflydev/dot-access-data",
