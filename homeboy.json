@@ -324,6 +324,7 @@
           "tests/smoke-form-intent-routing.php",
           "tests/smoke-choice-submission-form.php",
           "tests/smoke-woo-add-to-cart-form-binding.php",
+          "tests/smoke-woo-price-format.php",
           "tests/smoke-woo-variable-product.php",
           "tests/smoke-woo-storefront-readiness.php",
           "tests/smoke-commerce-scorecard.php",

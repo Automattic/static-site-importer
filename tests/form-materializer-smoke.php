@@ -233,6 +233,13 @@ $donation_gate    = Static_Site_Importer_Import_Report::from_array(
 Static_Site_Importer_Quality_Gates::reconcile_provider_materialized_fallbacks( $donation_gate );
 $checks['donation binding replaces the fallback with the block'] = $donation_markup === ( $donation_binding['replacement_block_markup'] ?? null ) && str_contains( $donation_content, $donation_markup ) && ! str_contains( $donation_content, '<form' );
 $checks['no html_form_fallback remains unresolved'] = 0 === ( $donation_gate['quality']['fallback_count'] ?? -1 ) && 'resolved_by_provider' === ( $donation_gate['quality_resolutions']['resolutions'][0]['state'] ?? '' );
+// Amounts written with a decimal comma keep their value.
+$comma_plan     = ( new ArtifactCompiler() )->compile( array( 'entrypoint' => 'index.html', 'files' => array( 'index.html' => strtr( $donation_html, array( '$50.00' => '7,50 €', '$100.00' => '1.250,00 €' ) ) ) ) )->toArray()['source_reports']['wordpress_site_plan'];
+$comma_decl     = current( array_filter( $comma_plan['runtime_declarations'], static fn( array $row ): bool => 'forms' === ( $row['type'] ?? null ) ) );
+$comma_entities = array_map( array( Static_Site_Importer_Entity_Materializer_Registry::class, 'prepare_form_entity' ), Static_Site_Importer_Entity_Materializer_Registry::with_form_source_html( $comma_decl['payload']['entities'] ?? array(), $comma_plan ) );
+$comma_row      = Static_Site_Importer_Form_Seeder::seed( Static_Site_Importer_Form_Manifest_Validator::validate_forms_manifest( array( 'forms' => $comma_entities ) ) )['forms'][0] ?? array();
+$comma_block    = parse_blocks( (string) ( $comma_row['block_markup'] ?? '' ) )[0] ?? array();
+$checks['donation amounts with a decimal comma keep their value'] = array( 7.5, 1250 ) === ( $comma_block['attrs']['oneTimeDonation']['amounts'] ?? null ) && 'EUR' === ( $comma_block['attrs']['currency'] ?? '' );
 // The source finding stays for audit, but reads as a conversion.
 $donation_finding = $donation_gate->diagnostics()[0] ?? array();
 $checks['resolved form reads as a conversion'] = 'info' === ( $donation_finding['severity'] ?? '' ) && 'native_conversion' === ( $donation_finding['loss_class'] ?? '' ) && 'native_conversion' === ( $donation_finding['diagnostic_class'] ?? '' ) && 'html_form_fallback' === ( $donation_finding['diagnostic_code'] ?? '' ) && str_starts_with( (string) ( $donation_finding['message'] ?? '' ), 'Converted to a working WordPress form block' ) && 'native_conversion' === ( $donation_finding['repair_bucket'] ?? '' );
