@@ -113,6 +113,22 @@ test('a match excuses only rows of the same content kind and new-page template, 
   assert.equal(authoringParityPasses([forged, rows[2]]), false);
 });
 
+test('matching singleton templates can establish a shared authoring layout', () => {
+  const probe = { ...at(320, 800), date: 1 };
+  const directory = at(180, 1080);
+  const rows = pageRows(probe, { 'single-post-muffins': [probe], 'single-post-scones': [probe], 'single-post-bakers': [directory] })
+    .map(row => ({ ...row, cluster: row.cluster.replace('page × ', 'post × '), probe_template: 't//single' }));
+  const [muffins, scones, bakers] = rows;
+  assert.deepEqual(failing(rows), []);
+  assert.equal(authoringParityPasses(rows), true);
+  assert.deepEqual(failing([muffins, bakers]), ['/single-post-bakers-0/'], 'one matching post does not establish a shared layout');
+  assert.deepEqual(failing([muffins, { ...scones, probe_template: 't//single-recipe' }, bakers]), ['/single-post-bakers-0/']);
+  assert.deepEqual(failing([muffins, { ...scones, landmarks: { imported: directory, new_post: probe } }, bakers]), ['/single-post-bakers-0/'], 'an unsubstantiated pass cannot corroborate a layout');
+  const otherLayout = { ...at(400, 640), date: 1 };
+  const otherScones = { ...scones, landmarks: { imported: otherLayout, new_post: otherLayout } };
+  assert.deepEqual(failing([muffins, otherScones, bakers]), ['/single-post-bakers-0/'], 'two distinct passing layouts do not establish a shared one');
+});
+
 test('an inline paragraph is not measured as the content column', async () => {
   const browser = await chromium.launch();
   try {
