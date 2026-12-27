@@ -293,6 +293,46 @@ test('a decorative inline SVG matches the editor image that draws the same shape
   }
 });
 
+// An icon imported to the media library: the editor image points at the
+// uploaded `.svg` file. The file's shapes decide, as a data URL's do, so an
+// icon the front end lost, swapped or recolored is still reported, and so is
+// one whose file can't be read.
+test('a decorative inline SVG matches the editor image whose SVG file draws the same shapes', async (t) => {
+  let browser;
+  try { browser = await (await import('playwright')).chromium.launch(); } catch (error) { t.skip(`chromium unavailable: ${error.message.split('\n')[0]}`); return; }
+  try {
+    const page = await browser.newPage();
+    const icon = (d, attributes = '') => `<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" aria-hidden="true" ${attributes}><path d="${d}"></path><path d="m12 5 7 7-7 7"></path></svg>`;
+    const arrow = 'M5 12h14';
+    const requested = [];
+    let html = '';
+    await page.route('**/*', (route) => {
+      const { hostname, pathname } = new URL(route.request().url());
+      if (route.request().resourceType() === 'fetch') requested.push(hostname + pathname);
+      if (pathname === '/') return route.fulfill({ contentType: 'text/html', body: `<main style="color: rgb(12, 18, 26)">${html}</main>` });
+      if (pathname.endsWith('/arrow.svg')) return route.fulfill({ contentType: 'image/svg+xml', body: `<?xml version="1.0"?>${icon(arrow)}` });
+      return route.fulfill({ status: 404, body: icon(arrow) });
+    });
+    const sample = async (content) => {
+      html = content;
+      await page.goto('http://site.test/');
+      return page.locator('main').evaluate(sampleCanvas);
+    };
+    const image = (src) => `<p>Shop</p><figure><img alt="" width="16" height="16" src="${src}"></figure>`;
+    const missing = async (src, content) => canvasParityMismatches(await sample(image(src)), await sample(`<p>Shop</p>${content}`)).length;
+    assert.equal(await missing('/uploads/arrow.svg', icon(arrow, 'class="arrow"')), 0, 'same shapes, same color');
+    assert.equal(await missing('/uploads/arrow.svg', icon('M4 12h16')), 1, 'another icon');
+    assert.equal(await missing('/uploads/arrow.svg', icon(arrow, 'style="color: rgb(242, 238, 230)"')), 1, 'another color');
+    assert.equal(await missing('/uploads/arrow.svg', ''), 1, 'no icon');
+    assert.equal(await missing('/uploads/lost.svg', icon(arrow)), 1, 'a file that is not there');
+    assert.equal(await missing('http://other.test/arrow.svg', icon(arrow)), 1, 'another origin');
+    assert.equal(await missing('/uploads/photo.png', icon(arrow)), 1, 'a photo');
+    assert.deepEqual([...new Set(requested)], ['site.test/uploads/arrow.svg', 'site.test/uploads/lost.svg'], 'only same-origin SVG files are read');
+  } finally {
+    await browser.close();
+  }
+});
+
 // Issue #3958: the front end keeps a paragraph that only carries a link
 // boxless (`display: contents`) and the editor canvas gives the same paragraph
 // a block box so it can take focus (blocks-engine#8185). The visitor still

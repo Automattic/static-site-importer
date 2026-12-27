@@ -32,7 +32,9 @@
 // editor and inline `<svg>` on the front end. Pages carry many icons that are
 // not images in the editor, so one is sampled as `decorative`: it can account
 // for an editor image that draws the same shapes, and is never itself required.
-// `artwork` is a hash of those shapes, read from the image's SVG data URL.
+// `artwork` is a hash of those shapes, read from the image's SVG data URL or, for
+// an icon imported to the media library, from its same-origin `.svg` file. An
+// image whose file can't be read has no artwork, so it still has to match an image.
 //
 // A boxless element (`display: contents`) has no rectangle of its own, yet a
 // visitor reads its content. The front end keeps a paragraph that only
@@ -67,7 +69,7 @@
 // paragraph is sampled as a `controlLabel`, and each text run in a control
 // outside the sampled elements as `control`. Like a decorative icon, a run can
 // account for a control label and is never itself required.
-export function sampleCanvas(root) {
+export async function sampleCanvas(root) {
   const blockSettings = (e) => !!e.closest('.components-placeholder .components-base-control');
   const visible = (e) => {
     if (e.getBoundingClientRect().width > 0) return true;
@@ -143,29 +145,37 @@ export function sampleCanvas(root) {
     for (const c of shapes.join(';')) hash = ((hash * 33) ^ c.codePointAt(0)) >>> 0;
     return hash.toString(36);
   };
-  const artwork = (e) => {
-    if (e.tagName === 'svg') return shapesHash(e);
+  const files = new Map();
+  const readFile = (url) => {
+    if (!files.has(url)) files.set(url, fetch(url).then((response) => (response.ok ? response.text() : null)).catch(() => null));
+    return files.get(url);
+  };
+  const svgSource = async (e) => {
     const [, base64, data] = /^data:image\/svg\+xml[^,]*?(;base64)?,(.*)$/s.exec(e.getAttribute('src') ?? '') ?? [];
-    if (data === undefined) return null;
+    if (data !== undefined) return base64 ? new TextDecoder().decode(Uint8Array.from(atob(data), (c) => c.charCodeAt(0))) : decodeURIComponent(data);
+    if (!e.src) return null;
+    const { origin, pathname, href } = new URL(e.src);
+    return origin === window.origin && /\.svg$/i.test(pathname) ? readFile(href) : null;
+  };
+  const artwork = async (e) => {
+    if (e.tagName === 'svg') return shapesHash(e);
     try {
-      const source = base64
-        ? new TextDecoder().decode(Uint8Array.from(atob(data), (c) => c.charCodeAt(0)))
-        : decodeURIComponent(data);
-      return shapesHash(new DOMParser().parseFromString(source, 'text/html'));
+      const source = await svgSource(e);
+      return source && shapesHash(new DOMParser().parseFromString(source, 'text/html'));
     } catch {
       return null;
     }
   };
-  const samples = [...root.querySelectorAll('h1,h2,p,label,figure img,svg')]
+  const samples = (await Promise.all([...root.querySelectorAll('h1,h2,p,label,figure img,svg')]
     .filter((e) => visible(e) && !blockSettings(e))
-    .map((e) => {
+    .map(async (e) => {
       const sample = { text: text(e), tag: e.tagName.toUpperCase(), color: getComputedStyle(e).color, font: getComputedStyle(e).fontFamily };
-      const drawn = ['IMG', 'SVG'].includes(sample.tag) ? artwork(e) : null;
+      const drawn = ['IMG', 'SVG'].includes(sample.tag) ? await artwork(e) : null;
       if (drawn) sample.artwork = drawn;
       if (isControlLabel(e)) sample.controlLabel = true;
       if (sample.tag === 'SVG' && e.getAttribute('role') !== 'img') sample.decorative = true;
       return sample;
-    })
+    })))
     .filter((sample) => !sample.decorative || sample.artwork);
   return [...samples, ...controlRuns()];
 }
