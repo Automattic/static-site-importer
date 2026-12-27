@@ -179,12 +179,73 @@ export async function selectImage(page, image) {
 // ID, not its place in the list: a replacement can leave an earlier image with
 // no width (a source margin wider than the new picture), and every later place
 // in a list of visible images would then name another block, or none.
+//
+// A loop (core/post-template, woocommerce/product-template) draws its one
+// template block once per item, all with the same client ID: the active item
+// holds the real block, and every item has a preview whose content is inert.
+// Such a block is probed once, on the copy outside every inert subtree, which
+// is the one an owner can select. When no such copy is visible, a visible
+// preview stands for the block, and the click it cannot take reports it.
 export async function probedImages(frame, limit = SAVED_IMAGE_PROBES) {
-  const ids = await visible(frame.locator('[data-type="core/image"]:not([inert])')).evaluateAll((list) => list.flatMap((figure, index) => {
-    for (let node = figure; node; node = node.parentElement) if (getComputedStyle(node).opacity === '0') return [];
-    return [{ index, id: figure.dataset.block }];
-  }));
-  return ids.slice(0, limit).map(({ index, id }) => ({ index, image: frame.locator(`[data-block="${id}"]`) }));
+  const probes = await visible(frame.locator('[data-type="core/image"]:not([inert])')).evaluateAll((list) => {
+    const copies = new Map();
+    list.forEach((figure, index) => {
+      const id = figure.dataset.block;
+      copies.set(id, [...(copies.get(id) ?? []), { figure, index, live: !figure.closest('[inert]') }]);
+    });
+    return [...copies].flatMap(([id, shown]) => {
+      const { figure, index, live } = shown.find((copy) => copy.live) ?? shown[0];
+      for (let node = figure; node; node = node.parentElement) if (getComputedStyle(node).opacity === '0') return [];
+      const looped = figure.ownerDocument.querySelectorAll(`[data-block="${CSS.escape(id)}"]`).length > 1;
+      return [{ index, id, live, looped }];
+    });
+  });
+  return probes.slice(0, limit).map(({ index, id, live, looped }) => {
+    const block = frame.locator(`[data-block="${id}"]${live ? ':not([inert] *)' : ''}`);
+    return { index, looped, image: live ? block : visible(block).first() };
+  });
+}
+
+// Replaces an image from the Media Library as an owner does, saves, and
+// requires the front end to show the replacement. `frontPaths` loads the front
+// end and lists its images' site paths.
+//
+// The front end may already show the chosen picture: an earlier probe chose
+// the same one. That would hide a loop whose rendering ignores the saved
+// template (a value stored per item, say), so a looped image must add copies
+// of the picture, which must then differ from the one it holds: an imported
+// image can have no attachment ID, and the library does not mark its own
+// picture as selected.
+export async function replaceImage(page, { image, looped = false }, base, frontPaths) {
+  const before = looped ? await frontPaths() : [];
+  await selectImage(page, image);
+  const own = looped ? await image.locator('img').first().getAttribute('src') : null;
+  await page.getByRole('button', { name: /replace/i }).first().click();
+  await page.getByRole('menuitem', { name: /media library/i }).click();
+  const dialog = page.getByRole('dialog');
+  await dialog.waitFor();
+  // The modal can open on "Upload files"; choosing from the library is a tab away.
+  await dialog.getByRole('tab', { name: /media library/i }).click();
+  // Replace opens with the image's current attachment selected, and
+  // clicking a selected attachment deselects it, leaving Select
+  // disabled: choose one that is not selected, and wait for it to
+  // be checked before selecting.
+  const choices = dialog.locator('.attachment:not(.selected)');
+  await choices.first().waitFor();
+  const at = own === null ? 0 : await choices.evaluateAll((list, { own, base }) => {
+    // A registered size of a picture is the same picture.
+    const file = (url) => new URL(url, base).pathname.replace(/-\d+x\d+(?=\.\w+$)/, '');
+    return list.findIndex((item) => file(window.wp.media.attachment(item.dataset.id).get('url')) !== file(own));
+  }, { own, base });
+  if (at < 0) throw unobserved('The Media Library has no other picture to replace the looped image with');
+  await choices.nth(at).click();
+  await dialog.locator('.attachment[aria-checked="true"]').first().waitFor();
+  await dialog.getByRole('button', { name: /select|replace/i }).last().click();
+  await saveEdit(page);
+  const replaced = await image.locator('img').first().getAttribute('src');
+  const path = replaced && new URL(replaced, base).pathname;
+  const copies = (paths) => paths.filter((shown) => shown === path).length;
+  if (!path || copies(await frontPaths()) <= copies(before)) throw new Error('Replacement image absent from frontend');
 }
 // Blocks of each probed type (heading, paragraph, button, group) whose style controls are set.
 const BLOCK_CONTROL_PROBES = 3;
@@ -531,34 +592,16 @@ export async function editorPages(wpUrl, site, wpCli, report = () => {}, cells, 
         // the fix without naming any image at all. Each probe reports its own
         // image by src or anchor, so a failure points at the defect.
         if (blocks.some((b) => b.name === 'core/image')) {
-          for (const { index, image } of await probedImages(frame)) {
+          const frontPaths = async () => {
+            const front = await browser.newPage();
+            try {
+              await loadFront(front, url);
+              return frontendImagePaths(await front.locator('img').evaluateAll((list) => list.map((i) => i.src)), front.url());
+            } finally { await front.close(); }
+          };
+          for (const { index, image, looped } of await probedImages(frame)) {
             const identity = await image.evaluate((figure) => ({ src: figure.querySelector('img')?.getAttribute('src') ?? null, anchor: figure.querySelector('a[href]')?.getAttribute('href') ?? null })).catch(() => ({}));
-            await check('editor_saved_image', async () => {
-              await selectImage(page, image);
-              await page.getByRole('button', { name: /replace/i }).first().click();
-              await page.getByRole('menuitem', { name: /media library/i }).click();
-              const dialog = page.getByRole('dialog');
-              await dialog.waitFor();
-              // The modal can open on "Upload files"; choosing from the library is a tab away.
-              await dialog.getByRole('tab', { name: /media library/i }).click();
-              // Replace opens with the image's current attachment selected, and
-              // clicking a selected attachment deselects it, leaving Select
-              // disabled: choose one that is not selected, and wait for it to
-              // be checked before selecting.
-              const choice = dialog.locator('.attachment:not(.selected)').first();
-              await choice.waitFor();
-              await choice.click();
-              await dialog.locator('.attachment[aria-checked="true"]').first().waitFor();
-              await dialog.getByRole('button', { name: /select|replace/i }).last().click();
-              await saveEdit(page);
-              const replaced = await image.locator('img').first().getAttribute('src');
-              const front = await browser.newPage();
-              try {
-                await loadFront(front, url);
-                const paths = frontendImagePaths(await front.locator('img').evaluateAll((list) => list.map((i) => i.src)), front.url());
-                if (!replaced || !paths.includes(new URL(replaced, wpUrl).pathname)) throw new Error('Replacement image absent from frontend');
-              } finally { await front.close(); }
-            }, imageSubject(wpUrl, identity, index));
+            await check('editor_saved_image', () => replaceImage(page, { image, looped }, wpUrl, frontPaths), imageSubject(wpUrl, identity, index));
             // A failed probe can leave the media modal open: dismiss it so the
             // next probe fails on its own image, not on a leftover overlay.
             if (await page.getByRole('dialog').count()) {
