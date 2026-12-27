@@ -40,6 +40,13 @@ foreach ( $cases as $name => list( $image, $painted ) ) {
 	$checks[ $name . ( $painted ? ' is painted' : ' is left out' ) ] = $painted ? $matched : ! str_contains( $styled['css'], 'url(' );
 	$checks[ $name . ' overlay validates' ] = null !== Static_Site_Importer_Form_Presentation_Overlay::validate_overlay( $styled );
 }
+// A flex or grid select fills its field: Jetpack's box around it holds one
+// child, which the source's own display would shrink to the longest option.
+foreach ( array( 'flex' => 'block', 'inline-flex' => 'inline-block', 'grid' => 'block' ) as $display => $box ) {
+	$css = $seed( str_replace( 'appearance:auto;', 'appearance:auto; display:' . $display . ';', $fixture ) )[1]['provider_layout_overlay_css']['css'];
+	preg_match( '/__control-1\{([^}]*)\}/', $css, $match );
+	$checks[ $display . ' select box is ' . $box ] = 1 === preg_match( '/display:' . $box . '(?:!important)?(?:;|$)/', $match[1] ?? '' );
+}
 if ( in_array( '--json', $argv, true ) ) {
 	echo json_encode( array( 'overlay' => $overlay, 'markup' => $row['block_markup'] ) );
 	exit;
