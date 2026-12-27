@@ -12,7 +12,12 @@ import { checkImport } from '../checks.mjs';
 // browser, a phone at 390px and a desktop at 768px.
 const ENGINE = `
 import fs from 'node:fs';
-export async function checkFidelity({ directory, candidateUrl, routes, widths }) {
+export async function checkFidelity({ directory, stage, candidateUrl, routes, widths }) {
+  // The export matches its frozen reference in this fixture. Capture checks
+  // have no candidate URL and must not navigate to the imported site.
+  if (stage === 'capture') return { scores: routes.flatMap((route) => widths.map((viewport) => ({
+    stage, route, viewport, state: 'baseline', profile: viewport === 390 ? 'mobile' : 'desktop', pass: true, failures: [],
+  }))), pending: [] };
   const { chromium } = await import('playwright');
   const browser = await chromium.launch();
   const scores = [];
