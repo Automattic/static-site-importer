@@ -81,6 +81,7 @@ namespace {
 		function wp_styles(): object {
 			return $GLOBALS['ssi_test_styles'] ??= new class() {
 				public array $registered = array();
+				public array $queue      = array();
 				public string $base_url  = 'https://example.test';
 				public function get_data( string $handle, string $key ) { return 'after' === $key ? array( '.woo-after{color:blue}' ) : false; }
 			};
@@ -208,7 +209,12 @@ namespace {
 			$GLOBALS['ssi_test_registered'][ $handle ] = array();
 			$GLOBALS['ssi_test_enqueued'][ $handle ]   = true;
 		}
+		wp_styles()->queue = array( 'static-site-importer-theme', 'woocommerce-general' );
 		\Static_Site_Importer_Product_Grid_Runtime::enqueue_layout();
+		if ( 'source page' === $label ) {
+			// Later layers win, so a source that layers its own rules needs WooCommerce's layer named first.
+			$assert( '@layer woocommerce;' === ( $GLOBALS['ssi_test_inline_styles'][ wp_styles()->queue[0] ] ?? '' ), 'woocommerce-layer-is-declared-before-the-source-stylesheet' );
+		}
 		foreach ( $woo_styles as $handle => $style ) {
 			$layered = $GLOBALS['ssi_test_inline_styles'][ 'static-site-importer-' . $handle ] ?? null;
 			if ( 'source page' === $label ) {
@@ -221,6 +227,28 @@ namespace {
 		$assert( ( 'source page' === $label ? array() : array( 'woocommerce-general' ) ) === $GLOBALS['ssi_test_registered']['static-site-importer-product-grid']['deps'], 'product-grid-follows-plain-woo-only-on-' . str_replace( ' ', '-', $label ) );
 	}
 	unset( $GLOBALS['ssi_test_account_page'], $GLOBALS['_wp_current_template_id'] );
+
+	// WooCommerce puts its own cart template, which adds a page title, before the
+	// theme's. An imported cart page already carries the source's title.
+	function wc_get_page_id( string $page ): int { return 'cart' === $page ? 6 : 7; }
+	function get_queried_object_id(): int { return $GLOBALS['ssi_test_page']; }
+	function get_post_meta( int $id ): string { return $GLOBALS['ssi_test_route']; }
+	function get_stylesheet(): string { return 'imported'; }
+	function get_block_template( string $id ): ?object { return $GLOBALS['ssi_test_templates'][ $id ] ?? null; }
+	$hierarchy = array( 'cart', 'page-cart', 'page-cart.php', 'page-6.php', 'page.php' );
+	$plugin    = array( 'woocommerce/woocommerce//page-cart' => (object) array( 'source' => 'plugin' ) );
+	foreach (
+		array(
+			'imported cart'         => array( 6, 'cart/index.html', $plugin, array( 'page-6.php', 'page.php' ) ),
+			'store cart'            => array( 6, '', $plugin, $hierarchy ),
+			'another page'          => array( 9, 'cart/index.html', $plugin, $hierarchy ),
+			'theme cart template'   => array( 6, 'cart/index.html', array( 'imported//page-cart' => (object) array( 'source' => 'theme' ) ), array( 'page-cart', 'page-cart.php', 'page-6.php', 'page.php' ) ),
+			'owner edited template' => array( 6, 'cart/index.html', array( 'woocommerce/woocommerce//page-cart' => (object) array( 'source' => 'custom' ) ), array( 'page-cart', 'page-cart.php', 'page-6.php', 'page.php' ) ),
+		) as $label => $case
+	) {
+		list( $GLOBALS['ssi_test_page'], $GLOBALS['ssi_test_route'], $GLOBALS['ssi_test_templates'], $expected ) = $case;
+		$assert( $expected === \Static_Site_Importer_Product_Grid_Runtime::imported_store_page_templates( $hierarchy ), 'page-templates-for-' . str_replace( ' ', '-', $label ) );
+	}
 
 	if ( $failures ) {
 		fwrite( STDERR, implode( "\n", $failures ) . "\n" );

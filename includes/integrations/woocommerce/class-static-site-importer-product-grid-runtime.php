@@ -80,6 +80,7 @@ final class Static_Site_Importer_Product_Grid_Runtime {
 		add_filter( 'woocommerce_single_product_zoom_enabled', array( self::class, 'photo_zoom' ), 20 );
 		add_filter( 'woocommerce_get_price_html', array( self::class, 'price_affixes' ), 10, 2 );
 		add_action( 'wp_enqueue_scripts', array( self::class, 'enqueue_layout' ), 20 );
+		add_filter( 'page_template_hierarchy', array( self::class, 'imported_store_page_templates' ), 20 );
 		add_action( 'enqueue_block_assets', array( self::class, 'enqueue_editor_layout' ) );
 	}
 
@@ -1097,6 +1098,8 @@ JS;
 	 * them inside a cascade layer instead: the unlayered source rules then win
 	 * wherever they set a property, and every WooCommerce rule still applies
 	 * where the source says nothing (store notice, select2, cart tables).
+	 * A source that layers its own rules must still win, and later layers beat
+	 * earlier ones, so the WooCommerce layer is declared before any stylesheet.
 	 * Surfaces WooCommerce renders itself keep the plain stylesheets.
 	 */
 	public static function layer_store_styles(): void {
@@ -1105,6 +1108,11 @@ JS;
 		}
 		$handles = array( 'woocommerce-layout', 'woocommerce-smallscreen', 'woocommerce-general', 'woocommerce-blocktheme' );
 		$styles  = wp_styles();
+		$order   = 'static-site-importer-woocommerce-order';
+		wp_register_style( $order, false, array(), '1' );
+		wp_enqueue_style( $order );
+		wp_add_inline_style( $order, '@layer woocommerce;' );
+		$styles->queue = array_values( array_unique( array_merge( array( $order ), $styles->queue ) ) );
 		foreach ( $handles as $handle ) {
 			$style = $styles->registered[ $handle ] ?? null;
 			if ( ! wp_style_is( $handle, 'enqueued' ) || ! is_object( $style ) || ! is_string( $style->src ) || '' === $style->src ) {
@@ -1150,9 +1158,41 @@ JS;
 		return str_starts_with( $template, 'woocommerce/woocommerce//' );
 	}
 
-	/** Size native product links relative to the imported image box. */
+	/**
+	 * Render an imported cart or checkout page with the theme's page template.
+	 *
+	 * WooCommerce puts its own template first for both pages, and that adds a
+	 * page title above a page that already carries the source's. A template the
+	 * theme or the site owner supplies for the page still applies.
+	 *
+	 * @param mixed $templates Template hierarchy, most specific first.
+	 * @return mixed
+	 */
+	public static function imported_store_page_templates( mixed $templates ): mixed {
+		$id = get_queried_object_id();
+		if ( ! is_array( $templates ) || $id <= 0 || '' === (string) get_post_meta( $id, '_static_site_importer_source_route', true ) ) {
+			return $templates;
+		}
+		foreach ( array( 'cart', 'checkout' ) as $page ) {
+			if ( (int) wc_get_page_id( $page ) !== $id ) {
+				continue;
+			}
+			$supplied  = static function ( string $slug ): bool {
+				$edited = get_block_template( 'woocommerce/woocommerce//' . $slug );
+				return null !== get_block_template( get_stylesheet() . '//' . $slug ) || ( null !== $edited && 'custom' === $edited->source );
+			};
+			$templates = array_values( array_filter( $templates, static fn( $template ): bool => ! in_array( preg_replace( '/\.php$/', '', (string) $template ), array( $page, 'page-' . $page ), true ) || $supplied( (string) preg_replace( '/\.php$/', '', (string) $template ) ) ) );
+		}
+		return $templates;
+	}
+
+	/**
+	 * Size native product links relative to the imported image box, and let
+	 * WooCommerce's controls use the page's font width as the source's do:
+	 * a browser resets it on form controls, which can select another font face.
+	 */
 	public static function layout_css(): string {
-		return '.ssi-purchase-quantity{display:contents;}.ssi-purchase-quantity-label{display:block;}.ssi-pinned-resting{visibility:hidden;}'
+		return ':where(button,input,select,textarea){font-stretch:inherit;}.ssi-purchase-quantity{display:contents;}.ssi-purchase-quantity-label{display:block;}.ssi-pinned-resting{visibility:hidden;}'
 			. '.' . self::CARD_CLASS . '.' . self::CARD_CLASS . '.wc-block-components-product-image > a{display:block;width:100%;height:100%;}';
 	}
 }
