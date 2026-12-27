@@ -4,13 +4,14 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { parse } from 'parse5';
 import { editorPages } from './editor.mjs';
 import { authoringParity, frontPageOnly } from './authoring-parity.mjs';
 import { authoringParityFindings, notApplicable } from '../../lib/authoring-parity.mjs';
 import { blockShape, blockSubject } from './shape.mjs';
 import { coreHtmlFindings } from './core-html.mjs';
-import { compareImports, excess, measurementOf, parityClassReports, progressSummary } from './progress.mjs';
+import { compareImports, excess, measurementOf, parityClassReports, progressSummary, sameView } from './progress.mjs';
 import { wrapperWeight, repeatedStructures, QUALITY } from './quality.mjs';
 import { canonicalSiteUrl, findingSignature, routeDocument } from './lib.mjs';
 import { importedSourceRoutes, mediaLibraryFindings, pageIdentityFindings, receiptRoute, siteIdentityFindings, sitePlanPages, wordpressSnapshot } from './site-metadata.mjs';
@@ -24,7 +25,7 @@ import { capturedPopupsFindings } from './captured-popups.mjs';
 import { capturedTabsFindings } from './captured-tabs.mjs';
 
 import { SOURCE_UNOBSERVED, WIDTHS, compareInvocation, visualCells } from './visual.mjs';
-import { logSourceObservations, sourceObservationsFor } from './source-observations.mjs';
+import { logSourceObservations, sourceObservationsDir, sourceObservationsFor } from './source-observations.mjs';
 import { assertClientBrowser, clientCommand, installChromium, installClient, rethrowMissingBrowser } from './playwright.mjs';
 import { fixedViewports, servedCandidates, withCandidateRoutes } from './candidate-routes.mjs';
 import { whileServed } from './studio.mjs';
@@ -565,6 +566,39 @@ export function compareResult(run, reportPath, { timeoutMs, elapsedMs }) {
   }
 }
 
+// The optional capture-side measurement must never turn a scored import into
+// an unmeasured one. Keep any failure to run it beside that cell's scores.
+export function observeCaptureParity(cells, { capture, clientEntry, out, timeoutMs }) {
+  const failing = cells.filter((cell) => parityCellReports(cell).some((report) => report.measured !== false && !report.stage));
+  if (!failing.length) return;
+  const scopeFile = path.resolve(out, 'capture-attribution-scope.json');
+  const resultFile = path.join(capture, 'compare', 'capture-attribution.json');
+  try {
+    fs.writeFileSync(scopeFile, JSON.stringify([{ cells: failing.map(({ route, width, scores }) => ({ route, width,
+      views: scores.filter((score) => score.failures?.length).map(({ profile, state }) => ({ profile, state })),
+    })) }]));
+    // Compare already prepared the installed client's browser. Do not run
+    // browser setup again just to read observations on a cache hit.
+    const script = fileURLToPath(new URL('./scoped-compare.mjs', import.meta.url));
+    const run = spawnSync(process.execPath, [script, fs.realpathSync(clientEntry), path.resolve(capture), '--capture', scopeFile, sourceObservationsDir()], { encoding: 'utf8', maxBuffer: 64 << 20, timeout: timeoutMs });
+    fs.writeFileSync(path.join(out, 'capture-attribution.log'), `${run.stdout || ''}\n${run.stderr || ''}`);
+    if (run.error || run.status !== 0) throw new Error(run.error?.code ?? `Capture stage exited with ${run.signal ?? run.status}`);
+    const { results } = JSON.parse(fs.readFileSync(resultFile, 'utf8'));
+    const observedCells = new Map(results.map((result) => [`${result.route}@${result.width}`, result]));
+    for (const cell of failing) {
+      const observed = observedCells.get(`${cell.route}@${cell.width}`);
+      cell.scores = cell.scores.map((score) => {
+        const match = observed?.scores?.filter((other) => sameView(score, other));
+        if (match?.length !== 1 || !Array.isArray(match[0].failures) || (!match[0].pass && !match[0].failures.length)) return score;
+        return { ...score, capture_failures: match[0].pass ? [] : match[0].failures };
+      });
+      if (observed?.error || cell.scores.some((score) => score.failures?.length && !score.capture_failures)) cell.capture_attribution_error = observed?.error || 'Missing capture score for a failing view';
+    }
+  } catch (error) {
+    for (const cell of failing) cell.capture_attribution_error = error.message;
+  }
+}
+
 function readPrevious(file) {
   try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch (error) { throw new Error(`evaluate_before_unreadable: ${file}: ${error.message}`); }
 }
@@ -830,12 +864,22 @@ async function measureImport(args, getClient, freezeReference) {
   }
 
   if (visual.length && visual.every((cell) => cell.verified && !drifted.has(`${cell.route}@${cell.width}`))) measuredCheck('visual_parity');
+  if (measured.reference) {
+    const identity = createHash('sha256').update(JSON.stringify([receipt, measured.reference])).digest('hex');
+    for (const cell of visual) cell.capture_identity = identity;
+  }
+  observeCaptureParity(visual.filter((cell) => !drifted.has(`${cell.route}@${cell.width}`)), { capture, clientEntry, out: args.out, timeoutMs });
   timings.visual_parity = Date.now() - mark; mark = Date.now();
   // Compare scores are keyed by the frozen reference route, not by the
   // WordPress permalink that the page predicates need for frontend probes.
   for (const cell of visual) {
     if (drifted.has(`${cell.route}@${cell.width}`)) continue;
-    for (const partial of parityCellReports(cell)) report({ stage: 'materialization', check: 'visual_parity', ...partial, route: importedRoutes.get(cell.route) ?? cell.route, source_route: cell.route, width: cell.width });
+    const route = importedRoutes.get(cell.route) ?? cell.route;
+    if (scope) {
+      const selected = scope.filter((s) => selects(s, ['visual_parity']) && s.cells.some((c) => matchesCell(c, route, cell.route, cell.width)));
+      if (selected.every((s) => s.signature != null)) cell.parity_signatures = selected.map((s) => s.signature);
+    }
+    for (const partial of parityCellReports(cell)) report({ stage: 'materialization', check: 'visual_parity', ...partial, route, source_route: cell.route, width: cell.width });
   }
   // Phone cells compared with the source's fixed-width viewport
   // (candidate-routes.mjs): the viewport itself is one advisory, with the

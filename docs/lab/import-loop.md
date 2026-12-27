@@ -1800,15 +1800,33 @@ proof and regression rules.
 Parity findings are split by the scorer's failure class (title, link, motion,
 text content, image geometry, and any others it emits), each class its own
 finding, signature, and owner — title is the imported site's identity, so it is
-owned by `static-site-importer` while the rest stay with `blocks-engine`. A fix
-to one class moves its own count; a cell without measured scores stays one
-unverified finding. The pixel-level classes (`pixel_region:<tag>`,
+owned by `static-site-importer` while the other import failures stay with
+`blocks-engine`. A fix to one class moves its own count; a cell without measured
+scores stays one unverified finding. The pixel-level classes (`pixel_region:<tag>`,
 `text_position`, `page_height`) measure drift, not a named element: one upstream
 defect shifts everything below it. Each route × width reports them as one
 blocker, subject `first_divergence:<key>`, keyed by the earliest y where source
 and copy diverge (the region's tag, or `text_position` / `page_height`).
 Evidence keeps every failure (`count`, `failures`), the `first_divergence`
 (`y`, `subject`, `failure`) and each class's failures under `regions`.
+
+After compare, the installed client checks the exported page against the
+frozen reference at `stage: 'capture'`, only for route × width cells with
+scored visual failures. Gates and later evaluations reuse observations in the
+[shared source observations directory](#shared-source-observations), keyed by
+capture, installed client build, route and width. No live source is needed.
+
+Within the same profile and state, a region wholly inside an export failure
+belongs to capture, as do all pixel-level failures when the export already
+fails text position or page height. Named text or image failures move only
+when the export reports the same element and class; animation coverage moves
+when it fails on both sides. A text-count mismatch alone moves nothing.
+Capture-owned failures are `capture_visual_parity` blockers, measured by
+`visual_parity` and routed to the compare client's repository. Other failures
+keep their existing signatures, so one cell can report both owners. The full
+import scores still drive per-view regression checks. An unavailable capture
+check is recorded as `capture_attribution_error`; without export evidence the
+import failures retain their usual attribution and remain measured.
 
 Run:
 
