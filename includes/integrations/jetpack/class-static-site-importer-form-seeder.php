@@ -1067,6 +1067,12 @@ class Static_Site_Importer_Form_Seeder {
 			// The source carrier was hidden; its class cannot follow the new
 			// visitor-facing provider input.
 			unset( $control['class'] );
+		} elseif ( 'button' === ( $control['tag'] ?? null ) && 'combobox' === ( $control['role'] ?? null ) && ! isset( $control['choice_source_selector'] ) && ! empty( $control['options'] ) && is_array( $control['options'] ) ) {
+			// A script-drawn dropdown with no native select behind it: the
+			// producer read its choices from its own popup.
+			$control['options'] = self::shown_choice_options( $control['options'], $control );
+			$control['tag']     = 'select';
+			$control['type']    = 'select';
 		}
 		// The producer names the declaration that hides a control the reader
 		// never sees (a honeypot, or a conditional field only script reveals).
