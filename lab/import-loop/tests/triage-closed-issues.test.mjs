@@ -2,6 +2,7 @@
 // hand-written bugs for unrelated findings. Only the loop's own closed record
 // is reopened; closed hand-written issues are linked from a new one.
 import assert from 'node:assert/strict';
+import { createHmac } from 'node:crypto';
 import test from 'node:test';
 import { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -26,7 +27,7 @@ const quoting = (number, state) => hit(number, state, `> ${LOOP_DISCLOSURE}`);
 const loop = (number, state) => hit(number, state, '## Finding', LOOP_DISCLOSURE);
 const scoped = (number, state, on = site) => hit(number, state, rerouteScope({ site: on, from: url(1) }));
 
-// A pass's inputs and a fake `gh`: `triage` runs one dry-run pass on them.
+// A pass's inputs and a fake `gh`: `triage` can plan or apply its writes.
 function triagePass(t) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'triage-closed-'));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
@@ -58,6 +59,10 @@ case "$1 $2" in
   'api --hostname') echo loop-bot ;;
   'api repos/'*) echo ${release} ;;
   'search issues') cat '${hitsFile}' ;;
+  'issue create') echo '${url(99)}' ;;
+  'issue edit') cp "$5" '${root}/edited-body';;
+  'issue close') printf '%s %s\\n' "$3" "$5" >> '${root}/closed';;
+  'issue comment') : ;;
   'issue view') echo "$3" >> '${root}/views'; if [ -f "${root}/view-$(basename "$3").json" ]; then cat "${root}/view-$(basename "$3").json"; exit; fi
     echo '{"comments":[],"closedByPullRequestsReferences":[{"url":"${fix}","repository":{"name":"${importer}"}}]}' ;;
   'pr view') echo '{"comments":[],"url":"${fix}","state":"MERGED","mergedAt":"2026-12-06T06:28:34Z","mergeCommit":{"oid":"'"$(cat '${mergeFile}')"'"}}' ;;
@@ -67,7 +72,7 @@ esac
 `, { mode: 0o755 });
 
   let runs = 0;
-  const triage = (findings, { hits = [], merge = released, pulls = [], options = [] } = {}) => {
+  const triage = (findings, { hits = [], merge = released, pulls = [], options = [], dryRun = true } = {}) => {
     const work = path.join(root, `work-${runs++}`);
     const findingsFile = path.join(root, 'findings.json');
     fs.writeFileSync(findingsFile, JSON.stringify({ url: site, findings }));
@@ -75,12 +80,12 @@ esac
     fs.writeFileSync(mergeFile, merge);
     fs.writeFileSync(pullsFile, JSON.stringify(pulls));
     fs.mkdirSync(path.join(work, `engine-${release}`, 'php-transformer'), { recursive: true });
-    const run = spawnSync(process.execPath, [path.join(here, 'triage.mjs'), '--dry-run', '--findings', findingsFile,
+    const run = spawnSync(process.execPath, [path.join(here, 'triage.mjs'), ...(dryRun ? ['--dry-run'] : []), '--findings', findingsFile,
       '--source', root, '--blocks-engine', clone('blocks-engine'), '--trunk', release, '--ssi-zip', zip, '--iteration', '1', '--work', work, ...options], {
-      encoding: 'utf8', env: { ...process.env, PATH: `${root}${path.delimiter}${process.env.PATH}`, LOOP_RUNS_DIR: root, IMPORT_LOOP_STUDIO: path.join(root, 'studio') },
+      encoding: 'utf8', env: { ...process.env, PATH: `${root}${path.delimiter}${process.env.PATH}`, LOOP_RUNS_DIR: root, HOMEBOY_STEP_OUTPUT: path.join(work, 'output'), IMPORT_LOOP_STUDIO: path.join(root, 'studio') },
     });
     assert.equal(run.status, 0, run.stderr || run.error?.message);
-    return { work, ...JSON.parse(run.stdout) };
+    return { work, ...JSON.parse(dryRun ? run.stdout : fs.readFileSync(path.join(work, 'triage.json'), 'utf8')) };
   };
   return { root, released, unreleased, triage };
 }
@@ -137,6 +142,70 @@ test('triage does not reuse a hand-written issue based only on a first-divergenc
     const recordFor = (current) => triage([current], { hits: [handWritten, filed] }).decisions[0];
     assert.equal(recordFor(finding).issue_url, filed.url);
     assert.equal(recordFor({ ...finding, occurrences: [{ ...occurrence, width: 390 }] }).record, 'file');
+  });
+});
+
+test('triage keeps one loop issue as a first-divergence finding changes', async (t) => {
+  const { root, triage } = triagePass(t);
+  const page = path.join(root, new URL(site).hostname, 'website', 'index.html');
+  fs.mkdirSync(path.dirname(page), { recursive: true });
+  fs.writeFileSync(page, '<h1>Demo</h1>');
+  const finding = (...widths) => ({
+    signature, stage: 'materialization', check: 'visual_parity', subject: 'first_divergence:div',
+    owner_repo: importer, severity: 'blocker', occurrences: widths.map((width) => ({
+      route: '/', width, evidence: { count: 1, failures: ['pixel region 48,96 96x48 (2 tiles) in div'] },
+    })),
+  });
+  const recorded = (number, ...widths) => {
+    const { work } = triage([finding(...widths)]);
+    return { ...loop(number, 'open'), body: fs.readFileSync(path.join(work, signature, 'issue-facts.md'), 'utf8') };
+  };
+  const older = recorded(7, 390, 768);
+  const newer = recorded(8, 768, 1440);
+  const view = (number, data) => fs.writeFileSync(path.join(root, `view-${number}.json`), JSON.stringify(data));
+  const note = (body) => ({ body, author: { login: 'loop-bot' }, createdAt: '2026-12-24T15:10:00Z' });
+  view(7, { comments: [note(loopCookNote('cook-1', 'No fix.')), note(loopCookNote('cook-2', 'Still no fix.'))] });
+  const pull = { headRefName: 'fix/issue-7-parity', closingIssuesReferences: [{ number: 7 }] };
+  const reroute = note(`<!-- import-loop:rerouted -->\nRerouted for ${site}: tracked at ${url(90)}.`);
+  const closed = path.join(root, 'closed');
+  const edited = path.join(root, 'edited-body');
+  const one = recorded(9, 768);
+  const cells = finding(768).occurrences.map(({ route, width, evidence }) => JSON.stringify([route, width, evidence.failures]));
+  const secret = fs.readFileSync(path.join(root, 'site-id-secret'), 'utf8');
+  const legacyKey = createHmac('sha256', secret).update(JSON.stringify([site, signature, cells])).digest('hex');
+  const legacy = hit(10, 'open', `<!-- import-loop:divergence-record ${legacyKey} -->`, LOOP_DISCLOSURE);
+  for (const [name, widths, hits, picked, duplicates, protection] of [
+    ['losing a cell retains the issue and Cook cap', [768], [older], 7, [], 'cap'],
+    ['no shared failure files a new issue', [1024], [older], 99, []],
+    ['equal overlap prefers the newer issue and closes the older', [768], [older, newer], 8, [7]],
+    ['greater overlap beats recency', [390, 768], [newer, older], 7, [8]],
+    ['an open pull request protects the duplicate', [768], [older, newer], 8, [], 'pull'],
+    ['an open reroute protects the duplicate', [768], [older, newer], 8, [], 'open reroute'],
+    ['a closed reroute does not protect the duplicate', [768], [older, newer], 8, [7], 'closed reroute'],
+    ['a hand-written issue with a copied marker is neither picked nor closed', [768], [{ ...newer, body: newer.body.replace(LOOP_DISCLOSURE, '') }, older], 7, []],
+    ['a legacy exact match is reused without rewriting its body', [768], [legacy], 10, [], 'legacy'],
+  ]) await t.test(name, () => {
+    for (const file of [closed, edited]) fs.rmSync(file, { force: true });
+    if (protection?.endsWith('reroute')) {
+      view(7, { comments: [reroute] });
+      view(90, { state: protection === 'open reroute' ? 'OPEN' : 'CLOSED' });
+    }
+    const { tracked: [record], design } = triage([finding(...widths)], { hits, dryRun: false, pulls: protection === 'pull' ? [pull] : [] });
+    assert.equal(record.issue_url, url(picked));
+    if (protection === 'cap') {
+      assert.deepEqual(design, [{ issue_url: url(7), round: 1 }]);
+      const marker = (body) => body.split('\n').find((line) => line.startsWith('<!-- import-loop:divergence-'));
+      const updated = fs.readFileSync(edited, 'utf8');
+      assert.notEqual(marker(older.body), marker(one.body));
+      assert.equal(updated, older.body.replace(marker(older.body), marker(one.body)));
+    }
+    if (protection === 'legacy') assert.equal(fs.existsSync(edited), false);
+    const closures = fs.existsSync(closed) ? fs.readFileSync(closed, 'utf8').trim().split('\n') : [];
+    assert.equal(closures.length, duplicates.length);
+    for (const [index, number] of duplicates.entries()) {
+      assert.ok(closures[index].startsWith(`${url(number)} `));
+      assert.ok(closures[index].includes(url(picked)));
+    }
   });
 });
 

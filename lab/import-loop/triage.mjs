@@ -7,7 +7,7 @@
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { args, canonicalSiteUrl, waitingLandings, unreleasedFix, cellsAtHead, checkHeads, gh, repoClone, linkedPullRequests, prHealth, collateralAtHead, containsCommit, cookHistory, servedNote, passInstance, withPullRequestNotes, toolsFixNotes, toolsPulls as toolsPullsOf, designScope, ownIssue, relatedIssues, findingSignature, scoredParity, divergenceRecord, sameDivergenceRecord, nearMiss, ownNotCounted, refusalFeedback, trustedAccounts, trustedAuthor, trustedComment, trustedPullRequest, untrustedData, signatureHits, LOOP_DISCLOSURE, PR_TRUST_FIELDS, CAP_NOTICE, DESIGN_NOTICE, NEAR_MISS, REWORK_NOTE, UNREPRODUCED_NOTE } from './lib.mjs';
+import { args, canonicalSiteUrl, waitingLandings, unreleasedFix, cellsAtHead, checkHeads, gh, repoClone, linkedPullRequests, prHealth, collateralAtHead, containsCommit, cookHistory, servedNote, passInstance, withPullRequestNotes, toolsFixNotes, toolsPulls as toolsPullsOf, designScope, ownIssue, relatedIssues, findingSignature, scoredParity, divergenceRecord, divergenceMatches, nearMiss, ownNotCounted, refusalFeedback, trustedAccounts, trustedAuthor, trustedComment, trustedPullRequest, untrustedData, signatureHits, LOOP_DISCLOSURE, PR_TRUST_FIELDS, CAP_NOTICE, DESIGN_NOTICE, NEAR_MISS, REWORK_NOTE, UNREPRODUCED_NOTE } from './lib.mjs';
 
 import { measuredBases } from './bases.mjs';
 import { captureDir } from './capture-dir.mjs';
@@ -98,9 +98,9 @@ function issueCandidates(finding) {
   const search = (signature) => signatureHits(signature);
   const hits = search(finding.signature);
   const record = divergenceRecord(finding, result.url);
-  const matching = hits.filter((hit) => sameDivergenceRecord(hit, record));
-  const byRepo = Object.fromEntries(repoNames.map((repo) => [repo, ownIssue(matching, finding.signature, result.url, [repo], allowlist, unreleasedOf)]));
-  let issue = ownIssue(matching, finding.signature, result.url, repoNames, allowlist, unreleasedOf);
+  const pick = (names) => ownIssue(hits, finding.signature, result.url, names, allowlist, unreleasedOf, record);
+  const byRepo = Object.fromEntries(repoNames.map((repo) => [repo, pick([repo])]));
+  let issue = pick(repoNames);
   const related = relatedIssues(hits, finding.signature, repoNames, allowlist);
   if (!issue && finding.check === 'theme_css_weight' && finding.evidence?.measured_owner === 'static-site-importer') {
     const legacy = findingSignature(finding.stage, finding.check, 'blocks-engine', finding.subject);
@@ -109,7 +109,8 @@ function issueCandidates(finding) {
     issue = ownIssue(legacyHits, legacy, result.url, legacyRepos, allowlist, unreleasedOf);
     related.push(...relatedIssues(legacyHits, legacy, legacyRepos, allowlist));
   }
-  return { issue, byRepo, related: [...new Set(related)] };
+  const duplicates = record ? divergenceMatches(hits, finding.signature, result.url, repoNames, allowlist, record).filter((hit) => hit.state === 'open') : [];
+  return { issue, byRepo, related: [...new Set(related)], divergence: record, duplicates };
 }
 const issueComments = new Map();
 // A trusted comment as the loop wrote it: the full text its public one stands for.
@@ -131,7 +132,7 @@ const linkedOf = (url) => {
   return linked.get(url);
 };
 
-const { reroute, servedBy, reduceAndFile, acceptanceRepro, unresolvedRoute } = issueEffects({ here, args, result, repos, trunk, transformer, reimport, dryRun, log, disclosure, allowlist, unreleased: unreleasedOf });
+const { reroute, servedBy, reduceAndFile, acceptanceRepro, unresolvedRoute, reconcileDivergence } = issueEffects({ here, args, result, repos, trunk, transformer, reimport, dryRun, log, disclosure, allowlist, unreleased: unreleasedOf });
 
 const { stageTools, acceptanceGate, performanceGate } = cookGateEffects({ here, args, bases, reimport, result, studioInstall, trunkTransformer });
 
@@ -456,7 +457,7 @@ const readHistory = (issue, prs) => {
 function prepare(finding) {
   const saved = archived.get(finding.signature);
   const archiveIssue = saved?.issue_url ? { url: saved.issue_url, repository: { name: saved.repo }, state: saved.reopened || saved.awaiting_release ? 'closed' : 'open', number: saved.number, ...(saved.lane === 'tools' ? { lane: 'tools' } : {}) } : null;
-  const { related, ...candidates } = replay ? { issue: archiveIssue } : issueCandidates(finding);
+  const { related, divergence, duplicates, ...candidates } = replay ? { issue: archiveIssue } : issueCandidates(finding);
   const measuredOwner = finding.evidence?.measured_owner ?? null;
   // A closed record whose merged fix this pass's measured base does not
   // contain waits for the release instead of reopening (unreleasedFix).
@@ -475,10 +476,10 @@ function prepare(finding) {
   const record = replay ? () => saved || { status: 'untracked', reason: 'no retained measurement' }
     : route.record === 'file' ? owned
       : () => unresolvedRoute(owned) ?? (repos[route.repo] ? recordEffects[route.record](owned, route.issue, route.reroute ?? pendingFix(route.issue, facts)) : { status: 'untracked', reason: `no repository config for ${route.repo}` });
-  return { finding, facts, owned, route, selected, initial, pullRequestsFor, record };
+  return { finding, facts, owned, route, selected, initial, pullRequestsFor, record, divergence, duplicates };
 }
 
-async function finish({ finding, facts, owned, route, selected, initial, pullRequestsFor }, entry) {
+async function finish({ finding, facts, owned, route, selected, initial, pullRequestsFor, divergence, duplicates }, entry) {
   // A reroute that tracks an existing issue (named by the decision, or filed
   // this pass for the same cause) reads that issue's pull requests and history.
   const recordIssue = !route.reroute ? route.issue
@@ -494,6 +495,10 @@ async function finish({ finding, facts, owned, route, selected, initial, pullReq
   // Archived output is evidence, not a decision; remove the old annotations.
   if (replay) for (const key of ['design', 'excepted', 'deferred', 'intermittent', 'closed_pr', 'near_miss', 'uncooked']) delete item[key];
   if (!replay && item.status === 'tracked') {
+    if (divergence) {
+      const survivor = route.issue?.url === item.issue_url ? route.issue : duplicates.find((hit) => hit.url === item.issue_url);
+      if (entry.filed || survivor) reconcileDivergence(divergence, duplicates, item.issue_url, survivor, entry.rerouted_from, commentsOf);
+    }
     const body = recordIssue?.body ?? (entry.tracks_existing && recordIssue ? gh('issue', 'view', recordIssue.url, '--json', 'body', '--jq', '.body') : undefined);
     // The page saved with the issue, from its record or, before there was one, its body.
     const full = entry.body ?? keptText(body);

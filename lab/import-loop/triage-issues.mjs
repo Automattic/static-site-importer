@@ -5,7 +5,7 @@ import { promisify } from 'node:util';
 import { createHash } from 'node:crypto';
 import { publicId } from './public-text.mjs';
 import { findingFacts, keep, publicDecision, publish } from './finding-record.mjs';
-import { carriesScope, checkRight, checkWrong, divergenceRecord, gh, predicateEnv, relatedLines, reproEnv, rerouteCause, routeDocument, rerouteScope, trustedAuthor, untrustedData, REROUTE_NOTICE } from './lib.mjs';
+import { carriesScope, checkRight, checkWrong, cookHistory, divergenceRecord, gh, linkedPullRequests, predicateEnv, refreshDivergenceRecord, relatedLines, reproEnv, rerouteCause, routeDocument, rerouteScope, trustedAuthor, untrustedData, REROUTE_NOTICE } from './lib.mjs';
 import { quote } from './triage-gate.mjs';
 import { completedAfter, TOOLS_LANE } from './decide.mjs';
 import { candidateWidth, poolWidth, predicateSlots } from '../reduce-finding/concurrency.mjs';
@@ -374,12 +374,35 @@ export function issueEffects({ here, args, result, repos, trunk, transformer, re
     const record = divergenceRecord(finding, result.url);
     const posted = publish(finding.signature, body, facts);
     const file = path.join(dir, publicId() ? 'issue-facts.md' : 'issue.md');
-    if (publicId() || record) fs.writeFileSync(file, record ? `${posted}\n\n${record}\n` : posted);
+    if (publicId() || record) fs.writeFileSync(file, record ? `${posted}\n\n${record.marker}\n` : posted);
     const url = dryRun ? `planned:${repo.github}/${finding.signature}` : run('issue', 'create', '-R', repo.github, '--title', title, '--body-file', file).trim();
     keep(finding.signature, { finding, text: body, tracked: url, issue: extra.rerouted_from });
     if (dryRun) return { status: 'tracked', issue_url: url, filed: true, ...extra };
     log(`filed ${url}`);
     return { status: 'tracked', issue_url: url, number: Number(url.split('/').pop()), filed: true, ...extra };
   }
-  return { reroute, servedBy, reduceAndFile, acceptanceRepro, fileIssue, unresolvedRoute };
+  function reconcileDivergence(record, duplicates, survivor, issue, reroutedFrom, commentsOf) {
+    if (dryRun) return;
+    if (issue) {
+      const body = refreshDivergenceRecord(issue.body, record);
+      if (body !== issue.body) {
+        const file = path.join(args.work, `divergence-${issue.number}.md`);
+        fs.writeFileSync(file, body);
+        run('issue', 'edit', survivor, '--body-file', file);
+      }
+    }
+    for (const duplicate of duplicates) {
+      if (duplicate.url === survivor || duplicate.url === reroutedFrom) continue;
+      if (linkedPullRequests(duplicate.url, allowlist, { forClosure: true, run }).length) continue;
+      const comments = commentsOf(duplicate.url);
+      const targets = comments.flatMap(({ body }) => body.startsWith(REROUTE_NOTICE)
+        ? [...body.matchAll(/tracked at (https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/issues\/\d+)/g)].map((match) => match[1]) : []);
+      const named = cookHistory(comments, result.url).rerouted?.issue;
+      if (named) targets.push(named);
+      // A lookup failure must not turn a live reroute into a duplicate closure.
+      if ([...new Set(targets)].some((url) => JSON.parse(run('issue', 'view', url, '--json', 'state')).state !== 'CLOSED')) continue;
+      run('issue', 'close', duplicate.url, '--comment', `The import loop tracks this finding at ${survivor}. Closing this duplicate.`, '--reason', 'not planned');
+    }
+  }
+  return { reroute, servedBy, reduceAndFile, acceptanceRepro, fileIssue, unresolvedRoute, reconcileDivergence };
 }
