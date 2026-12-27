@@ -288,6 +288,27 @@ test('tools gate: the unchanged Cook base is evaluated once per scope and never 
   assert.deepEqual(calls(), ['candidate']);
 });
 
+test('tools gate: two candidates share the pinned base second sample on the pass', async (t) => {
+  const { tree, corpus, capture, transformer, passFindings, calls, toolsGate } = await gateFixture(t);
+  const base = tree('base', 'base', [wrong, other]);
+  const candidates = [tree('first', 'first', []), tree('second', 'second', [over])];
+  for (const sameTools of [true, false]) {
+    // A new pass for each case. Only a repro with matching tools seeds `again`.
+    const at = { base, corpus, capture, transformer, signature: wrong.signature,
+      findings: passFindings(sameTools ? [wrong, other] : [wrong, other, over]), replay: () => assert.fail('the corpus was replayed') };
+    const cook = sameTools ? tree('matching', 'base', [wrong, other]) : tree('different', 'cook', [wrong, other, over]);
+    assert.equal((await toolsGate({ ...at, candidate: cook, unchanged: true })).pass, false);
+    assert.deepEqual(calls(), [sameTools ? 'base' : 'cook']);
+    for (const [i, candidate] of candidates.entries()) {
+      const { pass, site } = await toolsGate({ ...at, candidate });
+      assert.equal(pass, false);
+      assert.ok(site.differences.includes(`${other.check}: changed or removed measured finding ${other.signature}`));
+      const name = i === 0 ? 'first' : 'second';
+      assert.deepEqual(calls(), [name, ...(!sameTools && i === 0 ? ['base'] : []), name]);
+    }
+  }
+});
+
 // The real checkImport, through the gate, on a two-route pass. Only the
 // external probes are stubbed (the browser, WordPress and the capture client);
 // each logs its name. `state` says what they answer; the site is really served.

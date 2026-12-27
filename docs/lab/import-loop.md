@@ -1458,9 +1458,10 @@ the full evaluation, because every other finding must stay the same, and the
 corpus replay always runs every check. The scope is part of the cache keys, so
 a scoped result never stands in for a full one or for another target's scope.
 
-Evaluations of one pass, including acceptance confirmations on its site, take
-turns on its lock. Their one-hour limit starts when
-an evaluation gets the lock, not while it waits.
+Fresh evaluations of one pass, including acceptance confirmations on its site,
+take turns on its lock. Their one-hour limit starts when an evaluation gets
+the lock, not while it waits. Saved evaluations are read without the lock;
+a gate that had to queue checks again before measuring.
 
 The gates also
 replay each selected frozen capture once through the pinned transformer and
@@ -1487,11 +1488,14 @@ that every self-comparison on both sides reports (each side against its own
 second run) is pre-existing on trunk; one that flips between runs is flaky.
 Neither fails a head, and corpus-pr lists both in the status. The site check
 for a measured target takes the same second sample: when the target changed
-alongside other differences, the base tools and the candidate tools each
-re-evaluate the pass once (`recheckToolsSite`). A non-target difference that
-flips between base runs, or that the candidate's rerun drops, is reported as
-`flaky` on the site verdict and does not fail it; one the candidate repeats
-while the base stays steady still fails. Both halves of the tools gate and the
+alongside other differences, the gate compares the pass's original findings and
+one shared pinned-base evaluation against two fresh candidate evaluations
+(`recheckToolsSite`). The pinned-base sample reuses the unchanged Cook repro
+when the tools files, scope and pass findings match; otherwise the first gate
+that needs it measures and saves it beside the repro evaluations in `tools-gate/`.
+A non-target difference that flips between base runs, or that the candidate's
+rerun drops, is reported as `flaky` on the site verdict and does not fail it;
+one the candidate repeats while the base stays steady still fails. Both halves of the tools gate and the
 corpus no-regression check below apply one flake rule (`splitFlaky` in
 `lab/import-loop/flake.mjs`): a difference that flips between runs, or that
 trunk or the base shows too, is not a regression. Tools Cooks require a configured corpus and run
