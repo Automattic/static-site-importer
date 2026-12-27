@@ -2,6 +2,7 @@
 // asset bytes trigger a template sample, not one comparison per linking route.
 import { createHash } from 'node:crypto';
 import { parse } from 'parse5';
+import { scoredParity } from './lib.mjs';
 import { holdsRoute } from './progress.mjs';
 export const SERVED_DIGESTS_SCHEMA = 'import-loop/served-digests/v3';
 const sha = (text) => createHash('sha256').update(text).digest('hex');
@@ -182,8 +183,13 @@ export function compareScope(base, digests, routes, templateGroups, findingCells
 export function inheritRoutes(base, result, routes, measuredCell, measuredVisual) {
   const findings = new Map(result.findings.map((f) => [f.signature, f]));
   const held = { routes, derived_routes: result.derived_routes };
+  const scored = new Set(result.visual.filter((cell) => !cell.parity_signatures).map((cell) => `${cell.route}@${cell.width}`));
   for (const finding of base.findings || []) {
-    const occurrences = finding.occurrences.filter((o) => holdsRoute(held, routeOf(o)) && !measuredCell(o.route, routeOf(o), o.width, finding));
+    // A full parity remeasurement replaces both owners' old attribution. An
+    // own-signature probe still inherits the other findings in that cell.
+    const occurrences = finding.occurrences.filter((o) => holdsRoute(held, routeOf(o))
+      && !(scoredParity(finding) && scored.has(`${routeOf(o)}@${o.width}`))
+      && !measuredCell(o.route, routeOf(o), o.width, finding));
     if (!occurrences.length) continue;
     const mine = findings.get(finding.signature);
     findings.set(finding.signature, mine ? { ...mine, occurrences: [...mine.occurrences, ...occurrences] } : { ...finding, occurrences });

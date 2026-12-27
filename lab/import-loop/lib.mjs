@@ -230,11 +230,12 @@ export const carriesScope = (body, { site, from, signature, path: lane }) => [..
 // (relatedIssues).
 const carriers = (hits, signature, repoNames, allowlist) => hits.filter((h) => trustedAuthor(h, allowlist) && repoNames.includes(h.repository.name) && (h.body || '').includes(`Loop signature: \`${signature}\``));
 const loopRecord = ({ body }) => Boolean(scopeOf(body)) || (body || '').split(/\r?\n/).includes(LOOP_DISCLOSURE);
+export const scoredParity = (finding) => finding.measured !== false && ['visual_parity', 'capture_visual_parity'].includes(finding.check);
 // The first differing pixel region tells us where to look, not what broke.
 // Reuse the loop's own record of the same measured cells on the same site,
 // never a hand-written issue on the strength of this category alone.
 export function divergenceRecord(finding, site) {
-  if (finding.check !== 'visual_parity' || !finding.subject?.startsWith('first_divergence:')) return null;
+  if (!scoredParity(finding) || !finding.subject?.startsWith('first_divergence:')) return null;
   const cells = finding.occurrences.map(({ route, source_route, width, evidence }) =>
     JSON.stringify([source_route ?? route, width, [...(evidence?.failures || [])].sort()])).sort();
   // A public marker must not let readers test guesses about private evidence.

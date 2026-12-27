@@ -3,8 +3,9 @@
 //
 //   node progress.mjs --runs <dir> [--sites a,b] [--passes <n>] [--json]
 import { spawnSync } from 'node:child_process';
+import { readFileSync } from 'node:fs';
 import { isEntry } from './entry.mjs';
-import { findingSignature } from './lib.mjs';
+import { findingSignature, scoredParity } from './lib.mjs';
 import { mostLeft } from './performance-replay.mjs';
 
 // Counts are actual block instances where evidence supplies a count, not
@@ -137,9 +138,44 @@ const divergenceReport = (classes, width, scores) => {
   };
 };
 
-// A cell's scores as findings: one report per failure class, its failures
-// deduplicated across the scores.
-export const parityClassReports = (scores, width) => {
+const captureOwner = JSON.parse(readFileSync(new URL('./compare-client.json', import.meta.url), 'utf8')).owner_repo;
+const rectangle = (failure) => failure.match(/^pixel region (-?\d+),(-?\d+) (\d+)x(\d+)\b/)?.slice(1).map(Number);
+const contains = ([x, y, w, h], [left, top, width, height]) => left >= x && top >= y && left + width <= x + w && top + height <= y + h;
+// Compare's detail strings name text with quotes and image geometry with
+// an image key before the source coordinates. The copy's measurements vary.
+const elements = (failure) => {
+  const geometry = failure.match(/^(?:image|background) geometry[^:]*: (.*)$/)?.[1];
+  if (geometry) return geometry.split('; ').flatMap((detail) => {
+    const end = detail.indexOf(' source ');
+    return end > 0 ? [detail.slice(0, end)] : [];
+  });
+  return [...failure.matchAll(/(?:: |; )"((?:[^"\\]|\\.)+)"/g)].map((m) => m[1]);
+};
+const fromCapture = (failure, exported) => {
+  if (!exported.length) return false;
+  const { subject } = parityFailureClass(failure);
+  if (PIXEL_LEVEL.test(subject) && exported.some((f) => /^(text position|page height)\b/.test(f))) return true;
+  const rect = rectangle(failure);
+  if (rect) return exported.some((f) => { const outer = rectangle(f); return outer && contains(outer, rect); });
+  const named = /^(?:typography|text|image|background)[ _]/.test(subject) && subject !== 'text_content' ? elements(failure) : [];
+  return exported.some((f) => parityFailureClass(f).subject === subject && (subject === 'motion' || (named.length && elements(f).some((name) => named.includes(name)))));
+};
+
+// Keep the original scores for regression checks; only partition their findings.
+const parityScores = (scores, capture) => scores.map((score) => ({ ...score,
+  failures: (score.failures || []).filter((failure) => fromCapture(failure, score.capture_failures || []) === capture),
+}));
+
+// A cell's scores as findings, deduplicated within each owner across views.
+export function parityClassReports(scores, width) {
+  const product = classReports(parityScores(scores, false), width);
+  const capture = classReports(parityScores(scores, true), width).map((report) => ({ ...report,
+    stage: 'capture', check: 'capture_visual_parity', measurement: 'visual_parity', owner_repo: captureOwner,
+  }));
+  return [...product, ...capture];
+}
+
+function classReports(scores, width) {
   const classes = new Map();
   for (const failure of scores.flatMap((score) => score.failures || [])) {
     const cls = parityFailureClass(failure);
@@ -152,7 +188,7 @@ export const parityClassReports = (scores, width) => {
     if (!PIXEL_LEVEL.test(c.subject)) return [{ owner_repo: c.owner_repo, subject: c.subject, evidence: { count: c.failures.length, failures: c.failures } }];
     return c === pixel[0] ? [divergenceReport(pixel, width, scores)] : [];
   });
-};
+}
 
 // A state's failures as counts per class, the measure its finding reports:
 // a class that appears or grows is a regression. The numbers inside a
@@ -243,7 +279,7 @@ export const progressSummary = (progress) => {
   return `-${sum(progress.removed, (f) => f.before - f.after)} removed, +${sum(progress.regressed, (f) => Math.max(0, f.delta))} regressed, +${sum(progress.newly_measured, (f) => f.count)} newly measured`;
 };
 
-const sameView = (a, b) => a.profile === b.profile && a.state === b.state;
+export const sameView = (a, b) => a.profile === b.profile && a.state === b.state;
 // The views (state/profile) of a cell both imports scored that the later
 // import's reference no longer declares: dropped, not regressed. The cell must
 // be verified and record what its reference declares (visual.mjs
@@ -268,22 +304,60 @@ export function regressedViews(was, now) {
     return worse ? [{ ...view, ...change, failures: newFailures(score, next, change) }] : [];
   });
 }
-// The earlier findings as its remaining views report them. A parity finding
-// merges a cell's views, and its subject can name a region only a dropped view
-// showed: compared as is, the loss of the view would read as one blocker fixed
-// and another appearing.
-function withoutViews(findings, cells) {
+const cellKey = (cell) => `${cell.source_route ?? cell.route}@${cell.width}`;
+
+// Replace only the scored findings; pending and structural capture findings
+// have independent evidence and must survive a rebuild.
+function rebuildParity(findings, cells) {
   if (!cells.length) return findings;
-  const inCell = (o) => cells.some(({ cell }) => cell.route === (o.source_route ?? o.route) && cell.width === o.width);
-  const kept = new Map(findings.map((f) => [f.signature, f.check === 'visual_parity' && f.measured !== false ? { ...f, occurrences: f.occurrences.filter((o) => !inCell(o)) } : f]));
-  for (const { cell, views } of cells) {
-    for (const { evidence, ...report } of parityClassReports(cell.scores.filter((score) => !views.includes(score)), cell.width)) {
-      const signature = findingSignature('materialization', 'visual_parity', report.owner_repo, report.subject);
-      const finding = kept.get(signature) ?? { signature, severity: 'blocker', stage: 'materialization', check: 'visual_parity', ...report, occurrences: [] };
-      kept.set(signature, { ...finding, occurrences: [...finding.occurrences, { route: cell.route, source_route: cell.route, width: cell.width, evidence }] });
+  const keys = new Set(cells.map(cellKey));
+  const routes = new Map(findings.filter(scoredParity).flatMap((f) => f.occurrences.map((o) => [cellKey(o), o.route])));
+  const kept = new Map(findings.map((f) => [f.signature, scoredParity(f) ? { ...f, occurrences: f.occurrences.filter((o) => !keys.has(cellKey(o))) } : f]));
+  for (const cell of cells) {
+    for (const { evidence, stage = 'materialization', check = 'visual_parity', ...report } of parityClassReports(cell.scores, cell.width)) {
+      const signature = findingSignature(stage, check, report.owner_repo, report.subject);
+      if (cell.parity_signatures && !cell.parity_signatures.includes(signature)) continue;
+      const finding = kept.get(signature) ?? { signature, severity: 'blocker', stage, check, ...report, evidence, occurrences: [] };
+      kept.set(signature, { ...finding, occurrences: [...finding.occurrences, { route: routes.get(cellKey(cell)) ?? cell.route, source_route: cell.route, width: cell.width, evidence }] });
     }
   }
   return [...kept.values()];
+}
+
+// A dropped view can change the subject of a cell's first divergence. Rebuild
+// both owners from the remaining views rather than counting a fix or regression.
+const withoutViews = (findings, cells) => rebuildParity(findings, cells.map(({ cell, views }) => ({
+  ...cell, scores: cell.scores.filter((score) => !views.includes(score)),
+})));
+
+// An older evaluation or a failed probe can lack export evidence the other
+// side already has. Compare using that same evidence, without changing either
+// saved evaluation. Never substitute observations between known different
+// exports (a capture-client gate re-exports the source on both sides).
+export function alignParity(before, after) {
+  const align = (state, against) => {
+    const drifted = driftedCells(state, against);
+    const scored = new Set(state.findings.filter(scoredParity).flatMap((f) => f.occurrences.map(cellKey)));
+    const other = new Map((against.visual || []).map((cell) => [cellKey(cell), cell]));
+    const changed = [];
+    const visual = (state.visual || []).map((cell) => {
+      const key = cellKey(cell), peer = other.get(key);
+      if (!peer || drifted.has(key) || (!scored.has(key) && !cell.parity_signatures)
+        || (cell.capture_identity && peer.capture_identity && cell.capture_identity !== peer.capture_identity)) return cell;
+      const scores = cell.scores.map((score) => {
+        if (score.capture_failures || !score.failures?.length) return score;
+        const match = peer.scores.find((s) => sameView(s, score));
+        return match?.capture_failures?.length && score.failures.some((failure) => fromCapture(failure, match.capture_failures))
+          ? { ...score, capture_failures: match.capture_failures } : score;
+      });
+      if (scores.every((score, i) => score === cell.scores[i])) return cell;
+      const rebuilt = { ...cell, scores };
+      changed.push(rebuilt);
+      return rebuilt;
+    });
+    return changed.length ? { ...state, visual, findings: rebuildParity(state.findings, changed) } : state;
+  };
+  return [align(before, after), align(after, before)];
 }
 // Whether a finding can no longer be shown fixed at an occurrence, because the
 // view it came from is gone: `was` and `now` are the cell before and after.
@@ -297,7 +371,8 @@ export function viewLoss(finding, o, was, now) {
   const { first_divergence: first, failures, profiles } = o.evidence || {};
   // A divergence finding is named by its first region alone.
   const shown = first ? [first.failure] : failures;
-  const from = shown ? was.scores.filter((score) => (score.failures || []).some((failure) => shown.includes(failure)))
+  const scores = scoredParity(finding) ? parityScores(was.scores, finding.stage === 'capture') : was.scores;
+  const from = shown ? scores.filter((score) => (score.failures || []).some((failure) => shown.includes(failure)))
     : (profiles || []).map((p) => ({ profile: p?.profile ?? p })).filter(({ profile }) => typeof profile === 'string');
   if (!from.length) return 'unknown';
   return from.some(scored) ? null : 'lost';
@@ -329,25 +404,30 @@ function droppedCells(before, after) {
     .map((cell) => ({ cell, views: droppedViews(cell, current.get(`${cell.route}@${cell.width}`)) })).filter(({ views }) => views.length);
 }
 // The earlier findings without what only views the later import dropped showed.
-export const comparableFindings = (before, after) => withoutViews(before.findings, droppedCells(before, after));
+export function comparableFindings(before, after) {
+  const [base, candidate] = alignParity(before, after);
+  return withoutViews(base.findings, droppedCells(base, candidate));
+}
 
 // A surviving lower band can become the first divergence when an earlier
 // one clears. Credit its count to the comparison baseline only if that band
 // was already visible at the same coordinates in each matching scored view.
 // The finding still describes the current page and per-view regressions are
 // checked independently over the full score, not just the first band.
-function previouslyLowerBand(was, now, evidence) {
+function previouslyLowerBand(was, now, evidence, capture) {
   if (!was?.verified || !now?.verified) return false;
-  const prior = parityClassReports(was.scores, was.width).find((report) => report.evidence.first_divergence)?.evidence;
+  const before = parityScores(was.scores, capture), after = parityScores(now.scores, capture);
+  const prior = classReports(before, was.width).find((report) => report.evidence.first_divergence)?.evidence;
   if (!prior || prior.count === prior.failures.length || prior.first_divergence.subject === evidence.first_divergence.subject) return false;
-  const previousBand = new Set(firstPixelBand(prior.failures, was.width, was.scores));
+  const previousBand = new Set(firstPixelBand(prior.failures, was.width, before));
   const previousTail = new Set(prior.failures.filter((failure) => !previousBand.has(failure)));
-  const band = firstPixelBand(evidence.failures, now.width, now.scores);
-  return band.every((failure) => previousTail.has(failure) && now.scores.every((score) => !score.failures?.includes(failure)
-    || was.scores.some((old) => sameView(old, score) && old.failures?.includes(failure))));
+  const band = firstPixelBand(evidence.failures, now.width, after);
+  return band.every((failure) => previousTail.has(failure) && after.every((score) => !score.failures.includes(failure)
+    || before.some((old) => sameView(old, score) && old.failures.includes(failure))));
 }
 
 export function compareImports(before, after, signature, cells) {
+  [before, after] = alignParity(before, after);
   const blockers = { removed: [], regressed: [], unchanged: [], newly_measured: [] };
   const previous = new Map((before.visual || []).map((v) => [`${v.route}@${v.width}`, v]));
   const current = new Map((after.visual || []).map((v) => [`${v.route}@${v.width}`, v]));
@@ -356,14 +436,14 @@ export function compareImports(before, after, signature, cells) {
   const b = new Map(after.findings.filter((f) => f.severity === 'blocker').map((f) => [f.signature, f]));
   const revealed = revealedCells(before, after);
   const measuredBefore = measuredIn(before), nowMeasured = measuredIn(after);
-  const wasMeasured = (finding, o) => measuredBefore(finding, o) && !(finding.check === 'visual_parity' && finding.measured !== false
+  const wasMeasured = (finding, o) => measuredBefore(finding, o) && !(scoredParity(finding)
     && revealed.has(`${o.source_route ?? o.route}@${o.width}`) && !a.get(finding.signature)?.occurrences.some((was) => was.width === o.width && (was.source_route ?? was.route) === (o.source_route ?? o.route)));
   for (const key of new Set([...a.keys(), ...b.keys()])) {
     const seenBefore = inMeasured(a.get(key), nowMeasured), seenAfter = inMeasured(b.get(key), wasMeasured);
-    const carried = seenAfter?.check === 'visual_parity' ? seenAfter.occurrences.filter((o) => {
+    const carried = seenAfter && scoredParity(seenAfter) ? seenAfter.occurrences.filter((o) => {
       const cellKey = `${o.source_route ?? o.route}@${o.width}`;
       return o.evidence?.first_divergence && !drifted.has(cellKey) && !seenBefore?.occurrences.some((old) => overlaps(old, o))
-        && previouslyLowerBand(previous.get(cellKey), current.get(cellKey), o.evidence);
+        && previouslyLowerBand(previous.get(cellKey), current.get(cellKey), o.evidence, seenAfter.stage === 'capture');
     }) : [];
     const was = occurrences(seenBefore) + occurrences({ occurrences: carried }), now = occurrences(seenAfter);
     const wasExcess = excess(seenBefore), nowExcess = excess(seenAfter);

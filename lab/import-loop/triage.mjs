@@ -7,7 +7,7 @@
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { args, canonicalSiteUrl, waitingLandings, unreleasedFix, cellsAtHead, checkHeads, gh, repoClone, linkedPullRequests, prHealth, collateralAtHead, containsCommit, cookHistory, servedNote, passInstance, withPullRequestNotes, toolsFixNotes, toolsPulls as toolsPullsOf, designScope, ownIssue, relatedIssues, findingSignature, divergenceRecord, sameDivergenceRecord, nearMiss, ownNotCounted, refusalFeedback, trustedAccounts, trustedAuthor, trustedComment, trustedPullRequest, untrustedData, signatureHits, LOOP_DISCLOSURE, PR_TRUST_FIELDS, CAP_NOTICE, DESIGN_NOTICE, NEAR_MISS, REWORK_NOTE, UNREPRODUCED_NOTE } from './lib.mjs';
+import { args, canonicalSiteUrl, waitingLandings, unreleasedFix, cellsAtHead, checkHeads, gh, repoClone, linkedPullRequests, prHealth, collateralAtHead, containsCommit, cookHistory, servedNote, passInstance, withPullRequestNotes, toolsFixNotes, toolsPulls as toolsPullsOf, designScope, ownIssue, relatedIssues, findingSignature, scoredParity, divergenceRecord, sameDivergenceRecord, nearMiss, ownNotCounted, refusalFeedback, trustedAccounts, trustedAuthor, trustedComment, trustedPullRequest, untrustedData, signatureHits, LOOP_DISCLOSURE, PR_TRUST_FIELDS, CAP_NOTICE, DESIGN_NOTICE, NEAR_MISS, REWORK_NOTE, UNREPRODUCED_NOTE } from './lib.mjs';
 
 import { measuredBases } from './bases.mjs';
 import { captureDir } from './capture-dir.mjs';
@@ -187,7 +187,7 @@ const shiftKeys = ({ source_route, route, evidence }) => {
 const repairKeys = (finding) => {
   const error = recordedError(finding);
   if (error !== null) return [`error:${error}`];
-  return !toolsFinding(finding) && finding.check === 'visual_parity' ? (finding.occurrences || []).flatMap(shiftKeys) : [];
+  return scoredParity(finding) ? (finding.occurrences || []).flatMap(shiftKeys) : [];
 };
 
 function boundedTarget(item) {
@@ -561,7 +561,8 @@ for (const context of ordered) await measureHead(context);
 // The first eligible finding cooks unless a peer already has an open fix.
 const keys = new Map(ordered.map((context) => [context, new Set(repairKeys(context.finding))]));
 const sharing = (context) => keys.get(context).size ? ordered.filter((other) =>
-  other !== context && other.item.status === 'tracked' && !other.item.awaiting_release && [...keys.get(other)].some((key) => keys.get(context).has(key))) : [];
+  other !== context && other.finding.owner_repo === context.finding.owner_repo && other.item.repo === context.item.repo
+  && other.item.status === 'tracked' && !other.item.awaiting_release && [...keys.get(other)].some((key) => keys.get(context).has(key))) : [];
 for (const context of ordered) {
   const { item, facts, finding } = context;
   const shared = sharing(context);
