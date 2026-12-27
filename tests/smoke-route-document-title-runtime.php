@@ -37,6 +37,7 @@ function esc_html( string $text ): string {
 function get_term_link( int $term_id, string $taxonomy ): string {
 	return home_url( '/category/news-' . $term_id . '/' );
 }
+function flush_rewrite_rules( bool $hard = true ): void {} // phpcs:ignore Generic.CodeAnalysis.UnusedFunctionParameter.Found -- Core signature.
 function is_404(): bool {
 	return $GLOBALS['title_is_404'] ?? false;
 }
@@ -88,6 +89,34 @@ $artifact = array(
 );
 $evidence = Static_Site_Importer_Site_Identity::evidence_from_website_artifact( $artifact, null, '', 'TrendKatha' );
 $check( "Q&A: what's new" === ( $evidence['route_titles']['website/2026/11/q-and-a.html'] ?? null ), 'Evidence must keep each route title verbatim.' );
+
+// The compiler folds an accented archive path to a slug; the path the archive was captured from answers too.
+$accented = array(
+	'args'        => array(),
+	'plan'        => array(
+		'taxonomy_entities' => array(
+			array(
+				'taxonomy' => 'post_tag',
+				'slug'     => 'cafe',
+				'archive'  => array( 'source_path' => 'website/tags/caf%C3%A9/index.html' ),
+			),
+		),
+	),
+	'applied'     => array(
+		'taxonomy_entities' => array(
+			array(
+				'term_id'       => 4,
+				'taxonomy'      => 'post_tag',
+				'slug'          => 'cafe',
+				'archive_route' => '/tags/cafe',
+			),
+		),
+	),
+	'diagnostics' => array(),
+);
+$check( ( new ReflectionMethod( Static_Site_Importer_Site_Plan_Persistence::class, 'serve_term_archive_routes' ) )->invokeArgs( null, array( &$accented ) ), 'Term archive routes must persist.' );
+$served = array_keys( get_option( 'static_site_importer_term_archive_routes' ) );
+$check( array( '/tags/cafe', '/tags/caf%C3%A9' ) === $served, 'An accented term archive must answer its captured path: ' . wp_json_encode( array( $served, $accented['diagnostics'] ) ) );
 
 // Native archives are served by templates, so their titles persist by served path.
 $GLOBALS['ssi_companion_options']['static_site_importer_date_archive_routes'] = array( '/2026/11' => array( 'year' => 2026, 'monthnum' => 11 ) ); // phpcs:ignore WordPress.Arrays.ArrayDeclarationSpacing.AssociativeArrayFound -- Compact date query.

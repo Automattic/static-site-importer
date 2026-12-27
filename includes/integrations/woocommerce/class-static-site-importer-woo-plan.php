@@ -83,11 +83,18 @@ final class Static_Site_Importer_Woo_Plan {
 		// resolved through the plan's portable template projection. The page's
 		// resolved markup holds build-host Media Library and theme URLs, which
 		// only the database search-replace rewrites on export.
-		$content = self::archive_title_markup( Static_Site_Importer_Site_Plan_Preparation::splice_canonical_markup( $plan, (string) ( $page['resolved_block_markup'] ?? '' ), (string) ( $page['canonical_block_markup'] ?? '' ), $patches ), $term );
-		$count   = 0;
-		$markup  = (string) preg_replace_callback( '/<!-- wp:post-content(?:\s+\{.*?\})?\s*\/-->/s', static fn(): string => $content, $template, 1, $count );
+		$canonical = Static_Site_Importer_Site_Plan_Preparation::splice_canonical_markup( $plan, (string) ( $page['resolved_block_markup'] ?? '' ), (string) ( $page['canonical_block_markup'] ?? '' ), $patches );
+		$content   = self::archive_title_markup( $canonical, $term );
+		$count     = 0;
+		$markup    = (string) preg_replace_callback( '/<!-- wp:post-content(?:\s+\{.*?\})?\s*\/-->/s', static fn(): string => $content, $template, 1, $count );
 		if ( 1 !== $count || '' === $content ) {
 			return;
+		}
+		// The archive title shows the page's own title where no category is
+		// open, so the page takes its visible heading, not its document title.
+		$heading = '' === trim( $term ) ? self::page_heading( $canonical ) : '';
+		if ( '' !== $heading ) {
+			$plan['pages'][ $index ]['title'] = $heading;
 		}
 		// The source page's portable identity travels with the template as block
 		// metadata on its first block, never a destination-specific post ID.
@@ -133,6 +140,15 @@ final class Static_Site_Importer_Woo_Plan {
 	}
 
 
+	/** The text of a page's first `h1` heading block. */
+	private static function page_heading( string $markup ): string {
+		if ( 1 !== preg_match( '/<!-- wp:heading(?:\s+\{.*?\})?\s+-->\s*(<h1\b.*?)<!-- \/wp:heading -->/is', $markup, $heading ) ) {
+			return '';
+		}
+		return trim( html_entity_decode( wp_strip_all_tags( $heading[1] ), ENT_QUOTES | ENT_HTML5, 'UTF-8' ) );
+	}
+
+
 	/**
 	 * Title the archive with the category it shows. The source page's heading
 	 * naming its own category becomes the archive title, keeping the heading's
@@ -147,13 +163,8 @@ final class Static_Site_Importer_Woo_Plan {
 		$pattern = '/<!-- wp:heading(?:\s+(\{.*?\}))?\s+-->(.*?)<!-- \/wp:heading -->/s';
 		$text    = static fn( string $heading ): string => strtolower( trim( html_entity_decode( wp_strip_all_tags( $heading ), ENT_QUOTES | ENT_HTML5, 'UTF-8' ) ) );
 		$name    = strtolower( trim( $term ) );
-		if ( '' === $name && preg_match_all( $pattern, $markup, $headings, PREG_SET_ORDER ) ) {
-			foreach ( $headings as $heading ) {
-				if ( 1 === preg_match( '/^\s*<h1\b/i', $heading[2] ) ) {
-					$name = $text( $heading[2] );
-					break;
-				}
-			}
+		if ( '' === $name ) {
+			$name = strtolower( self::page_heading( $markup ) );
 		}
 		if ( '' === $name ) {
 			return $markup;
