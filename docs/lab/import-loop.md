@@ -1645,6 +1645,11 @@ occurrence has no route and names it in `evidence.document`
 (`parts/header.html`, `templates/front-page.html`) with the `routes` that
 show it. Each image probe reports its own finding,
 named by the image's src path or anchor, so a Replace failure names its image.
+A loop (a query or product template) draws one image block once per item. The
+probe acts once, on the active item's copy: the others are inert previews. The
+replacement must then add copies of the picture on the front end, so a loop
+that ignores the saved template is reported even when another image already
+shows that picture.
 A List View failure reports the group count, total block count, max depth, and
 the deepest root-to-leaf chain with each level's className/anchor
 (`list-view.mjs`), so the finding names the DOM chain to inspect in the capture.
