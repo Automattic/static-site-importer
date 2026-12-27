@@ -1270,17 +1270,13 @@ class Static_Site_Importer_Form_Seeder {
 	}
 
 	/**
-	 * The checkbox-group options whose source hides the input behind a drawn box.
+	 * The group options whose source hides the input behind a drawn box.
 	 *
 	 * @return array<int,true>
 	 */
 	private static function proxied_options( Static_Site_Importer_Form_Plan_State $state ): array {
 		$members = array_flip( array_merge( array(), ...array_column( $state->radio_option_groups, 'controls' ) ) );
-		return array_filter(
-			array_intersect_key( Static_Site_Importer_Form_Readable_Substitution::choice_proxies( $state->form['presentation_graph'] ?? array() ), $members ),
-			static fn( int $index ): bool => 'checkbox' === ( $state->form['controls'][ $index ]['type'] ?? null ),
-			ARRAY_FILTER_USE_KEY
-		);
+		return array_intersect_key( Static_Site_Importer_Form_Readable_Substitution::choice_proxies( $state->form['presentation_graph'] ?? array() ), $members );
 	}
 
 	/**
@@ -1445,6 +1441,10 @@ class Static_Site_Importer_Form_Seeder {
 				// than the input, and the focus a hidden input cannot show.
 				$option = '.' . $state->scope . ' .' . $hook;
 				$states = array();
+				if ( isset( $proxied[ $index ] ) && 'radio' === ( $state->form['controls'][ $index ]['type'] ?? null ) ) {
+					// The provider draws its own ring over the radio, on top of the source's.
+					$states[ $option . ' > input::before' ] = array( 'display' => 'none' );
+				}
 				if ( isset( $proxied[ $index ] ) && ! isset( $checked[ $index ] ) ) {
 					$states[ $option . ' > input:checked' ] = array( 'background' => 'currentcolor' );
 				} elseif ( Static_Site_Importer_Form_Readable_Substitution::paints_a_frame( $row['label']['styles'] ?? array() ) && self::is_visually_hidden_control_declaration( $row['control']['styles'] ?? array() ) ) {
@@ -2224,9 +2224,9 @@ class Static_Site_Importer_Form_Seeder {
 					continue;
 				}
 				unset( $row['control'] );
-				if ( isset( $row['control_proxy'] ) && 'checkbox' === ( $form['controls'][ $row['index'] ]['type'] ?? null ) ) {
+				if ( isset( $row['control_proxy'] ) && ( isset( $options[ $row['index'] ] ) || 'checkbox' === ( $form['controls'][ $row['index'] ]['type'] ?? null ) ) ) {
 					// The producer reports the box that sibling paints: the provider
-					// checkbox keeps a control role and is drawn as that box instead.
+					// checkbox or option keeps a control role and is drawn as that box instead.
 					$row['control'] = array(
 						'styles'     => array(),
 						'provenance' => array(),
