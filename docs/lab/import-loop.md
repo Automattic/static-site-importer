@@ -546,7 +546,7 @@ hand-written.
 | Product finding accepted by design, or design rounds exhausted | `except`; keep near misses, close refuted fixes not shared by active findings |
 | Linked PR not refuted | `confirm_existing` |
 | Issue already scheduled | `wait` |
-| Another unmeasured finding with the same recorded error has a Cook this pass or an open fix | `wait` (`shared_with` names its issue) |
+| Another finding with the same recorded error or route and vertical shift has a Cook this pass or an open fix | `wait` (`shared_with` names its issue; no Cook attempt is counted) |
 | Pass Cook budget spent | `wait` |
 | Unmeasured blocker | `tools_cook` with the same-import tools gate |
 | A tools fix reopened the site's design decision, an ordinary Cook's reroute would return the finding or cannot be followed, latest Cook stopped with `no_change` or `agent_declined` and no new fact, or the product Cook cap is reached | `design` |
@@ -560,6 +560,15 @@ entry lists the others under `shared`, and its tools gate gets one `--signature`
 per finding: one evaluation and one corpus replay, which pass only when every
 check is measured or structurally inapplicable. Findings with different errors,
 or whose evidence names no error, keep their own Cooks.
+
+Measured `visual_parity` findings use the same rule when their cells have the
+same nonzero, signed vertical shift (copy minus source) on the same source
+route, even at different widths. Page height, text position and image geometry
+failures can supply the shift. The first eligible finding in triage order gets
+the Cook unless a matching finding already has an open fix. The Cook's prompt
+lists the matching signatures and cells. The other findings keep their own
+issues and are measured again on the next pass; waiting does not spend a Cook
+attempt.
 
 Tools repairs and product Cooks run in the same pass; tools repairs take the
 pass's Cooks first. A product finding waits (`measurement_pending`) only when

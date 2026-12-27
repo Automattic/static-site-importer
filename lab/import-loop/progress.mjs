@@ -80,11 +80,25 @@ export const parityFailureClass = (failure) => {
 // (a page whose early shift moves every later region, #3607).
 // Element-identifying classes stay separate.
 const PIXEL_LEVEL = /^(pixel_region(:|$)|text_position$|page_height$)/;
+const PAGE_HEIGHT = /^page height (\d+)px !== source (\d+)px/;
+const COORD = '-?\\d+(?:\\.\\d+)?';
+const POSITION_PAIR = new RegExp(`source (?:${COORD}x${COORD} at )?\\(${COORD},(${COORD})\\), copy (?:${COORD}x${COORD} at )?\\(${COORD},(${COORD})\\)(?=; |$)`, 'g');
+
+// Parity class reports keep compare's failure strings, not structured deltas.
+// The text and image checks in DLA's rendered-contract-checks.ts emit pairs
+// of source/copy coordinates for up to three matched elements per failure.
+export const verticalShifts = (failures = []) => failures.flatMap((failure) => {
+  const height = failure.match(PAGE_HEIGHT);
+  if (height) return [Number(height[1]) - Number(height[2])];
+  if (!/^(?:text position|image geometry) differs for /.test(failure)) return [];
+  return [...failure.matchAll(POSITION_PAIR)].map(([, source, copy]) => Number(copy) - Number(source));
+}).filter((shift) => Number.isFinite(shift) && shift !== 0);
+
 const divergenceY = (failure) => {
   const text = String(failure);
   const region = text.match(/^pixel region \d+,(\d+)/);
   if (region) return Number(region[1]);
-  const height = text.match(/^page height (\d+)px !== source (\d+)px/);
+  const height = text.match(PAGE_HEIGHT);
   if (height) return Math.min(Number(height[1]), Number(height[2]));
   const runs = [...text.matchAll(/(?:source|copy) \(-?\d+(?:\.\d+)?,(-?\d+(?:\.\d+)?)\)/g)].map((m) => Number(m[1]));
   return runs.length ? Math.min(...runs) : Infinity;
