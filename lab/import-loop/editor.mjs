@@ -221,6 +221,9 @@ export async function replaceImage(page, { image, looped = false }, base, frontP
   const before = looped ? await frontPaths() : [];
   await selectImage(page, image);
   const own = looped ? await image.locator('img').first().getAttribute('src') : null;
+  // A notice of an earlier save can lie over the toolbar of a block near the
+  // bottom of the canvas; an owner dismisses it or waits.
+  await page.evaluate(() => window.wp.data.dispatch('core/notices').removeAllNotices('snackbar'));
   await page.getByRole('button', { name: /replace/i }).first().click();
   await page.getByRole('menuitem', { name: /media library/i }).click();
   const dialog = page.getByRole('dialog');
@@ -661,10 +664,11 @@ export async function editorPages(wpUrl, site, wpCli, report = () => {}, cells, 
         // CSS that outranks block settings (a class rule on the block or on a
         // span inside it) fails here, so the design is not editable even when
         // the editor opens. Text inside a block with its own color setting
-        // keeps that setting. A block with a link color control gets the
-        // color there too, as an owner recoloring its text would: core's
-        // text color never reaches links, which the global link element
-        // (theme.json `elements.link`) paints. Each block that fails counts once.
+        // keeps that setting. A block with a link or heading color control
+        // gets the color there too, as an owner recoloring its text would:
+        // core's text color never reaches the links and headings the global
+        // elements (theme.json `elements.link`, `elements.h3`) paint. Each
+        // block that fails counts once.
         await check('editor_block_controls', async () => {
           // In template mode, never fall back to the template's blocks while
           // its post-content controller is still mounting.
@@ -681,7 +685,7 @@ export async function editorPages(wpUrl, site, wpCli, report = () => {}, cells, 
           } catch (error) { throw unobserved(error.message); }
           const picked = await page.evaluate(({ per, provider, providerBlock, entityBlock }) => {
             const { select, dispatch } = window.wp.data;
-            const links = (name) => select('core/blocks').hasBlockSupport(name, ['color', 'link']);
+            const owns = (name, element) => select('core/blocks').hasBlockSupport(name, ['color', element]);
             const editor = select('core/editor');
             if (!editor.getEditorBlocks().length) return [];
             const be = select('core/block-editor');
@@ -699,8 +703,9 @@ export async function editorPages(wpUrl, site, wpCli, report = () => {}, cells, 
               const color = `#0b1c${(16 + i).toString(16)}`;
               const style = b.attributes.style || {};
               // As the inspector does: a custom value replaces the block's preset.
-              const elements = links(b.name) ? { elements: { ...style.elements, link: { ...style.elements?.link, color: { ...style.elements?.link?.color, text: color } } } } : {};
-              dispatch('core/block-editor').updateBlockAttributes(b.clientId, { textColor: undefined, fontSize: undefined, style: { ...style, ...elements, color: { ...style.color, text: color }, typography: { ...style.typography, fontSize: '37px' }, spacing: { ...style.spacing, padding: { ...style.spacing?.padding, top: '23px' } } } });
+              const elements = { ...style.elements };
+              for (const element of ['link', 'heading']) if (owns(b.name, element)) elements[element] = { ...elements[element], color: { ...elements[element]?.color, text: color } };
+              dispatch('core/block-editor').updateBlockAttributes(b.clientId, { textColor: undefined, fontSize: undefined, style: { ...style, ...(Object.keys(elements).length ? { elements } : {}), color: { ...style.color, text: color }, typography: { ...style.typography, fontSize: '37px' }, spacing: { ...style.spacing, padding: { ...style.spacing?.padding, top: '23px' } } } });
               return { name: b.name, className: b.attributes.className || '', color, rgb: `rgb(11, 28, ${16 + i})` };
             });
           }, { per: BLOCK_CONTROL_PROBES, provider: wooRoles.has(Number(ID)), providerBlock: PROVIDER_BLOCK.source, entityBlock: ENTITY_BLOCK.source });

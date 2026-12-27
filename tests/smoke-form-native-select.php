@@ -21,6 +21,9 @@ $checks      = array(
 	'overlay restores native appearance' => (bool) preg_match( '/\.ssi-form__[a-z][a-z0-9-]*_[0-9]+__(?:field|submit|control|label)-[0-9]+ select\{[^}]*appearance:auto!important/', $overlay ),
 	// The native chevron replaces the provider's, so exactly one shows.
 	'one scoped provider chevron reset' => 1 === preg_match_all( '/\.(ssi-form-[a-z][a-z0-9-]*--[0-9]+)\.\1 \.ssi-form__[a-z][a-z0-9-]*_[0-9]+__(?:field|submit|control|label)-[0-9]+ \.jetpack-field-dropdown__icon\{display:none\}/', $overlay ),
+	// Jetpack repeats the select's classes on the box around it, so a class
+	// margin would space the field twice.
+	'select box adds no margin' => (bool) preg_match( '/__control-1\{[^}]*margin:0!important/', $overlay ),
 	'overlay validates' => null !== Static_Site_Importer_Form_Presentation_Overlay::validate_overlay( $row['provider_layout_overlay_css'] ),
 );
 // A select that hides its native arrow and paints its own keeps it, however

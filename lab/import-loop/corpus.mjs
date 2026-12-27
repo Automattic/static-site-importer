@@ -64,8 +64,9 @@ function run(command, args, env = process.env, timeout = 30 * 60_000, log) {
     child.on('close', status => resolve({ status, stdout, stderr, timedOut: child.killed }));
   });
 }
-async function checked(command, args, env) {
-  const result = await run(command, args, env);
+async function checked(command, args, env, timeout) {
+  const result = await run(command, args, env, timeout);
+  if (result.timedOut) throw new Error(`${path.basename(args[0])} ${args[1] ?? ''} timed out after ${Math.round((timeout ?? 30 * 60_000) / 60_000)} min: ${(result.stderr || result.stdout).slice(-2000)}`);
   if (result.status !== 0) throw new Error(`${command}: ${result.stderr || result.stdout}`);
   return result.stdout.trim();
 }
@@ -297,10 +298,13 @@ export function baselineScore(expected) {
 const readJson = file => { try { return json(file); } catch { return null; } };
 const clientVersion = capture => readJson(path.join(capture, 'capture-receipt.json'))?.producer?.version || 'unknown';
 
+// A template sample of 40 routes takes over half an hour on a busy machine.
+const CAPTURE_TIMEOUT_MS = 3 * 60 * 60_000;
+
 // The loop's capture (capture.sh): the latest released client with compare-client.json's arguments.
 export const loopCapture = {
   package: () => checked('bash', [path.join(here, 'capture.sh'), 'package']),
-  run: (pkg, url, scratch) => checked('bash', [path.join(here, 'capture.sh'), 'run', pkg, url, scratch, path.dirname(scratch)]).then(out => out.split('\n').at(-1)),
+  run: (pkg, url, scratch) => checked('bash', [path.join(here, 'capture.sh'), 'run', pkg, url, scratch, path.dirname(scratch)], process.env, CAPTURE_TIMEOUT_MS).then(out => out.split('\n').at(-1)),
 };
 
 // The current trunk's baseline directory: the --blocks-engine checkout and the

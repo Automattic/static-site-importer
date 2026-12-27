@@ -599,6 +599,9 @@ $assert( str_contains( $catalog_data, '<!-- wp:query-title {"level":1,"type":"ar
 $brand_archive = Static_Site_Importer_Woo_Plan::project_archive( $catalog_plan, array( 'sun/index.html' => array( 'index' => 0 ) ), array( $catalog_listing( 'sun/index.html', 'Sun', 24, '' ) ) );
 $brand_data    = (string) ( array_values( array_filter( $brand_archive['writes'], static fn( array $write ): bool => 'templates/archive-product.html' === $write['target_path'] ) )[0]['payload']['data'] ?? '' );
 $assert( str_contains( $brand_data, '<!-- wp:query-title {"level":1,"type":"archive","showPrefix":false} /-->' ) && ! str_contains( $brand_data, '>Sun</h1>' ), 'archive-from-a-brand-listing-titles-itself-in-place-of-the-brand-heading', $brand_data );
+// The archive title is the shop page's own title, so the page takes the
+// heading it shows rather than its document title.
+$assert( 'Sun' === $brand_archive['pages'][0]['title'], 'archive-page-is-titled-by-its-visible-heading', (string) $brand_archive['pages'][0]['title'] );
 
 // --- 6. The archive pages through the catalog at the source listing's page size.
 $assert( 12 === Static_Site_Importer_Woo_Product_Listing_Materializer::archive_per_page( 12 ), 'theme-without-an-archive-design-keeps-woocommerce-defaults' );

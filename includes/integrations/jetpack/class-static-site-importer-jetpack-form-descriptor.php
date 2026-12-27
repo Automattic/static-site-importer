@@ -190,10 +190,12 @@ final class Static_Site_Importer_Jetpack_Form_Descriptor {
 					if ( 'select' === $type ) {
 						// Jetpack parks input className on the select wrapper and paints
 						// that wrapper as a second box. Neutralize it so only the inner
-						// control carries the authored padding, border, and background.
+						// control carries the authored margin, padding, border, and
+						// background.
 						// The editor's single dropdown toggle is both boxes, so these
 						// resets are front-end-only there.
 						$wrapper['resets']   = array(
+							'margin'     => '0',
 							'padding'    => '0',
 							'border'     => '0',
 							'background' => 'transparent',

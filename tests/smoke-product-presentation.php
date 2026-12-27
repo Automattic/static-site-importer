@@ -345,10 +345,14 @@ $frame_cases = array(
 		'blockName' => 'core/image',
 		'innerHTML' => '<figure><img width="1000" height="1000" style="aspect-ratio:3/4;object-fit:cover" src="square.jpg"></figure>',
 	) ) ),
+	'square frame' => array( 'gallery' => Static_Site_Importer_Product_Presentation::gallery_attrs( array(
+		'blockName' => 'core/image',
+		'innerHTML' => '<figure><img style="aspect-ratio:1;object-fit:cover;width:100%;height:auto" src="wide.jpg"></figure>',
+	) ) ),
 );
 foreach ( $frame_cases as $label => $entity ) {
 	$overlay = Static_Site_Importer_Product_Presentation::capture( $entity );
-	$expected = 'quantity stepper' === $label ? array( 'width:144px', 'border:1px solid rgb(48,54,54)', 'border-radius:24px' ) : array( 'aspect-ratio:3/4', 'object-fit:cover' );
+	$expected = 'quantity stepper' === $label ? array( 'width:144px', 'border:1px solid rgb(48,54,54)', 'border-radius:24px' ) : array( 'square frame' === $label ? 'aspect-ratio:1/1' : 'aspect-ratio:3/4', 'object-fit:cover' );
 	$rule = $overlay['rules'][ 'quantity stepper' === $label ? 'quantity-frame' : 'image' ] ?? '';
 	foreach ( $expected as $declaration ) {
 		if ( ! str_contains( $rule, $declaration . ' !important;' ) ) {

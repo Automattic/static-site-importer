@@ -64,7 +64,7 @@ function engine(name, file, from, to) {
 const engines = {
   same: engine('same'),
   // Only the about page has a separator.
-  separator: engine('separator', 'HtmlToBlocks/Elements/TextLeafElementConverter.php', "'core/separator',\n            $attrs,", "'core/separator',\n            array('className' => 'changed-separator') + $attrs,"),
+  separator: engine('separator', 'HtmlToBlocks/Elements/TextLeafElementConverter.php', "'core/separator',\n            ", "'core/separator',\n            array('className' => 'changed-separator') + "),
   shared: engine('shared', 'ArtifactCompiler/StagedTransport.php', "'component_facts' => ComponentDetection::collectFacts($planArtifact['files']),", "'component_facts' => array(),"),
 };
 
