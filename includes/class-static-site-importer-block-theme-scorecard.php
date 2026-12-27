@@ -453,7 +453,18 @@ final class Static_Site_Importer_Block_Theme_Scorecard {
 		foreach ( $routes as $key => $route ) {
 			$path    = (string) ( $route['route'] ?? $key );
 			$content = (string) ( $route['post_content'] ?? '' );
+			$served  = self::served_template( $route, $template_blocks, $context );
+			// A header or footer in page content duplicates the site shell on any
+			// route. Another part shares markup some templates have in common: it
+			// is duplicated only where the route's own template renders it too.
+			$rendered = array();
+			foreach ( null === $served ? array() : self::part_references( $template_blocks[ $served ], $parts ) as $block ) {
+				$rendered[ (string) ( $block['attrs']['slug'] ?? '' ) ] = true;
+			}
 			foreach ( $parts as $slug => $markup ) {
+				if ( ! isset( $variants[ self::part_area( $slug, $json ) ] ) && ! isset( $rendered[ $slug ] ) ) {
+					continue;
+				}
 				$needle = preg_replace( '/\s+/', '', trim( $markup ) );
 				if ( '' !== $needle && str_contains( preg_replace( '/\s+/', '', $content ), $needle ) ) {
 					$duplicates[ $path ][] = $slug;
