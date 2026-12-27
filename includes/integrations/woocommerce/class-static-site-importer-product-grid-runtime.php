@@ -676,8 +676,8 @@ final class Static_Site_Importer_Product_Grid_Runtime {
 		if ( ( $edited['blockName'] ?? null ) !== $source['blockName'] || $captured['blockName'] !== $source['blockName'] ) {
 			return $captured;
 		}
-		$design            = array_flip( self::DESIGN_ATTRIBUTES );
-		$picture           = self::picture( $source );
+		$design  = array_flip( self::DESIGN_ATTRIBUTES );
+		$picture = self::picture( $source );
 		if ( 'core/image' === $source['blockName'] && null !== $picture && self::picture( $captured ) === $picture ) {
 			$design += array_flip( self::PICTURE_ATTRIBUTES );
 		}
@@ -739,7 +739,7 @@ final class Static_Site_Importer_Product_Grid_Runtime {
 	 */
 	private static function picture( array $block ): ?string {
 		$tags = new WP_HTML_Tag_Processor( (string) ( $block['innerContent'][0] ?? '' ) );
-		$src  = $tags->next_tag( 'IMG' ) ? $tags->get_attribute( 'src' ) : null;
+		$src  = $tags->next_tag( array( 'tag_name' => 'IMG' ) ) ? $tags->get_attribute( 'src' ) : null;
 		return is_string( $src ) ? $src : null;
 	}
 
