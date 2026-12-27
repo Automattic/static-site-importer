@@ -35,6 +35,12 @@ final class Static_Site_Importer_Site_Language {
 	/** Marks the composed theme bootstrap section this class owns. */
 	private const RUNTIME_MARKER = '/* Static Site Importer language ownership: core emits <html lang> from the site language option. */';
 
+	/** Marks the composed theme bootstrap section that keeps the source text direction. */
+	private const DIRECTION_MARKER = '/* Static Site Importer text direction: the site language must not mirror the source layout. */';
+
+	/** Languages whose WordPress translation sets the text direction to right-to-left. */
+	private const RTL_LANGUAGES = array( 'ar', 'ary', 'azb', 'ckb', 'fa', 'haz', 'he', 'ps', 'skr', 'ug', 'ur' );
+
 	/**
 	 * Bare source-language subtags resolved to their WordPress locales. Region
 	 * subtags (`pt-br`, `zh_TW`) derive their locale generically; this table
@@ -218,7 +224,53 @@ final class Static_Site_Importer_Site_Language {
 	 */
 	public static function compose_runtime_ownership( array &$state ): void {
 		$language = self::imported_language( $state );
-		self::compose_theme_bootstrap( $state, static fn( string $bootstrap ): string => self::with_runtime_ownership( $bootstrap, $language ) );
+		$pin_ltr  = self::site_language_mirrors_source( $state, $language );
+		self::compose_theme_bootstrap(
+			$state,
+			static function ( string $bootstrap ) use ( $language, $pin_ltr ): string {
+				$bootstrap = self::with_runtime_ownership( $bootstrap, $language );
+				return $pin_ltr ? self::with_left_to_right_layout( $bootstrap ) : $bootstrap;
+			}
+		);
+	}
+
+	/**
+	 * Whether the site language would mirror a source laid out left to right.
+	 *
+	 * A browser lays a document out left to right unless its root says
+	 * otherwise, whatever its language. WordPress derives the direction from
+	 * the site language, so an Arabic page without `dir` would be mirrored.
+	 * An authored `dir="rtl"` needs nothing: the document-root runtime replays it.
+	 *
+	 * @param array<string,mixed> $state    Prepared materialization state.
+	 * @param string              $language Language the site was imported with.
+	 */
+	private static function site_language_mirrors_source( array $state, string $language ): bool {
+		$primary = static fn( string $tag ): string => strtolower( (string) strtok( $tag, '-_' ) );
+		if ( ! array_intersect( array( $primary( $language ), $primary( self::effective_locale( self::decision( $state ) ) ) ), self::RTL_LANGUAGES ) ) {
+			return false;
+		}
+		$pages = array_filter( $state['ordered_pages'] ?? array(), 'is_array' );
+		$entry = array_filter( $pages, static fn( array $page ): bool => ! empty( $page['entrypoint'] ) );
+		$page  = $entry ? reset( $entry ) : reset( $pages );
+		return false !== $page && 'rtl' !== strtolower( trim( (string) ( $page['document_metadata']['root_attributes']['dir'] ?? '' ) ) );
+	}
+
+	/**
+	 * The composed theme bootstrap with a left-to-right front end. Core reads
+	 * the direction for `<html dir>` and for the stylesheets it loads. The
+	 * dashboard and the login screen keep the direction of their language.
+	 *
+	 * @param string $bootstrap Composed theme functions.php content.
+	 */
+	private static function with_left_to_right_layout( string $bootstrap ): string {
+		if ( str_contains( $bootstrap, self::DIRECTION_MARKER ) ) {
+			return $bootstrap;
+		}
+		return $bootstrap . "\n" . self::DIRECTION_MARKER . "\n"
+			. "if ( ! is_admin() && ! is_login() && isset( \$GLOBALS['wp_locale'] ) ) {\n"
+			. "\t\$GLOBALS['wp_locale']->text_direction = 'ltr';\n"
+			. "}\n";
 	}
 
 	/**
