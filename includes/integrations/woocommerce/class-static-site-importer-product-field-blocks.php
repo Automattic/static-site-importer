@@ -206,9 +206,9 @@ final class Static_Site_Importer_Product_Field_Blocks {
 			// The source's own box sets the space around its photos.
 			$gallery['reset_outer_margin'] = true;
 		}
-		$block    = self::field( $node, 'image' );
-		$attrs    = $block['attrs'];
-		$frame    = trim( (string) ( $attrs['className'] ?? '' ) );
+		$block = self::field( $node, 'image' );
+		$attrs = $block['attrs'];
+		$frame = trim( (string) ( $attrs['className'] ?? '' ) );
 		if ( ! $gallery && '' !== $frame ) {
 			// Keep authored max-width rules on the frame, outside the Woo reset.
 			$reset                       = Static_Site_Importer_Product_Presentation::gallery_width_reset();
