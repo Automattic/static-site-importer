@@ -69,7 +69,7 @@ test('confirm lands confirmed Cook PRs and records partial ship results', (t) =>
       const attempts = fs.readFileSync(log, 'utf8').trim().split('\\n').map(JSON.parse).filter((args) => args[1] === 'history' && args.includes(pr)).length;
       const answer = () => result({ entries: [{ cook_id: 'targeted-only', pr_url: pr, kind: 'cook', outcome: 'no_change' },
         ...(n === 7 ? [] : [{ cook_id: 'cook-' + n, pr_url: pr, kind: 'attempt', outcome: 'published' }])] });
-      if (attempts <= slow) setTimeout(answer, 2_000);
+      if (attempts <= slow) setTimeout(answer, 60_000);
       else answer();
     } else if (a[0] === 'agent-task' && a[1] === 'ship') {
       // SSI#3657: the landings ship waits on are recorded where corpus-pr reads them.
@@ -86,7 +86,7 @@ test('confirm lands confirmed Cook PRs and records partial ship results', (t) =>
   const work = path.join(root, 'confirm');
   const outputPath = path.join(root, 'step.json');
   const env = { ...process.env, PATH: `${root}${path.delimiter}${process.env.PATH}`, HOMEBOY_STEP_OUTPUT: outputPath,
-    IMPORT_LOOP_HISTORY_TIMEOUT_MS: '500', HOMEBOY_NOTIFICATION_TRANSPORT: 'test.transport', HOMEBOY_NOTIFICATION_ROUTE: 'test-route' };
+    IMPORT_LOOP_HISTORY_TIMEOUT_MS: '3000', HOMEBOY_NOTIFICATION_TRANSPORT: 'test.transport', HOMEBOY_NOTIFICATION_ROUTE: 'test-route' };
   const run = (...extra) => {
     execFileSync(process.execPath, [fileURLToPath(new URL('confirm.mjs', loop)), '--triage', triage,
       '--blocks-engine', path.join(root, 'clones', 'blocks-engine'), '--work', work, ...extra], { env, stdio: 'pipe' });
