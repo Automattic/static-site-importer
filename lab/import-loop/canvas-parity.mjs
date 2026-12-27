@@ -60,6 +60,13 @@
 // editor's, not the page's, so they are not sampled. Both components must be
 // there: a placeholder's own text (a block that failed to load, say) and a form
 // control outside a placeholder are still sampled.
+//
+// Blocks Engine keeps a link's or button's bare text as a core paragraph with
+// `metadata.blocksEngineControlLabel`, so an author can edit it, and publishes
+// that text inside the `<a>` or `<button>` with no `<p>` around it. The editor
+// paragraph is sampled as a `controlLabel`, and each text run in a control
+// outside the sampled elements as `control`. Like a decorative icon, a run can
+// account for a control label and is never itself required.
 export function sampleCanvas(root) {
   const blockSettings = (e) => !!e.closest('.components-placeholder .components-base-control');
   const visible = (e) => {
@@ -107,6 +114,26 @@ export function sampleCanvas(root) {
       && parent.querySelectorAll('label').length === 1;
     return paintedText(captionOnly ? parent : e);
   };
+  const isControlLabel = (e) => {
+    const id = e.tagName === 'P' ? e.dataset.block : null;
+    // The canvas is an iframe of the page that holds the editor's store.
+    const select = id && (window.wp ?? window.parent.wp)?.data?.select('core/block-editor');
+    return !!select && select.getBlockAttributes(id)?.metadata?.blocksEngineControlLabel === true;
+  };
+  const controlRuns = () => {
+    const runs = [];
+    const nodes = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    while (nodes.nextNode()) {
+      const { data, parentElement } = nodes.currentNode;
+      if (!data.trim() || !parentElement.closest('a,button,[role="button"]') || parentElement.closest('h1,h2,p,label,svg')) continue;
+      const range = document.createRange();
+      range.selectNodeContents(nodes.currentNode);
+      if (!range.getBoundingClientRect().width) continue;
+      const { color, fontFamily } = getComputedStyle(parentElement);
+      runs.push({ text: (isPreserved(parentElement) ? data : data.replace(/[ \t\r\n\f]+/g, ' ')).trim(), tag: '#text', color, font: fontFamily, control: true });
+    }
+    return runs;
+  };
   const geometry = ['d', 'points', 'transform', 'x', 'y', 'x1', 'y1', 'x2', 'y2', 'cx', 'cy', 'r', 'rx', 'ry', 'width', 'height'];
   const shapesHash = (svg) => {
     const shapes = [...svg.querySelectorAll('path,circle,ellipse,rect,line,polyline,polygon,text')]
@@ -129,16 +156,18 @@ export function sampleCanvas(root) {
       return null;
     }
   };
-  return [...root.querySelectorAll('h1,h2,p,label,figure img,svg')]
+  const samples = [...root.querySelectorAll('h1,h2,p,label,figure img,svg')]
     .filter((e) => visible(e) && !blockSettings(e))
     .map((e) => {
       const sample = { text: text(e), tag: e.tagName.toUpperCase(), color: getComputedStyle(e).color, font: getComputedStyle(e).fontFamily };
       const drawn = ['IMG', 'SVG'].includes(sample.tag) ? artwork(e) : null;
       if (drawn) sample.artwork = drawn;
+      if (isControlLabel(e)) sample.controlLabel = true;
       if (sample.tag === 'SVG' && e.getAttribute('role') !== 'img') sample.decorative = true;
       return sample;
     })
     .filter((sample) => !sample.decorative || sample.artwork);
+  return [...samples, ...controlRuns()];
 }
 
 // A paragraph and a label are the same line of text to a visitor. Blocks
@@ -146,9 +175,10 @@ export function sampleCanvas(root) {
 // as `<p>` and the theme publishes back as `<label for>` (blocks-engine#7976,
 // issue #3649): only the tag differs. Likewise a figure image and an SVG
 // image in the same color and font are one image. Headings still need their
-// own tag.
+// own tag. Text in a control stands only for a control's label, so a link that
+// repeats a lost paragraph's words cannot hide the loss.
 const role = (tag) => ({ LABEL: 'P', SVG: 'IMG' })[tag] ?? tag;
-const same = (a, b) => role(a.tag) === role(b.tag) && a.text === b.text && a.color === b.color && a.font === b.font
+const same = (a, b) => (b.control ? !!a.controlLabel : role(a.tag) === role(b.tag)) && a.text === b.text && a.color === b.color && a.font === b.font
   && (!b.decorative || a.artwork === b.artwork);
 
 // A heading, paragraph or label with no text shows the visitor no text, so
@@ -159,17 +189,23 @@ const same = (a, b) => role(a.tag) === role(b.tag) && a.text === b.text && a.col
 // images are always textless and are still compared.
 const textless = (e) => role(e.tag) !== 'IMG' && !String(e.text ?? '').trim();
 
+// Samples that can account for an editor element and are never required.
+const optional = (e) => !!(e.decorative || e.control);
+
 // Editor elements with no front-end element of the same tag (a paragraph and
 // a label count as one), text, color and font. An empty editor sample is itself a mismatch: the canvas shows nothing.
 export function canvasParityMismatches(editor, frontend) {
-  if (!editor.some((e) => !e.decorative)) return [{ reason: 'empty_editor_canvas' }];
-  return editor.filter((e) => !e.decorative && !textless(e) && !frontend.some((f) => same(e, f)));
+  if (!editor.some((e) => !optional(e))) return [{ reason: 'empty_editor_canvas' }];
+  return editor.filter((e) => !optional(e) && !textless(e) && !frontend.some((f) => same(e, f)));
 }
 
-// Evidence leads with what is missing, so a truncated report still names it.
+// Only what is missing, and how much was compared. The evidence used to end
+// with both sample lists, and shortening it to its head and tail joined the
+// missing elements to the end of the front-end list: elements that matched read
+// as missing.
 export function canvasParityEvidence(editor, frontend, missing) {
-  const content = (samples) => samples.filter((e) => !e.decorative);
-  return JSON.stringify({ missing, editor_count: content(editor).length, frontend_count: content(frontend).length, editor: content(editor), frontend: content(frontend) });
+  const count = (samples) => samples.filter((e) => !optional(e)).length;
+  return { missing: missing.slice(0, 20), missing_count: missing.length, editor_count: count(editor), frontend_count: count(frontend) };
 }
 
 // A WooCommerce Cart block holds two views and shows one. The editor opens on

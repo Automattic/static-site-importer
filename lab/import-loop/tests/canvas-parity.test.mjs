@@ -24,7 +24,8 @@ test('an editor element absent from the front end is still reported', () => {
   const missing = el('Only in the editor', 'H2');
   assert.deepEqual(canvasParityMismatches([...content, missing], frontend), [missing]);
   assert.deepEqual(canvasParityMismatches([el('Content 0', 'P', 'rgb(1, 2, 3)')], frontend), [el('Content 0', 'P', 'rgb(1, 2, 3)')]);
-  assert.equal(JSON.parse(canvasParityEvidence([missing], frontend, [missing])).missing[0].text, 'Only in the editor');
+  // Only the missing element is quoted: a front-end sample beside it reads as missing.
+  assert.deepEqual(canvasParityEvidence([...content, missing], frontend, [missing]), { missing: [missing], missing_count: 1, editor_count: 31, frontend_count: 40 });
 });
 
 test('an empty editor canvas is a mismatch', () => {
@@ -452,6 +453,45 @@ test('a cart is compared in the view the front end shows', async (t) => {
     assert.deepEqual(missing(await editor(filled(true) + empty(false), none), none), ['Products in cart', 'Sample hat']);
     // A Cart block that holds no empty view keeps the one it has.
     assert.deepEqual((await editor(filled(true), visitor, ['woocommerce/filled-cart-block'])).changes, []);
+  } finally {
+    await browser.close();
+  }
+});
+
+// Blocks Engine holds a control's bare text as a core paragraph marked
+// `blocksEngineControlLabel` and publishes it inside the `<a>` or `<button>`
+// with no `<p>`. The visitor reads the same label. A label the front end lost,
+// hid or painted differently is still reported, and so is an ordinary paragraph
+// whose words only a link repeats.
+test('an editor control label matches the text its control publishes', async (t) => {
+  let browser;
+  try { browser = await (await import('playwright')).chromium.launch(); } catch (error) { t.skip(`chromium unavailable: ${error.message.split('\n')[0]}`); return; }
+  try {
+    const page = await browser.newPage();
+    // The editor's store lives in the page around the canvas iframe.
+    await page.setContent('<iframe></iframe>');
+    await page.evaluate(() => {
+      const attributes = { label: { metadata: { blocksEngineControlLabel: true } }, text: {} };
+      window.wp = { data: { select: () => ({ getBlockAttributes: (id) => attributes[id] }) } };
+    });
+    const canvas = page.frames()[1];
+    const sample = async (html) => {
+      await canvas.setContent(`<main style="color: rgb(20, 30, 40)">${html}</main>`);
+      return canvas.locator('main').evaluate(sampleCanvas);
+    };
+    const editor = await sample('<p data-block="text">Workshops</p><div><div><p data-block="label">Join us</p></div></div>');
+    const missing = async (html) => canvasParityMismatches(editor, await sample(`<p>Workshops</p>${html}`)).map((e) => e.text);
+    assert.deepEqual(await missing('<a role="button"><span><span>Join us</span>\n<span aria-hidden="true"></span></span></a>'), []);
+    assert.deepEqual(await missing('<button style="color: inherit; font-family: inherit">\n Join us </button>'), []);
+
+    assert.deepEqual(await missing(''), ['Join us'], 'lost');
+    assert.deepEqual(await missing('<a role="button"><span>Join</span></a>'), ['Join us'], 'other text');
+    assert.deepEqual(await missing('<button style="color: inherit; font-family: inherit; display: none">Join us</button>'), ['Join us'], 'hidden');
+    assert.deepEqual(await missing('<a style="color: rgb(200, 0, 0)">Join us</a>'), ['Join us'], 'another color');
+    assert.deepEqual(await missing('<a style="font-family: monospace">Join us</a>'), ['Join us'], 'another font');
+    assert.deepEqual(await missing('<div>Join us</div>'), ['Join us'], 'outside a control');
+    const lost = await sample('<a>Workshops</a><a>Join us</a>');
+    assert.deepEqual(canvasParityMismatches(editor, lost).map((e) => e.text), ['Workshops'], 'a link is not the paragraph');
   } finally {
     await browser.close();
   }

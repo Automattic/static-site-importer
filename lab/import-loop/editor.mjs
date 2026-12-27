@@ -484,7 +484,7 @@ export async function editorPages(wpUrl, site, wpCli, report = () => {}, cells, 
             if (cartViews.length) await page.evaluate(setCartViews, { restore: cartViews });
           }
           const missing = canvasParityMismatches(a, b);
-          if (missing.length) throw new Error(canvasParityEvidence(a, b, missing));
+          if (missing.length) throw Object.assign(new Error('Canvas text differs from the front end'), { evidence: canvasParityEvidence(a, b, missing) });
         } finally { await front.close(); }
       });
       if (applicable('editor_real_controls')) await check('editor_real_controls', async () => {
