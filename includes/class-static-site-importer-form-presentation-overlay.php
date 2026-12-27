@@ -1422,8 +1422,8 @@ class Static_Site_Importer_Form_Presentation_Overlay {
 		if ( str_ends_with( $selector, ' select' ) ) {
 			return self::safe_selector( substr( $selector, 0, -strlen( ' select' ) ), $scope );
 		}
-		// A choice option while its own input is checked or focused, or that checked input.
-		if ( preg_match( '/^' . preg_quote( $scope, '/' ) . ' \.' . self::NODE . '(?::has\(> input:(?:checked|focus-visible)\)| > input:checked)$/D', $selector ) ) {
+		// A choice option while its own input is checked or focused, that checked input, or the mark drawn on it.
+		if ( preg_match( '/^' . preg_quote( $scope, '/' ) . ' \.' . self::NODE . '(?::has\(> input:(?:checked|focus-visible)\)| > input:(?:checked|:before))$/D', $selector ) ) {
 			return true;
 		}
 		// A checkbox input drawn as its source's visual proxy, while checked.

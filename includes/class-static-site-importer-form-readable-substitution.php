@@ -308,6 +308,7 @@ class Static_Site_Importer_Form_Readable_Substitution {
 		'margin'        => '0',
 		'padding'       => '0',
 		'min-width'     => '0',
+		'min-height'    => '0',
 		'flex'          => 'none',
 	);
 
@@ -1243,44 +1244,75 @@ class Static_Site_Importer_Form_Readable_Substitution {
 	}
 
 	/**
-	 * Find the sole option in a wrapping label, without carrying its box onto the field.
+	 * Find the sole option in its source wrapper, without carrying its box onto the field.
 	 * The readable tree can lower a label to a group or shell; topology tells us
-	 * whether the source label actually wraps this control.
+	 * whether the source label actually wraps this control. Without a label, the
+	 * wrapper is the option's own only when its copy is exactly the option's name.
 	 *
 	 * @param array<string,mixed>                  $block Readable block.
 	 * @param Static_Site_Importer_Form_Plan_State $state Plan state.
 	 * @return array<string,mixed>|null
 	 */
 	private static function radio_member_slot( array $block, Static_Site_Importer_Form_Plan_State $state ): ?array {
-		if ( empty( $state->radio_groups['groups'] ) || 'group' === ( $block['form_field']['kind'] ?? null )
+		if ( empty( $state->radio_groups['groups'] ) ) {
+			return null;
+		}
+		$parts = self::option_parts( $block );
+		if ( null === $parts || 1 !== count( $parts['members'] ) ) {
+			return null;
+		}
+		$member = $parts['members'][0];
+		$index  = $member['form_control_index'];
+		if ( ! isset( $state->radio_groups['groups'][ $index ] ) && 'radio_group_member' !== ( $state->field_contract[ $index ]['reason_code'] ?? null ) ) {
+			return null;
+		}
+		$text  = self::collapsed_text( implode( ' ', $parts['copy'] ) );
+		$label = $state->controls[ $index ]['label'] ?? null;
+		if ( '' === $text ) {
+			return Static_Site_Importer_Form_Presentation_Descriptor::source_label_wraps_control( $state->form, $index ) ? $member : null;
+		}
+		return is_string( $label ) && self::collapsed_text( $label ) === $text ? $member : null;
+	}
+
+	/**
+	 * The controls and copy of a wrapper that holds nothing else but text-free
+	 * decoration, or null when it holds content of another kind.
+	 *
+	 * @param array<string,mixed> $block Readable block.
+	 * @return array{members:array<int,array<string,mixed>>,copy:array<int,string>}|null
+	 */
+	private static function option_parts( array $block ): ?array {
+		if ( 'group' === ( $block['form_field']['kind'] ?? null )
 			|| ( 'core/group' !== ( $block['blockName'] ?? '' ) && ! str_ends_with( (string) ( $block['blockName'] ?? '' ), '/layout-shell' ) ) ) {
 			return null;
 		}
-		$member = null;
-		$copy   = array();
+		$parts = array(
+			'members' => array(),
+			'copy'    => array(),
+		);
 		foreach ( $block['innerBlocks'] ?? array() as $child ) {
 			if ( isset( $child['form_choice_group_index'] ) ) {
 				return null;
 			}
-			$slot = is_int( $child['form_control_index'] ?? null ) ? $child : self::radio_member_slot( $child, $state );
-			if ( null !== $slot ) {
-				if ( null !== $member ) {
+			if ( is_int( $child['form_control_index'] ?? null ) ) {
+				$parts['members'][] = $child;
+			} elseif ( 'core/paragraph' === ( $child['blockName'] ?? '' ) && empty( $child['innerBlocks'] ) && ! preg_match( '/<a\b/i', $child['innerHTML'] ?? '' ) ) {
+				$parts['copy'][] = $child['innerHTML'] ?? '';
+			} elseif ( ! self::is_content_free_decoration( $child ) ) {
+				$nested = self::option_parts( $child );
+				if ( null === $nested ) {
 					return null;
 				}
-				$member = $slot;
-			} elseif ( 'core/paragraph' === ( $child['blockName'] ?? '' ) && empty( $child['innerBlocks'] ) && ! preg_match( '/<a\b/i', $child['innerHTML'] ?? '' ) ) {
-				$copy[] = $child['innerHTML'] ?? '';
-			} elseif ( ! self::is_content_free_decoration( $child ) ) {
-				return null;
+				$parts['members'] = array_merge( $parts['members'], $nested['members'] );
+				$parts['copy']    = array_merge( $parts['copy'], $nested['copy'] );
 			}
 		}
-		$index = $member['form_control_index'] ?? null;
-		if ( null === $index || ( ! isset( $state->radio_groups['groups'][ $index ] ) && 'radio_group_member' !== ( $state->field_contract[ $index ]['reason_code'] ?? null ) )
-			|| ! Static_Site_Importer_Form_Presentation_Descriptor::source_label_wraps_control( $state->form, $index ) ) {
-			return null;
-		}
-		$text = trim( html_entity_decode( wp_strip_all_tags( implode( ' ', $copy ) ), ENT_QUOTES | ENT_HTML5, 'UTF-8' ) );
-		return '' === $text || ( $state->controls[ $index ]['label'] ?? null ) === $text ? $member : null;
+		return $parts;
+	}
+
+	/** The visible text of a fragment, with whitespace collapsed. */
+	private static function collapsed_text( string $html ): string {
+		return trim( (string) preg_replace( '/\s+/u', ' ', html_entity_decode( wp_strip_all_tags( $html ), ENT_QUOTES | ENT_HTML5, 'UTF-8' ) ) );
 	}
 
 	/**
