@@ -1,7 +1,7 @@
 import { routeOf } from './changed-routes.mjs';
 import { didNoMoreWork } from './corpus-metrics.mjs';
 import { TIME_CHECKS } from './performance.mjs';
-import { comparableFindings, compareImports, derivedPage, excess, holdsRoute, measurementOf, occurrences, overlaps, ownChange, readsRoute, regressedViews, unmeasuredFindings, viewLoss } from './progress.mjs';
+import { alignParity, comparableFindings, compareImports, derivedPage, excess, holdsRoute, measurementOf, occurrences, overlaps, ownChange, readsRoute, regressedViews, unmeasuredFindings, viewLoss } from './progress.mjs';
 
 const inScope = (cells, occurrence) => routeOf(occurrence) == null || cells.some((cell) => routeOf(cell) === routeOf(occurrence)
   && (cell.width == null || occurrence.width == null || cell.width === occurrence.width));
@@ -51,6 +51,7 @@ function baseGaps(before, signature, scope) {
 // again: the candidate verifying it is the fix, not a gap in the comparison.
 const reportsGap = (finding, cell) => finding?.check === 'capture_source_unready' && finding.occurrences.some((o) => o.width != null && keyOf(asCell(o)) === keyOf(cell));
 function findingDelta(before, after, signature, cells) {
+  [before, after] = alignParity(before, after);
   const restrict = (state) => scopedEvaluation({ ...state, findings: state.findings.filter((f) => f.signature === signature || f.measured === false || ['capture_reference_drift', 'capture_source_unready'].includes(f.check)) }, cells);
   return compareImports(restrict(before), restrict(after)).blockers.regressed.find((f) => f.signature === signature);
 }
@@ -110,13 +111,15 @@ function ownProof(before, after, signature, scope, repro, gaps = [], pair = null
   const cells = ownCells(gaps);
   const retried = within(cells), retriedOnTrunk = within(ownCells(gaps.filter((flag) => flag.trunk === 'retry')));
   const found = (state) => (state && findingFor(state, signature)?.occurrences) || [];
-  const left = { occurrences: [...found(after).filter((o) => !retried(o)), ...found(pair?.after).filter(retried)] };
+  const retry = pair?.after && alignParity(pair.before ?? before, pair.after);
+  const left = { occurrences: [...found(after).filter((o) => !retried(o)), ...found(retry?.[1]).filter(retried)] };
   const loss = (finding, state, o) => {
     const now = visualFor(after, o);
     return viewLoss(finding, o, visualFor(state, o), now?.verified || !pair ? now : visualFor(pair.after, o));
   };
   const countable = (state, against, selected) => {
     if (!state || !against) return [];
+    [state, against] = alignParity(state, against);
     if (!occurrences(left, scope.finding_cells)) return found(state).filter(selected);
     const finding = findingFor({ findings: comparableFindings(state, against) }, signature);
     const opened = ROUTE_PROBES.includes(measurement) ? openedIn(before, against, measurement) : () => true;
@@ -142,6 +145,7 @@ function ownProof(before, after, signature, scope, repro, gaps = [], pair = null
 }
 
 export function acceptanceConfirmation(before, after, signature, scope, repro = null) {
+  [before, after] = alignParity(before, after);
   const base = scopedEvaluation(before, scope.cells);
   const result = compareCandidate(base, after, signature, scope.finding_cells);
   const shared = baseGaps(before, signature, scope);
@@ -216,6 +220,7 @@ const countsBySelection = (states, flag) => Boolean(flag.signature) && ROUTE_PRO
 // The trunk retry can be another import, with its own instruction count: what only
 // load explains there is `load`, except the candidate's own finding (`own`).
 function judgeAgainst(trunk, state, candidate, own = null) {
+  [state, candidate] = alignParity(state, candidate);
   const compared = compareImports(state, candidate);
   const first = trunk === 'first';
   return (flag) => {
@@ -295,6 +300,7 @@ function confirm(result, firstBase, firstAfter, pair, own) {
 // trunk retry (`before`, null when trunkConfirmation needed none). `clientBase`
 // is the release re-export measured on the finding's own cells as well.
 export function acceptanceVerdict(before, measured, inherited, signature, scope, repro = null, siteBase = before, pair = null, clientBase = null) {
+  [before, measured] = alignParity(before, measured);
   const base = scopedEvaluation(before, scope.cells);
   const first = compareCandidate(base, measured, signature, scope.finding_cells);
   const confirmation = pair && confirm(first, base, measured, pair, signature);
@@ -310,7 +316,7 @@ export function acceptanceVerdict(before, measured, inherited, signature, scope,
   // A client must improve on the release's re-export too. Keep the original
   // measurement identity even if that re-export no longer has the finding.
   const { own, proved: proof, unsettled, unfixed, viewGone, retried, measurement: ownMeasurement } = clientBase
-    ? ownProof(clientBase, measured, signature, scope, repro, confirmation?.noise, pair, openGaps, finding) : firstProof;
+    ? ownProof(...alignParity(clientBase, measured), signature, scope, repro, confirmation?.noise, pair, openGaps, finding) : firstProof;
   const ownViewGone = viewGone || firstProof.viewGone;
   const trunkOwn = clientBase && flagEvidence(clientBase, { measurement: ownMeasurement, cells: scope.finding_cells });
   const missingTrunkView = clientBase && ownMeasurement === 'visual_parity' && (finding?.occurrences ?? []).some((cell) =>
@@ -330,7 +336,8 @@ export function acceptanceVerdict(before, measured, inherited, signature, scope,
       && !confirmation?.noise.some((flag) => flag.kind === 'measurement' && flag.measurement === ownMeasurement && flag.cells.some((cell) => routeOf(cell) == null)));
   const result = confirmation?.confirmed ?? first;
   const regressed = result.blockers.regressed.some((finding) => !result.warnings.includes(finding));
-  const siteOwn = { before: occurrences(siteBase.findings.find((finding) => finding.signature === signature)), after: occurrences(inherited.findings.find((finding) => finding.signature === signature)) };
+  const [siteBefore, siteAfter] = alignParity(siteBase, inherited);
+  const siteOwn = { before: occurrences(findingFor(siteBefore, signature)), after: occurrences(findingFor(siteAfter, signature)) };
   const sharedVisual = new Set(scope.cells.map(asCell).filter((cell) => routeOf(cell) != null && cell.width != null && shared.visual(cell)).map(keyOf));
   const visualUnmeasured = pair ? result.visual_unmeasured : [...new Set([...result.visual_unmeasured.filter((key) => !sharedVisual.has(key)), ...unmeasured.map(keyOf)])];
   const confirmationUnmeasured = confirmation?.confirmation_unmeasured ?? [];
@@ -366,7 +373,8 @@ export function ownFindingScope(finding, scope) {
 // lists are empty and `skipped` names what they leave out. `selection` is the
 // whole scope, `scope` the part of it that was measured.
 export function stoppedVerdict(before, measured, inherited, signature, scope, repro = null, siteBase = before, selection = null) {
-  const state = measured ?? { routes: [], visual: [], findings: [], coverage: [] };
+  let state = measured ?? { routes: [], visual: [], findings: [], coverage: [] };
+  [before, state] = alignParity(before, state);
   const { provable, unfixed } = acceptanceConfirmation(before, state, signature, scope, repro);
   if (provable) return null;
   const { own, viewGone, measurement } = ownProof(before, state, signature, scope, repro);
@@ -486,7 +494,11 @@ function risenCells({ before, after }, signature, cells) {
 // budget let through as load is named too, with both instruction counts.
 export function regressionLines(sides, result, pair = null) {
   const sideOf = (...names) => names.map((name) => sides.find(({ side }) => side === name)).find(Boolean);
-  const compared = (trunk, candidate) => trunk && candidate && { before: trunk.side === 'trunk' ? scopedEvaluation(trunk.state, trunk.cells) : trunk.state, after: candidate.state, names: `${trunk.side},${candidate.side}` };
+  const compared = (trunk, candidate) => {
+    if (!trunk || !candidate) return null;
+    const [before, after] = alignParity(trunk.side === 'trunk' ? scopedEvaluation(trunk.state, trunk.cells) : trunk.state, candidate.state);
+    return { before, after, names: `${trunk.side},${candidate.side}` };
+  };
   const first = compared(sideOf('trunk'), sideOf('candidate'));
   const last = compared(sideOf('trunk_retry', 'trunk'), sideOf('candidate_retry', 'candidate'));
   if (!first) return [];
