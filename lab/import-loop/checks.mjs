@@ -774,7 +774,8 @@ async function measureImport(args, getClient, freezeReference) {
   const hasVisualScope = wholeVisual || visualScope.some((s) => s.cells.some((c) => routeOf(c) != null && c.width != null));
   const clientEntry = hasVisualScope ? getClient(clientPackage) : null;
   const { command, reportPath, timeoutMs } = compareInvocation(capture, args['wp-url'], clientEntry);
-  fs.rmSync(reportPath, { force: true });
+  // Pixel evidence must also come from this invocation, not the copied capture.
+  fs.rmSync(path.join(capture, 'compare'), { recursive: true, force: true });
   let compareCommand = hasVisualScope ? command : [];
   if (visualScope && hasVisualScope) {
     const scopeFile = path.resolve(args.out, 'check-scope.json');

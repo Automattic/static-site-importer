@@ -4,6 +4,7 @@ import path from 'node:path';
 import { clientCommand } from './playwright.mjs';
 import { receiptRoute } from './site-metadata.mjs';
 import { sourceObservationsFor } from './source-observations.mjs';
+import { withoutBaselineFocusPixels } from './focus-pixel-evidence.mjs';
 export const WIDTHS = [390, 768, 1440];
 // Compare renders every frozen reference cell (route × device document ×
 // width) twice, frozen source and candidate, in a browser: its wall time grows
@@ -91,7 +92,8 @@ export function visualCells(capture, routes, parity, url) {
   const cells = [], unsampled = [];
   for (const route of routes) if (!gated.has(route)) for (const width of WIDTHS) {
     const sameRoute = item => new URL(item.route, url).pathname === route;
-    const scores = (parity?.scores || []).filter(s => s.viewport === width && sameRoute(s));
+    const scores = (parity?.scores || []).filter(s => s.viewport === width && sameRoute(s))
+      .map(s => withoutBaselineFocusPixels(capture, s));
     // Compare can group a pending diagnostic across widths for the same
     // route, profile and state. Its viewport is only the first affected width.
     const pending = (parity?.pending || []).filter(p =>

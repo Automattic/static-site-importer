@@ -113,6 +113,27 @@ test('triage reopens only the loop\'s own closed record for a signature', async 
   });
 });
 
+test('triage does not reuse a hand-written issue based only on a first-divergence category', (t) => {
+  const { root, triage } = triagePass(t);
+  const page = path.join(root, new URL(site).hostname, 'website', 'index.html');
+  fs.mkdirSync(path.dirname(page), { recursive: true });
+  fs.writeFileSync(page, '<h1>Today’s specials</h1>');
+  const occurrence = { route: '/', width: 768, evidence: { count: 1, failures: ['pixel region 48,96 96x48 (2 tiles) in div'] } };
+  const finding = {
+    signature, stage: 'materialization', check: 'visual_parity', subject: 'first_divergence:div',
+    owner_repo: importer, severity: 'blocker', occurrences: [occurrence],
+  };
+  const handWritten = hit(1, 'open', 'Grouped option indicators are invisible.');
+  const { work, decisions: [decision] } = triage([finding], { hits: [handWritten] });
+  assert.equal(decision.record, 'file');
+
+  const body = fs.readFileSync(path.join(work, signature, 'issue-facts.md'), 'utf8');
+  const filed = { ...loop(2, 'open'), body };
+  const recordFor = (current) => triage([current], { hits: [handWritten, filed] }).decisions[0];
+  assert.equal(recordFor(finding).issue_url, filed.url);
+  assert.equal(recordFor({ ...finding, occurrences: [{ ...occurrence, width: 390 }] }).record, 'file');
+});
+
 // SSI#4115: one cause left two checks unmeasured with the same error, and each
 // finding got its own Cook on the same function.
 test('unmeasured findings that recorded the same error share one Cook', async (t) => {
