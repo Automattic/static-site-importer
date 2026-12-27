@@ -9,19 +9,19 @@ import { visualCells } from '../visual.mjs';
 // A blog's frozen reference (#3536): its scope lists every source
 // URL, but neither its scope cells nor its observation entries hold one route,
 // so compare scored nothing there and the cells read as a bare no_score.
-const url = 'https://www.alephexperts.com/';
-const held = '/post/comment-securiser/';
-const unfrozen = '/post/comment-choisir-un-syst%C3%A8me-d-alarme-efficace/';
+const url = 'https://example-bakery.test/';
+const held = '/post/le-pain-du-jour/';
+const unfrozen = '/post/une-cr%C3%A8me-l%C3%A9g%C3%A8re/';
 const capture = () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'reference-unscoped-'));
   const widths = [390, 768, 1440];
   const reference = {
     scope: {
-      sourceUrls: [`${url}post/comment-securiser`, `${url}post/comment-choisir-un-syst%C3%A8me-d-alarme-efficace`],
+      sourceUrls: [`${url}post/le-pain-du-jour`, `${url}post/une-cr%C3%A8me-l%C3%A9g%C3%A8re`],
       widths,
-      cells: widths.map((viewport) => ({ sourceUrl: `${url}post/comment-securiser`, profile: 'desktop', viewport, state: 'baseline' })),
+      cells: widths.map((viewport) => ({ sourceUrl: `${url}post/le-pain-du-jour`, profile: 'desktop', viewport, state: 'baseline' })),
     },
-    entries: widths.map((viewport) => ({ sourceUrl: `${url}post/comment-securiser`, route: held, viewport, profile: 'desktop', state: 'baseline' })),
+    entries: widths.map((viewport) => ({ sourceUrl: `${url}post/le-pain-du-jour`, route: held, viewport, profile: 'desktop', state: 'baseline' })),
   };
   fs.writeFileSync(path.join(dir, 'fidelity-reference.json'), JSON.stringify(reference));
   return dir;
