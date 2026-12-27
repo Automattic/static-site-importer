@@ -126,6 +126,39 @@ test('a cell\'s pixel-level failures are one finding at the first divergence; el
   assert.equal(parityCellReports(cell([score(regions)]))[0].subject, 'first_divergence:header');
 });
 
+test('a distant unchanged pixel band is not counted against the first divergence or reported as a regression after it clears', () => {
+  const caption = 'pixel region 48,960 480x48 (10 tiles) in p';
+  const carousel = [
+    'pixel region 0,2880 720x240 (72 tiles) in section',
+    'pixel region 96,3168 480x96 (16 tiles) in div',
+    'pixel region 48,3312 48x48 (1 tiles) in div',
+  ];
+  const evaluation = (failures) => {
+    const view = cell([score(failures)], { width: 720 });
+    const findings = parityCellReports(view).map(({ subject, evidence }) => ({
+      check: 'visual_parity', severity: 'blocker', signature: subject, subject,
+      occurrences: [{ route: view.route, width: view.width, evidence }],
+    }));
+    return { findings, visual: [view] };
+  };
+  const before = evaluation([caption, ...carousel]);
+  const fixed = evaluation(carousel);
+  const own = 'first_divergence:p';
+  assert.equal(occurrences(before.findings[0]), 1);
+  assert.deepEqual(before.findings[0].occurrences[0].evidence.failures, [caption, ...carousel]);
+  assert.equal(occurrences(fixed.findings[0]), 3);
+  const progress = compareImports(before, fixed, own);
+  assert.equal(progress.pass, true);
+  assert.deepEqual(progress.blockers.regressed, []);
+  // A new view showing the same rectangle is not a measured baseline match.
+  const mobile = { ...fixed, visual: [{ ...fixed.visual[0], scores: [score([]), { ...score(carousel), profile: 'mobile' }] }] };
+  assert.equal(compareImports(before, mobile, own).pass, false);
+  // Even if total tile area drops, genuinely new failures must not be treated
+  // as evidence that was already present below the fixed caption.
+  const worse = evaluation([...carousel, 'pixel region 0,3408 48x48 (1 tiles) in section']);
+  assert.equal(compareImports(before, worse, own).pass, false);
+});
+
 test('per-class signatures are distinct, so each class is measured on its own', () => {
   const signature = (subject, owner) => createHash('sha1').update(JSON.stringify(['materialization', 'visual_parity', owner, subject])).digest('hex').slice(0, 12);
   const subjects = parityCellReports(cell([score([failures.title, failures.link, failures.motion, failures.textPosition])]));

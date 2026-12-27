@@ -179,6 +179,29 @@ try {
 		'materialization_receipt' => array( 'theme' => array( 'dir' => $dir ), 'wordpress' => array_values( $wordpress ) ),
 	) )['checks']['shared_shell'];
 	scorecard_assert( 'pass' === $shell['status'], 'A template serving only source shell-less routes passes: ' . json_encode( $shell['measured'] ) );
+	// A homepage whose source has no header renders through front-page.html,
+	// which omits it too. page.html serves pages added later, so it needs the
+	// header even when the homepage is the only imported page.
+	$dir = $root . '/header-less homepage'; mkdir( $dir . '/templates', 0777, true ); mkdir( $dir . '/parts' );
+	file_put_contents( $dir . '/parts/header.html', $header ); file_put_contents( $dir . '/parts/footer.html', $footer );
+	$footer_only = '<!-- wp:post-content /--><!-- wp:template-part {"slug":"footer","area":"footer"} /-->';
+	foreach ( array( 'index', 'single' ) as $slug ) { file_put_contents( $dir . '/templates/' . $slug . '.html', $template ); }
+	$GLOBALS['scorecard_posts'][21] = (object) array( 'post_type' => 'page', 'post_name' => 'home', 'post_content' => '<!-- wp:paragraph --><p>Home</p><!-- /wp:paragraph -->' );
+	foreach ( array(
+		'front-page.html omits the header the homepage lacks' => array( 'wordpress_site_plan_shell_extracted', array( 'website/index.html' ), $template, $footer_only, array() ),
+		'the header came from one post'                      => array( 'wordpress_site_plan_shell_entry_extracted', array( 'website/index.html' ), $template, $footer_only, array() ),
+		'the homepage source has the header'                 => array( 'wordpress_site_plan_shell_extracted', array(), $template, $footer_only, array( 'front-page' ) ),
+		'page.html omits the header'                         => array( 'wordpress_site_plan_shell_extracted', array( 'website/index.html' ), $footer_only, null, array( 'page' ) ),
+	) as $name => list( $code, $missing, $page_template, $front_template, $expected_missing ) ) {
+		file_put_contents( $dir . '/templates/page.html', $page_template );
+		if ( null === $front_template ) { unlink( $dir . '/templates/front-page.html' ); } else { file_put_contents( $dir . '/templates/front-page.html', $front_template ); }
+		$shell = Static_Site_Importer_Block_Theme_Scorecard::from_import( array(
+			'diagnostics'             => array( array( 'code' => $code ) + $extracted( 'header', $missing ) ),
+			'source_of_truth'         => array( 'desired' => array( 'pages' => array( array( 'route' => '/', 'post_type' => 'page', 'slug' => 'home' ) ) ) ),
+			'materialization_receipt' => array( 'theme' => array( 'dir' => $dir ), 'wordpress' => array( array( 'id' => 21, 'source_path' => 'website/index.html' ) ) ),
+		) )['checks']['shared_shell'];
+		scorecard_assert( $expected_missing === $shell['measured']['templates_missing_shell'], $name . ': templates missing shell ' . json_encode( $shell['measured']['templates_missing_shell'] ) );
+	}
 	$good = Static_Site_Importer_Block_Theme_Scorecard::measure( $root . '/good', $routes, $context );
 	foreach ( $good['checks'] as $name => $check ) { scorecard_assert( 'pass' === $check['status'], 'Good theme: ' . $name ); }
 	scorecard_assert( 1 === $good['checks']['navigation']['measured']['navigation_blocks_with_ref'], 'Navigation in part measured once' );

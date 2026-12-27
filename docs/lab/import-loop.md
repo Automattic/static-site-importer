@@ -926,6 +926,10 @@ Inputs:
 | `gate_timeout_seconds` | `10800` | Wall-clock limit for each Cook gate (`--gate-timeout-seconds`). The acceptance gate re-imports the whole site with the candidate and re-imports the base too when a flag still needs trunk and the pass's site cannot be measured, so it needs about twice the site's import time plus measurement. At 5400, a site with a 57-minute re-import under Cook load timed out as `gate_environment_unavailable`. |
 | `corpus`, `corpus_sites` | `""` | Frozen-capture corpus that confirm uses to refute fixes that regress other sites. |
 
+When the target branch moves onto files a finished candidate touches, Cook publishes a clean replay without running its gates again.
+Acceptance measures the candidate's own change on the pass's pinned base either way, and the pull request's CI and the frozen corpus judge the merged result before it lands.
+Support for `moved-target` starts with the first Homeboy release after 0.569.2.
+
 Each Cook step may run for 16 hours. The step's limit covers every Cook of the pass, and a busy machine measures their gates mostly one after another: at 8 hours, a 21-route site's pass cancelled three Cooks whose candidates were finished and still being measured.
 
 Capture and import retry failures, not budget overruns. On an overrun, the step ends its process group and writes `step_budget_exceeded` with the phase, elapsed time and budget. The pass skips downstream measurement and does not start another pass; the supervisor reports the stop instead of relaunching it. The scoreboard's `phase_timing` records the last completed attempt's elapsed seconds and exported route count for each phase, with `seconds_per_route` for a fresh capture or successful import. Reusing the frozen capture is not a capture speed sample. Those observations also size the next pass. Each phase's budget is the greatest of three values: its minimum, the route count times its rate, and 1.5 times the slowest of the site's last three observations per route, multiplied by this pass's route count. The site's earlier chains (`<site>-s<N>`) count as history, and an overrun counts as at least its elapsed time. So a site that grows or slows down raises its own budget on the next pass instead of waiting for an operator. The step log and the timing or overrun record name the basis (`minimum`, `rate` or `history`). The chain's overall deadline still applies.
@@ -1699,21 +1703,37 @@ src, occurrence count, and each copy's visible widths and block path. Copies
 visible at the same widths are repeated structure, not duplication. A route
 that also has a `source_device_documents` finding carries its signature.
 
-`tabs_do_not_switch` (`captured-tabs.mjs`, a blocker owned by
-`blocks-engine`) clicks the tabs the capture recorded, because every other
-front-end comparison sees a page only at rest. For each route whose
-`interaction-states.json` lists a `tabs` component with two or more states, it
-opens the imported page once, at the width the component was captured at, and
-clicks each state's control once, the resting state's last. The control is
-found by its captured label, not by class name or block. A tab passes when
-text its panel has and the previous one lacks appears, and most of the text
-only the previous panel has is hidden. Evidence lists each failing tab's `label`, `width`, the
-nearest `wp-block-*` element that holds it (`block`; for a missing control,
-the one that holds the tab set's other controls) and a `reason`:
-`trigger_missing`, `does_not_switch` or `click_failed`. A page that is not
-served, unreadable evidence, a tab with no label, or panels with no text to
-tell them apart is `measured: false`. A capture whose receipt lists no
-`interaction-states.json` is not checked.
+`tabs_do_not_switch` (`captured-tabs.mjs`, a blocker) clicks the source's tabs
+on the imported page, because every other front-end comparison sees a page only
+at rest. The expected tabs come from two places:
+
+- each `tabs` component in `interaction-states.json` with two or more states,
+  at the width it was captured at (owner `blocks-engine`);
+- each ARIA tab set in the captured page (`role="tab"` with `aria-controls`
+  naming panels in the document, some hidden) for which the capture recorded
+  fewer states than there are panels, at 1440 pixels, or at 390 when only a
+  phone shows it. The owner is `data-liberation-agent` when the capture recorded
+  the set incompletely (for example `status: "unsupported"` with one state), and
+  `blocks-engine` when it recorded nothing for it.
+
+The check opens the imported page once and clicks each state's control once, the
+resting state's last. The control is found by its captured label, not by class
+name or block. Links to other pages count as the controls only when no label has
+another control. A tab passes when text its panel has and the previous one lacks
+appears, and most of the text only the previous panel has is hidden. Evidence
+lists each failing tab's `label`, `width`, the nearest `wp-block-*` element that
+holds it (`block`; for a missing control, the one that holds the tab set's other
+controls), `navigates_to` when the click tried to leave the page (it is not
+followed), and a `reason`: `trigger_missing`, `does_not_switch` or
+`click_failed`. A page that is not served, unreadable evidence, a tab with no
+label, or panels with no text to tell them apart is `measured: false`.
+
+The check's coverage lists under `not_judged` the tabs it had nothing to compare
+for, which are not findings: a component with one state and no matching visible
+tab set in the captured page, and tabs that are links the source follows
+(`source_tabs_are_links`, tried in the captured page that kept its scripts,
+`html/`). Carousel dots, tabs that share one panel and tabs whose panel is empty
+in the capture are not tab sets.
 
 `popup_does_not_open` (`captured-popups.mjs`, a blocker owned by
 `blocks-engine`) clicks each control that opened a popup or menu in the

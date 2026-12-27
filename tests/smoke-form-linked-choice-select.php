@@ -1,7 +1,7 @@
 <?php
 /**
- * A script-drawn dropdown (visible trigger, captured popup, hidden native
- * select) becomes one provider select showing what the trigger shows, and the
+ * A script-drawn dropdown (visible trigger, captured popup, and usually
+ * a hidden native select) becomes one provider select showing what the trigger shows, and the
  * popup's option list does not stay on the page as copy.
  *
  * @package StaticSiteImporter
@@ -14,13 +14,14 @@ require_once dirname( __DIR__ ) . '/vendor/automattic/blocks-engine-php-transfor
 
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler;
 
-$field = static fn ( string $key, string $label, string $shown, string $first ): string => '<div class="field"><label>' . $label . '</label>'
+$field = static fn ( string $key, string $label, string $shown, string $first, bool $native = true ): string => '<div class="field"><label>' . $label . '</label>'
 	. '<button type="button" role="combobox" aria-expanded="false" data-blocks-engine-capture-listbox-trigger="' . $key . '"><span>' . $shown . '</span></button>'
 	. '<div hidden data-blocks-engine-capture-listbox-panel="' . $key . '"><div class="popup" style="position:fixed;z-index:50"><div role="listbox"><div role="option"><span>' . $first . '</span></div><div role="option"><span>Phone</span></div></div></div></div>'
-	. '<select aria-hidden="true" tabindex="-1" style="position:absolute;width:1px;height:1px;margin:-1px"><option value="first">' . $first . '</option><option value="phone">Phone</option></select></div>';
+	. ( $native ? '<select aria-hidden="true" tabindex="-1" style="position:absolute;width:1px;height:1px;margin:-1px"><option value="first">' . $first . '</option><option value="phone">Phone</option></select>' : '' ) . '</div>';
 $html  = '<main><form><label for="name">Name</label><input id="name" name="name">'
 	. $field( 'a', 'Preferred Contact', 'Phone', 'Email' )
 	. $field( 'b', 'Service', 'Select a service', 'Consultation' )
+	. $field( 'c', 'Referrer', 'Select type', 'Hospital', false )
 	. '<button type="submit">Send</button></form></main>';
 
 $compiled = ( new ArtifactCompiler() )->compile( array( 'entrypoint' => 'index.html', 'files' => array( 'index.html' => $html ) ) )->toArray();
@@ -43,6 +44,7 @@ $checks = array(
 	'each dropdown is one select showing what its trigger shows' => array(
 		array( array( 'Email', 'Phone' ), 'Phone', '' ),
 		array( array( 'Consultation', 'Phone' ), '', 'Select a service' ),
+		array( array( 'Hospital', 'Phone' ), '', 'Select type' ),
 	) === $selects,
 	'the captured option lists leave the page'                   => '' !== $markup && ! str_contains( $markup, 'popup' ),
 );

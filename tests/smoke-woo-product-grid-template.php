@@ -292,6 +292,14 @@ $button     = Static_Site_Importer_Product_Grid_Runtime::render_slot( '<button c
 $tags       = new WP_HTML_Tag_Processor( $button );
 $tags->next_tag();
 $assert( null === $tags->get_attribute( 'data-add' ) && '12' === $tags->get_attribute( 'data-product_id' ) && true === $tags->has_class( 'add_to_cart_button' ) && true === $tags->has_class( 'ajax_add_to_cart' ) && true === $tags->has_class( 'btn-add' ), 'add-control-becomes-a-woocommerce-ajax-add-to-cart-for-the-current-product', $button );
+// The card's control names its product: in each card, that card's own.
+$icon   = '<img src="https://example.com/plus.svg" alt=""/>';
+$named  = Static_Site_Importer_Product_Grid_Runtime::render_slot( '<button class="btn-add" aria-label="Add Alpha Item to bag">' . $icon . '</button>', $template['innerBlocks'][4] );
+$worded = Static_Site_Importer_Product_Grid_Runtime::render_slot( '<button class="btn-add">Add Alpha Item</button>', $template['innerBlocks'][4] );
+$tags   = new WP_HTML_Tag_Processor( $named );
+$tags->next_tag();
+$assert( 'Add Beta Item to bag' === $tags->get_attribute( 'aria-label' ) && '12' === $tags->get_attribute( 'data-product_id' ) && str_contains( $worded, '>Add Beta Item</button>' ), 'add-control-names-the-product-it-adds', $named . $worded );
+$assert( str_contains( $named, $icon . '</button>' ), 'add-control-keeps-its-own-icon', $named );
 $blurb = Static_Site_Importer_Product_Grid_Runtime::render_slot( '<p class="blurb">Alpha blurb</p>', $slot_block( 'description' ) );
 $assert( '<p class="blurb">Live blurb</p>' === $blurb, 'description-slot-shows-the-live-product-description', $blurb );
 $assert( '' === Static_Site_Importer_Product_Grid_Runtime::render_slot( '<p class="chip">Sunny</p>', $slot_block( 'field', array( 'optional' => true, 'values' => array() ) ) ), 'optional-field-without-a-value-stays-empty' );

@@ -590,6 +590,9 @@ final class Static_Site_Importer_Product_Grid_Runtime {
 			$text = trim( wp_strip_all_tags( '' !== $product->get_short_description() ? $product->get_short_description() : $product->get_description() ) );
 			return (string) preg_replace( '/^(\s*<[a-zA-Z][^>]*>).*(<\/[a-zA-Z0-9]+>\s*)$/s', '${1}' . str_replace( array( '\\', '$' ), array( '\\\\', '\\$' ), esc_html( $text ) ) . '${2}', $content );
 		}
+		if ( 'add_to_cart' === $role ) {
+			$content = self::name_product( $content, is_array( $slot['template'] ?? null ) ? $slot['template'] : array(), $product );
+		}
 		if ( 'add_to_cart' === $role && $product->is_purchasable() && $product->is_in_stock() && $product->supports( 'ajax_add_to_cart' ) ) {
 			$tags = new WP_HTML_Tag_Processor( $content );
 			while ( $tags->next_tag() ) {
@@ -611,6 +614,36 @@ final class Static_Site_Importer_Product_Grid_Runtime {
 			}
 		}
 		return $content;
+	}
+
+	/**
+	 * Name the current product where a card's control names the template product,
+	 * in its text or its accessible name. Its icon and markup stay as captured.
+	 *
+	 * @param string              $content Rendered control.
+	 * @param array<string,mixed> $source  Recorded template name and price.
+	 * @param WC_Product          $product Current product.
+	 */
+	private static function name_product( string $content, array $source, WC_Product $product ): string {
+		$name = (string) ( $source['name'] ?? '' );
+		if ( '' === $name ) {
+			return $content;
+		}
+		$tags = new WP_HTML_Tag_Processor( $content );
+		while ( $tags->next_token() ) {
+			if ( '#text' === $tags->get_token_type() ) {
+				$text = self::replace_price_figure( $tags->get_modifiable_text(), (string) ( $source['price'] ?? '' ), $product->get_price() );
+				$tags->set_modifiable_text( str_replace( $name, $product->get_name(), $text ) );
+				continue;
+			}
+			foreach ( array( 'aria-label', 'title', 'alt' ) as $attribute ) {
+				$value = $tags->get_attribute( $attribute );
+				if ( is_string( $value ) && str_contains( $value, $name ) ) {
+					$tags->set_attribute( $attribute, str_replace( $name, $product->get_name(), $value ) );
+				}
+			}
+		}
+		return $tags->get_updated_html();
 	}
 
 	/**

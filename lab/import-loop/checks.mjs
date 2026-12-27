@@ -229,13 +229,11 @@ const SOURCE_UNREADY = /\bSource evidence unready\b/;
 const SOURCE_PENDING = [SOURCE_UNOBSERVED, SOURCE_UNREADY];
 const pendingReasons = (cell, pattern) => [...new Set((cell.pending || []).map((p) => String(p.reason || '')).filter((reason) => pattern.test(reason)))];
 
-// One per-class report per cell: deduplicated failure strings are the count,
-// so a fix that clears some instances moves the finding before the class is
-// fully gone. A cell with failures but no measured state keeps its classes; a
-// cell that failed without any failure string (pending or missing evidence)
-// stays one unverified finding.
+// A cell with failures but no measured state keeps its classes; a cell that
+// failed without any failure string (pending or missing evidence) stays one
+// unverified finding. Pass the width to distinguish distant pixel bands.
 export const parityCellReports = (cell) => {
-  const reports = parityClassReports(cell.scores);
+  const reports = parityClassReports(cell.scores, cell.width);
   // A cell with no frozen reference at all (the capture deferred it and
   // freezing it failed) measured nothing.
   if (!reports.length && cell.reference_missing && !cell.scores.length) return [{ measured: false, subject: 'reference_missing', evidence: { route: cell.route, reasons: [...new Set((cell.pending || []).map((p) => p.reason))] } }];
@@ -953,11 +951,11 @@ async function measureImport(args, getClient, freezeReference) {
   }, { browser: true });
   timings.purchase_flow = Date.now() - mark; mark = Date.now();
   // Captured tabs (captured-tabs.mjs): compare sees each page only at rest,
-  // so the tabs the capture recorded are clicked here.
+  // so the source's tabs are clicked here.
   await runCheck({ stage: 'materialization', check: 'tabs_do_not_switch', subject: 'captured_tabs' }, 'captured_tabs', async (report, cover) => {
     const tabs = await capturedTabsFindings({ wpUrl: args['wp-url'], captureRoot, receipt, routes, routeForUrl, importedRoutes });
     for (const finding of tabs.findings) report(finding);
-    if (tabs.measured) cover({ check: 'tabs_do_not_switch', status: 'measured' });
+    if (tabs.measured) cover({ check: 'tabs_do_not_switch', status: 'measured', ...(tabs.notJudged.length ? { not_judged: tabs.notJudged } : {}) });
   }, { browser: true });
   timings.captured_tabs = Date.now() - mark; mark = Date.now();
   // Captured popups and menus (captured-popups.mjs), clicked for the same reason.

@@ -2,17 +2,16 @@
 // still opens it on the imported front end, at phone and desktop width. The
 // expected controls and what they open come from the captured page's dialog
 // attributes, so a popup the import lost entirely is still expected.
-import fs from 'node:fs';
 import path from 'node:path';
 import { chromium } from 'playwright';
 import { readCaptureHtml } from './capture-includes.mjs';
+import { CAPTURE_ORIGIN, serveCapture } from './capture-pages.mjs';
 import { countVisible, MEDIA } from './captured-tabs.mjs';
 import { routeDocument } from './lib.mjs';
 import { NAVIGATION_TIMEOUT_MS } from './navigation.mjs';
 
 const CHECK = 'popup_does_not_open';
 const SETTLE_MS = 2_000;
-const CAPTURE_ORIGIN = 'http://capture.invalid';
 // A menu in a shared header is the same control on every route, so a page is
 // loaded only while it holds a control tried on fewer pages than this. Three
 // still catches a menu that one template breaks.
@@ -151,21 +150,6 @@ async function openPopup(page, index, { texts }, touch) {
   }
   const opened = state.panels.length > rest.panels.length;
   return opened || (state.expanded && !rest.expanded) ? { reason: 'opens_invisibly', ...how, ...(opened ? { panel: state.panels.at(-1) } : {}) } : { reason: 'opens_nothing', ...how };
-}
-
-// Serve the captured website to a context, so the captured page shows which
-// controls each width has. Nothing else is fetched.
-async function serveCapture(context, website, documents) {
-  await context.route('**/*', async (route) => {
-    const url = new URL(route.request().url());
-    if (url.origin !== CAPTURE_ORIGIN) return route.abort();
-    if (documents.has(url.pathname)) return route.fulfill({ contentType: 'text/html; charset=utf-8', body: documents.get(url.pathname) });
-    for (const pathname of [url.pathname, (() => { try { return decodeURIComponent(url.pathname); } catch { return null; } })()]) {
-      const file = pathname && path.join(website, pathname);
-      if (file && file.startsWith(website + path.sep) && fs.statSync(file, { throwIfNoEntry: false })?.isFile()) return route.fulfill({ path: file });
-    }
-    return route.fulfill({ status: 404 });
-  });
 }
 
 // One finding per route, width and reason (a popup that opens nothing and one
