@@ -22,6 +22,7 @@ $html  = '<main><form><label for="name">Name</label><input id="name" name="name"
 	. $field( 'a', 'Preferred Contact', 'Phone', 'Email' )
 	. $field( 'b', 'Service', 'Select a service', 'Consultation' )
 	. $field( 'c', 'Referrer', 'Select type', 'Hospital', false )
+	. str_replace( array( '<label>Travel</label>', '<button type="button"' ), array( '<div id="travel">Travel</div>', '<button type="button" aria-label="Travel" aria-labelledby="travel"' ), $field( 'd', 'Travel', 'Choose an option', 'Bus', false ) )
 	. '<button type="submit">Send</button></form></main>';
 
 $compiled = ( new ArtifactCompiler() )->compile( array( 'entrypoint' => 'index.html', 'files' => array( 'index.html' => $html ) ) )->toArray();
@@ -45,6 +46,8 @@ $checks = array(
 		array( array( 'Email', 'Phone' ), 'Phone', '' ),
 		array( array( 'Consultation', 'Phone' ), '', 'Select a service' ),
 		array( array( 'Hospital', 'Phone' ), '', 'Select type' ),
+		// aria-label names this one; it still shows its own text.
+		array( array( 'Bus', 'Phone' ), '', 'Choose an option' ),
 	) === $selects,
 	'the captured option lists leave the page'                   => '' !== $markup && ! str_contains( $markup, 'popup' ),
 );
