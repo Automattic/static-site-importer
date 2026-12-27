@@ -1294,9 +1294,11 @@ class Static_Site_Importer_Form_Seeder {
 		if ( null === $row || 'flex' !== ( $nodes[ $row ]['layout']['display'] ?? null ) ) {
 			return null;
 		}
-		$item = $nodes[ 'control-' . $index ]['parent'] ?? null;
-		for ( $depth = 0; is_string( $item ) && $row !== ( $nodes[ $item ]['parent'] ?? null ) && $depth < 64; $depth++ ) {
+		$item  = $nodes[ 'control-' . $index ]['parent'] ?? null;
+		$depth = 0;
+		while ( is_string( $item ) && ( $nodes[ $item ]['parent'] ?? null ) !== $row && $depth < 64 ) {
 			$item = $nodes[ $item ]['parent'] ?? null;
+			++$depth;
 		}
 		if ( ! is_string( $item ) || 'label' === ( $nodes[ $item ]['source']['tag'] ?? null ) ) {
 			return null;
@@ -1321,7 +1323,7 @@ class Static_Site_Importer_Form_Seeder {
 	 * @return array{descriptors:array<int,array<string,mixed>>,controls:array<int,array<string,mixed>>,control_containers:array<int,array<string,mixed>>}
 	 */
 	private static function radio_group_presentation( Static_Site_Importer_Form_Plan_State $state ): array {
-		$out  = array(
+		$out     = array(
 			'descriptors'        => array(),
 			'controls'           => array(),
 			'control_containers' => array(),
@@ -1340,8 +1342,8 @@ class Static_Site_Importer_Form_Seeder {
 				$checked[ $variant['index'] ] = true;
 			}
 		}
-		$nodes   = array_column( $state->form['layout_graph']['nodes'] ?? array(), null, 'id' );
-		$layouts = array_map( static fn( array $node ): mixed => $node['layout'] ?? null, $nodes );
+		$nodes      = array_column( $state->form['layout_graph']['nodes'] ?? array(), null, 'id' );
+		$layouts    = array_map( static fn( array $node ): mixed => $node['layout'] ?? null, $nodes );
 		$properties = array_keys( Static_Site_Importer_Form_Presentation_Overlay::positioned_control_presentation_property_keys() );
 		$descriptor = static fn(): array => array(
 			'has_presentation'   => true,
