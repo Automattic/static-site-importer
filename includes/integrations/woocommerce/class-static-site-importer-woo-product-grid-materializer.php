@@ -165,8 +165,10 @@ final class Static_Site_Importer_Woo_Product_Grid_Materializer {
 	 * @param array<string,mixed> $grid Grid entity.
 	 */
 	private static function has_ordered_products( array $grid ): bool {
-		foreach ( array_keys( self::product_ids( $grid ) ) as $id ) {
-			if ( 0 !== (int) get_post_field( 'menu_order', $id ) ) {
+		foreach ( is_array( $grid['items'] ?? null ) ? $grid['items'] : array() as $item ) {
+			$slug    = is_array( $item ) ? sanitize_title( (string) ( $item['product'] ?? '' ) ) : '';
+			$product = '' === $slug ? null : get_page_by_path( $slug, OBJECT, 'product' );
+			if ( $product instanceof WP_Post && 0 !== (int) $product->menu_order ) {
 				return true;
 			}
 		}

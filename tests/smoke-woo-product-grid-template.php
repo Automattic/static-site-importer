@@ -74,9 +74,6 @@ function get_page_by_path( string $slug ): ?WP_Post {
 function get_post( int $id ): WP_Post {
 	return new WP_Post( $id, $GLOBALS['ssi_test_order'][ $id ] ?? 0 );
 }
-function get_post_field( string $field, int $id ): int {
-	return get_post( $id )->$field;
-}
 function wp_update_post( array $post ): int {
 	$GLOBALS['ssi_test_order'][ $post['ID'] ] = $post['menu_order'];
 	return $post['ID'];
