@@ -2204,7 +2204,37 @@ class Static_Site_Importer_Form_Readable_Substitution {
 			++$decoration;
 		}
 		// The painted frame around this control already moves whole.
-		return null !== $control && 0 < $decoration && ! isset( $state->control_frames[ $control ] ) && self::is_frameable_control( $control, $state );
+		return null !== $control && 0 < $decoration && ! isset( $state->control_frames[ $control ] ) && self::is_frameable_control( $control, $state )
+			&& ! self::source_group_holds_copy( $block, $control, $state->form );
+	}
+
+	/**
+	 * Whether the source drew copy inside a group around one control. The
+	 * producer lifts a control's label out of the readable tree wherever the
+	 * label stood, so a caption inside the group is visible only in the source.
+	 * False when the source element is not known.
+	 *
+	 * @param array<string,mixed> $block   Readable group block.
+	 * @param int                 $control The control the group holds.
+	 * @param array<string,mixed> $form    Producer form.
+	 */
+	private static function source_group_holds_copy( array $block, int $control, array $form ): bool {
+		$nodes = array_column( $form['layout_graph']['nodes'] ?? array(), null, 'id' );
+		$node  = $nodes[ $nodes[ 'control-' . $control ]['parent'] ?? '' ] ?? null;
+		$saved = self::saved_elements( $block )[0] ?? array();
+		while ( is_array( $node ) && ( array() === ( $node['source']['classes'] ?? array() ) || array() !== array_diff( $node['source']['classes'], $saved ) ) ) {
+			$node = $nodes[ $node['parent'] ?? '' ] ?? null;
+		}
+		$selector = $node['source']['selector'] ?? null;
+		if ( ! is_string( $selector ) ) {
+			return false;
+		}
+		$content = self::stated_foreign_content( $form, $selector, 0 );
+		if ( null !== $content ) {
+			return array() !== $content;
+		}
+		$frame = self::source_frame_element( $form, $selector );
+		return $frame instanceof DOMElement && ! self::source_element_holds_control_alone( $frame );
 	}
 
 	/**
