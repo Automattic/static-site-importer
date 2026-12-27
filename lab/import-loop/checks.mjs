@@ -32,7 +32,7 @@ import { inheritRoutes, routeOf, servedDigests as routeDigests } from './changed
 export { WIDTHS } from './visual.mjs';
 const compareClient = JSON.parse(fs.readFileSync(new URL('./compare-client.json', import.meta.url), 'utf8'));
 const slugStem = (slug) => slug.replace(/-[0-9a-f]{64}$/, '');
-const advisory = new Set(['restyle_coverage_low', 'quality_status', 'block_repeated_structure', 'capture_routes_uncompared', 'capture_routes_absent', 'non_core_block_no_core_equivalent', 'source_fixed_viewport']);
+const advisory = new Set(['restyle_coverage_low', 'quality_status', 'block_repeated_structure', 'capture_routes_uncompared', 'capture_routes_absent', 'capture_interactions_incomplete', 'non_core_block_no_core_equivalent', 'source_fixed_viewport']);
 
 // The plugin's block theme scorecard measures the theme's static properties
 // (Static_Site_Importer_Block_Theme_Scorecard); the loop decides. Each failing
@@ -362,6 +362,10 @@ export function captureCoverageFindings(receipt, templateReport) {
   }
   const absent = absentRoutes(receipt);
   if (absent.length) add('capture_routes_absent', 'source_routes', { routes: absent });
+  // A popup or choice group the capture lacks: the import ships its control
+  // without it. Advisory, because a dead source control reads the same.
+  const interactions = diagnosticRoutes(receipt, 'interaction_unreplayable').map(({ url, reason }) => ({ url, reason }));
+  if (interactions.length) add('capture_interactions_incomplete', 'source_interactions', { interactions });
   return findings;
 }
 
