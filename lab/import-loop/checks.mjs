@@ -59,15 +59,21 @@ for (const check of Object.keys(SCORECARD_ADVISORY)) advisory.add(`theme_scoreca
 export const severityOf = (check) => (advisory.has(check) ? 'advisory' : 'blocker');
 const SCORECARD_OWNERS = { 'static-site-importer': 'static-site-importer', 'blocks-engine/php-transformer': 'blocks-engine' };
 
+// What a measure lists: a number, a list's entries, or the entries of every
+// list in a map (`{ route: [part, …] }`).
+const listed = (actual) => (actual !== null && typeof actual === 'object' ? Object.values(actual).reduce((sum, entry) => sum + (Array.isArray(entry) ? entry.length : 1), 0) : actual);
 // How far a check's measures sit past its thresholds (`<measure>_max` or
-// `<measure>_min` beside a numeric `<measure>`), as the loop's generic
-// `evidence.measure`: a fix that only shrinks the excess (76 opaque classes to
-// 44, still failing) is incremental progress, not an unchanged blocker.
+// `<measure>_min` beside a numeric `<measure>`, or a bare `<measure>: 0` for one
+// that must be empty), as the loop's generic `evidence.measure`: a fix that only
+// shrinks the excess (76 opaque classes to 44, or 13 pages with their own header
+// to none, still failing) is incremental progress, not an unchanged blocker.
 const scorecardMeasure = (measured, threshold) => {
   let value = 0, compared = 0;
   for (const [key, bound] of Object.entries(threshold || {})) {
-    const [, name, side] = key.match(/^(.+)_(max|min)$/) || [];
-    const actual = measured?.[name];
+    const [, name, side] = key.match(/^(.+)_(max|min)$/) || [, key, 'max'];
+    const bare = name === key;
+    if (bare && bound !== 0) continue;
+    const actual = bare ? listed(measured?.[name]) : measured?.[name];
     if (typeof actual !== 'number' || typeof bound !== 'number') continue;
     compared++;
     value += Math.max(0, side === 'max' ? actual - bound : bound - actual);
