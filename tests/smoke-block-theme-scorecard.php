@@ -290,6 +290,20 @@ try {
 	Static_Site_Importer_Diagnostic_Projection::refresh_projections( $report, array(), false );
 	scorecard_assert( array( 'class_naming' ) === $report['compact_summary']['block_theme_scorecard']['failing_checks'] && 1 === $report['finding_packets']['count'], 'Renamed engine classes become one finding' );
 	scorecard_assert( false === $report['block_theme_scorecard']['gating'] && empty( $report['quality']['fail_import'] ) && empty( $report['import_validation_result']['fail_import'] ), 'Class naming never fails an import' );
+	// A part that is no header or footer is duplicated only where the route's own
+	// template renders it too; a header in page content is, on any route.
+	$shared_theme = $root . '/shared'; mkdir( $shared_theme . '/templates', 0777, true ); mkdir( $shared_theme . '/parts' );
+	foreach ( array( 'theme.json', 'style.css', 'screenshot.png', 'functions.php', 'templates/index.html', 'templates/page.html', 'parts/header.html', 'parts/footer.html' ) as $file ) { copy( $root . '/good/' . $file, $shared_theme . '/' . $file ); }
+	$byline = '<!-- wp:paragraph --><p>Shared byline</p><!-- /wp:paragraph -->';
+	file_put_contents( $shared_theme . '/parts/chrome-1.html', $byline );
+	file_put_contents( $shared_theme . '/templates/single-post.html', $template . '<!-- wp:template-part {"slug":"chrome-1"} /-->' );
+	$shared_routes = array(
+		array( 'route' => '/about', 'post_type' => 'page', 'post_content' => $byline ),
+		array( 'route' => '/contact', 'post_type' => 'page', 'post_content' => $byline . $header ),
+		array( 'route' => '/news', 'post_type' => 'post', 'post_content' => $byline ),
+	);
+	$duplicated = Static_Site_Importer_Block_Theme_Scorecard::measure( $shared_theme, $shared_routes, $context )['checks']['shared_shell']['measured']['duplicated_parts_by_route'];
+	scorecard_assert( array( '/contact' => array( 'header' ), '/news' => array( 'chrome-1' ) ) === $duplicated, 'Only parts the route renders, and headers and footers, are duplicated: ' . json_encode( $duplicated ) );
 	file_put_contents( $root . '/bad/parts/footer-unused.html', $footer );
 	$repeated = '<!-- wp:group --><div><!-- wp:paragraph --><p>Sidebar</p><!-- /wp:paragraph --></div><!-- /wp:group -->';
 	for ( $i = 1; $i <= 3; ++$i ) { file_put_contents( $root . '/bad/templates/page-' . $i . '.html', $template . $repeated . '<!-- wp:heading {"anchor":"id-' . $i . '"} --><h2>Page ' . $i . '</h2><!-- /wp:heading -->' ); }
