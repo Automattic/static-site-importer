@@ -2347,7 +2347,10 @@ final class Static_Site_Importer_Site_Plan_Persistence {
 				'term_id'  => $term_id,
 				'slug'     => $entity['slug'],
 			);
-			foreach ( array_merge( array( $entity['archive_route'] ), array_map( static fn( string $alias ): string => '/' . ltrim( $alias, '/' ), $aliases[ $source ] ?? array() ) ) as $route ) {
+			// The compiler folds an accented or uppercase path to a slug, so the
+			// directory the archive was captured from keeps its own spelling.
+			$captured = str_ends_with( $source, '/index.html' ) ? array( Static_Site_Importer_Source_Route::public_source_route( $source ) ) : array();
+			foreach ( array_merge( array( $entity['archive_route'] ), array_map( static fn( string $alias ): string => '/' . ltrim( $alias, '/' ), array_merge( $captured, $aliases[ $source ] ?? array() ) ) ) as $route ) {
 				$path = Static_Site_Importer_Route_Link_Rewriter::normalized_route_path( $route );
 				if ( '' === $path || '/' === $path || rtrim( rawurldecode( $link ), '/' ) === rtrim( rawurldecode( home_url( $path ) ), '/' ) ) {
 					continue;
