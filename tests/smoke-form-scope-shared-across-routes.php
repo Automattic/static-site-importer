@@ -89,4 +89,47 @@ if ( $expected !== Static_Site_Importer_Provider_Form_Runtime_V1::project_form_c
 	fwrite( STDERR, "FAIL: only the mapped form's class can select its container overlay\n" );
 	exit( 1 );
 }
+// The scope is repeated in every overlay selector, so the length of the source
+// form's id must not decide whether the form fits the overlay's CSS budget.
+$long_form = static function ( string $id, int $size = 14 ): string {
+	$html = '<main><form id="' . $id . '">';
+	for ( $i = 0; $i < 10; ++$i ) {
+		$html .= '<div><label for="f' . $i . '">Field ' . $i . '</label><input id="f' . $i . '" name="f' . $i . '" type="text" style="font-size:' . ( $size + $i ) . 'px;padding:' . ( 1 + $i ) . 'px 8px;border:1px solid #333;color:#123456;background-color:#fafafa"></div>';
+	}
+	// A plain button needs several rules of its own, each repeating the scope.
+	for ( $i = 0; $i < 12; ++$i ) {
+		$html .= '<button type="button" style="font-size:' . ( $size + $i ) . 'px;padding:' . ( 1 + $i ) . 'px 8px;border:1px solid #333;color:#123456">Choice ' . $i . '</button>';
+	}
+	return $html . '<button type="submit">Send</button></form></main>';
+};
+$seed = static function ( string ...$pages ): array {
+	$forms = array();
+	foreach ( $pages as $html ) {
+		$fallback = ( new Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler() )->compile( array( 'entrypoint' => 'index.html', 'files' => array( 'index.html' => $html ) ) )->toArray()['fallbacks'][0];
+		$forms[]  = Static_Site_Importer_Form_Manifest_Validator::validate_forms_manifest( array( 'forms' => array( $fallback ) ) )['forms'][0];
+	}
+	return Static_Site_Importer_Form_Seeder::seed( array( 'forms' => $forms ) )['forms'];
+};
+$scope_of = static fn( array $row ): string => preg_match( '/\bssi-form-[a-z0-9-]+--[0-9]+\b/', $row['block_markup'] ?? '', $match ) ? $match[0] : '';
+$generated = 'form-0a1b2c3d-4e5f-6071-8293-a4b5c6d7e8f9';
+$rows      = array_merge(
+	$seed( $long_form( 'quote' ) ),
+	$seed( $long_form( $generated ), $long_form( $generated . '-copy', 15 ) ),
+	$seed( $long_form( 'request-a-quote-for-the-north-office' ) ),
+	$seed( $long_form( 'requestaquoteforthenorthoffice' ) )
+);
+$bytes     = array_map( static fn( array $row ): int => strlen( $row['provider_layout_overlay_css']['editor_css'] ?? '' ), $rows );
+$checks    = array(
+	'a long form with a short id maps'                       => 'mapped' === $rows[0]['status'] && $bytes[0] > 0,
+	'the same form with a long generated id maps too'        => 'mapped' === $rows[1]['status'] && $bytes[1] > 0,
+	'different forms whose ids start alike keep own classes' => '' !== $scope_of( $rows[1] ) && $scope_of( $rows[1] ) !== $scope_of( $rows[2] ),
+	'a long readable id is cut between words'                => 'ssi-form-request-a-quote-for--1' === $scope_of( $rows[3] ),
+	'a long single word is cut to the same length'           => 'ssi-form-requestaquoteforthen--1' === $scope_of( $rows[4] ),
+);
+foreach ( $checks as $label => $ok ) {
+	if ( ! $ok ) {
+		fwrite( STDERR, "FAIL: {$label} (editor CSS bytes: " . implode( ', ', $bytes ) . ")\n" );
+		exit( 1 );
+	}
+}
 echo "OK\n";

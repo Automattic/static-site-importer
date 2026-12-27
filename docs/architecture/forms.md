@@ -92,7 +92,9 @@ rendered destinations. The shared overlay compiler validates and projects that
 map; provider markup knowledge stays in the adapter.
 
 Jetpack form scopes use the source form ID as a slug when available, or
-`contact` otherwise. A per-slug ordinal keeps different presentations
+`contact` otherwise. The slug is at most 20 characters, cut between words where
+possible, because every overlay selector repeats it and the overlay has a byte
+budget. A per-slug ordinal keeps different presentations
 separate across the import, while identical markup and styles share a scope
 across routes. Node hooks include the same slug and ordinal, then the role
 and source control position, such as `ssi-form__contact_1__field-0` and

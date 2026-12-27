@@ -301,7 +301,10 @@ class Static_Site_Importer_Form_Seeder {
 		$identity = self::presentation_identity( $report, Static_Site_Importer_Form_Presentation::layout_scope( $form ) );
 		$authored = $form['form']['id'] ?? '';
 		$slug     = is_string( $authored ) ? (string) preg_replace( '/[^a-z0-9]+/', '-', strtolower( $authored ) ) : '';
-		$slug     = rtrim( substr( ltrim( $slug, '-0123456789' ), 0, 40 ), '-' );
+		$slug     = ltrim( $slug, '-0123456789' );
+		// Every overlay selector repeats this name, so a long source ID would use up
+		// the CSS budget. Keep whole words where they fit; the allocator adds a number.
+		$slug = rtrim( preg_match( '/^.{1,20}(?=-|$)/', $slug, $words ) ? $words[0] : substr( $slug, 0, 20 ), '-' );
 
 		$form['layout_scope'] = $allocate_scope( $identity, '' === $slug ? 'contact' : $slug );
 		return self::plan_form( $form, $available, $palette )->to_report();
