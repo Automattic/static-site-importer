@@ -96,3 +96,60 @@ test( 'an option-group grid lays out the provider option tiles side by side', as
 		await browser.close();
 	}
 } );
+
+// Checkbox groups whose options each sit in a wrapper: chips keep the source
+// tracks or wrapping row, its font and its hidden input, and a drawn box stays
+// drawn. A hidden input is still focusable, and the chip shows its state.
+test( 'checkbox options keep the source layout, font and drawn control', async () => {
+	assert.ok( chromium, 'Playwright is required; run `npm install`' );
+	const { source, front } = documentsFor( 'checkboxes' );
+	const browser = await chromium.launch();
+	try {
+		const page = await browser.newPage( { viewport: { width: 1440, height: 900 } } );
+		const read = ( html, group ) => page.setContent( html ).then( () => page.evaluate( ( [ option, text ] ) => {
+			const labels = [ ...document.querySelectorAll( option ) ];
+			const origin = labels[ 0 ].getBoundingClientRect();
+			return labels.map( ( label ) => {
+				const rect = label.getBoundingClientRect();
+				const caption = label.querySelector( text );
+				const style = getComputedStyle( caption );
+				const box = label.querySelector( '.box' ) ?? label.querySelector( 'input' );
+				const drawn = getComputedStyle( box );
+				const at = box.getBoundingClientRect();
+				const hidden = drawn.clipPath === 'inset(50%)';
+				return {
+					left: Math.round( rect.left - origin.left ),
+					top: Math.round( rect.top - origin.top ),
+					width: Math.round( rect.width ),
+					font: `${ style.fontFamily } ${ style.fontSize } ${ style.color }`,
+					box: hidden ? 'hidden' : `${ Math.round( at.width ) }x${ Math.round( at.height ) } ${ drawn.borderTopWidth } ${ drawn.borderTopStyle } ${ drawn.borderTopColor }`,
+				};
+			} );
+		}, group ) );
+		const sourceGroups = [ '.grid', '.row', '.list' ];
+		for ( const [ index, name ] of sourceGroups.entries() ) {
+			const expected = await read( source, [ `${ name } label`, 'span:last-child' ] );
+			await page.setContent( front );
+			const scope = await page.evaluate( ( at ) => document.querySelectorAll( 'fieldset.jetpack-field-multiple__fieldset' )[ at ].parentElement.dataset.jpFieldId, index );
+			const actual = await read( front, [ `[data-jp-field-id="${ scope }"] .wp-block-jetpack-option`, '.grunion-field-text' ] );
+			assert.deepEqual( actual, expected, name );
+		}
+
+		const paint = ( at ) => page.locator( '.wp-block-jetpack-option' ).nth( at ).evaluate( ( option ) => {
+			const style = getComputedStyle( option );
+			return { checked: option.querySelector( 'input' ).checked, shadow: style.boxShadow, outline: style.outlineStyle, box: getComputedStyle( option.querySelector( 'input' ) ).backgroundColor };
+		} );
+		const idle = await paint( 0 );
+		await page.locator( '.wp-block-jetpack-option input' ).first().focus();
+		await page.keyboard.press( 'Space' );
+		const selected = await paint( 0 );
+		assert.ok( selected.checked && ! idle.checked, 'the keyboard selects a chip' );
+		assert.notEqual( selected.shadow, idle.shadow, 'a selected chip shows it' );
+		assert.notEqual( selected.outline, idle.outline, 'a focused chip shows it' );
+		const empty = await paint( 7 );
+		await page.locator( '.wp-block-jetpack-option' ).nth( 7 ).click();
+		assert.notEqual( ( await paint( 7 ) ).box, empty.box, 'a checked drawn box shows it' );
+	} finally {
+		await browser.close();
+	}
+} );

@@ -48,7 +48,7 @@ $scope      = '.' . $scope_name;
 
 /** Declarations of the overlay rule addressing exactly `$selector`, or null. */
 $rule = static function ( string $css, string $selector ): ?array {
-	if ( ! preg_match( '/(?:^|\})\s*' . preg_quote( $selector, '/' ) . '\{([^}]*)\}/m', $css, $match ) ) {
+	if ( ! preg_match( '/(?:^|\}|, )\s*' . preg_quote( $selector, '/' ) . '(?:, [^{}]*)?\{([^}]*)\}/m', $css, $match ) ) {
 		return null;
 	}
 	return array_map( static fn( string $declaration ): string => str_replace( '!important', '', $declaration ), explode( ';', $match[1] ) );
