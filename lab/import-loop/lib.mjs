@@ -1,7 +1,7 @@
 // Shared by the loop steps: arguments, GitHub, and predicate runs.
 
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
-import { createHash } from 'node:crypto';
+import { createHash, createHmac } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -10,7 +10,7 @@ import { privateGateEnv } from './gate-env.mjs';
 import { TOOLS_LANE } from './decide.mjs';
 import { isToolsPath } from './tools-paths.mjs';
 import { ghRunner } from './gh.mjs';
-import { canonicalSiteUrl, publicId } from './public-text.mjs';
+import { canonicalSiteUrl, declaredSite, publicId, siteSecret } from './public-text.mjs';
 import { gitNetwork } from './git-network.mjs';
 import { mostLeft } from './performance-replay.mjs';
 
@@ -230,6 +230,18 @@ export const carriesScope = (body, { site, from, signature, path: lane }) => [..
 // (relatedIssues).
 const carriers = (hits, signature, repoNames, allowlist) => hits.filter((h) => trustedAuthor(h, allowlist) && repoNames.includes(h.repository.name) && (h.body || '').includes(`Loop signature: \`${signature}\``));
 const loopRecord = ({ body }) => Boolean(scopeOf(body)) || (body || '').split(/\r?\n/).includes(LOOP_DISCLOSURE);
+// The first differing pixel region tells us where to look, not what broke.
+// Reuse the loop's own record of the same measured cells on the same site,
+// never a hand-written issue on the strength of this category alone.
+export function divergenceRecord(finding, site) {
+  if (finding.check !== 'visual_parity' || !finding.subject?.startsWith('first_divergence:')) return null;
+  const cells = finding.occurrences.map(({ route, source_route, width, evidence }) =>
+    JSON.stringify([source_route ?? route, width, [...(evidence?.failures || [])].sort()])).sort();
+  // A public marker must not let readers test guesses about private evidence.
+  const key = createHmac('sha256', siteSecret(declaredSite().runs)).update(JSON.stringify([canonicalSiteUrl(site), finding.signature, cells])).digest('hex');
+  return `<!-- import-loop:divergence-record ${key} -->`;
+}
+export const sameDivergenceRecord = (issue, record) => !record || (loopRecord(issue) && issue.body.split(/\r?\n/).includes(record));
 export const ownIssue = (hits, signature, site, repoNames, allowlist, unreleased = () => null) => {
   const canonical = canonicalSiteUrl(site);
   const known = carriers(hits, signature, repoNames, allowlist);

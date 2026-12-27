@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { PNG } from 'pngjs';
 import { parityCellReports } from '../checks.mjs';
 import { visualCells } from '../visual.mjs';
 
@@ -33,6 +34,37 @@ test('visual parity accounts for every width named by a grouped compare diagnost
   assert.equal(partial.verified, false);
   assert.deepEqual(partial.scores, [score]);
   assert.deepEqual(parityCellReports(partial).map(report => report.subject), ['title', 'source_unready']);
+});
+
+test('baseline parity excludes a source-only focus ring but keeps a change to its text', (t) => {
+  const capture = fs.mkdtempSync(path.join(os.tmpdir(), 'visual-focus-'));
+  t.after(() => fs.rmSync(capture, { recursive: true, force: true }));
+  const route = '/menu/', width = 390;
+  const output = path.join(capture, 'compare', 'materialization', 'menu');
+  fs.mkdirSync(output, { recursive: true });
+  fs.writeFileSync(path.join(capture, 'fidelity-reference.json'), JSON.stringify({ entries: [{ route, viewport: width }] }));
+  const rect = (image, x, y, w, h, paint) => {
+    for (let row = y; row < y + h; row++) for (let col = x; col < x + w; col++) image.data.writeUInt32BE(paint, (row * width + col) * 4);
+  };
+  const page = new PNG({ width, height: 240 });
+  rect(page, 0, 0, width, page.height, 0xddddeeff);
+  rect(page, 105, 100, 108, 9, 0x111111ff);
+  const file = (name) => path.join(output, `${name}.png`);
+  const write = (name) => fs.writeFileSync(file(name), PNG.sync.write(page));
+  write('liberated');
+  for (const args of [[98, 94, 124, 2], [98, 114, 124, 2], [98, 96, 2, 18], [220, 96, 2, 18]]) rect(page, ...args, 0x3366ccff);
+  for (const args of [[100, 96, 120, 1], [100, 113, 120, 1], [100, 97, 1, 16], [219, 97, 1, 16]]) rect(page, ...args, 0xffffffff);
+  write('source');
+  const observation = { docWidth: width, docHeight: 240, typography: [{ key: 'invented', left: 100, top: 96, advance: 120, lineHeight: 18 }] };
+  const score = { route, viewport: width, profile: 'desktop', state: 'baseline', pass: false,
+    source: observation, liberated: observation, failures: ['pixel region 96,48 144x96 (3 tiles) in div'], notes: [`pixel evidence → ${file('diff')}`] };
+  const reports = (view) => parityCellReports(visualCells(capture, [route], { scores: [view] }, 'https://example-bakery.test/').cells[0]);
+  assert.deepEqual(reports(score), []);
+  assert.equal(reports({ ...score, state: 'keyboard' })[0].subject, 'first_divergence:div');
+  rect(page, 98, 94, 124, 22, 0xddddeeff);
+  rect(page, 105, 100, 80, 9, 0x111111ff);
+  write('liberated');
+  assert.equal(reports(score)[0].subject, 'first_divergence:div');
 });
 
 test('a cell records the views its reference declares, and nothing when the reference does not say', (t) => {

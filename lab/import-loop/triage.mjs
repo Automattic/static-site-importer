@@ -7,7 +7,7 @@
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { args, canonicalSiteUrl, waitingLandings, unreleasedFix, cellsAtHead, checkHeads, gh, repoClone, linkedPullRequests, prHealth, collateralAtHead, containsCommit, cookHistory, servedNote, passInstance, withPullRequestNotes, toolsFixNotes, toolsPulls as toolsPullsOf, designScope, ownIssue, relatedIssues, findingSignature, nearMiss, ownNotCounted, refusalFeedback, trustedAccounts, trustedAuthor, trustedComment, trustedPullRequest, untrustedData, signatureHits, LOOP_DISCLOSURE, PR_TRUST_FIELDS, CAP_NOTICE, DESIGN_NOTICE, NEAR_MISS, REWORK_NOTE, UNREPRODUCED_NOTE } from './lib.mjs';
+import { args, canonicalSiteUrl, waitingLandings, unreleasedFix, cellsAtHead, checkHeads, gh, repoClone, linkedPullRequests, prHealth, collateralAtHead, containsCommit, cookHistory, servedNote, passInstance, withPullRequestNotes, toolsFixNotes, toolsPulls as toolsPullsOf, designScope, ownIssue, relatedIssues, findingSignature, divergenceRecord, sameDivergenceRecord, nearMiss, ownNotCounted, refusalFeedback, trustedAccounts, trustedAuthor, trustedComment, trustedPullRequest, untrustedData, signatureHits, LOOP_DISCLOSURE, PR_TRUST_FIELDS, CAP_NOTICE, DESIGN_NOTICE, NEAR_MISS, REWORK_NOTE, UNREPRODUCED_NOTE } from './lib.mjs';
 
 import { measuredBases } from './bases.mjs';
 import { captureDir } from './capture-dir.mjs';
@@ -97,8 +97,10 @@ function issueCandidates(finding) {
   // Fetch matching records without selecting a destination here.
   const search = (signature) => signatureHits(signature);
   const hits = search(finding.signature);
-  const byRepo = Object.fromEntries(repoNames.map((repo) => [repo, ownIssue(hits, finding.signature, result.url, [repo], allowlist, unreleasedOf)]));
-  let issue = ownIssue(hits, finding.signature, result.url, repoNames, allowlist, unreleasedOf);
+  const record = divergenceRecord(finding, result.url);
+  const matching = hits.filter((hit) => sameDivergenceRecord(hit, record));
+  const byRepo = Object.fromEntries(repoNames.map((repo) => [repo, ownIssue(matching, finding.signature, result.url, [repo], allowlist, unreleasedOf)]));
+  let issue = ownIssue(matching, finding.signature, result.url, repoNames, allowlist, unreleasedOf);
   const related = relatedIssues(hits, finding.signature, repoNames, allowlist);
   if (!issue && finding.check === 'theme_css_weight' && finding.evidence?.measured_owner === 'static-site-importer') {
     const legacy = findingSignature(finding.stage, finding.check, 'blocks-engine', finding.subject);
