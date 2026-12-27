@@ -488,6 +488,7 @@ class Static_Site_Importer_Form_Seeder {
 				$state->presentation_descriptors[ $control_index ] = Static_Site_Importer_Form_Readable_Substitution::with_caption_after_control( $state->presentation_descriptors[ $control_index ], $state->scope, $control_index, isset( $field_box_labels[ $control_index ] ) );
 			}
 		}
+		$choice_proxies += self::proxied_options( $state );
 		// A control box frame's box renders around the provider control now
 		// (control_box_field()): a wrapped field gives the frame a destination
 		// of its own, and its facts rest on that box's row before the field-box
@@ -1269,6 +1270,45 @@ class Static_Site_Importer_Form_Seeder {
 	}
 
 	/**
+	 * The checkbox-group options whose source hides the input behind a drawn box.
+	 *
+	 * @return array<int,true>
+	 */
+	private static function proxied_options( Static_Site_Importer_Form_Plan_State $state ): array {
+		$members = array_flip( array_merge( array(), ...array_column( $state->radio_option_groups, 'controls' ) ) );
+		return array_filter(
+			array_intersect_key( Static_Site_Importer_Form_Readable_Substitution::choice_proxies( $state->form['presentation_graph'] ?? array() ), $members ),
+			static fn( int $index ): bool => 'checkbox' === ( $state->form['controls'][ $index ]['type'] ?? null ),
+			ARRAY_FILTER_USE_KEY
+		);
+	}
+
+	/**
+	 * An option's width and flex in a source flex row, where the row's item can
+	 * be a wrapper around the label. The provider option takes that item's place.
+	 *
+	 * @param array<string,array<string,mixed>> $nodes Layout nodes by id.
+	 * @return array<string,string>|null Null when the label is the item itself.
+	 */
+	private static function option_item_size( array $nodes, ?string $row, int $index ): ?array {
+		if ( null === $row || 'flex' !== ( $nodes[ $row ]['layout']['display'] ?? null ) ) {
+			return null;
+		}
+		$item = $nodes[ 'control-' . $index ]['parent'] ?? null;
+		for ( $depth = 0; is_string( $item ) && $row !== ( $nodes[ $item ]['parent'] ?? null ) && $depth < 64; $depth++ ) {
+			$item = $nodes[ $item ]['parent'] ?? null;
+		}
+		if ( ! is_string( $item ) || 'label' === ( $nodes[ $item ]['source']['tag'] ?? null ) ) {
+			return null;
+		}
+		$size = array_filter( array_intersect_key( $nodes[ $item ]['layout'] ?? array(), array_flip( array( 'width', 'flex' ) ) ), 'is_string' );
+		return $size + array(
+			'width' => 'auto',
+			'flex'  => '0 1 auto',
+		);
+	}
+
+	/**
 	 * The presentation of each native radio group on its provider options.
 	 *
 	 * The producer reports each source radio's own facts (its control role,
@@ -1286,18 +1326,22 @@ class Static_Site_Importer_Form_Seeder {
 			'controls'           => array(),
 			'control_containers' => array(),
 		);
-		$rows = array();
-		foreach ( $state->form['presentation_graph']['controls'] ?? array() as $row ) {
+		$rows    = array();
+		$proxied = self::proxied_options( $state );
+		$graph   = Static_Site_Importer_Form_Readable_Substitution::choice_proxy_presentation( $state->form['presentation_graph'] ?? array(), $proxied );
+		foreach ( $graph['controls'] ?? array() as $row ) {
 			if ( is_array( $row ) && is_int( $row['index'] ?? null ) ) {
 				$rows[ $row['index'] ] = $row;
 			}
 		}
-		$layouts = array();
-		foreach ( $state->form['layout_graph']['nodes'] ?? array() as $node ) {
-			if ( is_array( $node ) && is_string( $node['id'] ?? null ) ) {
-				$layouts[ $node['id'] ] = $node['layout'] ?? null;
+		$checked = array();
+		foreach ( $graph['variants'] ?? array() as $variant ) {
+			if ( 'control' === ( $variant['role'] ?? null ) && 'checked' === ( $variant['condition']['state'] ?? null ) ) {
+				$checked[ $variant['index'] ] = true;
 			}
 		}
+		$nodes   = array_column( $state->form['layout_graph']['nodes'] ?? array(), null, 'id' );
+		$layouts = array_map( static fn( array $node ): mixed => $node['layout'] ?? null, $nodes );
 		$properties = array_keys( Static_Site_Importer_Form_Presentation_Overlay::positioned_control_presentation_property_keys() );
 		$descriptor = static fn(): array => array(
 			'has_presentation'   => true,
@@ -1378,8 +1422,12 @@ class Static_Site_Importer_Form_Seeder {
 				}
 				$hook                         = Static_Site_Importer_Form_Presentation_Descriptor::presentation_node_class( $state->scope, $index, 'option' );
 				$out['descriptors'][ $index ] = $out['descriptors'][ $index ] ?? $descriptor();
+				$item                         = self::option_item_size( $nodes, $group['row'], $index );
+				if ( null !== $item && isset( $row['label'] ) ) {
+					$row['label']['styles'] = $item + array_diff_key( $row['label']['styles'], array_flip( array( 'flex_basis', 'flex_grow', 'flex_shrink' ) ) );
+				}
 				if ( isset( $row['control'] ) ) {
-					$out['descriptors'][ $index ]['destinations'][] = array(
+					$input = array(
 						'part'       => 'radio_option_input',
 						'role'       => 'control',
 						'selector'   => '.' . $state->scope . ' .' . $hook . ' > input',
@@ -1389,6 +1437,28 @@ class Static_Site_Importer_Form_Seeder {
 						// The editor option renders its stand-in radio first, as the front end does.
 						'editor'     => array( 'selector' => '{scope} .' . $hook . ' > input.jetpack-option__type' ),
 					);
+					$out['descriptors'][ $index ]['destinations'][] = isset( $proxied[ $index ] ) ? Static_Site_Importer_Form_Readable_Substitution::choice_proxy_destination( $input ) : $input;
+				}
+				// The option states the selection its source shows by other means
+				// than the input, and the focus a hidden input cannot show.
+				$option = '.' . $state->scope . ' .' . $hook;
+				$states = array();
+				if ( isset( $proxied[ $index ] ) && ! isset( $checked[ $index ] ) ) {
+					$states[ $option . ' > input:checked' ] = array( 'background' => 'currentcolor' );
+				} elseif ( Static_Site_Importer_Form_Readable_Substitution::paints_a_frame( $row['label']['styles'] ?? array() ) && self::is_visually_hidden_control_declaration( $row['control']['styles'] ?? array() ) ) {
+					$states[ $option . ':has(> input:checked)' ]       = array( 'box-shadow' => 'inset 0 0 0 2px currentcolor' );
+					$states[ $option . ':has(> input:focus-visible)' ] = array( 'outline' => '2px solid currentcolor' );
+				}
+				foreach ( $states as $selector => $resets ) {
+					$out['descriptors'][ $index ]['destinations'][] = array(
+						'part'       => 'choice_option_state',
+						'role'       => isset( $proxied[ $index ] ) ? 'control' : 'label',
+						'selector'   => $selector,
+						'properties' => array(),
+						'resets'     => $resets,
+						'priority'   => 'important',
+						'editor'     => array( 'drop' => true ),
+					);
 				}
 				if ( isset( $row['label'] ) ) {
 					$out['descriptors'][ $index ]['destinations'][] = array(
@@ -1396,7 +1466,8 @@ class Static_Site_Importer_Form_Seeder {
 						'role'       => 'label',
 						'selector'   => '.' . $state->scope . ' .' . $hook,
 						'properties' => array_values( array_diff( $properties, Static_Site_Importer_Form_Presentation_Overlay::choice_paint_property_keys() ) ),
-						'resets'     => array(),
+						// The provider bolds every label; the source option inherits its weight.
+						'resets'     => array( 'font-weight' => 'inherit' ),
 						'priority'   => 'important',
 						// The editor option is the option block, which carries the same class.
 						'editor'     => array( 'selector' => '{scope} .' . $hook ),
@@ -2090,6 +2161,10 @@ class Static_Site_Importer_Form_Seeder {
 	 * sibling, so those declarations would hide the only remaining control. Detection
 	 * reads declared styles only; a measured box is not evidence. Label roles stay.
 	 *
+	 * An option of a provider choice group keeps its place under the source row,
+	 * so the row still lays the options out. It also stays hidden when its label
+	 * paints the choice itself: the provider option takes that label's paint.
+	 *
 	 * @param array<string,mixed> $form     Provider form manifest row.
 	 * @param array<int,mixed>    $controls Normalized controls list.
 	 * @return array{form:array<string,mixed>,controls:array<int,mixed>}
@@ -2121,6 +2196,16 @@ class Static_Site_Importer_Form_Seeder {
 				'controls' => $controls,
 			);
 		}
+		$options = array();
+		foreach ( Static_Site_Importer_Form_Field_Markup::labelled_radio_groups( $form, $controls )['groups'] as $group ) {
+			$options += array_flip( $group['radio_members'] );
+		}
+		$painted = array();
+		foreach ( $form['presentation_graph']['controls'] ?? array() as $row ) {
+			if ( isset( $row['index'], $options[ $row['index'] ] ) && ! isset( $row['control_proxy'] ) && Static_Site_Importer_Form_Readable_Substitution::paints_a_frame( $row['label']['styles'] ?? array() ) ) {
+				$painted[ $row['index'] ] = true;
+			}
+		}
 		foreach ( array_keys( $hidden ) as $index ) {
 			if ( isset( $controls[ $index ] ) && is_array( $controls[ $index ] ) ) {
 				unset( $controls[ $index ]['class'] );
@@ -2132,7 +2217,7 @@ class Static_Site_Importer_Form_Seeder {
 		if ( is_array( $form['presentation_graph']['controls'] ?? null ) ) {
 			$kept_controls = array();
 			foreach ( $form['presentation_graph']['controls'] as $row ) {
-				if ( ! is_array( $row ) || ! isset( $hidden[ $row['index'] ?? null ] ) ) {
+				if ( ! is_array( $row ) || ! isset( $hidden[ $row['index'] ?? null ] ) || isset( $painted[ $row['index'] ] ) ) {
 					$kept_controls[] = $row;
 					continue;
 				}
@@ -2155,19 +2240,26 @@ class Static_Site_Importer_Form_Seeder {
 			$form['presentation_graph']['variants'] = array_values(
 				array_filter(
 					$form['presentation_graph']['variants'],
-					static fn ( $variant ): bool => ! is_array( $variant ) || 'control' !== ( $variant['role'] ?? null ) || ! isset( $hidden[ $variant['index'] ?? null ] )
+					static fn ( $variant ): bool => ! is_array( $variant ) || 'control' !== ( $variant['role'] ?? null ) || ! isset( $hidden[ $variant['index'] ?? null ] ) || isset( $painted[ $variant['index'] ] )
 				)
 			);
 		}
 		if ( is_array( $form['layout_graph']['nodes'] ?? null ) ) {
+			foreach ( $form['layout_graph']['nodes'] as &$node ) {
+				// The option keeps its place only; the hidden box is not the field's.
+				if ( is_array( $node ) && 1 === preg_match( '/^control-([0-9]+)$/D', (string) ( $node['id'] ?? '' ), $match ) && isset( $hidden[ (int) $match[1] ], $options[ (int) $match[1] ] ) ) {
+					$node['layout'] = array();
+				}
+			}
+			unset( $node );
 			$form['layout_graph']['nodes'] = array_values(
 				array_filter(
 					$form['layout_graph']['nodes'],
-					static function ( $node ) use ( $hidden ): bool {
+					static function ( $node ) use ( $hidden, $options ): bool {
 						if ( ! is_array( $node ) || ! is_string( $node['id'] ?? null ) || 1 !== preg_match( '/^control-([0-9]+)$/D', $node['id'], $match ) ) {
 							return true;
 						}
-						return ! isset( $hidden[ (int) $match[1] ] );
+						return ! isset( $hidden[ (int) $match[1] ] ) || isset( $options[ (int) $match[1] ] );
 					}
 				)
 			);

@@ -34,6 +34,29 @@ $form = '<form action="" method="post"><fieldset class="fs"><legend>Pick one</le
 	. '<label class="selected"><input type="radio" name="pick" value="a" checked><span>Option A</span></label>'
 	. '<label><input type="radio" name="pick" value="b"><span>Option B</span></label>'
 	. '</div></fieldset><label>Your name<input type="text" name="n" required></label><button type="submit">Send</button></form>';
+// `checkboxes`: checkbox groups whose options each sit in their own wrapper, which sets
+// the option font. Two hide the input and draw the label as a chip (a grid and a
+// wrapping row); the third draws its box on a sibling of the hidden input.
+if ( 'checkboxes' === ( $argv[1] ?? '' ) ) {
+	$css    = 'body{margin:0;font-family:Arial,sans-serif;font-size:16px;line-height:1.5}button{font:inherit}fieldset{border:0;margin:0;padding:0}'
+		. '.grid{display:grid;grid-template-columns:repeat(3,1fr);gap:12px}.row{display:flex;flex-wrap:wrap;row-gap:12px;column-gap:8px}.list{display:flex;flex-direction:column;gap:8px}'
+		. '.choice{font-family:Georgia,serif;font-size:14px;color:#624c40}'
+		. '.choice input{position:absolute;width:1px;height:1px;margin:-1px;padding:0;border:0;overflow:hidden;clip:rect(1px,1px,1px,1px);clip-path:inset(50%)}'
+		. '.chip{display:flex;box-sizing:border-box;width:100%;align-items:center;justify-content:center;padding:8px 12px;border:1px solid #a9825b;border-radius:100px;background-color:#e8dcc8}'
+		. '.plain{display:flex;align-items:center}.box{box-sizing:content-box;flex-shrink:0;width:14px;height:14px;margin-inline-end:12px;border:1px solid #a9825b}';
+	$group  = static function ( string $layout, string $label_class, string $box, array $options ): string {
+		$html = '<fieldset aria-label="' . ucfirst( $layout ) . ' choices"><div class="' . $layout . '">';
+		foreach ( $options as $option ) {
+			$html .= '<div class="choice"><label class="' . $label_class . '"><input type="checkbox" name="' . $layout . '[]" value="' . $option . '">' . $box . '<span>' . $option . '</span></label></div>';
+		}
+		return $html . '</div></fieldset>';
+	};
+	$form   = '<form action="" method="post">'
+		. $group( 'grid', 'chip', '', array( 'Monday 10h', 'Monday 14h', 'Tuesday 10h', 'Tuesday 14h' ) )
+		. $group( 'row', 'chip', '', array( 'Morning', 'Early afternoon', 'Late evening' ) )
+		. $group( 'list', 'plain', '<span class="box"></span>', array( 'Drawing', 'Painting' ) )
+		. '<label>Your name<input type="text" name="n" required></label><button type="submit">Send</button></form>';
+}
 // The form sits in a 576px column, as on the page the issue measured.
 $wrap   = '<div style="width:576px">';
 $source = '<style>' . $css . '</style><main>' . $wrap . $form . '</div></main>';

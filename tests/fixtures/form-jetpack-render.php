@@ -200,13 +200,16 @@ function ssi_role_box_render_field( array $block ): string {
 			$html      .= "<div class='contact-form__checkbox-wrap' style='' ><input id='" . ssi_role_box_esc( $id ) . "' type='checkbox' name='" . ssi_role_box_esc( $id ) . "' value='Yes' " . $field_class . ( $required ? "required aria-required='true'" : '' ) . $defaulted . "/> \n<label for='" . ssi_role_box_esc( $id ) . "' class='" . ssi_role_box_esc( $checkbox_label ) . "' style=''>" . $label . $required_mark() . "</label>\n<div class='clear-form'></div>\n</div>" . ssi_role_box_error_div( $id, 'checkbox' );
 			break;
 		case 'radio':
+		case 'checkbox-multiple':
+			// render_radio_field() and render_checkbox_multiple_field() share this markup.
+			$multiple = 'checkbox-multiple' === $type;
 			$legend = $label_shown ? '<legend class="' . ssi_role_box_esc( 'grunion-field-label' . ( '' !== $label_cls ? ' ' . $label_cls : '' ) ) . '"><span class="grunion-label-text">' . $label . '</span>' . ( $required ? '<span class="grunion-label-required">' . $required_tx . '</span>' : '' ) . "</legend>\n" : '';
-			$html  .= "<fieldset id='" . ssi_role_box_esc( $id . '-label' ) . "' class='jetpack-field-multiple__fieldset' >" . $legend . "<div class='" . ssi_role_box_esc( trim( 'grunion-radio-options wp-block-jetpack-options ' . $options_cls ) ) . "' style=''>";
+			$html  .= "<fieldset id='" . ssi_role_box_esc( $id . '-label' ) . "' class='jetpack-field-multiple__fieldset' >" . $legend . "<div class='" . ssi_role_box_esc( trim( 'grunion-' . $type . '-options wp-block-jetpack-options ' . $options_cls ) ) . "' style=''>";
 			foreach ( $options as $option ) {
 				$value = $option['label'];
-				$html .= "<label class='contact-form-field " . ssi_role_box_esc( $option['class'] ) . "'><input id='" . ssi_role_box_esc( $id . '-' . $value ) . "' type='radio' name='" . ssi_role_box_esc( $id ) . "' value='" . ssi_role_box_esc( $value ) . "' " . $field_class . ( $required ? "required aria-required='true'" : '' ) . "/> <span class='grunion-radio-label radio'><span class='grunion-field-text'>" . ssi_role_box_esc( $value ) . '</span></span></label>';
+				$html .= "<label class='contact-form-field " . ssi_role_box_esc( $option['class'] ) . "'><input id='" . ssi_role_box_esc( $id . '-' . $value ) . "' type='" . ( $multiple ? 'checkbox' : 'radio' ) . "' name='" . ssi_role_box_esc( $id . ( $multiple ? '[]' : '' ) ) . "' value='" . ssi_role_box_esc( $value ) . "' " . $field_class . ( $required && ! $multiple ? "required aria-required='true'" : '' ) . "/> <span class='grunion-" . $type . '-label ' . $type . "'><span class='grunion-field-text'>" . ssi_role_box_esc( $value ) . '</span></span></label>';
 			}
-			$html .= '</div>' . ssi_role_box_error_div( $id, 'radio' ) . '</fieldset>';
+			$html .= '</div>' . ssi_role_box_error_div( $id, $multiple ? 'select' : 'radio' ) . '</fieldset>';
 			break;
 		default:
 			$html .= $render_label( $type, $id ) . "<input type='" . ( 'email' === $type ? 'email' : 'text' ) . "' name='" . ssi_role_box_esc( $id ) . "' id='" . ssi_role_box_esc( $id ) . "' " . $field_class . ( $required ? "required='true' aria-required='true' " : '' ) . $style_attr . " />\n" . ssi_role_box_error_div( $id, $type );

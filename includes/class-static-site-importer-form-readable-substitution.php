@@ -322,14 +322,25 @@ class Static_Site_Importer_Form_Readable_Substitution {
 			if ( 'checkbox_control' !== ( $destination['part'] ?? null ) ) {
 				continue;
 			}
-			// The input is the proxy's box, so it carries the proxy's whole box vocabulary.
-			$destination['properties'] = array_values( array_intersect( self::CHOICE_PROXY_FACTS, array_keys( Static_Site_Importer_Form_Presentation_Overlay::presentation_property_map() ) ) );
-			$destination['resets']     = self::CHOICE_PROXY_RESETS;
-			$destination['checked']    = $destination['selector'] . ':checked';
+			$destination = self::choice_proxy_destination( $destination );
 		}
 		unset( $destination );
 		$descriptor['has_presentation'] = true;
 		return $descriptor;
+	}
+
+	/**
+	 * A provider input destination that draws the input as its source proxy.
+	 *
+	 * @param array<string,mixed> $destination Input destination.
+	 * @return array<string,mixed>
+	 */
+	public static function choice_proxy_destination( array $destination ): array {
+		// The input is the proxy's box, so it carries the proxy's whole box vocabulary.
+		$destination['properties'] = array_values( array_intersect( self::CHOICE_PROXY_FACTS, array_keys( Static_Site_Importer_Form_Presentation_Overlay::presentation_property_map() ) ) );
+		$destination['resets']     = self::CHOICE_PROXY_RESETS;
+		$destination['checked']    = $destination['selector'] . ':checked';
+		return $destination;
 	}
 
 	/** The proxy box facts the provider input takes. */
@@ -1420,7 +1431,7 @@ class Static_Site_Importer_Form_Readable_Substitution {
 	 *
 	 * @param array<string,string> $styles Presentation styles.
 	 */
-	private static function paints_a_frame( array $styles ): bool {
+	public static function paints_a_frame( array $styles ): bool {
 		$classifier = new \Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Classification\SourceElementClassifier();
 		foreach ( array( 'background', 'background_color' ) as $property ) {
 			if ( $classifier->isVisibleEmptyVisualPaint( $styles[ $property ] ?? '' ) ) {
@@ -3195,6 +3206,8 @@ class Static_Site_Importer_Form_Readable_Substitution {
 				'direction'       => 'flex_direction',
 				'wrap'            => 'flex_wrap',
 				'gap'             => 'gap',
+				'row_gap'         => 'row_gap',
+				'column_gap'      => 'column_gap',
 				'align_items'     => 'align_items',
 				'justify_content' => 'justify_content',
 			);
