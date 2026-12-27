@@ -30,6 +30,17 @@ test('a fix that only shrinks a scorecard check\'s excess is incremental progres
   }
 });
 
+test('a check whose measures must be empty counts what they still list', () => {
+  const at = (measured) => ({ severity: 'blocker', signature: 'shell', check: 'theme_scorecard_shared_shell', occurrences: [{ route: null, width: null, evidence: scorecardFindings({ finding_packets: { packets: [{ type: 'block_theme_scorecard_check', owner: 'blocks-engine/php-transformer', observed: { reason_code: 'block_theme_scorecard_shared_shell', measured }, expected: { pass_threshold: { templates_missing_shell: 0, duplicated_parts_by_route: 0, page_shell_landmarks: 0, retained_shell_areas: 0 } } }] } })[0].evidence }] });
+  const visual = [{ route: '/', width: 1280, verified: true, scores: [{ pass: true }] }];
+  const duplicated_parts_by_route = { 'a/index.html': ['part-1', 'part-2'], 'b/index.html': ['part-1'] };
+  const was = at({ templates_missing_shell: ['single-post'], duplicated_parts_by_route, page_shell_landmarks: { 'index.html': ['header'], 'about/index.html': ['header', 'footer'] }, retained_shell_areas: 0, header_variants: 4 });
+  // PHP writes an empty map as `[]`.
+  const now = at({ templates_missing_shell: ['single-post', 'tag'], duplicated_parts_by_route, page_shell_landmarks: [], retained_shell_areas: 0, header_variants: 1 });
+  const result = compareImports({ findings: [was], visual }, { findings: [now], visual }, 'shell', [{ route: null, width: null }]);
+  assert.deepEqual([result.own, result.pass], [{ before: 1, after: 1, excess: { before: 7, after: 5 } }, true]);
+});
+
 test('scorecard findings are blockers except the provisional, noisy checks', () => {
   assert.equal(severityOf('theme_scorecard_template_economy'), 'blocker');
   assert.equal(severityOf('theme_scorecard_theme_metadata'), 'blocker');
