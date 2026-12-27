@@ -65,6 +65,10 @@ class Language_Pack_Upgrader {
 	public function bulk_upgrade( array $updates, array $args ): array {
 		return array_map( static fn( object $update ): mixed => 'broken' === $update->slug ? new WP_Error( 'download_failed' ) : array( 'destination_name' => $update->slug ), $updates ); }
 }
+function is_admin(): bool {
+	return $GLOBALS['ssi_is_admin'] ?? false; }
+function is_login(): bool {
+	return false; }
 function sanitize_text_field( string $value ): string {
 	return trim( preg_replace( '/<[^>]*>/', '', $value ) ?? '' ); }
 
@@ -380,5 +384,26 @@ $assert( array( 'index.html' => 'ar', 'contact.html' => 'ar-SA', 'english.html' 
 $assert( array( 'index.html' => null, 'contact.html' => null ) === $render_roots( array_slice( $arabic_site, 0, 2 ) )['front'], 'A single-language site leaves every lang to the option.' );
 $GLOBALS['ssi_options']['WPLANG'] = 'ar';
 $assert( array( 'contact.html' => null, 'english.html' => 'en' ) === $render_roots( array_slice( $arabic_site, 1, 2 ) )['front'], 'A batch without an entry page uses the site language it was imported into.' );
+
+// A browser lays an Arabic page without dir out left to right; core would mirror it.
+$with_dir  = static fn( string $lang, string $dir ): array => array( $page( 'index.html', array( 'root_attributes' => array( 'lang' => $lang, 'dir' => $dir ) ), true ) );
+$direction = static function ( array $pages, string $site, bool $admin = false ) use ( $render_roots, $reset_runtime ): string {
+	$reset_runtime();
+	$GLOBALS['ssi_options']['WPLANG'] = $site;
+	$GLOBALS['ssi_is_admin']          = $admin;
+	$GLOBALS['wp_locale']             = (object) array( 'text_direction' => 'ar' === $site ? 'rtl' : 'ltr' );
+	$render_roots( $pages, array(), 2 );
+	$GLOBALS['ssi_is_admin'] = false;
+	return $GLOBALS['wp_locale']->text_direction;
+};
+foreach ( array(
+	'an Arabic source without dir'                => array( $arabic_site, 'ar', false, 'ltr' ),
+	'an Arabic source with dir=rtl'               => array( $with_dir( 'ar', 'RTL' ), 'ar', false, 'rtl' ),
+	'an English source on an Arabic site'         => array( $with_dir( 'en', '' ), 'ar', false, 'ltr' ),
+	'an Arabic source without dir, in wp-admin'   => array( $arabic_site, 'ar', true, 'rtl' ),
+	'a Dutch source'                              => array( $with_dir( 'nl', '' ), 'nl_NL', false, 'ltr' ),
+) as $case => list( $pages, $site, $admin, $expected ) ) {
+	$assert( $expected === $direction( $pages, $site, $admin ), 'Text direction of ' . $case . ' must be ' . $expected . '.' );
+}
 
 echo "site language ownership smoke passed\n";
