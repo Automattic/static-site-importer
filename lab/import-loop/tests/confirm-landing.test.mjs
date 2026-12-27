@@ -25,7 +25,12 @@ test('confirm lands confirmed Cook PRs and records partial ship results', (t) =>
     fs.mkdirSync(clone, { recursive: true });
     execFileSync('git', ['init', '-q', clone]);
   }
-  const tracked = Array.from({ length: 8 }, (_, i) => {
+  const historyCases = [
+    { n: 1, slow: 1, attempts: 2, state: 'merged' },
+    { n: 7, slow: 0, attempts: 1, state: 'blocked', reason: 'no recorded Cook publication for this PR' },
+    { n: 9, slow: 2, attempts: 2, state: 'blocked', reason: 'spawnSync homeboy ETIMEDOUT' },
+  ];
+  const tracked = Array.from({ length: 9 }, (_, i) => {
     const n = i + 1;
     return {
       signature: `finding-${n}`, issue_url: issue(n), repo: 'static-site-importer', lane: 'tools',
@@ -53,17 +58,22 @@ test('confirm lands confirmed Cook PRs and records partial ship results', (t) =>
     } else throw Error(a.join(' '));
   `);
   fake('homeboy', `
-    require('node:fs').appendFileSync(${JSON.stringify(homeboyLog)}, JSON.stringify(process.argv.slice(2)) + '\\n');
+    const fs = require('node:fs'), log = ${JSON.stringify(homeboyLog)};
+    fs.appendFileSync(log, JSON.stringify(process.argv.slice(2)) + '\\n');
     const a = process.argv.slice(2);
     const result = (data) => console.log(JSON.stringify({ schema: 'homeboy/command-result/v3', data }));
     if (a[0] === 'agent-task' && a[1] === 'history') {
       const pr = a[a.indexOf('--task-url') + 1];
       const n = Number(pr.split('/').at(-1));
-      result({ entries: [{ cook_id: 'targeted-only', pr_url: pr, kind: 'cook', outcome: 'no_change' },
+      const slow = ${JSON.stringify(historyCases.map(({ n, slow }) => [n, slow]))}.find(([id]) => id === n)?.[1] ?? 0;
+      const attempts = fs.readFileSync(log, 'utf8').trim().split('\\n').map(JSON.parse).filter((args) => args[1] === 'history' && args.includes(pr)).length;
+      const answer = () => result({ entries: [{ cook_id: 'targeted-only', pr_url: pr, kind: 'cook', outcome: 'no_change' },
         ...(n === 7 ? [] : [{ cook_id: 'cook-' + n, pr_url: pr, kind: 'attempt', outcome: 'published' }])] });
+      if (attempts <= slow) setTimeout(answer, 2_000);
+      else answer();
     } else if (a[0] === 'agent-task' && a[1] === 'ship') {
       // SSI#3657: the landings ship waits on are recorded where corpus-pr reads them.
-      const fs = require('node:fs'), dir = ${JSON.stringify(path.join(root, 'landings'))};
+      const dir = ${JSON.stringify(path.join(root, 'landings'))};
       fs.writeFileSync(${JSON.stringify(path.join(root, 'landings-at-ship.json'))}, JSON.stringify(fs.readdirSync(dir).map((f) => JSON.parse(fs.readFileSync(dir + '/' + f, 'utf8')))));
       const children = a.flatMap((arg, i) => arg === '--child' ? [a[i + 1].split('=')] : []);
       const states = [['merged'], ['waiting', 'checks pending', true], ['repair_requested', 'Rebase onto the PR base', true], ['blocked', 'repair budget exhausted']];
@@ -76,7 +86,7 @@ test('confirm lands confirmed Cook PRs and records partial ship results', (t) =>
   const work = path.join(root, 'confirm');
   const outputPath = path.join(root, 'step.json');
   const env = { ...process.env, PATH: `${root}${path.delimiter}${process.env.PATH}`, HOMEBOY_STEP_OUTPUT: outputPath,
-    HOMEBOY_NOTIFICATION_TRANSPORT: 'test.transport', HOMEBOY_NOTIFICATION_ROUTE: 'test-route' };
+    IMPORT_LOOP_HISTORY_TIMEOUT_MS: '500', HOMEBOY_NOTIFICATION_TRANSPORT: 'test.transport', HOMEBOY_NOTIFICATION_ROUTE: 'test-route' };
   const run = (...extra) => {
     execFileSync(process.execPath, [fileURLToPath(new URL('confirm.mjs', loop)), '--triage', triage,
       '--blocks-engine', path.join(root, 'clones', 'blocks-engine'), '--work', work, ...extra], { env, stdio: 'pipe' });
@@ -88,7 +98,13 @@ test('confirm lands confirmed Cook PRs and records partial ship results', (t) =>
   assert.equal(fs.existsSync(homeboyLog), false);
   const output = run('--merge', '1');
   const calls = fs.readFileSync(homeboyLog, 'utf8').trim().split('\n').map(JSON.parse);
-  assert.deepEqual(calls.filter((a) => a[1] === 'history').map((a) => a[a.indexOf('--task-url') + 1]), [1, 2, 3, 4, 7].map(pr));
+  const history = calls.filter((a) => a[1] === 'history').map((a) => a[a.indexOf('--task-url') + 1]);
+  for (const { n, attempts, state, reason } of historyCases) {
+    assert.equal(history.filter((url) => url === pr(n)).length, attempts, `history attempts for PR ${n}`);
+    const outcome = output.landing.find((v) => v.pr === pr(n));
+    assert.deepEqual([outcome.state, outcome.reason], [state, reason], `landing outcome for PR ${n}`);
+  }
+  assert.deepEqual(history.filter((url) => !historyCases.some(({ n }) => url === pr(n))), [2, 3, 4].map(pr));
   const batches = calls.filter((a) => a[1] === 'ship');
   assert.equal(batches.length, 1);
   const [batch] = batches;
@@ -99,12 +115,12 @@ test('confirm lands confirmed Cook PRs and records partial ship results', (t) =>
   const atShip = JSON.parse(fs.readFileSync(path.join(root, 'landings-at-ship.json')));
   assert.deepEqual(atShip.map(({ repo, pr, head }) => [repo, pr, head]).sort(), [1, 2, 3, 4].map((n) => [github, pr(n), head(n)]));
   assert.deepEqual(fs.readdirSync(path.join(root, 'landings')), [], 'confirm clears its landings once ship returns');
-  assert.deepEqual(output.confirmed.map((v) => v.pr), [1, 2, 3, 4, 7, 8].map(pr));
+  assert.deepEqual(output.confirmed.map((v) => v.pr), [1, 2, 3, 4, 7, 8, 9].map(pr));
   assert.deepEqual(output.refuted.map((v) => v.pr), [pr(5)]);
   assert.deepEqual(output.unconfirmed.map((v) => v.pr), [pr(6)]);
   assert.deepEqual(output.merged, [`${github}#1`]);
   assert.deepEqual(output.landing.map(({ pr, state }) => [pr, state]),
-    [[pr(1), 'merged'], [pr(2), 'waiting'], [pr(3), 'repair_requested'], [pr(4), 'blocked'], [pr(7), 'blocked'], [pr(8), 'waiting']]);
+    [[pr(1), 'merged'], [pr(2), 'waiting'], [pr(3), 'repair_requested'], [pr(4), 'blocked'], [pr(7), 'blocked'], [pr(8), 'waiting'], [pr(9), 'blocked']]);
   assert.equal(output.landing[1].reason, 'checks pending');
   assert.equal(output.landing[2].reason, 'Rebase onto the PR base');
   assert.equal(output.landing[3].reason, 'repair budget exhausted');

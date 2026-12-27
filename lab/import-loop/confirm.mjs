@@ -170,8 +170,13 @@ for (const [pr, v] of entries) for (const f of v.failing.filter((f) => f.corpus)
 for (const c of confirmed.filter((c) => c.warnings.length)) gh('pr', 'comment', c.pr, '--body', `${warningsNote(c.head, triage.url, c.warnings, readJson(triage.findings)?.findings)}\n\nAI disclosure: posted by the import loop (Franklin, Claude Opus via Pi).`);
 // `homeboy agent-task ship` returns structured outcomes even when some children
 // did not merge (nonzero exit). Read stdout before treating a command failure as a blocker.
-function homeboy(argv, timeout) {
-  const run = spawnSync('homeboy', argv, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'], maxBuffer: 64 << 20, timeout });
+function homeboy(argv, timeout, retryOnTimeout = false) {
+  const spawn = () => spawnSync('homeboy', argv, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'], maxBuffer: 64 << 20, timeout });
+  let run = spawn();
+  if (retryOnTimeout && run.error?.code === 'ETIMEDOUT') {
+    run = spawn();
+    if (run.error?.code === 'ETIMEDOUT') return { reason: run.error.message };
+  }
   try {
     const result = JSON.parse(run.stdout);
     return { data: result.data, reason: result.diagnostics?.message ?? result.data?.failure?.summary ?? result.summary };
@@ -184,6 +189,9 @@ function homeboy(argv, timeout) {
 // or blocked (an unfinished child keeps its last observed state on timeout).
 const landingOutcome = (child) => ({ state: child.state, reason: child.operator_reason, timed_out: child.timed_out === true });
 
+// Tests can shorten the per-attempt Cook history limit with a positive millisecond override.
+const historyTimeoutOverride = Number(process.env.IMPORT_LOOP_HISTORY_TIMEOUT_MS);
+const HISTORY_TIMEOUT_MS = Number.isSafeInteger(historyTimeoutOverride) && historyTimeoutOverride > 0 ? historyTimeoutOverride : 300_000;
 const SHIP_SECONDS = 50 * 60;
 const merge = [];
 const landing = [];
@@ -208,7 +216,7 @@ for (const { pr, head } of confirmed) {
   if (!args.merge) continue;
   // PR history covers both this pass's Cook and an earlier Cook on an uncooked
   // finding, including rework whose task URL was the PR instead of the issue.
-  const history = homeboy(['agent-task', 'history', '--task-url', pr], 30_000);
+  const history = homeboy(['agent-task', 'history', '--task-url', pr], HISTORY_TIMEOUT_MS, true);
   const cook = history.data?.entries?.find((entry) => entry.pr_url === pr && entry.outcome === 'published' && entry.cook_id);
   if (!cook) {
     Object.assign(outcome, { state: 'blocked', reason: history.reason ?? 'no recorded Cook publication for this PR' });
