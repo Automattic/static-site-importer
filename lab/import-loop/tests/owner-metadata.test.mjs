@@ -114,6 +114,23 @@ test('owner metadata: routes repeating one title add no title evidence', () => {
   assert.deepEqual(expectedTagline(fs.readFileSync(path.join(capture, 'website/index.html'), 'utf8'), 'Acme'), { tagline: 'Read. Write. Share. | Example Co', source: 'front_page_title' });
 });
 
+// SSI takes the title the capture recorded before the documents' og:site_name,
+// which can be an account slug rather than the brand.
+test('owner metadata: the capture receipt title comes before og:site_name', () => {
+  const findings = (title, blogname) => {
+    const capture = fs.mkdtempSync(path.join(os.tmpdir(), 'owner-metadata-'));
+    fs.writeFileSync(path.join(capture, 'index.html'), '<meta property="og:site_name" content="harbourbks"><title>Harbour Books | Rare maps</title>');
+    fs.writeFileSync(path.join(capture, 'capture-receipt.json'), JSON.stringify({ entrypoint: 'index.html', title }));
+    return siteIdentityFindings(capture, { blogname, blogdescription: 'Rare maps' }).filter(({ check }) => check === 'site_title').map(({ evidence }) => evidence);
+  };
+  assert.deepEqual(findings("Harbour's Books", "Harbour's Books"), []);
+  assert.deepEqual(findings('Harbour Books · Quayside', 'Harbour Books'), []);
+  // A receipt title that only repeats the entry title is no evidence.
+  assert.deepEqual(findings('Harbour Books | Rare maps', 'harbourbks'), []);
+  // Any other name is still wrong, the slug the receipt outranks included.
+  for (const actual of ['Another Shop', 'harbourbks']) assert.deepEqual(findings("Harbour's Books", actual), [{ expected: "Harbour's Books", actual, source: 'capture_receipt_title' }]);
+});
+
 // A slash in a product's name splits its URL; the catalog still declares one slug.
 test('a product whose name splits its URL is compared with its catalog slug', () => {
   const catalog = { products: [{ name: 'Ribbon 5000/Roll', slug: 'ribbon-5000-roll', source_url: 'https://apex-auto-crafted.lovable.app/shop/ribbon-5000/roll' }] };

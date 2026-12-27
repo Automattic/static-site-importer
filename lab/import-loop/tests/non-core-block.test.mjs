@@ -65,3 +65,12 @@ test('a carousel a visitor can page is advisory; one that cannot page still bloc
     assert.deepEqual([blocker?.subject, blocker?.evidence.count, severityOf(blocker?.check)], ['authored-carousel', 1, 'blocker'], name);
   }
 });
+
+test('a select wired to a product listing is advisory; an unwired one still blocks', () => {
+  const select = (listingParam) => ({ name: 'ssi-site/authored-select', valid: true, depth: 1, parent: -1, ...(listingParam === undefined ? {} : { listingParam }) });
+  const found = nonCoreBlockFindings([select('orderby')]);
+  assert.deepEqual(found.map((f) => [f.check, f.subject, severityOf(f.check), f.evidence]), [['non_core_block_no_core_equivalent', 'authored-select', 'advisory', { count: 1, of: 1, params: { orderby: 1 } }]]);
+
+  const mixed = nonCoreBlockFindings([select('orderby'), select()]).find((f) => f.check === 'non_core_block');
+  assert.deepEqual([mixed?.subject, mixed?.evidence.count, severityOf(mixed?.check)], ['authored-select', 1, 'blocker']);
+});

@@ -90,6 +90,13 @@ const keptInput = (b, slug) => slug === 'authored-input' && NO_CORE_INPUT_TYPES.
 const CAROUSEL = 'authored-carousel';
 const keptCarousel = (b, slug) => slug === CAROUSEL && b.carousel?.operable === true && b.carousel.slides > b.carousel.visible;
 
+// A source select the importer wired to a product listing's query parameter
+// (staticSiteImporterListingControl) sorts or filters it. Core has no such block,
+// and WooCommerce unregisters `woocommerce/catalog-sorting` in the page editor,
+// so a wired select is advisory. One wired to nothing does nothing and still blocks.
+const LISTING_SELECT = 'authored-select';
+const keptSelect = (b, slug) => slug === LISTING_SELECT && typeof b.listingParam === 'string' && b.listingParam !== '';
+
 // The parts of Blocks Engine's in-page collection filter
 // (CollectionFilterBlockGenerator): core has no block that filters or searches
 // the items already on a page, so a filter and its parts are advisory too. A
@@ -113,6 +120,7 @@ export function nonCoreBlockFindings(blocks, rawSlugs = new Set()) {
   const kept = new Map();
   const filter = new Map();
   let carousels = 0;
+  const selects = new Map();
   for (const { b, slug } of generated) {
     if (keptInput(b, slug)) {
       const type = String(b.inputType).toLowerCase();
@@ -121,6 +129,10 @@ export function nonCoreBlockFindings(blocks, rawSlugs = new Set()) {
     }
     if (keptCarousel(b, slug)) {
       carousels++;
+      continue;
+    }
+    if (keptSelect(b, slug)) {
+      selects.set(b.listingParam, (selects.get(b.listingParam) || 0) + 1);
       continue;
     }
     if (keptFilter(b, slug, blocks)) {
@@ -133,6 +145,7 @@ export function nonCoreBlockFindings(blocks, rawSlugs = new Set()) {
   for (const [subject, count] of blocking) findings.push({ stage: 'editability', check: 'non_core_block', measurement: 'editor', owner_repo: 'blocks-engine', subject, evidence: { count, of: blocks.length } });
   if (kept.size) findings.push({ stage: 'editability', check: 'non_core_block_no_core_equivalent', measurement: 'editor', owner_repo: 'blocks-engine', subject: 'authored-input', evidence: { count: [...kept.values()].reduce((n, c) => n + c, 0), of: blocks.length, types: Object.fromEntries(kept) } });
   if (carousels) findings.push({ stage: 'editability', check: 'non_core_block_no_core_equivalent', measurement: 'editor', owner_repo: 'blocks-engine', subject: CAROUSEL, evidence: { count: carousels, of: blocks.length } });
+  if (selects.size) findings.push({ stage: 'editability', check: 'non_core_block_no_core_equivalent', measurement: 'editor', owner_repo: 'blocks-engine', subject: LISTING_SELECT, evidence: { count: [...selects.values()].reduce((n, c) => n + c, 0), of: blocks.length, params: Object.fromEntries(selects) } });
   if (filter.size) findings.push({ stage: 'editability', check: 'non_core_block_no_core_equivalent', measurement: 'editor', owner_repo: 'blocks-engine', subject: COLLECTION_FILTER, evidence: { count: [...filter.values()].reduce((n, c) => n + c, 0), of: blocks.length, parts: Object.fromEntries(filter) } });
   return findings;
 }

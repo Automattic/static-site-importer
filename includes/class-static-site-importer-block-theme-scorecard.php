@@ -1302,9 +1302,9 @@ final class Static_Site_Importer_Block_Theme_Scorecard {
 				++$custom;
 				$custom_fingerprints[ $fingerprint ] = true;
 			}
-			// Collect subtrees; the reduction below excludes nested double counting and part references.
+			// Collect subtrees; the reduction below excludes nested double counting and unshareable markup.
 			foreach ( self::flatten( $blocks ) as $block ) {
-				if ( in_array( $block['blockName'], array( 'core/template-part', 'core/post-content' ), true ) ) {
+				if ( ! self::shareable( $block ) ) {
 					continue;
 				}
 				$chunk                     = serialize_block( $block );
@@ -1341,6 +1341,26 @@ final class Static_Site_Importer_Block_Theme_Scorecard {
 			),
 			$custom <= count( $custom_fingerprints ) && 0 === $repeated
 		);
+	}
+
+	/**
+	 * Whether a shorter shared form could spare the owner a second edit.
+	 *
+	 * A reference already is the shared form, and a block without settings,
+	 * markup or inner blocks has nothing to edit. A layout container that
+	 * opens before the post content and closes after it cannot be a template
+	 * part, and the Site Editor inlines a pattern into each template. The
+	 * blocks beside the content are still measured one by one.
+	 */
+	private static function shareable( array $block ): bool {
+		if ( in_array( $block['blockName'], array( 'core/template-part', 'core/pattern', 'core/block', 'core/post-content' ), true ) ) {
+			return false;
+		}
+		if ( array() === ( $block['attrs'] ?? array() ) && array() === ( $block['innerBlocks'] ?? array() ) && '' === trim( $block['innerHTML'] ?? '' ) ) {
+			return false;
+		}
+		return ! in_array( $block['blockName'], array( 'core/group', 'core/columns', 'core/column' ), true )
+			|| ! in_array( 'core/post-content', array_column( self::flatten( $block['innerBlocks'] ?? array() ), 'blockName' ), true );
 	}
 
 	/**

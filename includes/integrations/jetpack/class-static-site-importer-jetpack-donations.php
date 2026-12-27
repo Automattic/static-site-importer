@@ -325,22 +325,22 @@ final class Static_Site_Importer_Jetpack_Donations {
 	}
 
 	/**
-	 * Parse a money label such as `$50.00`, `50 EUR` or `£1,000`.
+	 * Parse a money label such as `$50.00`, `50,00 EUR` or `£1,000`.
 	 *
 	 * @param string $label Choice label.
 	 * @return array{amount:float,currency:string}|null
 	 */
 	private static function money( string $label ): ?array {
 		$symbols = implode( '|', array_map( static fn( string $symbol ): string => preg_quote( $symbol, '/' ), array_keys( self::SYMBOLS ) ) );
-		if ( 1 !== preg_match( '/^\s*(?:(' . $symbols . ')|([A-Z]{3})\s*)?\s*(\d{1,3}(?:,\d{3})+|\d+)(?:\.(\d{1,2}))?\s*(?:([A-Z]{3})|(' . $symbols . '))?\s*$/u', $label, $match ) ) {
+		if ( 1 !== preg_match( '/^\s*(?:(' . $symbols . ')|([A-Z]{3})\s*)?\s*(?<figure>' . Static_Site_Importer_Product_Finding_Materializer::PRICE_FIGURE . ')\s*(?:(?<code>[A-Z]{3})|(?<symbol>' . $symbols . '))?\s*$/u', $label, $match ) ) {
 			return null;
 		}
-		$amount = (float) ( str_replace( ',', '', $match[3] ) . ( isset( $match[4] ) && '' !== $match[4] ? '.' . $match[4] : '' ) );
+		$amount = (float) Static_Site_Importer_Product_Finding_Materializer::normalize_product_price( $match['figure'] );
 		if ( $amount <= 0 ) {
 			return null;
 		}
-		$symbol = '' !== ( $match[1] ?? '' ) ? $match[1] : ( $match[6] ?? '' );
-		$code   = '' !== ( $match[2] ?? '' ) ? $match[2] : ( $match[5] ?? '' );
+		$symbol = '' !== ( $match[1] ?? '' ) ? $match[1] : ( $match['symbol'] ?? '' );
+		$code   = '' !== ( $match[2] ?? '' ) ? $match[2] : ( $match['code'] ?? '' );
 		return array(
 			'amount'   => $amount,
 			'currency' => '' !== $code ? $code : ( self::SYMBOLS[ $symbol ] ?? '' ),

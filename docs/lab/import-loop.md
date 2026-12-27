@@ -10,7 +10,7 @@ A source is accepted when the homepage and the captured routes that represent it
 
 - **no fallback or raw-HTML blocks**: no `core/html` blocks (`core_html_block_count`) and no raw-HTML companion blocks (`raw_html_companion_block_count`) standing in for content;
 - **visual parity** with the capture at each width;
-- **native, editable blocks with no validation errors**: no block Gutenberg reports invalid (`editor_invalid_block`, in post content and in the template and template parts around each page), no unexpected generated block (`non_core_block`; a Blocks Engine `authored-input` for a control no core block holds, a checkbox, radio, date, time, datetime-local, month, week, color, range or file input, is kept by the engine's policy (blocks-engine#6168) and reported as the advisory `non_core_block_no_core_equivalent` with its type counts, while a text-like field (text, email, search, tel, url, number, password or no type) left as `authored-input` still blocks; an in-page `collection-filter` and the parts inside it are the same advisory, because core has no block that filters items already on the page; an `authored-carousel` with more slides than it shows and a way to page them is the same advisory, while one that shows every slide or that nothing moves still blocks), and selection, List View, saved text and Media Library image replacement work in the editor.
+- **native, editable blocks with no validation errors**: no block Gutenberg reports invalid (`editor_invalid_block`, in post content and in the template and template parts around each page), no unexpected generated block (`non_core_block`; a Blocks Engine `authored-input` for a control no core block holds, a checkbox, radio, date, time, datetime-local, month, week, color, range or file input, is kept by the engine's policy (blocks-engine#6168) and reported as the advisory `non_core_block_no_core_equivalent` with its type counts, while a text-like field (text, email, search, tel, url, number, password or no type) left as `authored-input` still blocks; an in-page `collection-filter` and the parts inside it are the same advisory, because core has no block that filters items already on the page; an `authored-carousel` with more slides than it shows and a way to page them is the same advisory, while one that shows every slide or that nothing moves still blocks; an `authored-select` the importer wired to a product listing's sort or filter parameter is the same advisory, because WooCommerce unregisters its catalog sorting block in the page editor, while a select wired to nothing still blocks), and selection, List View, saved text and Media Library image replacement work in the editor.
 
 `evaluate.mjs` reports `verdict: "accepted"` only when no finding has severity `blocker`. Derived, budget-omitted or template-sampling-omitted (`route_omitted_by_template_sampling`) members of a represented template cluster produce one `capture_routes_uncompared` advisory, with counts, URLs and group IDs from the capture's template-group report. They are not treated as independently measured. A route the source itself answers with HTTP 404 (`route_not_found`, a dead sitemap or link entry) is a source limit: it produces one `capture_routes_absent` advisory listing those URLs and is not counted as an unexported route. A members-only page, which the capture holds as the site's shell with an owner note (`accessGate` in the receipt), has no source to compare with: its visual cells are left out and one `capture_route_gated` advisory names it. A failed render, a route the capture lost, an otherwise unexplained omission or a template group with no successfully captured representative still blocks acceptance.
 
@@ -1462,9 +1462,10 @@ the full evaluation, because every other finding must stay the same, and the
 corpus replay always runs every check. The scope is part of the cache keys, so
 a scoped result never stands in for a full one or for another target's scope.
 
-Evaluations of one pass, including acceptance confirmations on its site, take
-turns on its lock. Their one-hour limit starts when
-an evaluation gets the lock, not while it waits.
+Fresh evaluations of one pass, including acceptance confirmations on its site,
+take turns on its lock. Their one-hour limit starts when an evaluation gets
+the lock, not while it waits. Saved evaluations are read without the lock;
+a gate that had to queue checks again before measuring.
 
 The gates also
 replay each selected frozen capture once through the pinned transformer and
@@ -1491,11 +1492,14 @@ that every self-comparison on both sides reports (each side against its own
 second run) is pre-existing on trunk; one that flips between runs is flaky.
 Neither fails a head, and corpus-pr lists both in the status. The site check
 for a measured target takes the same second sample: when the target changed
-alongside other differences, the base tools and the candidate tools each
-re-evaluate the pass once (`recheckToolsSite`). A non-target difference that
-flips between base runs, or that the candidate's rerun drops, is reported as
-`flaky` on the site verdict and does not fail it; one the candidate repeats
-while the base stays steady still fails. Both halves of the tools gate and the
+alongside other differences, the gate compares the pass's original findings and
+one shared pinned-base evaluation against two fresh candidate evaluations
+(`recheckToolsSite`). The pinned-base sample reuses the unchanged Cook repro
+when the tools files, scope and pass findings match; otherwise the first gate
+that needs it measures and saves it beside the repro evaluations in `tools-gate/`.
+A non-target difference that flips between base runs, or that the candidate's
+rerun drops, is reported as `flaky` on the site verdict and does not fail it;
+one the candidate repeats while the base stays steady still fails. Both halves of the tools gate and the
 corpus no-regression check below apply one flake rule (`splitFlaky` in
 `lab/import-loop/flake.mjs`): a difference that flips between runs, or that
 trunk or the base shows too, is not a regression. Tools Cooks require a configured corpus and run
@@ -1743,7 +1747,7 @@ actual values in the evidence:
 
 | Check | Expected value | Subjects and owner |
 |---|---|---|
-| `site_title` | SSI's site title evidence order from the capture's documents ([site identity](../guides/site-identity.md#site-title)). | `blogname` (`static-site-importer`); `capture_site_title` (`data-liberation-agent`) when the capture's entrypoint names no site. |
+| `site_title` | SSI's site title evidence order: the capture receipt's `title` ([CLI order](../guides/cli.md#import-path-the-host-contract)), then the capture's documents ([site identity](../guides/site-identity.md#site-title)). | `blogname` (`static-site-importer`); `capture_site_title` (`data-liberation-agent`) when the capture's entrypoint names no site. |
 | `site_tagline` | SSI's tagline evidence order from the capture's entrypoint ([site identity](../guides/site-identity.md#branding-evidence)): a JSON-LD `slogan`, the front page title's `site <separator> tagline`, the one tagline-classed statement outside `<article>`, then the meta description. A tagline the receipt records as `preserved_owner_value` is not checked. | `blogdescription` (`static-site-importer`). |
 | `page_title`, `page_slug` | For each captured route's page, the site plan's `title` and the report's planned `slug` (SSI writes both verbatim). The front page keeps the plan title only when its document has a `<title>`, else `Home`. The plan is read from the run's kept `composed-result.json` matched by plan identity; without it only an empty title is reported. | `post_title`, `post_name`, `post_missing` (`static-site-importer`); `plan_title`, `plan_slug` (`blocks-engine`) when the plan names no title or slug. |
 | `media_library_image` | Every raster image (`jpg`, `jpeg`, `png`, `gif`, `webp`, `avif`) a materialized page's content renders from the site's own host is an upload file of an attachment (original, scaled or registered size). Template parts, SVG icons and CSS backgrounds stay theme-owned by SSI's contract; images on other hosts are not the site's. | `not_attachment` (`static-site-importer`), counted by image. |

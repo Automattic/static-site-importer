@@ -278,6 +278,18 @@ try {
 	$economy = $bad['checks']['template_economy'];
 	scorecard_assert( 'fail' === $economy['status'] && 3 === $economy['measured']['custom_template_count'] && 1 === $economy['measured']['distinct_custom_template_structures'] && 2 === $economy['measured']['distinct_template_structures'], 'Template structure ignores text and IDs' );
 	scorecard_assert( 2 * strlen( $repeated ) === $economy['measured']['repeated_block_markup_bytes'], 'Repeated bytes exclude nested double counting' );
+	// A frame around the post content, a reference and a bare dynamic block
+	// have no shorter shared form. A section copied into two templates does,
+	// also when it sits inside that frame.
+	$section = '<!-- wp:group {"className":"offer"} --><div class="wp-block-group offer"><!-- wp:heading --><h2 class="wp-block-heading">Visit us</h2><!-- /wp:heading --><!-- wp:paragraph --><p>Open every day.</p><!-- /wp:paragraph --><!-- wp:image --><figure class="wp-block-image"><img src="/a.jpg" alt=""/></figure><!-- /wp:image --><!-- wp:buttons --><div class="wp-block-buttons"><!-- wp:button --><div class="wp-block-button"><a class="wp-block-button__link wp-element-button" href="/book">Book</a></div><!-- /wp:button --></div><!-- /wp:buttons --></div><!-- /wp:group -->';
+	foreach ( array( 'frame-only' => '', 'frame-with-section' => $section ) as $name => $copied ) {
+		$dir = $root . '/' . $name; mkdir( $dir . '/templates', 0777, true );
+		foreach ( array( 'page', 'single' ) as $slug ) {
+			file_put_contents( $dir . '/templates/' . $slug . '.html', '<!-- wp:group {"tagName":"main","layout":{"type":"constrained"}} --><main class="wp-block-group">' . $template . $copied . '</main><!-- /wp:group --><!-- wp:pattern {"slug":"theme/more-posts"} /--><!-- wp:post-date /-->' );
+		}
+		$economy = Static_Site_Importer_Block_Theme_Scorecard::measure( $dir, $routes, $context )['checks']['template_economy'];
+		scorecard_assert( strlen( $copied ) === $economy['measured']['repeated_block_markup_bytes'] && ( '' === $copied ? 'pass' : 'fail' ) === $economy['status'], $name . ': only the copied section counts as repeated: ' . json_encode( $economy ) );
+	}
 	$report = Static_Site_Importer_Import_Report::from_array( array( 'materialization_receipt' => array( 'theme' => array( 'dir' => $root . '/good' ), 'scorecard_context' => $context ) ) );
 	Static_Site_Importer_Diagnostic_Projection::refresh_projections( $report, array(), false );
 	scorecard_assert( 'pass' === $report['block_theme_scorecard']['checks']['shared_shell']['status'], 'Projection measures theme' );

@@ -191,14 +191,20 @@ const EVALUATION_SECONDS = 60 * 60;
 // Runs in the evaluation's own process, holding the pass's lock: a gate that
 // waited for another gate's evaluation of the same tools reads that result.
 const EVALUATE = `const fs = await import('node:fs');
+const { readCached, writeCached } = await import(${JSON.stringify(new URL('../evaluation-cache.mjs', import.meta.url).href)});
 const [module, inputs, clientEntry, saved, serve] = process.argv.slice(1);
 const args = JSON.parse(inputs), findings = args.out + '/findings.json';
-if (saved && fs.existsSync(saved)) { fs.mkdirSync(args.out, { recursive: true }); fs.copyFileSync(saved, findings); }
+const cached = saved && readCached(saved);
+if (Array.isArray(cached?.findings)) { fs.mkdirSync(args.out, { recursive: true }); fs.copyFileSync(saved, findings); }
 else {
   if (args.inherit) args.inherit = JSON.parse(fs.readFileSync(args.inherit, 'utf8'));
   const { checkImport } = await import(module);
   await checkImport(args, { clientEntry: clientEntry || undefined, serve: serve || true });
-  if (saved) { fs.mkdirSync(saved.slice(0, saved.lastIndexOf('/')), { recursive: true }); fs.copyFileSync(findings, saved + '.' + process.pid); fs.renameSync(saved + '.' + process.pid, saved); }
+  if (saved) {
+    const result = JSON.parse(fs.readFileSync(findings, 'utf8'));
+    if (!Array.isArray(result?.findings)) throw new Error('checkImport did not return findings');
+    writeCached(saved, result);
+  }
 }`;
 
 // `lock` serializes evaluations of one live site; `saved` is where this exact
@@ -206,7 +212,16 @@ else {
 // `inputs.inherit` names a findings file: a pass does not fit in an argument.
 // `serve` is checkImport's.
 export function evaluate(repo, inputs, env, { lock, clientEntry, saved, serve, seconds = EVALUATION_SECONDS } = {}) {
-  fs.rmSync(path.join(inputs.out, 'findings.json'), { force: true });
+  const findings = path.join(inputs.out, 'findings.json');
+  fs.rmSync(findings, { force: true });
+  // A published evaluation is already whole. Only a miss needs to queue,
+  // and EVALUATE checks again after taking the site's lock.
+  const cached = saved && readCached(saved);
+  if (Array.isArray(cached?.findings)) {
+    fs.mkdirSync(inputs.out, { recursive: true });
+    fs.copyFileSync(saved, findings);
+    return cached;
+  }
   const module = pathToFileURL(path.join(repo, TOOLS_LANE.path, 'checks.mjs')).href;
   // A separate process also keeps WordPress/Studio environment private per replay.
   const argv = ['--input-type=module', '-e', EVALUATE, module, JSON.stringify(inputs), clientEntry || '', saved || '', serve || ''];
@@ -221,14 +236,14 @@ export function evaluate(repo, inputs, env, { lock, clientEntry, saved, serve, s
   if (lock && [124, 137].includes(run.status)) throw new Error(`evaluation exceeded ${seconds} seconds`);
   if (run.status !== 0) throw new Error(run.error?.message || String(run.stderr || run.stdout).trim().slice(-1500));
   logSourceObservations(run.stderr);
-  const result = json(path.join(inputs.out, 'findings.json'));
+  const result = json(findings);
   if (!Array.isArray(result.findings)) throw new Error('checkImport did not return findings');
   return result;
 }
 
-// Measure the pass's own site: the import it already made and evaluated. Every
-// gate that does so (this one, and accept.mjs to confirm on trunk) takes turns
-// on the one lock beside that site.
+// Measure the pass's own site: the import it already made and evaluated. Real
+// measurements (including accept.mjs on trunk) take turns on the one lock
+// beside that site.
 export const evaluatePass = (repo, pass, inputs, env, options = {}) => evaluate(repo, { 'wp-url': pass.wp_url, ...inputs, site: pass.site }, env,
   { ...options, lock: path.join(path.dirname(fs.realpathSync(pass.site)), '.tools-evaluation.lock') });
 
@@ -258,8 +273,9 @@ export async function toolsGate({ base, candidate, corpus, sites, transformer, z
   if (!corpus || !transformer || !base || !candidate) throw new Error('tools gate needs --base, --candidate, --corpus and --blocks-engine');
   const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'import-loop-tools-'));
   try {
-    const tree = overlay(path.resolve(base), path.resolve(candidate), path.join(scratch, 'candidate'));
-    const baseTools = treeDigest(path.resolve(base), TOOLS_PATHS), candidateTools = treeDigest(tree, TOOLS_PATHS);
+    const pinned = path.resolve(base);
+    const tree = overlay(pinned, path.resolve(candidate), path.join(scratch, 'candidate'));
+    const baseTools = treeDigest(pinned, TOOLS_PATHS), candidateTools = treeDigest(tree, TOOLS_PATHS);
     const imports = { baseTools, transformer: treeDigest(path.resolve(transformer)), zip: fileDigest(zip), wordpress: wordpressVersion() };
     const saved = findings && path.join(path.dirname(path.resolve(findings)), 'tools-gate');
     const pass = findings && json(findings), signatures = findings ? [signature].flat().filter(Boolean) : [];
@@ -284,16 +300,19 @@ export async function toolsGate({ base, candidate, corpus, sites, transformer, z
     if (findings) {
       const args = inputs({ capture, site: pass.site, url: wpUrl || pass.wp_url, sourceUrl: pass.url, dir: path.resolve(out || path.join(scratch, 'site')) });
       const env = privateGateEnv(scratch);
+      // An unchanged Cook can start from newer tools than the pinned base.
+      // Key both base runs by the tools they actually measure.
+      const passDigest = fileDigest(findings);
+      const baseSample = (tools, scope) => ({ saved: path.join(saved, `evaluation-${cacheKey([baseTools, tools, scope, passDigest])}.json`) });
       // checkImport retries a thrown target probe under the same lock before
       // reporting its final measurement. Do not rerun the whole evaluation.
-      const after = evaluatePass(tree, pass, scope ? { ...args, 'check-scope': scope, inherit: path.resolve(findings) } : args, env, unchanged ? { saved: path.join(saved, `evaluation-${cacheKey([baseTools, candidateTools, scope, fileDigest(findings)])}.json`) } : {});
+      const after = evaluatePass(tree, pass, scope ? { ...args, 'check-scope': scope, inherit: path.resolve(findings) } : args, env, unchanged ? baseSample(candidateTools, scope) : {});
       for (const target of own) target.site = toolsSiteOutcome(pass, after, target.signature);
       site = siteVerdict(own);
-      // A finding near its threshold appears in some evaluations of one import
-      // and not others (SSI#3721: visual_parity motion on sdnunca). Take a
-      // second sample of each side before other differences fail the site.
+      // A finding near its threshold can appear in only some evaluations.
+      // Take a second sample of each side before other differences fail the site.
       if (!site.pass && site.differences?.length) {
-        const again = evaluatePass(path.resolve(base), pass, args, env);
+        const again = evaluatePass(pinned, pass, args, env, baseSample(baseTools, null));
         const afterAgain = evaluatePass(tree, pass, args, env);
         site = recheckToolsSite(site, { before: pass, again, after, afterAgain });
       }
@@ -313,7 +332,7 @@ export async function toolsGate({ base, candidate, corpus, sites, transformer, z
         const file = path.join(shared, `${name}.${n}.json`);
         const known = readCached(file);
         if (known) return known;
-        const result = evaluate(path.resolve(base), args, env, { clientEntry });
+        const result = evaluate(pinned, args, env, { clientEntry });
         writeCached(file, result);
         return result;
       };
