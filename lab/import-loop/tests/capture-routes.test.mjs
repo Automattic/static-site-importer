@@ -260,6 +260,11 @@ test('template sampling advises only for members with a captured representative'
   // A route the source answers 404 is a source limit, not a lost page.
   const absent = failedFindings.find(({ check }) => check === 'capture_routes_absent');
   assert.equal(severityOf(absent.check), 'advisory');
+  // A popup the capture lacks is named; other findings stay as they are.
+  const popup = { url: first, reason: 'popup trigger "Join" has no recorded popup' };
+  const lost = captureCoverageFindings({ ...failed, discoveryDiagnostics: [...failed.discoveryDiagnostics, { code: 'interaction_unreplayable', ...popup }] }, groups);
+  assert.deepEqual(lost.slice(0, -1), failedFindings);
+  assert.deepEqual([lost.at(-1).check, severityOf(lost.at(-1).check), lost.at(-1).evidence.interactions], ['capture_interactions_incomplete', 'advisory', [popup]]);
   assert.deepEqual(absent.evidence.routes.map(({ url }) => url), ['https://example.com/gone']);
 });
 
