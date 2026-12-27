@@ -1177,9 +1177,15 @@ JS;
 			if ( (int) wc_get_page_id( $page ) !== $id ) {
 				continue;
 			}
+			// WooCommerce answers for the theme's id too, with its own template.
 			$supplied  = static function ( string $slug ): bool {
-				$edited = get_block_template( 'woocommerce/woocommerce//' . $slug );
-				return null !== get_block_template( get_stylesheet() . '//' . $slug ) || ( null !== $edited && 'custom' === $edited->source );
+				foreach ( array( get_stylesheet(), 'woocommerce/woocommerce' ) as $owner ) {
+					$template = get_block_template( $owner . '//' . $slug );
+					if ( null !== $template && 'plugin' !== $template->source ) {
+						return true;
+					}
+				}
+				return false;
 			};
 			$templates = array_values( array_filter( $templates, static fn( $template ): bool => ! in_array( preg_replace( '/\.php$/', '', (string) $template ), array( $page, 'page-' . $page ), true ) || $supplied( (string) preg_replace( '/\.php$/', '', (string) $template ) ) ) );
 		}

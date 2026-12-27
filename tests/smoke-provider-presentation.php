@@ -236,7 +236,8 @@ namespace {
 	function get_stylesheet(): string { return 'imported'; }
 	function get_block_template( string $id ): ?object { return $GLOBALS['ssi_test_templates'][ $id ] ?? null; }
 	$hierarchy = array( 'cart', 'page-cart', 'page-cart.php', 'page-6.php', 'page.php' );
-	$plugin    = array( 'woocommerce/woocommerce//page-cart' => (object) array( 'source' => 'plugin' ) );
+	// WooCommerce answers for its own id and for the active theme's.
+	$plugin    = array_fill_keys( array( 'woocommerce/woocommerce//page-cart', 'imported//page-cart' ), (object) array( 'source' => 'plugin' ) );
 	foreach (
 		array(
 			'imported cart'         => array( 6, 'cart/index.html', $plugin, array( 'page-6.php', 'page.php' ) ),
