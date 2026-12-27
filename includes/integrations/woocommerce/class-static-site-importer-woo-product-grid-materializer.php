@@ -495,6 +495,15 @@ final class Static_Site_Importer_Woo_Product_Grid_Materializer {
 				}
 			}
 		}
+		// The control's own words can name the template product ("Add Mug to bag").
+		if ( 'add_to_cart' === $marker['role'] && $template_id ) {
+			$product            = function_exists( 'wc_get_product' ) ? wc_get_product( $template_id ) : null;
+			$marker['template'] = array(
+				'product_id' => $template_id,
+				'name'       => '' === $source_name && $product instanceof WC_Product ? $product->get_name() : $source_name,
+				'price'      => $product instanceof WC_Product ? $product->get_price() : '',
+			);
+		}
 		$node['attrs']['metadata'][ Static_Site_Importer_Product_Grid_Runtime::SLOT_KEY ] = $marker;
 		return true;
 	}
