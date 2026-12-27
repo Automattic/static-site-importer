@@ -2,7 +2,8 @@
 // asset bytes trigger a template sample, not one comparison per linking route.
 import { createHash } from 'node:crypto';
 import { parse } from 'parse5';
-import { holdsRoute, scoredParity } from './progress.mjs';
+import { scoredParity } from './lib.mjs';
+import { holdsRoute } from './progress.mjs';
 export const SERVED_DIGESTS_SCHEMA = 'import-loop/served-digests/v3';
 const sha = (text) => createHash('sha256').update(text).digest('hex');
 

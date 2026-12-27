@@ -5,7 +5,7 @@
 import { spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { isEntry } from './entry.mjs';
-import { findingSignature } from './lib.mjs';
+import { findingSignature, scoredParity } from './lib.mjs';
 import { mostLeft } from './performance-replay.mjs';
 
 // Counts are actual block instances where evidence supplies a count, not
@@ -143,10 +143,14 @@ const rectangle = (failure) => failure.match(/^pixel region (-?\d+),(-?\d+) (\d+
 const contains = ([x, y, w, h], [left, top, width, height]) => left >= x && top >= y && left + width <= x + w && top + height <= y + h;
 // Compare's detail strings name text with quotes and image geometry with
 // an image key before the source coordinates. The copy's measurements vary.
-const elements = (failure) => [
-  ...[...failure.matchAll(/(?:: |; )"((?:[^"\\]|\\.)+)"/g)].map((m) => m[1]),
-  ...[...failure.matchAll(/(?:: |; )((?:img|background):.*?) source /g)].map((m) => m[1]),
-];
+const elements = (failure) => {
+  const geometry = failure.match(/^(?:image|background) geometry[^:]*: (.*)$/)?.[1];
+  if (geometry) return geometry.split('; ').flatMap((detail) => {
+    const end = detail.indexOf(' source ');
+    return end > 0 ? [detail.slice(0, end)] : [];
+  });
+  return [...failure.matchAll(/(?:: |; )"((?:[^"\\]|\\.)+)"/g)].map((m) => m[1]);
+};
 const fromCapture = (failure, exported) => {
   if (!exported.length) return false;
   const { subject } = parityFailureClass(failure);
@@ -300,7 +304,6 @@ export function regressedViews(was, now) {
     return worse ? [{ ...view, ...change, failures: newFailures(score, next, change) }] : [];
   });
 }
-export const scoredParity = (finding) => finding.measured !== false && ['visual_parity', 'capture_visual_parity'].includes(finding.check);
 const cellKey = (cell) => `${cell.source_route ?? cell.route}@${cell.width}`;
 
 // Replace only the scored findings; pending and structural capture findings

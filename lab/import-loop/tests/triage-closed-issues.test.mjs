@@ -113,25 +113,31 @@ test('triage reopens only the loop\'s own closed record for a signature', async 
   });
 });
 
-test('triage does not reuse a hand-written issue based only on a first-divergence category', (t) => {
+test('triage does not reuse a hand-written issue based only on a first-divergence category', async (t) => {
   const { root, triage } = triagePass(t);
   const page = path.join(root, new URL(site).hostname, 'website', 'index.html');
   fs.mkdirSync(path.dirname(page), { recursive: true });
   fs.writeFileSync(page, '<h1>Today’s specials</h1>');
   const occurrence = { route: '/', width: 768, evidence: { count: 1, failures: ['pixel region 48,96 96x48 (2 tiles) in div'] } };
-  const finding = {
-    signature, stage: 'materialization', check: 'visual_parity', subject: 'first_divergence:div',
-    owner_repo: importer, severity: 'blocker', occurrences: [occurrence],
-  };
-  const handWritten = hit(1, 'open', 'Grouped option indicators are invisible.');
-  const { work, decisions: [decision] } = triage([finding], { hits: [handWritten] });
-  assert.equal(decision.record, 'file');
+  for (const [stage, check, owner_repo] of [
+    ['materialization', 'visual_parity', importer],
+    ['capture', 'capture_visual_parity', client.owner_repo],
+  ]) await t.test(check, () => {
+    const finding = {
+      signature, stage, check, subject: 'first_divergence:div',
+      owner_repo, severity: 'blocker', occurrences: [occurrence],
+    };
+    const inRepo = (issue) => ({ ...issue, url: `https://github.com/${repos[owner_repo].github}/issues/${issue.number}`, repository: { name: owner_repo } });
+    const handWritten = inRepo(hit(1, 'open', 'Grouped option indicators are invisible.'));
+    const { work, decisions: [decision] } = triage([finding], { hits: [handWritten] });
+    assert.equal(decision.record, 'file');
 
-  const body = fs.readFileSync(path.join(work, signature, 'issue-facts.md'), 'utf8');
-  const filed = { ...loop(2, 'open'), body };
-  const recordFor = (current) => triage([current], { hits: [handWritten, filed] }).decisions[0];
-  assert.equal(recordFor(finding).issue_url, filed.url);
-  assert.equal(recordFor({ ...finding, occurrences: [{ ...occurrence, width: 390 }] }).record, 'file');
+    const body = fs.readFileSync(path.join(work, signature, 'issue-facts.md'), 'utf8');
+    const filed = inRepo({ ...loop(2, 'open'), body });
+    const recordFor = (current) => triage([current], { hits: [handWritten, filed] }).decisions[0];
+    assert.equal(recordFor(finding).issue_url, filed.url);
+    assert.equal(recordFor({ ...finding, occurrences: [{ ...occurrence, width: 390 }] }).record, 'file');
+  });
 });
 
 // SSI#4115: one cause left two checks unmeasured with the same error, and each
@@ -198,8 +204,11 @@ test('triage shares a Cook for the same signed shift on the same source route', 
   });
   const height = finding('a', 'first_divergence:page_height', 768, { failures: ['page height 970px !== source 1000px (Δ-30)'] });
   const text = (y, route) => finding('b', 'first_divergence:text_position', 1440, { failures: [`text position differs for 1 matched text run(s): "Text" source (10,100), copy (20,${y})`] }, route);
+  const captured = (finding) => ({ ...finding, stage: 'capture', check: 'capture_visual_parity', measurement: 'visual_parity', owner_repo: client.owner_repo });
   for (const [name, first, second, actions] of [
     ['same source route and shift across widths', height, text(70), ['cook', 'wait']],
+    ['capture-owned shifts share a Cook', captured(height), captured(text(70)), ['cook', 'wait']],
+    ['capture and import shifts do not share a Cook', captured(height), text(70), ['cook', 'cook']],
     ['image position shares the shift even when its size differs', height, finding('b', 'image_geometry', 390, { failures: ['image geometry differs for 1 matched image(s): img:/demo.svg source 80x64 at (0,100), copy 120x50 at (20,70)'] }), ['cook', 'wait']],
     ['opposite shifts on the same route', height, text(130), ['cook', 'cook']],
     ['horizontal-only shifts do not share a Cook', { ...text(100), signature: height.signature }, text(100), ['cook', 'cook']],
