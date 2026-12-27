@@ -7,7 +7,7 @@
 // read Homeboy's notes already on issues (lib.mjs `isCookNote`).
 //
 // A Cook that published a pull request, was superseded by an active Cook,
-// or ended due to infrastructure gets no note. A Cook already noted on its
+// or ended due to infrastructure without an answer gets no note. A Cook already noted on its
 // task (by this step or by Homeboy) is not noted again.
 //
 // One script serves every Cook step: `--step` names the step whose Cooks it
@@ -38,6 +38,11 @@ const defaultHomeboy = (...argv) => { try { return JSON.parse(execFileSync('home
 // a publication (or a newer Cook on the same task taking over).
 export const endedWithoutPullRequest = (outcome) => Boolean(outcome?.kind) && !outcome.pr && !['published', 'superseded_by_active_cook'].includes(outcome.kind);
 
+// A Cook that changed nothing on purpose says so in its completed form ("blocked",
+// for example a reroute). Homeboy settles that verdict as infrastructure
+// (Extra-Chill/homeboy#21290), but it is an answer.
+export const answered = (form) => form?.completion === 'complete' && Boolean(form.no_change?.verdict);
+
 // The Cook's own words: its summary, else why it could not finish.
 export const cookSummary = (form) => String(form?.summary || form?.incomplete_reason || '').trim() || 'Cook stopped without a pull request.';
 
@@ -58,10 +63,12 @@ export function postCookNotes(cooks, { gh = defaultGh, homeboy = defaultHomeboy,
   return cooks.map(({ cook, task_url: url, issue_url: issue, signature }) => {
     if (!cook || !url) return { cook, task_url: url, result: 'skipped', reason: 'no cook id or task' };
     const outcome = homeboy('agent-task', 'status', cook)?.terminal_outcome;
-    if (outcome?.kind === 'infrastructure') return { cook, task_url: url, result: 'skipped', reason: `infrastructure: ${outcome.error_code}` };
+    const review = () => homeboy('agent-task', 'review', cook)?.review_form;
+    const form = outcome?.kind === 'infrastructure' ? review() : null;
+    if (outcome?.kind === 'infrastructure' && !answered(form)) return { cook, task_url: url, result: 'skipped', reason: `infrastructure: ${outcome.error_code}` };
     if (!endedWithoutPullRequest(outcome)) return { cook, task_url: url, result: 'skipped', reason: outcome?.kind ?? 'unsettled' };
     if (taskComments(url).some((comment) => trustedComment(comment, allowlist) && cookNoteOf(comment.body, cook))) return { cook, task_url: url, result: 'noted' };
-    const summary = cookSummary(homeboy('agent-task', 'review', cook)?.review_form);
+    const summary = cookSummary(form ?? review());
     const body = publish(signature, loopCookNote(cook, summary, scope), loopCookNote(cook, publicSummary(summary), scope), issue);
     gh(kindOf(url), 'comment', url, '--body', body);
     taskComments(url).push({ body, author: { login: allowlist[0] } });

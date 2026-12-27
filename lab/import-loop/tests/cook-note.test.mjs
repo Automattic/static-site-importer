@@ -12,6 +12,7 @@ import { execFileSync } from 'node:child_process';
 import { cookHistory, cookNoteOf, designScope, COOK_NOTE, DESIGN_NOTICE } from '../lib.mjs';
 import { stoppedCook } from '../triage-history.mjs';
 import { isGuidance } from '../supervise.mjs';
+import { declareSite } from '../public-text.mjs';
 
 const loop = path.resolve(import.meta.dirname, '..');
 const fixtures = path.join(import.meta.dirname, 'fixtures', 'cook-note');
@@ -132,6 +133,32 @@ test('--step selects the Cook step whose Cooks get notes', () => {
       assert.equal(out.cooks.at(-1)?.reason, reworkReason, name);
       if (posted) assert.deepEqual(posts(), [`issue ${toolsIssue}`, `issue ${ownerIssue}`, ...(reworkReason ? [] : [`pr ${reworkPr}`])], name);
     } finally { fs.rmSync(root, { recursive: true, force: true }); }
+  }
+});
+
+// A deliberate "blocked" verdict is an answer (here a reroute), though Homeboy
+// settles it as infrastructure (Extra-Chill/homeboy#21290). Skipped, the next
+// pass Cooked the same finding again and nothing was filed where it belongs.
+test('a Cook settled as infrastructure gets its note when its form declares a verdict', () => {
+  for (const [form, result] of [
+    [{ completion: 'complete', no_change: { verdict: 'blocked', next_action: 'fix the capture' }, summary: 'Decision: reroute data-liberation-agent\nThe reference is wrong.' }, 'posted'],
+    [{ completion: 'incomplete', no_change: { verdict: 'blocked' }, summary: 'Half a report.' }, 'skipped'],
+    [{ completion: 'complete', summary: 'No verdict.' }, 'skipped'],
+  ]) {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'cook-note-'));
+    try {
+      const { run, comments } = stage(root, { url: site, reworkOutcome: { kind: 'infrastructure', error_code: 'terminal_without_delivery' } });
+      const review = path.join(root, 'review.json');
+      fs.writeFileSync(review, JSON.stringify({ data: { review_form: form } }));
+      const reviews = path.join(root, 'fake', 'reviews.json');
+      fs.writeFileSync(reviews, JSON.stringify({ ...JSON.parse(fs.readFileSync(reviews, 'utf8')), [cook(3)]: review }));
+      assert.equal(run().cooks[3].result, result);
+      if (result !== 'posted') continue;
+      declareSite({ site, runs: path.dirname(root) });
+      const { rerouted, failed } = cookHistory(comments()[reworkPr], site);
+      assert.equal(rerouted?.repo, 'data-liberation-agent');
+      assert.equal(failed, 0);
+    } finally { declareSite({ site: null }); fs.rmSync(root, { recursive: true, force: true }); }
   }
 });
 
