@@ -593,7 +593,7 @@ final class Static_Site_Importer_Block_Theme_Scorecard {
 		$missing = array();
 		foreach ( $context['diagnostics'] ?? array() as $diagnostic ) {
 			$area = (string) ( $diagnostic['area'] ?? '' );
-			if ( 'wordpress_site_plan_shell_extracted' !== ( $diagnostic['code'] ?? '' ) || ! in_array( $area, array( 'header', 'footer' ), true ) ) {
+			if ( ! in_array( $diagnostic['code'] ?? '', array( 'wordpress_site_plan_shell_extracted', 'wordpress_site_plan_shell_entry_extracted' ), true ) || ! in_array( $area, array( 'header', 'footer' ), true ) ) {
 				continue;
 			}
 			foreach ( $diagnostic['exclusions'] ?? array() as $exclusion ) {
@@ -607,12 +607,8 @@ final class Static_Site_Importer_Block_Theme_Scorecard {
 		}
 		$served = array();
 		foreach ( $routes as $key => $route ) {
-			$template = (string) ( $route['template'] ?? '' );
-			if ( '' === $template && '' !== (string) ( $route['slug'] ?? '' ) ) {
-				$type     = (string) ( $route['post_type'] ?? 'page' );
-				$template = ( 'page' === $type ? 'page-' : 'single-' . $type . '-' ) . $route['slug'];
-			}
-			if ( '' !== $template && isset( $template_blocks[ $template ] ) ) {
+			$template = self::served_template( $route, $template_blocks, $context );
+			if ( null !== $template && ! in_array( $template, array( 'page', 'single', 'single-' . ( $route['post_type'] ?? 'page' ), 'singular', 'index' ), true ) ) {
 				$served[ $template ][] = (string) ( $route['route'] ?? $key );
 			}
 		}
