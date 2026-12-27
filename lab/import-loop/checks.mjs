@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { parse } from 'parse5';
 import { editorPages } from './editor.mjs';
 import { authoringParity, frontPageOnly } from './authoring-parity.mjs';
-import { authoringParityFindings, notApplicable } from '../../lib/authoring-parity.mjs';
+import { authoringNotJudged, authoringParityFindings, notApplicable } from '../../lib/authoring-parity.mjs';
 import { blockShape, blockSubject } from './shape.mjs';
 import { coreHtmlFindings } from './core-html.mjs';
 import { compareImports, excess, measurementOf, parityClassReports, progressSummary, sameView } from './progress.mjs';
@@ -981,8 +981,10 @@ async function measureImport(args, getClient, freezeReference) {
       const reason = woocommercePages ? { woocommerce_pages: woocommercePages } : frontPageOnly(args.site, args['wp-cli']);
       if (!reason) throw new Error('No imported layout clusters');
       cover({ check: 'authoring_parity', status: 'not_applicable', reason });
-    } else if (compared.length) cover({ check: 'authoring_parity', status: 'measured' });
-    else cover({ check: 'authoring_parity', status: 'unmeasured', reason: 'No imported layout cluster on the selected routes' });
+    } else if (compared.length) {
+      const notJudged = authoringNotJudged(compared, args['wp-url']);
+      cover({ check: 'authoring_parity', status: 'measured', ...(notJudged.length ? { not_judged: notJudged } : {}) });
+    } else cover({ check: 'authoring_parity', status: 'unmeasured', reason: 'No imported layout cluster on the selected routes' });
     for (const finding of authoringParityFindings(compared, args['wp-url'])) report(withSourceRoute({ stage: 'editability', check: 'authoring_parity', owner_repo: 'blocks-engine', ...finding }));
     authoring = rows;
   }, { browser: true });

@@ -99,7 +99,7 @@ for (const [name, changes, missing, presence = [], base = {}] of [
   ['archive without dates', { date: 0 }, ['date'], ARCHIVE_ITEM_LANDMARKS],
 ]) {
   test(`authoring parity: ${name}`, () => {
-    assert.deepEqual(compareAuthoringLandmarks({ ...landmarks, date: 9, ...base }, { ...landmarks, date: 9, ...changes }, { presence }), { pass: !missing.length, differences: missing });
+    assert.deepEqual(compareAuthoringLandmarks({ ...landmarks, date: 9, ...base }, { ...landmarks, date: 9, ...changes }, { presence }), { pass: !missing.length, differences: missing, ...(base.contentLeft === null ? { not_measured: ['contentLeft', 'contentWidth'] } : {}) });
   });
 }
 
