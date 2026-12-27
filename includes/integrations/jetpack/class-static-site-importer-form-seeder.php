@@ -471,7 +471,7 @@ class Static_Site_Importer_Form_Seeder {
 				}
 			}
 			if ( 'core/button' === $field_block['name'] && isset( $state->presentation_descriptors[ $control_index ] ) ) {
-				$state->presentation_descriptors[ $control_index ] = Static_Site_Importer_Form_Readable_Substitution::with_source_box_submit_wrapper( $state->presentation_descriptors[ $control_index ] );
+				$state->presentation_descriptors[ $control_index ] = Static_Site_Importer_Form_Readable_Substitution::with_source_box_submit_wrapper( $state->presentation_descriptors[ $control_index ], Static_Site_Importer_Form_Presentation_Descriptor::source_button_shrinks_to_content( $state->form, $control_index ) );
 				continue;
 			}
 			// A field's own caption arrangement applies where the provider renders

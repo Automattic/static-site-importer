@@ -713,10 +713,11 @@ class Static_Site_Importer_Form_Readable_Substitution {
 	 * it, with the button's own box (an inline-block by default) and none of
 	 * its paint. The link fills the wrapper and keeps the paint.
 	 *
-	 * @param array<string,mixed> $descriptor Submit presentation descriptor.
+	 * @param array<string,mixed> $descriptor        Submit presentation descriptor.
+	 * @param bool                $shrinks_to_content Whether the source box is as wide as its content.
 	 * @return array<string,mixed>
 	 */
-	public static function with_source_box_submit_wrapper( array $descriptor ): array {
+	public static function with_source_box_submit_wrapper( array $descriptor, bool $shrinks_to_content = false ): array {
 		foreach ( $descriptor['destinations'] as $index => $destination ) {
 			$part = $destination['part'] ?? null;
 			if ( 'submit_wrapper' === $part ) {
@@ -732,6 +733,9 @@ class Static_Site_Importer_Form_Readable_Substitution {
 					// The provider's editor sets the button block's line-height.
 					'line-height' => 'inherit',
 				);
+				if ( $shrinks_to_content ) {
+					$descriptor['destinations'][ $index ]['resets']['width'] = 'fit-content';
+				}
 			} elseif ( in_array( $part, array( 'submit_link', 'submit_element' ), true ) ) {
 				$descriptor['destinations'][ $index ]['properties'] = array_values( array_diff( $destination['properties'], array( 'grid_column', 'grid_row', 'grid_area' ), self::SUBMIT_OFFSET_FACTS ) );
 				// The editor repeats the wrapper classes on its RichText link.
