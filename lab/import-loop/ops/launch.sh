@@ -29,6 +29,8 @@ if [ "${1:-}" = --by ]; then
 fi
 [ $# -ge 1 ] || { echo "usage: launch.sh [--by supervisor] <site name | url> [slug] [homeboy workflow run options]" >&2; exit 2; }
 here=$(cd "$(dirname "$0")" && pwd)
+# shellcheck source=lab/import-loop/ops/homeboy.sh
+. "$here/homeboy.sh"
 # shellcheck source=lab/import-loop/git-network.sh
 . "$here/../git-network.sh"
 repo=$(cd "$here/../.." && pwd)
@@ -37,9 +39,10 @@ ref=${LOOP_TOOLS_REF:-origin/main}
 mkdir -p "$runs"
 # One chain at a time: an import-findings-loop instance that has not reached a
 # terminal status is still running.
-running=$(homeboy runs list --kind workflow | jq '[.data.entities // [] | .[]
+workflows=$(checked_homeboy runs list --kind workflow)
+running=$(jq '[.data.entities // [] | .[]
   | select(.workflow == "import-findings-loop")
-  | select(.status != "succeeded" and .status != "failed" and .status != "cancelled" and .status != "budget_exhausted")] | length')
+  | select(.status != "succeeded" and .status != "failed" and .status != "cancelled" and .status != "budget_exhausted")] | length' <<<"$workflows")
 [ "$running" -eq 0 ] || { echo "launch.sh: $running import-findings-loop instance(s) still running; refusing" >&2; exit 1; }
 site=$1; shift
 if [ "${site#*://}" = "$site" ]; then
