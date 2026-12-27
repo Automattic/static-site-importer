@@ -69,6 +69,9 @@ final class Static_Site_Importer_Form_Field_Markup {
 	/** The country Jetpack's phone field editor selects when none is set. */
 	private const PROVIDER_DEFAULT_COUNTRY = 'US';
 
+	/** Text formatting elements a button's label parts keep in core/button's rich text. */
+	private const LABEL_PART_TAGS = array( 'b', 'code', 'em', 'i', 'mark', 's', 'small', 'span', 'strong', 'sub', 'sup', 'u' );
+
 	/** Inline declarations that keep a label readable but unpainted and out of flow. */
 	private const VISUALLY_HIDDEN_STYLE = 'position:absolute;top:0;left:0;width:1px;height:1px;padding:0;margin:0;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0';
 
@@ -1121,8 +1124,9 @@ final class Static_Site_Importer_Form_Field_Markup {
 
 	/**
 	 * The caption elements a source button owns: one label span, or the sibling
-	 * text spans the compiler reports as label parts. Author rules address
-	 * these spans, so the serializer reproduces them inside the button.
+	 * inline text elements the compiler reports as label parts. Author rules
+	 * address these elements, by tag name too (`.choice strong`), so the
+	 * serializer reproduces them inside the button.
 	 *
 	 * @param array<string, mixed> $control Source control metadata.
 	 * @return array<string, mixed>|null
@@ -1144,6 +1148,7 @@ final class Static_Site_Importer_Form_Field_Markup {
 				'classes' => $classes( (string) ( $part['classes'] ?? '' ) ),
 				'marker'  => is_scalar( $part['marker'] ?? null ) ? trim( (string) $part['marker'] ) : '',
 				'text'    => substr( trim( (string) $part['text'] ), 0, 200 ),
+				'tag'     => is_string( $part['tag'] ?? null ) ? $part['tag'] : 'span',
 			);
 		}
 		if ( count( $parts ) > 1 ) {
@@ -1471,7 +1476,11 @@ final class Static_Site_Importer_Form_Field_Markup {
 		$attributes = ( array() === $classes ? '' : ' class="' . implode( ' ', $classes ) . '"' )
 			. ( '' === $marker ? '' : ' data-blocks-engine-richtext-marker="' . $marker . '"' );
 
-		return '<span' . $attributes . '>' . $markup . '</span>';
+		// A label part can be another inline text element than a span; only the
+		// formatting elements core/button's rich text keeps are reproduced.
+		$tag = isset( $label['tag'] ) && in_array( $label['tag'], self::LABEL_PART_TAGS, true ) ? $label['tag'] : 'span';
+
+		return '<' . $tag . $attributes . '>' . $markup . '</' . $tag . '>';
 	}
 
 	/**

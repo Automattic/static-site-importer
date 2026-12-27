@@ -53,6 +53,23 @@ test( 'generated form button parents match core save with their destination slot
 	assert.equal( validateBlock( missingSavedClass )[ 0 ], false, 'Dropping the saved slot class must invalidate core/buttons' );
 } );
 
+test( 'form buttons keep their label elements as valid, editable rich text', () => {
+	const markup = execFileSync( 'php', [ 'tests/smoke-form-button-label-elements.php', '--emit-markup' ], { encoding: 'utf8' } );
+	const buttons = markup.match( /<!-- wp:(?:core\/)?buttons\b[\s\S]*?<!-- \/wp:(?:core\/)?buttons -->/g ) || [];
+	assert.equal( buttons.length, 2, markup );
+	const { parse } = ensureRuntime();
+	const labels = buttons.map( ( block ) => {
+		const [ { innerBlocks: [ button ] } ] = parse( block );
+		assert.equal( button.name, 'core/button' );
+		assert.equal( button.isValid, true, button.originalContent );
+		return String( button.attributes.text );
+	} );
+	assert.deepEqual( labels, [
+		'<strong>Garden Visit</strong><span class="pick__note">Walk the beds</span>',
+		'<strong>Send</strong><small>We reply today</small>',
+	] );
+} );
+
 test( 'icon-only form buttons save markup core/button validates in the editor', () => {
 	const markup = execFileSync( 'php', [ 'tests/smoke-form-button-visible-caption.php', '--emit-icon-only-markup' ], { encoding: 'utf8' } );
 	const buttons = markup.match( /<!-- wp:(?:core\/)?buttons\b[\s\S]*?<!-- \/wp:(?:core\/)?buttons -->/g ) || [];
