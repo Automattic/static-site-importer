@@ -77,8 +77,12 @@ export async function checkFidelity({ log, ...options }) {
   if (options.sourceObservations) log('[compare] source observations: 1 reused, 0 rendered, 0 stored');
   return ${JSON.stringify(parity)};
 }`);
+  script('curl', `
+[[ "\${@: -1}" == '${pkg}' ]]
+while [[ "$1" != --output ]]; do shift; done
+printf 'pinned package' > "$2"`);
   script('npm', `
-[[ "$1" == install && "$2" == --prefix && "\${@: -1}" == '${pkg}' ]]
+[[ "$1" == install && "$2" == --prefix && "$(< "\${@: -1}")" == 'pinned package' ]]
 printf 'install %s\\n' "$3" >> "$CALLS"
 echo "$npm_config_cache" >> "$CALLS.cache"
 modules="$3/node_modules"
@@ -240,6 +244,25 @@ test('a private gate HOME finds the same source observations without any configu
   const dir = (from) => spawnSync(process.execPath, ['--input-type=module', '-e', `import { sourceObservationsDir } from ${JSON.stringify(path.join(loop, 'source-observations.mjs'))}; console.log(sourceObservationsDir());`], { env: from, encoding: 'utf8' }).stdout.trim();
   const shared = path.join(os.userInfo().homedir, '.import-loop-studio', 'source-observations');
   assert.deepEqual([dir(env), dir(privateGateEnv(path.join(root, 'gate'), env))], [shared, shared]);
+});
+
+test('a released client is downloaded once and reused across npm install retries', t => {
+  const { root, env, script } = fixture(t);
+  const downloads = path.join(root, 'downloads'), installs = path.join(root, 'installs');
+  script('curl', `[[ "\${@: -1}" == '${pkg}' && -z "\${GH_TOKEN:-}" ]]
+echo download >> '${downloads}'
+while [[ "$1" != --output ]]; do shift; done
+printf 'pinned package' > "$2"`);
+  script('npm', `[[ "$(< "\${@: -1}")" == 'pinned package' ]]
+echo install >> '${installs}'
+[[ $(wc -l < '${installs}') -eq 2 ]] || exit 1
+mkdir -p "$3/node_modules/.bin"; touch "$3/node_modules/.bin/data-liberation"`);
+  const prefix = path.join(root, 'client');
+  const run = spawnSync(process.execPath, ['--input-type=module', '-e', `import { installClient } from ${JSON.stringify(path.join(loop, 'playwright.mjs'))}; installClient(...process.argv.slice(1));`, pkg, prefix], { env: { ...env, GH_TOKEN: 'fixture-token' }, encoding: 'utf8', timeout: 5_000 });
+  assert.equal(run.status, 0, run.error?.message || run.stderr);
+  assert.ok(fs.existsSync(path.join(prefix, 'node_modules/.bin/data-liberation')));
+  assert.equal(fs.readFileSync(downloads, 'utf8'), 'download\n');
+  assert.equal(fs.readFileSync(installs, 'utf8'), 'install\ninstall\n');
 });
 
 test('a client install that fails once is retried, and a repeated failure names its cause first', t => {

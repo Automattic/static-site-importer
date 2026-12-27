@@ -24,6 +24,7 @@ import { capturedPopupsFindings } from './captured-popups.mjs';
 import { capturedTabsFindings } from './captured-tabs.mjs';
 
 import { SOURCE_UNOBSERVED, WIDTHS, compareInvocation, visualCells } from './visual.mjs';
+import { measureExternalFrameParity } from './external-frame-parity.mjs';
 import { logSourceObservations, sourceObservationsFor } from './source-observations.mjs';
 import { assertClientBrowser, clientCommand, installChromium, installClient, rethrowMissingBrowser } from './playwright.mjs';
 import { fixedViewports, servedCandidates, withCandidateRoutes } from './candidate-routes.mjs';
@@ -801,8 +802,8 @@ async function measureImport(args, getClient, freezeReference) {
   fs.writeFileSync(compareLog, `${run.stdout || ''}\n${run.stderr || ''}`);
   logSourceObservations(run.stderr);
   const compared = hasVisualScope ? compareResult(run, reportPath, { timeoutMs, elapsedMs: Date.now() - mark }) : { parity: { scores: [], pending: [] } };
-  const parity = compared.parity;
-  assertClientBrowser(run, parity, compareLog);
+  assertClientBrowser(run, compared.parity, compareLog);
+  const parity = await measureExternalFrameParity(compared.parity, { capture, candidate: args['wp-url'], source: args.url, clientEntry, compareRoutes });
   if (runs('editor', 'block_duplicated_content', 'theme_checks', 'authoring_parity', 'commerce_scorecard_purchase_flow', 'tabs_do_not_switch', 'popup_does_not_open')) installChromium();
   if (compared.failure) report({ stage: 'materialization', check: 'visual_parity', measured: false, subject: 'compare', evidence: { command: compareCommand, ...compared.failure } });
   // The reference compare scored against is the copy's: a capture that
