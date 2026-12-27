@@ -569,6 +569,11 @@ class Static_Site_Importer_Plugin_Materializer {
 			if ( is_wp_error( $content ) ) {
 				return $content;
 			}
+			// An active plugin loads on every request, like the theme.
+			$parses = str_ends_with( (string) $path, '.php' ) ? Static_Site_Importer_Inert_Asset_Policy::validate_php( $content, basename( $dir ) . '/' . basename( (string) $path ) ) : null;
+			if ( null !== $parses ) {
+				return $parses;
+			}
 			// phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Writes the generated companion plugin into the plugins directory.
 			if ( false === file_put_contents( (string) $path, $content ) ) {
 				return new WP_Error(
