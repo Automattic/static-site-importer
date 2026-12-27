@@ -35,7 +35,7 @@ const store = {
   __unstableIsEditorReady: () => true, getCurrentTemplateId: () => 'theme//page', getRenderingMode: () => 'post-only',
   getEditorBlocks: () => [block('core/paragraph'), block('core/image')],
   getBlockOrder: (root) => root ? [] : ['a'], getBlock: () => block('core/image'), getBlocksByName: () => [],
-  isSavingPost: () => false, didPostSaveRequestFail: () => false, isEditedPostDirty: () => false, clearSelectedBlock() {},
+  isSavingPost: () => false, didPostSaveRequestFail: () => false, isEditedPostDirty: () => false, clearSelectedBlock() {}, removeAllNotices() {},
   savePost: () => fetch('/save/${id}', { method: 'POST', body: '<p>' + document.querySelector('p').textContent + '</p><figure><img src="' + document.querySelector('figure img').getAttribute('src') + '"></figure>' }),
 };
 window.wp = { data: { select: () => store, dispatch: () => store, resolveSelect: () => ({ getCurrentTheme: async () => ({}), getEntityRecord: async () => null }) } };
