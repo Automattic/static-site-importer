@@ -182,6 +182,42 @@ test('unmeasured findings that recorded the same error share one Cook', async (t
   });
 });
 
+test('triage shares a Cook for the same signed shift on the same source route', async (t) => {
+  const { root, triage } = triagePass(t);
+  const corpus = path.join(root, 'corpus');
+  fs.mkdirSync(corpus);
+  for (const route of ['', 'source', 'other']) {
+    const dir = path.join(root, new URL(site).hostname, 'website', route);
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, 'index.html'), '<h1>Demo</h1>');
+  }
+  const finding = (id, subject, width, evidence, source_route = '/source/', measured = true) => ({
+    signature: id.repeat(12), stage: 'materialization', check: 'visual_parity', subject,
+    owner_repo: importer, severity: 'blocker', measured,
+    occurrences: [{ route: '/', source_route, width, evidence }],
+  });
+  const height = finding('a', 'first_divergence:page_height', 768, { failures: ['page height 970px !== source 1000px (Δ-30)'] });
+  const text = (y, route) => finding('b', 'first_divergence:text_position', 1440, { failures: [`text position differs for 1 matched text run(s): "Text" source (10,100), copy (20,${y})`] }, route);
+  for (const [name, first, second, actions] of [
+    ['same source route and shift across widths', height, text(70), ['cook', 'wait']],
+    ['image position shares the shift even when its size differs', height, finding('b', 'image_geometry', 390, { failures: ['image geometry differs for 1 matched image(s): img:/demo.svg source 80x64 at (0,100), copy 120x50 at (20,70)'] }), ['cook', 'wait']],
+    ['opposite shifts on the same route', height, text(130), ['cook', 'cook']],
+    ['horizontal-only shifts do not share a Cook', { ...text(100), signature: height.signature }, text(100), ['cook', 'cook']],
+    ['same shift on different source routes', height, text(70, '/other/'), ['cook', 'cook']],
+    ['same error in unmeasured findings', finding('a', 'gap_a', 768, 'Timeout', '/', false), finding('b', 'gap_b', 1440, { error: 'Timeout' }, '/other/', false), ['tools_cook', 'wait']],
+  ]) await t.test(name, () => {
+    const { decisions, cook_items } = triage([first, second], { options: ['--corpus', corpus] });
+    assert.deepEqual(decisions.map(({ type }) => type), actions);
+    const shared = actions[1] === 'wait';
+    assert.deepEqual(cook_items.map(({ signature }) => signature), shared ? [first.signature] : [first.signature, second.signature]);
+    if (!shared) return;
+    assert.equal(decisions[1].shared_with, decisions[0].issue_url);
+    assert.equal(decisions[1].deferred, undefined);
+    const prompt = fs.readFileSync(cook_items[0].prompt.slice(1), 'utf8');
+    assert.ok(prompt.includes(second.signature) && prompt.includes(`at ${second.occurrences[0].width}px`));
+  });
+});
+
 // SSI#4329: the named issue is fixed, so the finding's owner is cooked again.
 test('triage cooks the owner issue again once the issue its Cook named is fixed', async (t) => {
   const { root, released, unreleased, triage } = triagePass(t);

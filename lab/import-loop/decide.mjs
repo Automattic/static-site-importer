@@ -132,9 +132,9 @@ const table = {
     [(finding, f) => !toolsLane(finding, f) && f.history.designs >= f.designRounds && (f.history.failed >= f.cookCap || f.needsInformation || f.unfollowed), (_, f) => except(`${f.history.designs} design rounds failed`, f)],
     [(_, f) => f.pr && !f.refuted, (_, f) => ({ type: 'confirm_existing', pr: f.pr.url })],
     [(_, f) => f.alreadyScheduled, () => wait('issue already scheduled')],
-    // Another unmeasured finding with the same recorded error already has the
-    // repair: a Cook scheduled this pass, or an open fix confirm judges.
-    [(_, f) => f.sharedRepair, (_, f) => wait(`same recorded error as ${f.sharedRepair}`, { shared_with: f.sharedRepair })],
+    // A finding with the same error or shift already has a Cook this pass or
+    // an open fix that confirm judges.
+    [(_, f) => f.sharedRepair, (finding, f) => wait(`${toolsFinding(finding) ? 'same recorded error' : 'same vertical shift'} as ${f.sharedRepair}`, { shared_with: f.sharedRepair })],
     [(_, f) => f.budgetSpent, () => wait('pass Cook budget spent', { deferred: true })],
     // The tools gate measures a candidate against the frozen corpus and fails
     // without one: a pass launched without LOOP_CORPUS leaves the item uncooked.
