@@ -221,6 +221,9 @@ export async function replaceImage(page, { image, looped = false }, base, frontP
   const before = looped ? await frontPaths() : [];
   await selectImage(page, image);
   const own = looped ? await image.locator('img').first().getAttribute('src') : null;
+  // A notice of an earlier save can lie over the toolbar of a block near the
+  // bottom of the canvas; an owner dismisses it or waits.
+  await page.evaluate(() => window.wp.data.dispatch('core/notices').removeAllNotices('snackbar'));
   await page.getByRole('button', { name: /replace/i }).first().click();
   await page.getByRole('menuitem', { name: /media library/i }).click();
   const dialog = page.getByRole('dialog');

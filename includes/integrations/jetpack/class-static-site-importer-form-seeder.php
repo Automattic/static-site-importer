@@ -497,6 +497,7 @@ class Static_Site_Importer_Form_Seeder {
 		$state->presentation_descriptors                     = Static_Site_Importer_Form_Readable_Substitution::with_control_box_destinations( $state->presentation_descriptors, $state->scope, $state->control_box_frames );
 		$state->presentation_descriptors                     = Static_Site_Importer_Form_Readable_Substitution::with_control_frame_destinations( $state->presentation_descriptors, $state->scope, $state->control_frames );
 		$presentation_form['presentation_graph']             = Static_Site_Importer_Form_Readable_Substitution::with_control_box_frames( $presentation_form['presentation_graph'], $state->control_box_frames );
+		$presentation_form['presentation_graph']             = Static_Site_Importer_Form_Readable_Substitution::with_boxed_frame_padding( $presentation_form['presentation_graph'], $state->presentation_descriptors );
 		$presentation_form['presentation_graph']             = Static_Site_Importer_Form_Readable_Substitution::with_checkbox_layout_rows( Static_Site_Importer_Form_Readable_Substitution::field_box_presentation( $presentation_form['presentation_graph'], $field_box_labels ), array_intersect_key( $checkbox_layouts, $state->field_blocks ) );
 		$presentation_form['presentation_graph']             = Static_Site_Importer_Form_Readable_Substitution::choice_proxy_presentation( $presentation_form['presentation_graph'], $choice_proxies );
 		$presentation_form['presentation_graph']['controls'] = array_values( array_filter( $presentation_form['presentation_graph']['controls'] ?? array(), static fn( array $control ): bool => isset( $state->field_blocks[ $control['index'] ] ) ) );
@@ -2132,7 +2133,9 @@ class Static_Site_Importer_Form_Seeder {
 	 * @return array<int,mixed>
 	 */
 	private static function shown_choice_options( array $options, array $trigger ): array {
-		$text = is_string( $trigger['text'] ?? null ) ? trim( $trigger['text'] ) : '';
+		// `text` is the accessible name; the producer adds `visible_text` when the trigger shows something else.
+		$text = $trigger['visible_text'] ?? $trigger['text'] ?? '';
+		$text = is_string( $text ) ? trim( $text ) : '';
 		if ( '' === $text || array() !== array_filter( $trigger['options'], static fn( $option ): bool => is_array( $option ) && ! empty( $option['selected'] ) ) ) {
 			return $options;
 		}

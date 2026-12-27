@@ -38,7 +38,7 @@ document.getElementById('choose').addEventListener('click', () => {
 window.wp = {
   media: { attachment: (id) => ({ get: () => '${BASE}/uploads/' + id + '.png' }) },
   data: {
-    dispatch: () => ({ clearSelectedBlock: () => { selected = null; show('replace', false); }, savePost: async () => { window.saved++; } }),
+    dispatch: () => ({ removeAllNotices: (type) => document.querySelector('.notice.' + type)?.remove(), clearSelectedBlock: () => { selected = null; show('replace', false); }, savePost: async () => { window.saved++; } }),
     select: () => ({ isSavingPost: () => false, didPostSaveRequestFail: () => false, isEditedPostDirty: () => false }),
   },
 };
@@ -72,6 +72,13 @@ test('a looped image is probed once, on the copy its owner can select', async (t
     await replaceImage(tab, probes[0], BASE, front(tab));
     assert.equal(await tab.locator('#active img').getAttribute('src'), picture('other'), 'the owner sees another picture than before');
   }
+}));
+
+test('a notice over the toolbar does not stop the image probe', async (t) => withTab(t, async (tab) => {
+  await tab.setContent(editor() + '<div class="notice snackbar" style="position:fixed;inset:200px 0 0;background:#000">Post updated.</div>');
+  const [probe] = await probedImages(tab);
+  await replaceImage(tab, probe, BASE, front(tab));
+  assert.equal(await tab.locator('#active img').getAttribute('src'), picture('other'));
 }));
 
 test('a looped image its owner cannot select is reported', async (t) => withTab(t, async (tab) => {
