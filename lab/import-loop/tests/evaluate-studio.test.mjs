@@ -94,7 +94,7 @@ export async function editorPages(url, site, cli, report) {
   }
   return [{ route: '/', blocks: [{ name: 'core/paragraph', valid: false }] }];
 }`,
-      'authoring-parity.mjs': 'export async function authoringParity() { log("authoring"); return [{ cluster: "page", pass: true }]; } export function frontPageOnly() {}',
+      'authoring-parity.mjs': 'export async function authoringParity() { log("authoring"); return [{ cluster: "page", pass: true }]; } export function frontPageOnly() {} export async function authoringListing() { return { findings: [], notApplicable: true }; }',
       'commerce.mjs': 'export async function purchaseFlow() { log("purchase"); return { status: "pass" }; } export function purchaseFlowFinding() {}',
       'playwright.mjs': 'export function installChromium() {} export function assertClientBrowser() {} export function installClient() { return null; } export function clientCommand() { return ["false"]; } export function rethrowMissingBrowser() {}',
     };

@@ -102,6 +102,25 @@ async function observe(page, url, title) {
     for (let node = element; node; node = node.parentElement) {
       if (getComputedStyle(node).opacity === '0') return false;
     }
+    // Cards that keep one captured position pile up: the title is there, with
+    // another post's text drawn over it.
+    const box = element.getBoundingClientRect();
+    const own = element.textContent.trim();
+    const texts = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+    const range = document.createRange();
+    for (let text = texts.nextNode(); text; text = texts.nextNode()) {
+      const parent = text.parentElement;
+      if (!text.data.trim() || text.data.trim() === own || element.contains(text) ||
+        !parent.checkVisibility({ opacityProperty: true, visibilityProperty: true })) continue;
+      range.selectNodeContents(text);
+      const covers = [...range.getClientRects()].some((rect) => rect.width > 1 && rect.height > 1 &&
+        Math.min(rect.right, box.right) - Math.max(rect.left, box.left) > 1 &&
+        Math.min(rect.bottom, box.bottom) - Math.max(rect.top, box.top) > Math.min(rect.height, box.height) / 2);
+      if (!covers) continue;
+      let floating = false;
+      for (let node = parent; node; node = node.parentElement) floating ||= ['fixed', 'sticky'].includes(getComputedStyle(node).position);
+      if (!floating) return false;
+    }
     return true;
   }));
 }

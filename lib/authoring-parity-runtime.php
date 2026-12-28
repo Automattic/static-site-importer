@@ -213,7 +213,6 @@ try {
 						'post_type'      => is_array( $listing ) ? 'post' : ( $source ? $source->post_type : $sibling['type'] ),
 						'post_status'    => 'publish',
 						'post_title'     => is_array( $listing ) ? 'Listing probe ' . wp_generate_uuid4() : 'Authoring parity probe',
-						'post_date'      => current_time( 'mysql' ),
 						'post_author'    => (int) ( $listing['author'] ?? current( $administrators ) ),
 						'post_content'   => '<!-- wp:paragraph --><p>Probe body.</p><!-- /wp:paragraph -->',
 						'comment_status' => $source ? $source->comment_status : 'closed',
