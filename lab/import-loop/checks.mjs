@@ -7,7 +7,8 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parse } from 'parse5';
 import { editorPages } from './editor.mjs';
-import { authoringParity, frontPageOnly } from './authoring-parity.mjs';
+import { authoringListing, authoringParity, frontPageOnly } from './authoring-parity.mjs';
+import { LISTING_CHECK } from './listing-new-post.mjs';
 import { authoringNotJudged, authoringParityFindings, notApplicable } from '../../lib/authoring-parity.mjs';
 import { blockShape, blockSubject } from './shape.mjs';
 import { coreHtmlFindings } from './core-html.mjs';
@@ -745,9 +746,10 @@ async function measureImport(args, getClient, freezeReference) {
   const rawSlugs = new Set();
   const withSourceRoute = (finding) => ({ ...finding, source_route: sourceRoutes.get(finding.route) ?? finding.route });
   const reportFile = findReport(path.join(args.site, 'wp-content', 'static-site-importer'));
+  let importReport;
   if (!reportFile) report({ stage: 'import', check: 'import_report', measured: false, subject: 'import-report.json', evidence: 'No import-report.json in the imported site' });
   else {
-    const imported = JSON.parse(fs.readFileSync(reportFile, 'utf8'));
+    const imported = importReport = JSON.parse(fs.readFileSync(reportFile, 'utf8'));
     measuredCheck('import_report');
     const receiptFile = path.join(path.dirname(reportFile), 'materialization-receipt.json');
     const receipt = fs.existsSync(receiptFile) ? JSON.parse(fs.readFileSync(receiptFile, 'utf8')) : imported.materialization_receipt;
@@ -842,7 +844,7 @@ async function measureImport(args, getClient, freezeReference) {
   const compared = hasVisualScope ? compareResult(run, reportPath, { timeoutMs, elapsedMs: Date.now() - mark }) : { parity: { scores: [], pending: [] } };
   const parity = compared.parity;
   assertClientBrowser(run, parity, compareLog);
-  if (runs('editor', 'block_duplicated_content', 'theme_checks', 'authoring_parity', 'commerce_scorecard_purchase_flow', 'tabs_do_not_switch', 'popup_does_not_open')) installChromium();
+  if (runs('editor', 'block_duplicated_content', 'theme_checks', 'authoring_parity', LISTING_CHECK, 'commerce_scorecard_purchase_flow', 'tabs_do_not_switch', 'popup_does_not_open')) installChromium();
   if (compared.failure) report({ stage: 'materialization', check: 'visual_parity', measured: false, subject: 'compare', evidence: { command: compareCommand, ...compared.failure } });
   // The reference compare scored against is the copy's: a capture that
   // deferred its reference (Studio) has it frozen by evaluate.mjs or, failing
@@ -989,6 +991,16 @@ async function measureImport(args, getClient, freezeReference) {
     authoring = rows;
   }, { browser: true });
   timings.authoring_parity = Date.now() - mark; mark = Date.now();
+  await runCheck({ stage: 'editability', check: LISTING_CHECK, subject: 'listing_probe' }, LISTING_CHECK, async (report, cover) => {
+    const inScope = (route, sourceRoute) => scopedCell(route, sourceRoute, null, { check: LISTING_CHECK });
+    const listing = await authoringListing(args.site, args['wp-cli'], {
+      captureRoot, receipt, captureRoutes: new Set(allRoutes), sourceUrl: args.url, wpUrl: args['wp-url'], importedRoutes, importReport, inScope,
+    });
+    for (const finding of listing.findings) report(finding);
+    if (listing.notApplicable) cover({ check: LISTING_CHECK, status: 'not_applicable', reason: { eligible_captured_listings: 0 } });
+    else cover({ check: LISTING_CHECK, status: listing.measured ? 'measured' : 'unmeasured' });
+  }, { browser: true });
+  timings[LISTING_CHECK] = Date.now() - mark; mark = Date.now();
   // Commerce scorecard purchase_flow (commerce.mjs): a shopper buys the first
   // purchasable, in-stock product priced above zero. Sites without
   // WooCommerce or such a product have no flow.

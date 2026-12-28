@@ -369,7 +369,8 @@ fs.writeFileSync(capture + '/compare/materialization/report.json', JSON.stringif
   return pages.filter(([route]) => !failed(route)).map(([route]) => ({ route, blocks: [], duplicates: [] }));
 }`,
     'authoring-parity.mjs': `export async function authoringParity(site, cli, routes = ['/', '/tag/about/', '/post/derived/']) { log('authoring'); const { authoring = 'pass' } = state(); if (authoring === 'siblings') return [{ cluster: 'page', pass: true, sibling: routes[0], siblings: routes.map((sibling) => ({ sibling })) }]; if (authoring === 'throws') throw new Error('no evidence'); return authoring === 'none' ? [] : [{ cluster: 'page', pass: authoring === 'pass' }]; }
-export const frontPageOnly = () => ({ pages: 1 });`,
+export const frontPageOnly = () => ({ pages: 1 });
+export async function authoringListing() { log('listing'); if (state().listing) throw new Error(state().listing); return { findings: [], notApplicable: true }; }`,
     'commerce.mjs': `export async function purchaseFlow() { log('purchase'); if (state().purchase) throw new Error(state().purchase); return { status: 'not_applicable', reason: { woocommerce_active: false } }; }
 export const purchaseFlowFinding = () => null;`,
     'playwright.mjs': `export const installChromium = () => {}, assertClientBrowser = () => {}, installClient = () => 'client', rethrowMissingBrowser = () => {};
@@ -437,6 +438,7 @@ test('tools gate: an unmeasured target is evaluated on its own check and cells, 
     ['authoring now measured', 'authoring_parity', { authoring: 'throws' }, { authoring: 'fails' }, true, ['authoring']],
     ['authoring still unmeasured, after its retry', 'authoring_parity', { authoring: 'throws' }, { authoring: 'throws' }, false, ['authoring', 'authoring']],
     ['authoring structurally not applicable', 'authoring_parity', { authoring: 'throws' }, { authoring: 'none' }, true, ['authoring']],
+    ['listing structurally not applicable', 'listing_new_post', { listing: 'publish failed' }, {}, true, ['listing']],
     ['purchase flow structurally not applicable', 'commerce_scorecard_purchase_flow', { purchase: 'no store' }, {}, true, ['purchase']],
   ]) await t.test(name, async () => {
     const base = full(before);
