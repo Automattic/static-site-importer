@@ -89,8 +89,11 @@ final class Static_Site_Importer_Woo_Routes {
 	 */
 	public static function translate_page_titles( array &$state, string $locale ): array {
 		$titles = array();
-		$file   = WP_LANG_DIR . '/plugins/woocommerce-' . $locale . '.mo';
-		if ( ! function_exists( 'wc_get_page_id' ) || ! is_readable( $file ) ) {
+		if ( ! function_exists( 'wc_get_page_id' ) ) {
+			return $titles;
+		}
+		$file = WP_LANG_DIR . '/plugins/woocommerce-' . $locale . '.mo';
+		if ( ! is_readable( $file ) ) {
 			return $titles;
 		}
 		// The running request cannot switch to a language installed within it.
@@ -110,6 +113,7 @@ final class Static_Site_Importer_Woo_Routes {
 				continue;
 			}
 			$state['rollback']['post_titles'][ $id ] = $default;
+
 			$updated = wp_update_post(
 				wp_slash(
 					array(
