@@ -97,3 +97,26 @@ test('a request-bundle import names the site from the source document title', as
     await rm(workDir, { recursive: true, force: true });
   }
 });
+
+test('a request-bundle import of a capture names the site from the title the capture recorded', async () => {
+  const workDir = await mkdtemp(join(tmpdir(), 'ssi-capture-title-'));
+  let runtime;
+  try {
+    runtime = await provisionWordPress({ workDir });
+    await symlink(resolve('.'), join(runtime.wpDir, 'wp-content/plugins/static-site-importer'));
+    runtime.wpRun(['plugin', 'activate', 'static-site-importer']);
+    await mkdir(join(workDir, 'capture/website'), { recursive: true });
+    await writeFile(join(workDir, 'capture/capture-receipt.json'), JSON.stringify({ schema: 'blocks-engine-capture/capture-receipt/v1', title: 'The Copper Kettle', websiteRoot: 'website', entrypoint: 'website/index.html' }));
+    await writeFile(join(workDir, 'capture/website/index.html'), '<!doctype html><html><head><title>Copper Kettle | Tea and cakes</title><meta property="og:site_name" content="copperkettle"></head><body><main><h1>Welcome</h1><p>Tea and cakes.</p></main></body></html>');
+    for (const [index, [declared, expected]] of [[{}, 'The Copper Kettle'], [{ site_title: 'Kettle House' }, 'Kettle House']].entries()) {
+      const request = join(workDir, `apply-${index}.json`);
+      await writeFile(request, JSON.stringify({ operation: 'apply', source: { type: 'files', ref: 'request-bundle:capture' }, slug: 'kettle', activate: true, overwrite: true, ...declared }));
+      const receipt = JSON.parse(runtime.wpRun(['static-site-importer', 'import', `--request=${request}`]).stdout.trim().split('\n').at(-1));
+      assert.equal(receipt.status, 'completed', JSON.stringify(receipt).slice(0, 500));
+      assert.equal(runtime.wpRun(['option', 'get', 'blogname']).stdout.trim(), expected);
+    }
+  } finally {
+    await runtime?.close();
+    await rm(workDir, { recursive: true, force: true });
+  }
+});

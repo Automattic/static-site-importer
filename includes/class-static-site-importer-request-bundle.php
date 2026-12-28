@@ -555,30 +555,20 @@ final class Static_Site_Importer_Request_Bundle {
 	}
 
 	/**
-	 * The entry document HTML of a capture directory or zipped capture root.
+	 * The entry document HTML of a capture directory.
 	 *
-	 * @param string              $source  Capture directory or zip path.
-	 * @param array<string,mixed> $receipt Its capture receipt.
+	 * @param string              $directory Capture directory.
+	 * @param array<string,mixed> $receipt   Its capture receipt.
 	 * @return string Empty when the entry document cannot be read.
 	 */
-	public static function capture_entry_html( string $source, array $receipt ): string {
+	private static function capture_entry_html( string $directory, array $receipt ): string {
 		$root  = is_string( $receipt['websiteRoot'] ?? null ) ? trim( $receipt['websiteRoot'], '/' ) : 'website';
 		$entry = Static_Site_Importer_Site_Identity::normalize_route_path( is_string( $receipt['entrypoint'] ?? null ) ? $receipt['entrypoint'] : $root . '/index.html' );
 		if ( '' === $entry ) {
 			return '';
 		}
-		if ( is_dir( $source ) ) {
-			$path = $source . DIRECTORY_SEPARATOR . $entry;
-			return is_file( $path ) && ! is_link( $path ) && filesize( $path ) <= self::CAPTURE_RECEIPT_MAX_BYTES ? (string) file_get_contents( $path ) : ''; // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Reads a bounded operator-staged capture document.
-		}
-		$zip = class_exists( 'ZipArchive' ) ? new ZipArchive() : null;
-		if ( null === $zip || true !== $zip->open( $source ) ) {
-			return '';
-		}
-		$stat = $zip->statName( $entry );
-		$html = is_array( $stat ) && (int) $stat['size'] <= self::CAPTURE_RECEIPT_MAX_BYTES ? $zip->getFromName( $entry ) : false;
-		$zip->close();
-		return is_string( $html ) ? $html : '';
+		$path = $directory . DIRECTORY_SEPARATOR . $entry;
+		return is_file( $path ) && ! is_link( $path ) && filesize( $path ) <= self::CAPTURE_RECEIPT_MAX_BYTES ? (string) file_get_contents( $path ) : ''; // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Reads a bounded operator-staged capture document.
 	}
 
 	/**
@@ -747,6 +737,15 @@ final class Static_Site_Importer_Request_Bundle {
 			$capture_source_url = self::capture_receipt_source_url( $capture_root );
 			if ( '' !== $capture_source_url && ! isset( $metadata['provenance']['source_url'] ) ) {
 				$metadata['provenance'] = array( 'source_url' => $capture_source_url ) + ( isset( $metadata['provenance'] ) && is_array( $metadata['provenance'] ) ? $metadata['provenance'] : array() );
+			}
+		}
+		// The title the capture recorded names the site; a caller-declared one
+		// always wins over it.
+		if ( isset( $capture_root ) && empty( $input['site_title'] ) ) {
+			$receipt    = static_site_importer_cli_capture_receipt( $capture_root );
+			$site_title = is_string( $receipt['title'] ?? null ) ? Static_Site_Importer_Site_Identity::site_title_from_capture_title( trim( $receipt['title'] ), self::capture_entry_html( $capture_root, $receipt ) ) : '';
+			if ( '' !== $site_title ) {
+				$input['site_title'] = $site_title;
 			}
 		}
 		$queue_root = isset( $capture_root ) ? $capture_root : dirname( $resolved_path );
