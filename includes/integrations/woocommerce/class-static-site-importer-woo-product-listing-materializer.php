@@ -581,7 +581,7 @@ final class Static_Site_Importer_Woo_Product_Listing_Materializer {
 	private static function lists_everything( array $entity, int $shown ): bool {
 		foreach ( is_array( $entity['controls'] ?? null ) ? $entity['controls'] : array() as $control ) {
 			if ( 'result_count' === ( $control['kind'] ?? '' ) && preg_match_all( '/\d+/', (string) ( $control['label'] ?? '' ), $numbers ) > 0 ) {
-				return max( array_map( 'intval', $numbers[0] ) ) <= $shown;
+				return max( 0, ...array_map( 'intval', $numbers[0] ) ) <= $shown;
 			}
 		}
 		return false;
