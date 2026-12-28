@@ -1,12 +1,13 @@
 import { parse } from '@wordpress/block-serialization-default-parser';
-import { isCookNote, cookKey } from './lib.mjs';
+import { isCookNote, cookKey, findingSignature } from './lib.mjs';
 import { hostPathsAsText } from './prompt-comments.mjs';
 import { parseFragment } from 'parse5';
 import { WIDTHS } from './visual.mjs';
+import { FINDINGS_SCHEMA, LEGACY_WRAPPER_SUBJECT, WRAPPER_CHECK } from './wrapper-check.mjs';
 import { wrapperTrial } from './wrapper-redundancy.mjs';
 import { settleAnimations } from '../../lib/settle-animations.mjs';
 
-export const STRUCTURAL_CHECKS = new Set(['block_nesting_deep', 'editor_list_view', 'block_wrapper_heavy']);
+export const STRUCTURAL_CHECKS = new Set(['block_nesting_deep', 'editor_list_view', WRAPPER_CHECK]);
 const TOP_PAIRS = 3;
 
 // A builder hash in a class name segment: letters and digits mixed
@@ -64,9 +65,9 @@ function savedGroups(content) {
 
 const PAGE_BUDGET_MS = 45_000;
 
-// One disposable tab per reference width. Keep the trials in lockstep:
-// a trial needs at least one acceptance and no veto across the widths.
-export async function measureWrappers(browser, url, content) {
+// One tab per reference width (the caller may lend its disposable frontend
+// tab). A trial needs at least one acceptance and no veto across the widths.
+export async function measureWrappers(browser, url, content, widths = WIDTHS, openPage) {
   let context;
   let timeout;
   const budget = new Promise((_, reject) => {
@@ -75,13 +76,20 @@ export async function measureWrappers(browser, url, content) {
   const measure = async () => {
     const groups = savedGroups(content);
     if (!groups.length) return { groups: 0, redundant_groups: 0, unrendered_groups: 0, unmatched_groups: 0, redundant: [], pairs: [] };
-    const session = await (context = browser.newContext({ reducedMotion: 'reduce' }));
     const saved = groups.map(({ match }) => match);
-    const states = await Promise.all(WIDTHS.map(async (width) => {
-      const page = await session.newPage();
-      await page.setViewportSize({ width, height: 900 });
-      const response = await page.goto(url, { waitUntil: 'load', timeout: PAGE_BUDGET_MS });
-      if (response && !response.ok()) throw new Error(`frontend returned HTTP ${response.status()}`);
+    const states = await Promise.all(widths.map(async (width) => {
+      // The canvas probe is done with its frontend tab; its caller closes it.
+      let page;
+      if (openPage?.viewportSize()?.width === width) {
+        page = openPage;
+        await page.emulateMedia({ reducedMotion: 'reduce' });
+      } else {
+        const session = await (context ??= browser.newContext({ reducedMotion: 'reduce' }));
+        page = await session.newPage();
+        await page.setViewportSize({ width, height: 900 });
+        const response = await page.goto(url, { waitUntil: 'load', timeout: PAGE_BUDGET_MS });
+        if (response && !response.ok()) throw new Error(`frontend returned HTTP ${response.status()}`);
+      }
       const animated = await page.evaluateHandle(settleAnimations, { freeze: true });
       try { return { page, state: await page.evaluateHandle(wrapperTrial, { saved, animated }) }; }
       finally { await animated.dispose(); }
@@ -152,7 +160,8 @@ export function earlierAttempts(chains, issue, unimproved = []) {
   return chains.map((chain) => (Array.isArray(chain) ? { lines: chain } : chain)).flatMap(({ file, lines }) => lines.flatMap((line, index) => (line.cooks || []).filter((cook) => cook.issue === issue).map((cook) => {
     const after = lines.slice(index + 1).find((l) => l.blockers);
     const before = line.measures?.[cook.signature], later = after?.measures?.[cook.signature];
-    const effect = !after ? 'not measured yet' : !(cook.signature in (after.blockers || {})) ? 'blocker gone next pass'
+    const retired = after?.findings_schema === FINDINGS_SCHEMA && cook.signature === findingSignature('editability', WRAPPER_CHECK, 'blocks-engine', LEGACY_WRAPPER_SUBJECT);
+    const effect = !after ? 'not measured yet' : retired ? 'wrapper check changed' : !(cook.signature in (after.blockers || {})) ? 'blocker gone next pass'
       : before && later ? `measure ${+before.value.toFixed(4)} -> ${+later.value.toFixed(4)} (limit ${later.limit})` : 'blocker still found next pass';
     const failed = Boolean(cook.failure) || ['no_change', 'agent_declined'].includes(cook.terminal) || (cook.pr && stale.has(prRef(cook.pr)));
     return { at: line.at, chain: file ? file.split('/').pop().replace(/-scoreboard\.jsonl$/, '') : null, iteration: line.iteration, run: cook.run ?? null, signature: cook.signature, target: cook.target ?? null, outcome: cook.pr ? `published ${cook.pr}` : cook.failure ? `${cook.failure}${cook.cause ? `: ${clip(cook.cause, 120)}` : ''}` : cook.terminal ?? cook.outcome ?? 'unknown', effect, failed };

@@ -1,8 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { blockStructureFindings } from '../checks.mjs';
+import { spawnSync } from 'node:child_process';
+import { chromium } from 'playwright';
+import * as checks from '../checks.mjs';
+import { measureWrappers } from '../wrapper-census.mjs';
 import { listViewFailure } from '../list-view.mjs';
 import { excess, occurrences } from '../progress.mjs';
+
+const { blockStructureFindings } = checks;
 
 // Blocks as editor.mjs's walk records them: document order, depth from 1 and a
 // `parent` index. `page(n, p, g)` nests n groups ending in a paragraph (depth
@@ -28,7 +33,6 @@ const asFinding = (found) => ({ occurrences: [{ route: '/', width: 1440, evidenc
 // that is still past it (fewer levels, or fewer wrappers).
 const table = [
   { check: 'block_nesting_deep', measure: (b) => finding('block_nesting_deep', b), before: page(16, 20), after: page(12, 20), value: 17, limit: 10 },
-  { check: 'block_wrapper_heavy', measure: (b) => finding('block_wrapper_heavy', b), before: page(10, 2, 20), after: page(6, 2, 20), value: 30 / 23, limit: 1.1 },
   { check: 'editor_list_view', measure: listView, before: page(14, 5), after: page(11, 5), value: (14 - 8) / 8 + (14 / 20 - 0.5) / 0.5, limit: 0 },
 ];
 
@@ -46,10 +50,48 @@ for (const row of table) {
   });
 }
 
-test('block_wrapper_heavy measures groups per leaf against the 1.1 threshold', () => {
-  const found = finding('block_wrapper_heavy', page(10, 2, 20));
-  assert.equal(found.evidence.measure.value, found.evidence.groups / found.evidence.leaves);
-  assert.ok(found.evidence.measure.value > 1.1);
+test('wrapper findings use the share proven redundant in the browser', async (t) => {
+  const executablePath = process.env.WRAPPER_TEST_CHROMIUM || chromium.executablePath();
+  const system = spawnSync('which', ['chromium'], { encoding: 'utf8' });
+  const browser = await chromium.launch({ executablePath: process.env.WRAPPER_TEST_CHROMIUM || (system.status === 0 ? system.stdout.trim() : executablePath) });
+  t.after(() => browser.close());
+  const paragraph = '<!-- wp:paragraph --><p>Demo</p><!-- /wp:paragraph -->';
+  const group = (inside, paint = '') => `<!-- wp:group --><div class="wp-block-group"${paint}>${inside}</div><!-- /wp:group -->`;
+  const painted = ' style="background:red"';
+  for (const { name, blocks, saved, selected, value, fails } of [
+    { name: 'over 10%', blocks: page(1, 23), saved: group(paragraph) + paragraph.repeat(23), selected: true, value: 1 },
+    { name: 'under 10% despite many groups', blocks: page(3, 0, 11), saved: group(group(group(paragraph, painted), painted)) + group(paragraph, painted).repeat(11), selected: true },
+    { name: 'below the minimum', blocks: page(1, 22), saved: group(paragraph) + paragraph.repeat(22), selected: false },
+    { name: 'failed measurement', blocks: page(1, 23), saved: group(paragraph) + paragraph.repeat(23), selected: true, fails: true },
+  ]) {
+    await t.test(name, async () => {
+      const url = `data:text/html,${encodeURIComponent(`<main>${fails ? paragraph : saved}</main>`)}`;
+      let sample;
+      if (selected) {
+        const frontend = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+        try {
+          await frontend.goto(url);
+          sample = await measureWrappers(browser, url, saved, undefined, frontend);
+          assert.equal(frontend.isClosed(), false);
+        } finally { await frontend.close(); }
+      }
+      const find = (sample) => blockStructureFindings(blocks, sample).find((f) => f.check === 'block_wrapper_heavy');
+      const found = find(sample);
+      if (fails) {
+        assert.match(sample.error, /no saved groups aligned/);
+        assert.equal(found.measured, false);
+        assert.equal(find(undefined).measured, false);
+      } else if (value !== undefined) {
+        assert.ok(found, 'a page with provably redundant groups fails');
+        assert.deepEqual(found.evidence.measure, { value, limit: 0.1 });
+        assert.deepEqual(['groups', 'leaves', 'redundant_groups', 'unrendered_groups', 'unmatched_groups'].map((key) => found.evidence[key]), [1, 24, 1, 0, 0]);
+      } else {
+        if (selected) assert.equal(sample.redundant_groups, 1);
+        assert.equal(found, undefined);
+      }
+      assert.equal(checks.needsWrapperMeasurement(blocks), selected);
+    });
+  }
 });
 
 test('editor_list_view records depth and group share in its evidence and message', () => {

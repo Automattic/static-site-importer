@@ -13,6 +13,7 @@ import { captureName } from '../capture-dir.mjs';
 import { privateGateEnv } from '../gate-env.mjs';
 import { logSourceObservations } from '../source-observations.mjs';
 import { excess, occurrences, unmeasuredFindings } from '../progress.mjs';
+import { isLegacyWrapper, WRAPPER_CHECK, WRAPPER_MEASUREMENT, wrapperVersionChanged } from '../wrapper-check.mjs';
 import { STUDIO_WP, wordpressVersion } from '../studio.mjs';
 import { isEntry } from '../entry.mjs';
 import { TOOLS_LANE } from '../decide.mjs';
@@ -50,7 +51,7 @@ const overlaps = (a, b) => (a.route == null || b.route == null || routeOf(a) ===
 export function measuredTargetDifferences(base, candidate, signature) {
   const differences = compareToolsCorpus(base, candidate);
   const was = base.findings.find((f) => f.signature === signature && f.measured !== false);
-  if (!was) return { changed: false, differences };
+  if (!was || (was.check === WRAPPER_CHECK && wrapperVersionChanged(base, candidate))) return { changed: false, differences };
   const now = candidate.findings.find((f) => f.signature === signature);
   const changed = !now || (now.measured !== false && (occurrences(now) < occurrences(was) || (occurrences(now) === occurrences(was) && excess(now) < excess(was))));
   const allowed = `${was.check}: changed or removed measured finding ${signature}`;
@@ -123,6 +124,14 @@ const identity = ({ evidence, attempts, occurrences, ...finding }) => ({ ...find
 const signatureOf = (reason) => reason.match(/finding ([0-9a-f]{12})/)?.[1] ?? reason.split(':')[0];
 
 export function compareToolsCorpus(base, candidate) {
+  // Tools replays can compare a saved evaluation with a different tools tree.
+  // Neither wrapper verdict says what the other one would have measured.
+  if (wrapperVersionChanged(base, candidate)) {
+    const comparable = (state) => ({ ...state, findings: state.findings.filter((f) => !isLegacyWrapper(f) && measurement(f) !== WRAPPER_MEASUREMENT),
+      coverage: state.coverage?.filter((c) => c.check !== WRAPPER_MEASUREMENT) });
+    base = comparable(base);
+    candidate = comparable(candidate);
+  }
   const gaps = unmeasuredFindings(base.findings);
   const gapAt = (check, cell = {}) => gaps.some((f) => measurement(f) === check && f.occurrences.some((o) => covers(o, cell)));
   const gapFor = (f) => f.occurrences.length && f.occurrences.every((o) => gapAt(measurement(f), o));

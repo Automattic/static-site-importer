@@ -11,7 +11,7 @@ import path from 'node:path';
 import { editorPages } from '../editor.mjs';
 
 const PAGES = ['busy', 'dead', 'covered'];
-const content = (name) => `<p>Original text of ${name}</p><figure><img src="/uploads/own.png"></figure>`;
+const content = (name) => `<!-- wp:group --><div class="wp-block-group"><p>Original text of ${name}</p><figure><img src="/uploads/own.png"></figure></div><!-- /wp:group -->`;
 
 const STYLE = '<!doctype html><style>p,figure{margin:0;width:300px;height:40px}img{display:block;width:300px;height:40px}#text{position:relative}.cover{position:absolute;inset:0;background:#fff}</style>';
 
@@ -84,7 +84,7 @@ if (a === 'post' && b === 'update') fs.copyFileSync(file, ${JSON.stringify(path.
 `);
 
   const findings = [];
-  const pages = await editorPages(base, root, `node ${cli}`, (finding) => findings.push(finding), undefined, [1440], undefined, [], new Map(), { theme: false });
+  const pages = await editorPages(base, root, `node ${cli}`, (finding) => findings.push(finding), undefined, [1440], undefined, [], new Map(), { theme: false, needsWrapperMeasurement: () => true });
 
   const of = (name) => findings.filter((finding) => finding.route === `/${name}/`);
   await t.test('a timeout followed by a pass is no finding', () => assert.deepEqual(of('busy'), []));
@@ -104,6 +104,7 @@ if (a === 'post' && b === 'update') fs.copyFileSync(file, ${JSON.stringify(path.
     assert.deepEqual(repeated.map((event) => event.load).filter(Boolean).sort(), ['busy', 'dead']);
     assert.ok(repeated.every((event, at) => (event.load ? event.original : repeated[at - 1].load === event.save)), JSON.stringify(events));
     assert.deepEqual(pages.map((page) => page.route), ['/busy/', '/dead/', '/covered/'], 'a repeated page is listed once');
+    assert.deepEqual(pages.map((page) => page.wrapperRedundancy?.redundant_groups), [1, 1, 1], 'probe retries keep the original page measurements');
     PAGES.forEach((name, id) => assert.equal(fs.readFileSync(post(id), 'utf8'), content(name)));
   });
 });

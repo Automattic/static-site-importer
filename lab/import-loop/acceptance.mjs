@@ -2,6 +2,7 @@ import { routeOf } from './changed-routes.mjs';
 import { didNoMoreWork } from './corpus-metrics.mjs';
 import { TIME_CHECKS } from './performance.mjs';
 import { alignParity, comparableFindings, compareImports, derivedPage, excess, holdsRoute, measurementOf, occurrences, overlaps, ownChange, readsRoute, regressedViews, unmeasuredFindings, viewLoss } from './progress.mjs';
+import { WRAPPER_CHECK, WRAPPER_MEASUREMENT, wrapperVersionChanged } from './wrapper-check.mjs';
 
 export const discoveryFinding = (finding) => finding?.check === 'capture_routes_omitted';
 export const discoveryProofRequired = 'add a discovery regression test in the candidate diff that fails on the base client source and passes on the candidate source';
@@ -30,11 +31,17 @@ const keyOf = (cell) => `${routeOf(cell)}@${cell.width ?? '*'}`;
 const asCell = (o) => ({ route: routeOf(o), width: o.width ?? null });
 const uniqueCells = (cells) => [...new Map(cells.map((cell) => [keyOf(cell), cell])).values()];
 const findingFor = (state, signature) => state.findings.find((finding) => finding.signature === signature);
+function ownSiteCounts(base, next, signature) {
+  const finding = findingFor(base, signature);
+  const before = occurrences(finding);
+  const after = next && !(finding?.check === WRAPPER_CHECK && wrapperVersionChanged(base, next)) ? occurrences(findingFor(next, signature)) : null;
+  return { before, after, delta: after == null ? null : after - before };
+}
 const gapsIn = (state, cells, measurement) => unmeasuredFindings(state.findings).filter((finding) =>
   measurementOf(finding) === measurement && finding.occurrences.some((o) => inScope(cells, o)));
 const missingRoutes = (state, cells, measurement) => cells.some((cell) => routeOf(cell) != null && !readsRoute(state, routeOf(cell), measurement));
 // Whether a check that reports its coverage did not measure this state.
-const unobserved = (state, check) => ['editor', 'theme_checks', 'authoring_parity', 'listing_new_post'].includes(check) && !state.coverage.some((entry) => entry.check === check && entry.status === 'measured');
+const unobserved = (state, check) => check !== 'page_weight' && ROUTE_PROBES.includes(check) && !state.coverage?.some((entry) => entry.check === check && entry.status === 'measured');
 const visualFor = (state, cell) => state.visual.find((v) => keyOf(v) === keyOf(cell)) ?? null;
 const visualPair = (before, after, cell) => ({ before: visualFor(before, cell), after: visualFor(after, cell) });
 const visualGap = (pair) => !pair.before?.verified || !pair.after?.verified;
@@ -78,7 +85,7 @@ function compareCandidate(before, after, signature, cells) {
 
 // Checks that open the selected routes: what they report without a route (an
 // invalid template block) depends on which routes those were.
-const ROUTE_PROBES = ['editor', 'theme_checks', 'authoring_parity', 'listing_new_post', 'page_weight'];
+const ROUTE_PROBES = ['editor', 'theme_checks', 'authoring_parity', 'listing_new_post', WRAPPER_MEASUREMENT, 'page_weight'];
 // Whether `after` opened a route that shows a route-less occurrence. One that
 // names its imported routes in its evidence is missing, not fixed, when none
 // of them was selected.
@@ -136,16 +143,17 @@ function ownProof(before, after, signature, scope, repro, gaps = [], pair = null
     ...countable(before, pair?.after ?? after, (o) => retried(o) && !retriedOnTrunk(o)),
     ...countable(pair?.before, pair?.after, retriedOnTrunk),
   ] };
-  const { own, improved } = ownChange(base, left, scope.finding_cells);
+  const changedCheck = finding?.check === WRAPPER_CHECK && (wrapperVersionChanged(before, after) || (pair?.after && wrapperVersionChanged(before, pair.after)));
+  const { own, improved } = changedCheck ? ownChange(null, null) : ownChange(base, left, scope.finding_cells);
   const inOpen = within(ownCells(open)), isUnsettled = (o) => !retried(o) && inOpen(o);
-  const settled = ownChange(base, { occurrences: left.occurrences.filter((o) => !isUnsettled(o)) }, scope.finding_cells);
+  const settled = changedCheck ? { own } : ownChange(base, { occurrences: left.occurrences.filter((o) => !isUnsettled(o)) }, scope.finding_cells);
   const unsettled = occurrences({ occurrences: left.occurrences.filter(isUnsettled) }, scope.finding_cells);
   const unfixed = repro ? repro.after === 0 : settled.own.after > 0 && !settled.improved;
   // The finding is not fixed where the view it came from is gone: unmeasured,
   // unless another of its cells still shows it (viewLoss). A retry only
   // replaces cells the first comparison did not verify, so it cannot undo this.
   const losses = (ownBefore?.occurrences || []).filter((o) => routeOf(o) != null && inScope(scope.finding_cells, o)).map((o) => loss(ownBefore, before, o));
-  const viewGone = losses.includes('unknown') || (losses.length > 0 && losses.every((loss) => loss === 'lost'));
+  const viewGone = Boolean(changedCheck) || losses.includes('unknown') || (losses.length > 0 && losses.every((loss) => loss === 'lost'));
   const proved = !viewGone && (repro ? repro.before === 0 && repro.after === 1 : improved);
   return { own, proved, unsettled, unfixed, provable: proved || (!viewGone && !repro && own.after === 0 && cells.length > 0), viewGone, retried, measurement };
 }
@@ -185,7 +193,7 @@ export function acceptanceConfirmation(before, after, signature, scope, repro = 
   // route checks within the original scope, not across the whole import.
   const retryRoutes = (flag) => {
     if (!ROUTE_PROBES.includes(flag.measurement) || !flag.cells.some((cell) => routeOf(cell) == null)) return flag;
-    const editor = ['editor', 'theme_checks'].includes(flag.measurement);
+    const editor = ['editor', 'theme_checks', WRAPPER_MEASUREMENT].includes(flag.measurement);
     // Of these checks, only authoring parity needs no reference, so only it opens derived pages.
     const reads = (route) => flag.measurement === 'authoring_parity' || !(derivedPage(before, route) || derivedPage(after, route));
     const routes = scope.cells.filter((c) => routeOf(c) != null && reads(routeOf(c)) && (!editor || c.width == null || c.width === 1440));
@@ -343,7 +351,7 @@ export function acceptanceVerdict(before, measured, inherited, signature, scope,
   const result = confirmation?.confirmed ?? first;
   const regressed = result.blockers.regressed.some((finding) => !result.warnings.includes(finding));
   const [siteBefore, siteAfter] = alignParity(siteBase, inherited);
-  const siteOwn = { before: occurrences(findingFor(siteBefore, signature)), after: occurrences(findingFor(siteAfter, signature)) };
+  const siteOwn = ownSiteCounts(siteBefore, siteAfter, signature);
   const sharedVisual = new Set(visualCellsOf(scope).map(asCell).filter((cell) => routeOf(cell) != null && cell.width != null && shared.visual(cell)).map(keyOf));
   const visualUnmeasured = pair ? result.visual_unmeasured : [...new Set([...result.visual_unmeasured.filter((key) => !sharedVisual.has(key)), ...unmeasured.map(keyOf)])];
   const confirmationUnmeasured = confirmation?.confirmation_unmeasured ?? [];
@@ -374,7 +382,7 @@ export function acceptanceVerdict(before, measured, inherited, signature, scope,
     ...(discovery ? { discovery_regression: releaseRegression ? 'release_reexport' : undefined, discovery_lost_pages: Boolean(lostRoutes) } : {}),
     pass: ownProved && !lostRoutes && !discoveryGap && !releaseRegression && !(discovery && result.visual_dropped.length) && !ownUnmeasured && !(pair ? confirmationUnmeasured.length : gaps.length) && !regressed
       && !result.visual_regressions.length && !visualUnmeasured.length && !unconfirmed.blockers.length && !unconfirmed.visual.length,
-    own, own_site: { ...siteOwn, delta: siteOwn.after - siteOwn.before }, own_repro: repro,
+    own, own_site: siteOwn, own_repro: repro,
     own_unmeasured: ownUnmeasured || lostRoutes || Boolean(discoveryGap), own_unsettled: unsettled, own_unfixed: clientBase ? !trunkUnmeasured && (Boolean(sharedClear) || unfixed) : unretried ? unretried.unfixed : unfixed, own_view_gone: ownViewGone, visual_unmeasured: visualUnmeasured, unmeasured_on_base: [...new Set([...[...sharedVisual].map((key) => `visual_parity:${key}`), ...sharedGaps])], noise: confirmation?.noise ?? [], confirmation_unmeasured: confirmationUnmeasured,
     acceptance_scope: { ...scope, measured_cells: measured.visual.filter((cell) => cell.verified).length } };
 }
@@ -401,8 +409,7 @@ export function stoppedVerdict(before, measured, inherited, signature, scope, re
   const { provable, unfixed } = acceptanceConfirmation(before, state, signature, scope, repro);
   if (provable) return null;
   const { own, viewGone, measurement } = ownProof(before, state, signature, scope, repro);
-  const siteCount = (evaluation) => occurrences(findingFor(evaluation, signature));
-  const siteOwn = { before: siteCount(siteBase), after: measured ? siteCount(inherited) : null };
+  const siteOwn = ownSiteCounts(siteBase, measured ? inherited : null, signature);
   const compared = compareImports(scopedEvaluation({ ...before, findings: [] }, scope.cells), { ...state, findings: [] });
   const checks = [...new Set([...(siteBase.coverage || []).filter(({ status }) => status === 'measured').map(({ check }) => check), ...siteBase.findings.map(measurementOf)])];
   const ran = measured && (measurement ?? measurementOf(findingFor(siteBase, signature)));
@@ -411,7 +418,7 @@ export function stoppedVerdict(before, measured, inherited, signature, scope, re
     own: measured ? own : { ...own, after: null }, own_proved: false, own_unfixed: unfixed, own_repro: repro, own_view_gone: viewGone,
     own_unmeasured: !measured || viewGone || gapsIn(state, scope.finding_cells, measurement).length > 0
       || scope.finding_cells.some((cell) => derivedPage(before, routeOf(cell)) && !readsRoute(state, routeOf(cell), measurement)),
-    own_site: { ...siteOwn, delta: measured ? siteOwn.after - siteOwn.before : null },
+    own_site: siteOwn,
     blockers: { removed: [], regressed: [], unchanged: [], newly_measured: [] }, load: [], warnings: [], visual_regressions: [], visual_unmeasured: [], visual_measured: [], visual_dropped: compared.visual_dropped,
     unconfirmed: { blockers: [], visual: [] }, unmeasured_on_base: [], noise: [], confirmation_unmeasured: [],
     acceptance_scope: { ...scope, measured_cells: state.visual.filter((cell) => cell.verified).length } };

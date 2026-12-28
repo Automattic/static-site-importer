@@ -21,7 +21,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { createRequire } from 'node:module';
-import { wrapperWeight, styleTokens, QUALITY } from './quality.mjs';
+import { styleTokens, QUALITY } from './quality.mjs';
 import { captureRoutes } from './checks.mjs';
 import { captureBody, fetchBody, measurePage, pageWeight, resourceProducer, siteImportTime } from './performance.mjs';
 const { parse } = createRequire(import.meta.url)('@wordpress/block-serialization-default-parser');
@@ -66,13 +66,10 @@ function siteMarkup(site) {
 
 const percentile = (values, p) => { const s = [...values].sort((a, b) => a - b); return s[Math.min(s.length - 1, Math.floor(p * s.length))]; };
 function summarize(label, markups, theme) {
-  const pages = markups.map(flat).filter((blocks) => blocks.length >= QUALITY.min_blocks).map((blocks) => {
-    const w = wrapperWeight(blocks);
-    return { groups_per_leaf: +(w.groups / Math.max(1, w.leaves)).toFixed(2), depth: Math.max(...blocks.map((b) => b.depth)) };
-  });
+  const depths = markups.map(flat).filter((blocks) => blocks.length >= QUALITY.min_blocks).map((blocks) => Math.max(...blocks.map((b) => b.depth)));
   const tokens = styleTokens(markups.join('\n'), theme);
-  console.log(`${label}: ${pages.length} pages, literal style share ${tokens.share}`);
-  for (const key of ['groups_per_leaf', 'depth']) if (pages.length) console.log(`  ${key}: p50 ${percentile(pages.map((p) => p[key]), 0.5)}, p90 ${percentile(pages.map((p) => p[key]), 0.9)}, max ${percentile(pages.map((p) => p[key]), 1)}`);
+  console.log(`${label}: ${depths.length} pages, literal style share ${tokens.share}`);
+  if (depths.length) console.log(`  depth: p50 ${percentile(depths, 0.5)}, p90 ${percentile(depths, 0.9)}, max ${percentile(depths, 1)}`);
 }
 
 const performance = { page_weight_ratio: [], import_wall_ms: [], page_compile_ms: [], peak_memory_bytes: [] };

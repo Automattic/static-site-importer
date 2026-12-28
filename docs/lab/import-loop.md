@@ -425,8 +425,9 @@ frontend classes) and prefers consecutive matches to skip matching template
 chrome. Unmatched groups are counted, not targeted; if no saved group aligns,
 the page is unmeasured.
 
-The check tests `display: contents` at 390, 768 and 1440 px in disposable tabs
-with reduced motion and settled animations, never saving the changes. Only
+The check tests `display: contents` at 390, 768 and 1440 px with reduced
+motion and settled animations, never saving the changes. It reuses the canvas
+probe's open frontend tab when available, with disposable tabs for other widths. Only
 plain rendered groups without identity, semantics, paint, clipping, sticky or
 fixed position, animation or generated content are eligible. A trial must leave
 all other element boxes within 0.6 px at every tested width; accepted groups
@@ -439,10 +440,11 @@ Triage uses the finding's worst route and names up to three proven targets,
 with counts of redundant and total instances for each group/child class-family
 and attribute-kind key (builder hashes become `*`). Groups without a sole
 child use the group part of the key alone. The prompt distinguishes a measured
-zero, with counts, from an unmeasured page, with a reason. The wrapper-weight
-finding records redundant, unrendered and unmatched group counts; neither the
-1.1 limit, the groups-per-leaf ratio nor the finding's verdict depends on this
-measurement.
+zero, with counts, from an unmeasured page, with a reason. The census runs for
+every inspected page with at least 25 blocks and for smaller pages that need
+structural targets. The wrapper finding retains group, leaf, redundant,
+unrendered and unmatched counts. A missing or failed census on an eligible
+page produces a `measured: false` finding, not a pass.
 
 Each earlier Cook on the issue (from the scoreboards) gets one line: the key
 it targeted, its outcome and the next pass's measure. Each loop record also
@@ -1715,7 +1717,10 @@ fix that only lowers depth or folds some wrappers reduces `excess()` and counts
 as progress before the route passes. `block_nesting_deep` measures max depth
 against 10, leaving out levels a block type requires (a tab panel inside Tabs, a
 product template inside its collection; a column still counts), with the plain
-depth as `block_depth`, and `block_wrapper_heavy` groups per leaf against 1.1.
+depth as `block_depth`. `block_wrapper_heavy` fails only when the number of
+provably redundant groups divided by the number of saved groups exceeds 0.1.
+Findings v3 give the share a distinct measurement and signature: findings in
+the retired unit cannot prove a fix or a regression in the new check.
 `editor_list_view` fails only past both depth 8 and a group share of half, so
 its measure is `{ value, limit: 0 }` with value the sum of both normalized
 excesses, `(depth - 8) / 8 + (share - 0.5) / 0.5`; its evidence and message
@@ -1748,12 +1753,12 @@ node --test lab/import-loop/tests/editor-smoke.test.mjs
 ```
 
 Quality checks hold the import to what developer-built block themes do
-(`quality.mjs`). A page of 25 or more blocks may have at most 1.1 groups per
-content block and a nesting depth of 10, and at most 10% of the site's block
+(`quality.mjs`). A page may have a nesting depth of at most 10, and at most
+10% of the site's block
 style values may be literal rather than theme presets (CSS-wide keywords such
 as `inherit` count as neither, and a `settings.custom.color` tint counts as a
 preset only when theme.json computes it from a palette color; the scorecard's
-`design_tokens` check measures an import's share). Each threshold sits just past the maximum
+`design_tokens` check measures an import's share). The depth and literal-style limits sit just past the maximum
 `calibrate.mjs` measures across Twenty Twenty-Five, Twenty Twenty-Four, Ollie
 and Frost; rerun it with more themes or `--site <imported WordPress>` to see an
 import against them. Each route may load up to the larger of 90 KB or its

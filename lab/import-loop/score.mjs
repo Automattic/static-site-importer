@@ -13,7 +13,8 @@
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { args } from './lib.mjs';
+import { args, findingSignature } from './lib.mjs';
+import { LEGACY_WRAPPER_SUBJECT, WRAPPER_CHECK, WRAPPER_SUBJECT, wrapperVersionChanged } from './wrapper-check.mjs';
 import { blockerMeasures, excess, improvedSignatures, newlyMeasuredOnly, unmeasuredFindings } from './progress.mjs';
 import { passCost, passTiming } from './cost.mjs';
 import { expireClientPackages, expireSourceObservations, maxAgeDays, retain, sweep } from './retain.mjs';
@@ -43,6 +44,8 @@ const previous = fs.existsSync(board) ? fs.readFileSync(board, 'utf8').trim().sp
 const evaluated = budgetExceeded ? null : read(`${pass}-eval/findings.json`);
 const incomplete = evaluated ? [...new Set(unmeasuredFindings(evaluated.findings).map((f) => f.check))] : [];
 const now = incomplete.length ? null : blockers(evaluated);
+const wrapperChanged = wrapperVersionChanged({ schema: previous?.findings_schema }, { schema: evaluated?.schema });
+const wrapperSignatures = [LEGACY_WRAPPER_SUBJECT, WRAPPER_SUBJECT].map((subject) => findingSignature('editability', WRAPPER_CHECK, 'blocks-engine', subject));
 const triage = budgetExceeded ? null : read(`${pass}-triage/triage.json`);
 // A deterministic import failure the import_failed step routed (import-failure.mjs):
 // the supervisor waits on its issue.
@@ -159,6 +162,7 @@ const line = {
   solved: now ? Object.keys(now).length === 0 : null,
   occurrences: now ? Object.values(now).reduce((a, b) => a + b, 0) : null,
   blockers: now,
+  findings_schema: evaluated?.schema ?? null,
   // Measured blockers' value against their limit, so partial progress on
   // one (a share, a weight) shows between passes while its count stays 1.
   measures: now ? blockerMeasures(evaluated.findings) : null,
@@ -171,7 +175,7 @@ const line = {
   // Also retain retries that recovered without producing a finding.
   ...(evaluated?.check_attempts ? { check_attempts: evaluated.check_attempts } : {}),
   // Against the previous pass on this board: what this pass's import fixed.
-  removed: now && previous?.blockers ? Object.keys(previous.blockers).filter((s) => !(s in now)) : null,
+  removed: now && previous?.blockers ? Object.keys(previous.blockers).filter((s) => !(s in now) && (!wrapperChanged || !wrapperSignatures.includes(s))) : null,
   cooks,
   cook_outcomes: cooks.reduce((m, c) => { const k = c.terminal ?? c.outcome; return { ...m, [k]: (m[k] || 0) + 1 }; }, {}),
   cook_failures: cooks.filter((c) => c.failure).reduce((m, c) => ({ ...m, [c.failure]: (m[c.failure] || 0) + 1 }), {}),
@@ -216,7 +220,7 @@ fs.writeFileSync(path.join(args.runs, `${args.slug}-status.md`), [
   budgetExceeded ? `step_budget_exceeded: ${budgetExceeded.phase} stopped after ${budgetExceeded.elapsed_seconds.toFixed(1)} seconds (budget ${budgetExceeded.budget_seconds}s). Review the phase budget before relaunching.` : importFailed ? `Import failed deterministically: ${importFailed.subject}. Tracked at ${importFailed.issue_url ?? 'untracked'} (${importFailed.owner_repo}${importFailed.bisect?.culprit ? `; the ${importFailed.bisect.culprit.axis} change reproduces it` : `; bisect ${importFailed.bisect?.status}`}). The supervisor waits on that issue.` : line.blocker_count === 0 ? 'Solved: no blockers remain.' : triage?.idle ? `Idle, stopped: nothing to Cook, judge or land. The supervisor relaunches the site when a tracked pull request head, the loop tools, a trunk the import depends on or an exception changes.\n\n| Blocker | Tracked at | Last Cook |\n|---|---|---|\n${rows.join('\n')}` : triage?.continue === false && triage.excepted?.length ? `Unsolved, stopped: every remaining blocker is excepted (${line.excepted.join(' ')}). Not a solved site; it needs guidance on those issues.\n\n| Blocker | Tracked at | Last Cook |\n|---|---|---|\n${rows.join('\n')}` : '| Blocker | Tracked at | Last Cook |\n|---|---|---|\n' + rows.join('\n'),
   '',
 ].join('\n'));
-const delta = previous?.occurrences != null && line.occurrences != null ? ` (${line.occurrences - previous.occurrences >= 0 ? '+' : ''}${line.occurrences - previous.occurrences})` : '';
+const delta = !wrapperChanged && previous?.occurrences != null && line.occurrences != null ? ` (${line.occurrences - previous.occurrences >= 0 ? '+' : ''}${line.occurrences - previous.occurrences})` : '';
 console.error(`[score] ${args.slug} pass ${line.iteration}: ${line.blocker_count} blockers, ${line.occurrences} occurrences${delta}; cooks ${JSON.stringify(line.cook_outcomes)}, failures ${JSON.stringify(line.cook_failures)}; merged ${merged.length ? merged.join(' ') : 'none'}; ${line.minutes} min${cooks.some((c) => c.timing) ? `; cook ${cooks.filter((c) => c.timing).map((c) => `${c.timing.minutes ?? '?'}m/${c.timing.attempts ?? '?'} attempts`).join(', ')}` : ''}`);
 // What the chain's stop_unchanged compares: this pass's blockers (count and
 // excess past their limits) and what it merged. A pass that merges a fix is

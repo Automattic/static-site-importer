@@ -13,7 +13,8 @@ import { authoringNotJudged, authoringParityFindings, notApplicable } from '../.
 import { blockShape, blockSubject } from './shape.mjs';
 import { coreHtmlFindings } from './core-html.mjs';
 import { compareImports, excess, measurementOf, parityClassReports, progressSummary, sameView } from './progress.mjs';
-import { wrapperWeight, repeatedStructures, QUALITY } from './quality.mjs';
+import { repeatedStructures, QUALITY } from './quality.mjs';
+import { FINDINGS_SCHEMA, isLegacyWrapper, WRAPPER_CHECK, WRAPPER_MEASUREMENT, WRAPPER_SUBJECT } from './wrapper-check.mjs';
 import { canonicalSiteUrl, findingSignature, routeDocument } from './lib.mjs';
 import { importedSourceRoutes, mediaLibraryFindings, pageIdentityFindings, receiptRoute, siteIdentityFindings, sitePlanPages, wordpressSnapshot } from './site-metadata.mjs';
 import { wordpressRunner } from './wordpress.mjs';
@@ -187,22 +188,35 @@ export function templateInvalidBlockFindings(pages) {
 
 // A route's structural editability findings from the editor's block walk.
 // Each records `evidence.measure` ({ value, limit }) beside its counts, so a
-// fix that only lowers the depth or the wrapper ratio, with the route still
-// failing, scores as progress (#3689): block_nesting_deep measures the max
-// depth against QUALITY.depth, block_wrapper_heavy groups per leaf against
-// QUALITY.groups_per_leaf.
+// fix that only lowers the depth or the redundant share, with the route
+// still failing, scores as progress (#3689).
 //
 // Depth leaves out the levels a block type requires (`required`, editor.mjs):
 // core Tabs is one choice, though its panels cannot sit less than two levels
 // inside it. A column still counts: columns are a layout the import chose.
-export function blockStructureFindings(blocks) {
+export const needsWrapperMeasurement = (blocks) => blocks.length >= QUALITY.min_blocks || blockStructureFindings(blocks).length > 0;
+
+export function blockStructureFindings(blocks, sample) {
   const findings = [];
   const levels = [];
   for (const b of blocks) levels.push((levels[b.parent] ?? 0) + (b.required && b.name !== 'core/column' ? 0 : 1));
   const depth = Math.max(0, ...levels);
   if (depth > QUALITY.depth) findings.push({ stage: 'editability', check: 'block_nesting_deep', measurement: 'editor', owner_repo: 'blocks-engine', subject: 'block_depth', evidence: { depth, block_depth: Math.max(...blocks.map((b) => b.depth)), threshold: QUALITY.depth, measure: { value: depth, limit: QUALITY.depth } } });
-  const weight = wrapperWeight(blocks);
-  if (weight.heavy) findings.push({ stage: 'editability', check: 'block_wrapper_heavy', measurement: 'editor', owner_repo: 'blocks-engine', subject: 'block_wrappers', evidence: { ...weight, threshold: QUALITY.groups_per_leaf, measure: { value: weight.groups / Math.max(1, weight.leaves), limit: QUALITY.groups_per_leaf } } });
+  const wrapper_redundancy = sample ?? { error: 'no browser result recorded' };
+  for (const finding of findings) finding.evidence.wrapper_redundancy = wrapper_redundancy;
+  if (blocks.length >= QUALITY.min_blocks) {
+    const measured = !wrapper_redundancy.error;
+    const { redundant_groups = null, unrendered_groups = null, unmatched_groups = null } = wrapper_redundancy;
+    const groups = sample?.groups ?? blocks.filter((b) => b.name === 'core/group').length;
+    const value = groups ? redundant_groups / groups : 0;
+    const limit = QUALITY.redundant_group_share;
+    if (!measured || value > limit) {
+      const parents = new Set(blocks.map((b) => b.parent));
+      const leaves = blocks.filter((_, i) => !parents.has(i)).length;
+      findings.push({ stage: 'editability', check: WRAPPER_CHECK, measurement: WRAPPER_MEASUREMENT, owner_repo: 'blocks-engine', subject: WRAPPER_SUBJECT, measured,
+        evidence: { groups, leaves, redundant_groups, unrendered_groups, unmatched_groups, wrapper_redundancy, ...(measured ? { measure: { value, limit } } : { error: wrapper_redundancy.error }) } });
+    }
+  }
   return findings;
 }
 
@@ -732,7 +746,7 @@ async function measureImport(args, getClient, freezeReference) {
   // findings or coverage from an attempt that throws. `measures` are the checks
   // the probe measures; when the scope selects none of them it does not run,
   // unless other probes depend on what it reads (`needed`): then it runs once.
-  const runCheck = async (target, timing, probe, { browser = false, firstError, measures = [target.check], needed = false } = {}) => {
+  const runCheck = async (target, timing, probe, { browser = false, firstError, measures = [target.check], onFailure = () => {}, needed = false } = {}) => {
     const selected = runs(...measures);
     if (!selected && !needed) return;
     const failure = (error) => {
@@ -756,7 +770,11 @@ async function measureImport(args, getClient, freezeReference) {
     if ((!firstError && await attempt()) || !selected) return;
     retries.push(async () => {
       const started = Date.now();
-      if (!await attempt()) report({ ...target, measured: false, evidence: attempts[1].error, attempts });
+      if (!await attempt()) {
+        const failure = { measured: false, evidence: attempts[1].error, attempts };
+        report({ ...target, ...failure });
+        onFailure(failure);
+      }
       timings[timing] += Date.now() - started;
       checkAttempts[target.check] = attempts;
     });
@@ -881,7 +899,7 @@ async function measureImport(args, getClient, freezeReference) {
   const compared = hasVisualScope ? compareResult(run, reportPath, { timeoutMs, elapsedMs: Date.now() - mark }) : { parity: { scores: [], pending: [] } };
   const parity = compared.parity;
   assertClientBrowser(run, parity, compareLog);
-  if (runs('editor', 'block_duplicated_content', 'theme_checks', 'authoring_parity', LISTING_CHECK, 'commerce_scorecard_purchase_flow', 'tabs_do_not_switch', 'popup_does_not_open')) installChromium();
+  if (runs('editor', 'block_duplicated_content', WRAPPER_MEASUREMENT, 'theme_checks', 'authoring_parity', LISTING_CHECK, 'commerce_scorecard_purchase_flow', 'tabs_do_not_switch', 'popup_does_not_open')) installChromium();
   if (compared.failure) report({ stage: 'materialization', check: 'visual_parity', measured: false, subject: 'compare', evidence: { command: compareCommand, ...compared.failure } });
   // The reference compare scored against is the copy's: a capture that
   // deferred its reference (Studio) has it frozen by evaluate.mjs or, failing
@@ -962,22 +980,33 @@ async function measureImport(args, getClient, freezeReference) {
   timings.performance = Date.now() - mark; mark = Date.now();
   const editorNotApplicable = [];
   const editorInputs = [args['wp-url'], args.site, args['wp-cli']];
-  const editorChecks = ['editor', 'block_duplicated_content', 'theme_checks'];
+  const editorChecks = ['editor', 'block_duplicated_content', WRAPPER_MEASUREMENT, 'theme_checks'];
   const editorScope = [scope?.filter((s) => selects(s, editorChecks)).flatMap((s) => s.cells), WIDTHS, captureRoot, derivedRoutes, sourceRoutes];
+  const wrapperFailure = { stage: 'editability', check: WRAPPER_CHECK, measurement: WRAPPER_MEASUREMENT, subject: WRAPPER_SUBJECT };
   await runCheck({ stage: 'editability', check: 'editor', subject: 'block_editor' }, 'editor', async (report, cover) => {
     let themeFailure;
+    const wrapperSelected = runs(WRAPPER_MEASUREMENT);
     const reportEditor = (finding) => {
       report(withSourceRoute({ measurement: finding.stage === 'theme' ? 'theme_checks' : 'editor', ...finding }));
+      if (wrapperSelected && finding.check === 'editor' && finding.measured === false) {
+        report(withSourceRoute({ ...finding, ...wrapperFailure }));
+      }
     };
-    const inspect = runs('editor', 'block_duplicated_content');
+    const inspect = runs('editor', 'block_duplicated_content', WRAPPER_MEASUREMENT);
     const pages = await editorPages(...editorInputs, reportEditor, ...editorScope, {
       inspect, theme: runs('theme_checks'),
-      needsWrapperMeasurement: (blocks) => blockStructureFindings(blocks).length > 0,
+      needsWrapperMeasurement,
       onThemeError: (error, routes) => { themeFailure = { error, routes }; },
     });
-    if (inspect && pages.length) cover({ check: 'editor', status: 'measured' });
-    else if (inspect && wholeSite('editor', 'block_duplicated_content')) report({ stage: 'editability', check: 'editor', measured: false, subject: 'block_editor', evidence: 'No published pages to inspect' });
-    else if (inspect) cover({ check: 'editor', status: 'unmeasured', reason: 'No published page among the selected cells at 1440px' });
+    if (inspect && pages.length) {
+      cover({ check: 'editor', status: 'measured' });
+      if (wrapperSelected) cover({ check: WRAPPER_MEASUREMENT, status: 'measured' });
+    } else if (inspect && wholeSite('editor', 'block_duplicated_content', WRAPPER_MEASUREMENT)) reportEditor({ stage: 'editability', check: 'editor', measured: false, subject: 'block_editor', evidence: 'No published pages to inspect' });
+    else if (inspect) {
+      const reason = 'No published page among the selected cells at 1440px';
+      cover({ check: 'editor', status: 'unmeasured', reason });
+      if (wrapperSelected) cover({ check: WRAPPER_MEASUREMENT, status: 'unmeasured', reason });
+    }
     if (!themeFailure && runs('theme_checks')) cover({ check: 'theme_checks', status: 'measured' });
     const tally = (list, key) => list.reduce((m, b) => m.set(key(b), (m.get(key(b)) || 0) + 1), new Map());
     for (const { route, blocks, duplicates, wrapperRedundancy, not_applicable: skipped } of inspect ? pages : []) {
@@ -992,12 +1021,7 @@ async function measureImport(args, getClient, freezeReference) {
       if (skipped) editorNotApplicable.push({ route, source_route: sourceRoute, ...skipped });
       for (const [name, count] of tally(blocks.filter((b) => !b.valid), (b) => b.name)) report({ stage: 'editability', check: 'editor_invalid_block', measurement: 'editor', owner_repo: 'blocks-engine', subject: name, evidence: { count }, ...cell });
       for (const finding of nonCoreBlockFindings(blocks, rawSlugs)) report({ ...finding, ...cell });
-      for (const finding of blockStructureFindings(blocks)) {
-        const sample = wrapperRedundancy ?? { error: 'no browser result recorded' };
-        const counts = finding.check === 'block_wrapper_heavy'
-          ? { redundant_groups: sample.redundant_groups ?? null, unrendered_groups: sample.unrendered_groups ?? null, unmatched_groups: sample.unmatched_groups ?? null } : {};
-        report({ ...finding, ...cell, evidence: { ...finding.evidence, ...counts, wrapper_redundancy: sample } });
-      }
+      for (const finding of blockStructureFindings(blocks, wrapperRedundancy)) report({ ...finding, ...cell });
       const repeated = repeatedStructures(blocks);
       if (repeated.length) report({ stage: 'editability', check: 'block_repeated_structure', measurement: 'editor', owner_repo: 'blocks-engine', subject: 'repeated_structure', evidence: repeated, ...cell });
       for (const finding of duplicatedContentFindings(duplicates, sourceRoute, [...findings.values()])) report({ ...finding, ...cell });
@@ -1008,7 +1032,7 @@ async function measureImport(args, getClient, freezeReference) {
       await editorPages(...editorInputs, (finding) => report(withSourceRoute({ measurement: 'theme_checks', ...finding })), ...editorScope, { themeOnlyRoutes: themeFailure.routes });
       cover({ check: 'theme_checks', status: 'measured' });
     }, { browser: true, firstError: themeFailure.error });
-  }, { browser: true, measures: editorChecks });
+  }, { browser: true, measures: editorChecks, onFailure: (failure) => report({ ...wrapperFailure, ...failure }) });
 
   timings.editor = Date.now() - mark; mark = Date.now();
   let authoring = [];
@@ -1085,9 +1109,12 @@ async function measureImport(args, getClient, freezeReference) {
 
   // `host`: pixel scores are comparable only between evaluations on one host;
   // an acceptance gate elsewhere re-measures its base beside the candidate.
-  let result = { timings_ms: timings, ...(retries.length ? { check_attempts: checkAttempts } : {}), authoring_parity_evidence: authoring, editor_not_applicable: editorNotApplicable, purchase_flow_evidence: purchase, schema: 'import-loop/findings/v2', capture_digest: captureDigest, rendered_digests: renderedDigests, host: os.hostname(), url: args.url, site: args.site, wp_url: args['wp-url'], routes: [...new Set([...routes, ...visualRoutes])], derived_routes: derivedPages, widths: WIDTHS, import_report: reportFile, performance, verdict: measuredList.some((f) => f.severity === 'blocker') ? 'findings' : 'accepted', findings: measuredList, coverage, visual, parity_command: compareCommand, compare_routes: compareRoutes, served_digests: servedDigests };
+  let result = { timings_ms: timings, ...(retries.length ? { check_attempts: checkAttempts } : {}), authoring_parity_evidence: authoring, editor_not_applicable: editorNotApplicable, purchase_flow_evidence: purchase, schema: FINDINGS_SCHEMA, capture_digest: captureDigest, rendered_digests: renderedDigests, host: os.hostname(), url: args.url, site: args.site, wp_url: args['wp-url'], routes: [...new Set([...routes, ...visualRoutes])], derived_routes: derivedPages, widths: WIDTHS, import_report: reportFile, performance, verdict: measuredList.some((f) => f.severity === 'blocker') ? 'findings' : 'accepted', findings: measuredList, coverage, visual, parity_command: compareCommand, compare_routes: compareRoutes, served_digests: servedDigests };
   const measuredResult = result;
-  if (args.inherit && scope) result = inheritRoutes(args.inherit, result, allRoutes, scopedCell, scopedVisual);
+  if (args.inherit && scope) {
+    const base = { ...args.inherit, findings: args.inherit.findings?.filter((finding) => !isLegacyWrapper(finding)) };
+    result = inheritRoutes(base, result, allRoutes, scopedCell, scopedVisual);
+  }
   const list = result.findings;
   result.progress = compareImports(previous, result).blockers;
   const findingsPath = path.join(args.out, 'findings.json');

@@ -40,6 +40,7 @@ import { toolsHead } from './gates/tools.mjs';
 import { useStudio, useWordPress } from './studio.mjs';
 import { unchangedRefutation } from './decide.mjs';
 import { readJson } from './triage-history.mjs';
+import { isLegacyWrapper } from './wrapper-check.mjs';
 
 // accept.mjs's verdict line lists warnings: blockers the fix ran past their limit without failing anywhere new.
 const collateralWarnings = (report) => printedVerdict(report[0])?.warnings || [];
@@ -81,13 +82,17 @@ const prs = new Set(chosen.flatMap((item) => linked.get(item).map((pr) => pr.url
 const scope = eligible.filter((item) => chosen.includes(item) || linked.get(item).some((pr) => prs.has(pr.url)));
 const headAt = (item) => ({ clone: clones[item.repo], candidate: repos[item.repo]?.candidate, base: triage.bases?.[item.repo], transformer: triage.transformer, work: args.work, reimport: triage.reimport, site: triage.site, url: triage.url, routes: triage.routes, trunk: triage.trunk, base_findings: triage.findings_path });
 // Every head a Cook moved since triage, checked at once.
-await checkHeads(scope.flatMap((item) => item.lane !== 'tools' && repos[item.repo]?.candidate && clones[item.repo] && triage.bases?.[item.repo] && item.cells?.length
+await checkHeads(scope.flatMap((item) => !isLegacyWrapper(item) && item.lane !== 'tools' && repos[item.repo]?.candidate && clones[item.repo] && triage.bases?.[item.repo] && item.cells?.length
   ? linked.get(item).filter((pr) => !(item.head_check?.pr === pr.url && item.head_check.head === pr.headRefOid)).map((pr) => ({ item, pr, at: headAt(item) }))
   : []));
 for (const item of scope) {
   for (const pr of linked.get(item)) {
     const verdict = verdicts.get(pr.url) || { head: pr.headRefOid, github: pr.github, number: pr.number, failing: [], reasons: [], warnings: [] };
     verdicts.set(pr.url, verdict);
+    if (isLegacyWrapper(item)) {
+      verdict.reasons.push('the wrapper check changed; evaluate the pass again before confirming this finding');
+      continue;
+    }
     if (item.lane === 'tools') {
       const prior = item.tools_check?.head === pr.headRefOid ? item.tools_check.verdict : null;
       // Confirm runs from the staged gate-tools copy, which is not a git

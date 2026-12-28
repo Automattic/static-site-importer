@@ -4,8 +4,8 @@
 //
 // The thresholds sit just past what developer-built block themes do
 // (calibrate.mjs over Twenty Twenty-Five, Twenty Twenty-Four, Ollie and Frost:
-// 76 full-page layouts of 25 or more blocks). Across them, groups per content
-// block reach 1.07, depth reaches 10, and literal style values are 1-6% of a
+// 76 full-page layouts of 25 or more blocks). Across them, depth reaches 10,
+// and literal style values are 1-6% of a
 // theme's style values. A repeated structure is not a defect: developer pages
 // repeat cards inserted from one pattern too, so it stays an advisory.
 //
@@ -23,7 +23,7 @@
 // site that takes longer or a run that peaks higher fails there, whatever its
 // per-page average. Page compile time is a stricter product target (#4028).
 export const QUALITY = {
-  min_blocks: 25, groups_per_leaf: 1.1, depth: 10, literal_share: 0.1, theme_css_kb: 90, unowned_style_share: 0.1, page_weight_ratio: 2.5,
+  min_blocks: 25, redundant_group_share: 0.1, depth: 10, literal_share: 0.1, theme_css_kb: 90, unowned_style_share: 0.1, page_weight_ratio: 2.5,
   // The hosted deadline is one hour; Lab Studio PHP runs slower per core, so 50 minutes is conservative.
   import_wall_ms: 50 * 60_000,
   // The product target for one page's compile, below the hosted importer's 60 s
@@ -71,16 +71,6 @@ export function themeCss(sheets, provenance) {
 //
 // `blocks` is the flat list editor.mjs's walk records: document order, depth
 // starting at 1, and a `parent` index into the same array.
-
-// Groups outnumbering the content they hold, or wrapping a single child, are
-// structure an editor has to click through without it meaning anything.
-export function wrapperWeight(blocks) {
-  const children = new Map();
-  blocks.forEach((b) => children.set(b.parent, (children.get(b.parent) || 0) + 1));
-  const groups = blocks.map((b, i) => i).filter((i) => blocks[i].name === 'core/group');
-  const leaves = blocks.filter((b, i) => !children.has(i)).length;
-  return { groups: groups.length, leaves, single_child_groups: groups.filter((i) => children.get(i) === 1).length, heavy: blocks.length >= QUALITY.min_blocks && groups.length > QUALITY.groups_per_leaf * leaves };
-}
 
 // The same block tree, three blocks or larger, appearing three or more times on
 // a page: a card or row a developer would build once as a pattern or a query

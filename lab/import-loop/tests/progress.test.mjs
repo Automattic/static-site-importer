@@ -4,10 +4,35 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { acceptanceVerdict } from '../acceptance.mjs';
+import { compareToolsCorpus, measuredTargetDifferences } from '../gates/tools.mjs';
 import { compareImports, improvedSignatures, occurrences, progressSummary } from '../progress.mjs';
+import { FINDINGS_SCHEMA, WRAPPER_CHECK, WRAPPER_MEASUREMENT, WRAPPER_SUBJECT } from '../wrapper-check.mjs';
 const finding = (signature, count, route = '/') => ({ signature, severity: 'blocker', occurrences: [{ route, width: 1440, evidence: { count } }] });
 const visual = [{ route: '/', width: 1440, verified: true, scores: [{ state: 'baseline', failures: [] }] }];
 const result = (...findings) => ({ findings, visual });
+test('saved wrapper verdicts in the retired unit cannot prove a fix or a regression', () => {
+  const cells = [{ route: '/', width: 1440 }];
+  const state = (signature, subject, measurement, measure, schema) => ({
+    ...result({ signature, severity: 'blocker', check: WRAPPER_CHECK, subject, measurement, occurrences: [{ ...cells[0], evidence: { measure } }] }),
+    routes: ['/'], coverage: [...new Set(['editor', measurement])].map((check) => ({ check, status: 'measured' })), schema,
+  });
+  const before = state('old', 'block_wrappers', 'editor', { value: 2, limit: 1.1 });
+  const after = state('new', WRAPPER_SUBJECT, WRAPPER_MEASUREMENT, { value: 0.2, limit: 0.1 }, FINDINGS_SCHEMA);
+  const progress = compareImports(before, after, 'old');
+  assert.equal(progress.pass, false);
+  assert.deepEqual(progress.blockers.removed, []);
+  assert.deepEqual(progress.blockers.regressed, []);
+  assert.deepEqual(progress.blockers.newly_measured, [{ signature: 'new', count: 1 }]);
+  const verdict = acceptanceVerdict(before, after, after, 'old', { cells, finding_cells: cells });
+  assert.equal(verdict.pass, false);
+  assert.equal(verdict.own_proved, false);
+  assert.equal(verdict.own_site.delta, null);
+  assert.deepEqual(compareToolsCorpus(before, after), []);
+  assert.equal(measuredTargetDifferences(before, after, 'old').changed, false);
+  const reduced = state('new', WRAPPER_SUBJECT, WRAPPER_MEASUREMENT, { value: 0.16, limit: 0.1 }, FINDINGS_SCHEMA);
+  assert.equal(compareImports(after, reduced, 'new').pass, true);
+});
 test('unchanged captured-dialog cannot pass (5104 failure class)', () => {
   const v = compareImports(result(finding('dialog', 7)), result(finding('dialog', 7)), 'dialog');
   assert.equal(v.pass, false);

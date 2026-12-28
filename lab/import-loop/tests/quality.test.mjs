@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { chromium } from 'playwright';
-import { wrapperWeight, repeatedStructures, styleTokens, themeCss } from '../quality.mjs';
+import { repeatedStructures, styleTokens, themeCss } from '../quality.mjs';
 import { attemptLines, earlierAttempts, measureWrappers, targetPrompt } from '../wrapper-census.mjs';
 
 // The flat list editor.mjs's walk records: document order, depth from 1, and a
@@ -17,17 +17,7 @@ const card = (at) => [
 ];
 const products = [{ name: 'core/group', depth: 1, parent: -1 }, ...card(1), ...card(6), ...card(11)];
 
-test('wrapper weight, repeated structures and literal styles are measured from real shapes', () => {
-  assert.deepEqual(wrapperWeight(products), { groups: 7, leaves: 9, single_child_groups: 3, heavy: false });
-  // Heavy past 1.1 groups per content block, on a page of 25 or more blocks:
-  // eight products, each inside four nested groups, are 33 groups around 24 leaves.
-  const wrapped = [{ name: 'core/group', depth: 1, parent: -1 }];
-  for (let n = 0; n < 8; n++) {
-    let parent = 0;
-    for (let level = 2; level <= 5; level++) parent = wrapped.push({ name: 'core/group', depth: level, parent }) - 1;
-    for (const name of ['core/image', 'core/heading', 'core/paragraph']) wrapped.push({ name, depth: 6, parent });
-  }
-  assert.deepEqual(wrapperWeight(wrapped), { groups: 33, leaves: 24, single_child_groups: 24, heavy: true });
+test('repeated structures and literal styles are measured from real shapes', () => {
   // The card is reported once, as its outermost tree, not again as the inner group.
   assert.deepEqual(repeatedStructures(products), [{ tree: 'group(group(image,heading,paragraph))', count: 3, blocks: 5 }]);
   const markup = [

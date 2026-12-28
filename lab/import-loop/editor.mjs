@@ -540,8 +540,14 @@ export async function editorPages(wpUrl, site, wpCli, report = () => {}, cells, 
       // content saved twice and shown at disjoint widths (duplicated-content.mjs).
       const original = retry?.original ?? wp('post', 'get', String(ID), '--field=post_content');
       const listFailure = listViewFailure(blocks);
-      const wrapperRedundancy = !retry && (listFailure || needsWrapperMeasurement(blocks))
-        ? await measureWrappers(browser, new URL(`${route}${new URL(url).search}`, wpUrl).href, original) : undefined;
+      const wrapperUrl = new URL(`${route}${new URL(url).search}`, wpUrl).href;
+      const measure = listFailure || needsWrapperMeasurement(blocks);
+      // A probe retry only replaces that probe's finding; the first page
+      // result stays in place. Reuse its sample if the probe needs a target.
+      let wrapperRedundancy = retry?.wrapperRedundancy;
+      const census = async (front) => {
+        if (!retry && measure) wrapperRedundancy ??= await measureWrappers(browser, wrapperUrl, original, widths, front);
+      };
       let duplicates;
       if (!retry) try { duplicates = await duplicatedContentOnPage(browser, url, original, widths); }
       catch (error) { duplicates = { error: String(error.message || error) }; }
@@ -568,7 +574,7 @@ export async function editorPages(wpUrl, site, wpCli, report = () => {}, cells, 
           // saved blocks. An interrupted probe is not one failing block.
           const measured = !error.unmeasured && (name !== 'editor_block_controls' || Number.isInteger(error.evidence?.count));
           const finding = { stage: 'editability', check: name, measured, owner_repo: 'blocks-engine', subject: name, route, width: 1440, evidence: image ? { image, error: evidence } : evidence };
-          if (retryLater && timedOut(error)) retryLater({ key, original, image, finding });
+          if (retryLater && timedOut(error)) retryLater({ key, original, image, finding, wrapperRedundancy });
           else report(finding);
         }
       };
@@ -604,9 +610,11 @@ export async function editorPages(wpUrl, site, wpCli, report = () => {}, cells, 
             if (cartViews.length) await page.evaluate(setCartViews, { restore: cartViews });
           }
           const missing = canvasParityMismatches(a, b);
+          await census(front);
           if (missing.length) throw Object.assign(new Error('Canvas text differs from the front end'), { evidence: canvasParityEvidence(a, b, missing) });
         } finally { await front.close(); }
       });
+      await census();
       if (applicable('editor_real_controls')) await check('editor_real_controls', async () => {
         await (await reachableText(frame)).click();
         if (!await page.locator('.block-editor-block-toolbar, .block-editor-block-inspector').count()) throw new Error('No block toolbar or inspector for selected text');

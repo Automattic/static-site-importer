@@ -7,6 +7,7 @@ import { readFileSync } from 'node:fs';
 import { isEntry } from './entry.mjs';
 import { findingSignature, scoredParity } from './lib.mjs';
 import { mostLeft } from './performance-replay.mjs';
+import { FINDINGS_SCHEMA, hasWrapperMeasurement, isLegacyWrapper, WRAPPER_CHECK, WRAPPER_MEASUREMENT, wrapperVersionChanged } from './wrapper-check.mjs';
 
 // Counts are actual block instances where evidence supplies a count, not
 // merely the number of route/width cells carrying the finding.
@@ -257,8 +258,10 @@ function measuredIn(state) {
   const scored = new Set((state.visual || []).map((v) => `${v.route}@${v.width}`));
   const gaps = state.findings.filter((f) => f.measured === false || f.check === 'capture_reference_drift').flatMap((f) => f.occurrences.map((o) => ({ ...o, measurement: measurementOf(f) })));
   return (finding, o) => {
-    if (finding.measured === false) return true;
     const measurement = measurementOf(finding);
+    if (measurement === WRAPPER_MEASUREMENT && !hasWrapperMeasurement(state)) return false;
+    if (isLegacyWrapper(finding) && state.schema === FINDINGS_SCHEMA) return false;
+    if (finding.measured === false) return true;
     const route = o.source_route ?? o.route;
     if (state.routes && route != null && !readsRoute(state, route, measurement)) return false;
     if (measurement === 'visual_parity' && o.width != null && !scored.has(`${route}@${o.width}`)) return false;
@@ -470,7 +473,9 @@ export function compareImports(before, after, signature, cells) {
     if (!next?.verified) { regressions.push(key); continue; }
     if (regressedViews(v, next).length) regressions.push(key);
   }
-  const { own, improved } = ownChange(a.get(signature), b.get(signature), cells);
+  const previousOwn = a.get(signature), currentOwn = b.get(signature);
+  const comparableOwn = (previousOwn ?? currentOwn)?.check !== WRAPPER_CHECK || !wrapperVersionChanged(before, after);
+  const { own, improved } = comparableOwn ? ownChange(previousOwn, currentOwn, cells) : ownChange(null, null, cells);
   const unchecked = unmeasuredFindings([...before.findings, ...after.findings]);
   const measured = (before.visual || []).length > unmeasured.length;
   // A fix lands as incremental progress when nothing it touches gets worse.
