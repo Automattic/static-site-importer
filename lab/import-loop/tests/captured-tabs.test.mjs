@@ -14,11 +14,13 @@ const footer = '<footer>Annual meeting in Oslo</footer>';
 const source = `<!doctype html><main><div id="tabs" role="tablist">${TABS.map(([label], i) => `<button role="tab" id="t${i}" aria-controls="p${i}">${label}</button>`).join('')}</div>${TABS.map(([, texts], i) => `<div role="tabpanel" id="p${i}"${i ? ' hidden' : ''}>${panel(texts)}</div>`).join('')}</main>${footer}`;
 
 // An imported page: `labels` have a control; `script` makes them work. No
-// roles or source ids, so only labels and text can find the tabs.
-const imported = ({ labels = TABS.map(([label]) => label), works = true, stacked = false }) => `<!doctype html><body><nav><a href="/events/">Events</a></nav><div class="wp-block-group"><div class="wp-block-acme-switcher is-layout-flow">
-<div>${labels.map((label) => `<button>${label}</button>`).join('')}</div>
+// roles or source ids, so only labels and text can find the tabs. The controls
+// are transparent until `entrance`, a script, shows them; those pages have no
+// menu, whose link would stand in for a tab of the same name.
+const imported = ({ labels = TABS.map(([label]) => label), works = true, stacked = false, entrance = null }) => `<!doctype html><body>${entrance === null ? '<nav><a href="/events/">Events</a></nav>' : ''}<div class="wp-block-group"><div class="wp-block-acme-switcher is-layout-flow">
+<div${entrance === null ? '' : ' id="enter" style="opacity:0;transition:opacity .3s"'}>${labels.map((label) => `<button>${label}</button>`).join('')}</div>
 ${TABS.map(([label, texts], i) => `<section data-for="${label}"${i && !stacked ? ' style="display:none"' : ''}>${panel(texts)}</section>`).join('')}</div></div>${footer}
-${works ? `<script>document.querySelectorAll('button').forEach((b) => b.onclick = () => setTimeout(() => document.querySelectorAll('section').forEach((s) => s.style.display = s.dataset.for === b.textContent ? '' : 'none'), 200));</script>` : ''}`;
+${works ? `<script>document.querySelectorAll('button').forEach((b) => b.onclick = () => setTimeout(() => document.querySelectorAll('section').forEach((s) => s.style.display = s.dataset.for === b.textContent ? '' : 'none'), 200));</script>` : ''}${entrance ? `<script>${entrance}</script>` : ''}`;
 
 const component = {
   selector: '#tabs', kind: 'tabs', initial: 'tab-0', status: 'captured', viewport: { width: 768, height: 900 },
@@ -61,6 +63,8 @@ test('captured tabs are clicked on the imported page', { timeout: 120_000 }, asy
     '/dead/': imported({ works: false }),
     '/stacked/': imported({ works: false, stacked: true }),
     '/missing/': imported({ labels: ['Press', 'Awards', 'Latest'] }),
+    '/entering/': imported({ entrance: "new IntersectionObserver(([{ isIntersecting, target }]) => isIntersecting && setTimeout(() => { target.style.opacity = 1; }, 700)).observe(document.querySelector('#enter'));" }),
+    '/never-enters/': imported({ entrance: '' }),
   };
   const routes = [...Object.keys(pages), '/gone/'];
   const { write, evaluate, loads } = await site(t, pages, { routes, documents: () => source });
@@ -77,6 +81,7 @@ test('captured tabs are clicked on the imported page', { timeout: 120_000 }, asy
     '/dead/': [['Events', 'does_not_switch', block, 768], ['Awards', 'does_not_switch', block, 768], ['Latest', 'does_not_switch', block, 768]],
     '/stacked/': ['Events', 'Awards', 'Latest'].map((label) => [label, 'does_not_switch', block, 768]),
     '/missing/': [['Events', 'trigger_missing', block, 768]],
+    '/never-enters/': ['Events', 'Awards', 'Latest', 'Press'].map((label) => [label, 'trigger_missing', null, 768]),
   });
   // A page that is not served is unmeasured, for the tools lane.
   const [gap] = result.findings.filter((f) => f.check === 'tabs_do_not_switch' && f.measured === false);
