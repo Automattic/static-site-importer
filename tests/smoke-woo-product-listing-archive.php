@@ -622,9 +622,22 @@ foreach ( array( 'Home' => true, 'Made to live with.' => false ) as $expected =>
 // --- 6. The archive pages through the catalog at the source listing's page size.
 $assert( 12 === Static_Site_Importer_Woo_Product_Listing_Materializer::archive_per_page( 12 ), 'theme-without-an-archive-design-keeps-woocommerce-defaults' );
 $GLOBALS['ssi_listing_theme_file'] = (string) tempnam( sys_get_temp_dir(), 'ssi-archive' );
-file_put_contents( $GLOBALS['ssi_listing_theme_file'], $data );
 $source_size = count( $grid['items'] );
-$assert( $source_size > 0 && $source_size === Static_Site_Importer_Woo_Product_Listing_Materializer::archive_per_page( 12 ) && str_contains( $data, '<!-- wp:query-pagination ' ), 'designed-archive-pages-at-the-source-page-size', (string) Static_Site_Importer_Woo_Product_Listing_Materializer::archive_per_page( 12 ) );
+// The source shows two products: one page of a longer list, or all there are.
+// A complete list's length is no page size, or three products take two pages.
+foreach ( array(
+	'24 items'     => $source_size,
+	'1–2 of 24'    => $source_size,
+	'2 items'      => 9,
+	'All 2 items'  => 9,
+	'Our products' => $source_size,
+) as $label => $page_size ) {
+	$sized             = $adopted['entities'][ $list_id ]['manifest']['product_listings'][0];
+	$sized['controls'] = array_map( static fn( array $control ): array => 'result_count' === $control['kind'] ? array( 'label' => $label ) + $control : $control, $sized['controls'] );
+	file_put_contents( $GLOBALS['ssi_listing_theme_file'], Static_Site_Importer_Woo_Product_Listing_Materializer::archive_block_markup( $sized ) );
+	$assert( 2 === $source_size && $page_size === Static_Site_Importer_Woo_Product_Listing_Materializer::archive_per_page( 12 ), 'designed-archive-page-size: ' . $label, (string) Static_Site_Importer_Woo_Product_Listing_Materializer::archive_per_page( 12 ) );
+}
+$assert( str_contains( $data, '<!-- wp:query-pagination ' ), 'designed-archive-pages' );
 unlink( $GLOBALS['ssi_listing_theme_file'] );
 $GLOBALS['ssi_listing_theme_file'] = __FILE__;
 
