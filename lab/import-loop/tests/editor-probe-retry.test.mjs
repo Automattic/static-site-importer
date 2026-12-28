@@ -38,7 +38,7 @@ const store = {
   isSavingPost: () => false, didPostSaveRequestFail: () => false, isEditedPostDirty: () => false, clearSelectedBlock() {}, removeAllNotices() {},
   savePost: () => fetch('/save/${id}', { method: 'POST', body: '<p>' + document.querySelector('p').textContent + '</p><figure><img src="' + document.querySelector('figure img').getAttribute('src') + '"></figure>' }),
 };
-window.wp = { data: { select: () => store, dispatch: () => store, resolveSelect: () => ({ getCurrentTheme: async () => ({}), getEntityRecord: async () => null }) } };
+window.wp = { blocks: { getBlockType: () => ({}) }, data: { select: () => store, dispatch: () => store, resolveSelect: () => ({ getCurrentTheme: async () => ({}), getEntityRecord: async () => null }) } };
 }</script>`;
 
 test('a probe that timed out is repeated alone, and only a second failure is reported', { timeout: 120_000 }, async (t) => {

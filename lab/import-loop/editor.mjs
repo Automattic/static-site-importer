@@ -509,6 +509,9 @@ export async function editorPages(wpUrl, site, wpCli, report = () => {}, cells, 
       const blocks = await page.evaluate(() => {
         const all = [];
         const walk = (list, depth, parent) => list.forEach((b) => {
+          // A block type that names its container in `parent` or `ancestor` cannot sit any higher (checks.mjs).
+          const { parent: parents, ancestor } = window.wp.blocks.getBlockType(b.name) || {};
+          const required = parent >= 0 && [...(parents || []), ...(ancestor || [])].includes(all[parent].name) ? { required: true } : {};
           const { className, anchor, type } = b.attributes || {};
           // An authored-input's control type decides whether core could hold it (checks.mjs).
           const inputType = /\/authored-input(-[0-9a-f]{64})?$/.test(b.name) && typeof type === 'string' ? { inputType: type } : {};
@@ -518,7 +521,7 @@ export async function editorPages(wpUrl, site, wpCli, report = () => {}, cells, 
           // Whether a select is wired to a product listing decides whether any block could sort or filter it (checks.mjs).
           const control = /\/authored-select(-[0-9a-f]{64})?$/.test(b.name) ? b.attributes?.metadata?.staticSiteImporterListingControl : null;
           const listing = typeof control?.param === 'string' && control.param ? { listingParam: control.param } : {};
-          const at = all.push({ name: b.name, valid: b.isValid, depth, parent, ...(className ? { className } : {}), ...(anchor ? { anchor } : {}), ...inputType, ...carousel, ...listing, wrappers: Array.isArray(b.attributes?.wrappers) ? b.attributes.wrappers.map((w) => ({ tagName: w?.tagName, attributes: Object.fromEntries(Object.keys(w?.attributes || {}).map((n) => [n, ''])) })) : undefined }) - 1;
+          const at = all.push({ name: b.name, valid: b.isValid, depth, parent, ...(className ? { className } : {}), ...(anchor ? { anchor } : {}), ...required, ...inputType, ...carousel, ...listing, wrappers: Array.isArray(b.attributes?.wrappers) ? b.attributes.wrappers.map((w) => ({ tagName: w?.tagName, attributes: Object.fromEntries(Object.keys(w?.attributes || {}).map((n) => [n, ''])) })) : undefined }) - 1;
           walk(b.innerBlocks, depth + 1, at);
         });
         walk(window.wp.data.select('core/editor').getEditorBlocks(), 1, -1);
