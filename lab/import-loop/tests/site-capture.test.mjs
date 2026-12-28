@@ -47,7 +47,7 @@ while [[ "$1" != --output ]]; do shift; done
 tar -czf "$2" -C '${bin}' new-receipt.json
 `);
   write(path.join(bin, 'npx'), `#!/bin/bash
-[[ "$2" == --package='${runs}/npm/import-loop-clients/'*.tgz ]] || exit 99
+[[ "$2" == --package='${runs}/studio-home/clients/'*.tgz ]] || exit 99
 echo ran >> '${runs}/client.log'
 while [[ $# -gt 0 && "$1" != --output ]]; do shift; done
 mkdir -p "$2/example.org"
@@ -64,7 +64,7 @@ cp '${bin}/new-receipt.json' "$2/example.org/capture-receipt.json"
     run: (slug, maxAge = '7') => {
       const pass = path.join(runs, slug);
       const { HOMEBOY_STEP_OUTPUT: _, ...env } = process.env;
-      const result = spawnSync('bash', [step, 'HTTPS://EXAMPLE.org:443#top', pass, '', maxAge], { encoding: 'utf8', env: { ...env, PATH: `${bin}:${process.env.PATH}`, HOMEBOY_WORKFLOW_INSTANCE: 'wf-1', npm_config_cache: path.join(runs, 'npm') } });
+      const result = spawnSync('bash', [step, 'HTTPS://EXAMPLE.org:443#top', pass, '', maxAge], { encoding: 'utf8', env: { ...env, PATH: `${bin}:${process.env.PATH}`, HOMEBOY_WORKFLOW_INSTANCE: 'wf-1', IMPORT_LOOP_STUDIO_HOME: path.join(runs, 'studio-home') } });
       assert.equal(result.status, 0, result.stderr);
       const output = JSON.parse(result.stdout);
       const { instance, reused, recapture_reason } = JSON.parse(fs.readFileSync(`${pass}-capture.json`, 'utf8'));

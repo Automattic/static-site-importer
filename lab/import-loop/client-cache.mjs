@@ -3,11 +3,11 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { isEntry } from './entry.mjs';
-import { npmCacheDir } from './gate-env.mjs';
 import { withLock } from './lock.mjs';
+import { studioHome } from './studio.mjs';
 
-export const clientCacheDir = (env = process.env) => path.join(npmCacheDir(env), 'import-loop-clients');
-export const isReleaseUrl = (pkg) => /^https?:\/\//i.test(pkg);
+export const clientCacheDir = (env) => path.join(studioHome(env), 'clients');
+const isReleaseUrl = (pkg) => /^https?:\/\//i.test(pkg);
 // Listing a tar can stop before the gzip trailer; check both layers.
 function valid(file, env) {
   if (!fs.existsSync(file) || spawnSync('gzip', ['-t', file], { env, stdio: 'ignore', timeout: 60_000 }).status !== 0) return false;

@@ -12,7 +12,7 @@ export const STUDIO_WP = `${STUDIO} wp`;
 
 // The directory every loop process of this account shares, whatever its HOME
 // (studio.sh): from the password database, not $HOME, as gates have private ones.
-export const studioHome = () => process.env.IMPORT_LOOP_STUDIO_HOME || path.join(os.userInfo().homedir, '.import-loop-studio');
+export const studioHome = (env = process.env) => env.IMPORT_LOOP_STUDIO_HOME || path.join(os.userInfo().homedir, '.import-loop-studio');
 
 // The Studio CLI studio.sh runs, exported to every child process: a copy of
 // these tools without its own install (triage's gate-tools, a Cook gate) then

@@ -36,7 +36,6 @@ function fixture(t) {
   delete env.OBSERVING_CLIENT;
   delete env.npm_config_cache;
   delete env.NPM_CONFIG_CACHE;
-  delete env.IMPORT_LOOP_NPM_CACHE;
   script('npx', 'echo unexpected-npx >> "$CALLS"; exit 99');
   // Exercise the real launcher and its package-local Playwright resolution;
   // stand in for the network install and browser/download with a tiny client.
@@ -83,7 +82,7 @@ export async function checkFidelity({ log, ...options }) {
 while [[ "$1" != --output ]]; do shift; done
 tar -czf "$2" -C '${root}' client.cjs`);
   script('npm', `
-[[ "$1" == install && "$2" == --prefix && "\${@: -1}" == '${root}/.npm/import-loop-clients/'*.tgz ]]
+[[ "$1" == install && "$2" == --prefix && "\${@: -1}" == '${env.IMPORT_LOOP_STUDIO_HOME}/clients/'*.tgz ]]
 printf 'install %s\\n' "$3" >> "$CALLS"
 echo "$npm_config_cache" >> "$CALLS.cache"
 modules="$3/node_modules"
@@ -273,26 +272,30 @@ test('release installs share a download, resume a short response, and work offli
   t.after(() => server.close());
   await once(server, 'listening');
   const host = `http://127.0.0.1:${server.address().port}`;
-  const cache = path.join(root, 'npm');
-  const install = async (name, release = 'client', npmCache = cache) => {
-    const env = { ...process.env, HOME: root, npm_config_cache: npmCache, npm_config_fetch_retries: '0' };
+  const studio = path.join(root, 'studio'), checkout = path.join(root, 'checkout');
+  fs.mkdirSync(checkout);
+  const install = async (name, release = 'client', studioHome = studio) => {
+    const env = privateGateEnv(path.join(root, name), {
+      ...process.env, IMPORT_LOOP_STUDIO_HOME: studioHome, npm_config_cache: '~/.npm', npm_config_fetch_retries: '0',
+    });
     const { stdout } = await promisify(execFile)(process.execPath, ['--input-type=module', '-e', `
 import { installClient } from ${JSON.stringify(path.join(loop, 'playwright.mjs'))};
-import { privateGateEnv } from ${JSON.stringify(path.join(loop, 'gate-env.mjs'))};
 const [url, prefix] = process.argv.slice(1);
-console.log(installClient(url, prefix, privateGateEnv(prefix)));`, `${host}/${release}.tgz`, path.join(root, name)], { env, timeout: 8_000 });
+console.log(installClient(url, prefix));`, `${host}/${release}.tgz`, path.join(root, name)], { cwd: checkout, env, timeout: 8_000 });
     assert.ok(fs.existsSync(stdout.trim()));
   };
   await Promise.all([install('first'), install('second')]);
   await install('later');
   assert.deepEqual(requests, [['/client.tgz', undefined]]);
+  assert.equal(fs.existsSync(path.join(checkout, '~')), false);
   await install('resumed', 'cut');
   assert.deepEqual(requests.slice(1), [['/cut.tgz', undefined], ['/cut.tgz', `bytes=${halfway}-`]]);
-  const cached = path.join(cache, 'import-loop-clients');
+  const cached = path.join(studio, 'clients');
   for (const file of fs.readdirSync(cached)) fs.truncateSync(path.join(cached, file), halfway);
   await install('repaired');
   assert.deepEqual(requests.slice(3), [['/client.tgz', undefined]]);
-  await install('unwritable', 'client', path.join(root, 'package/cli.js'));
+  await install('unwritable', 'fallback', path.join(root, 'package/cli.js'));
+  assert.equal(requests.at(-1)[0], '/fallback.tgz');
   await new Promise(resolve => server.close(resolve));
   await install('offline');
 });

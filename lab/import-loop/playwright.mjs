@@ -4,8 +4,8 @@ import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isEntry } from './entry.mjs';
-import { npmCacheDir, privateGateEnv } from './gate-env.mjs';
-import { clientPackageFile, isReleaseUrl } from './client-cache.mjs';
+import { privateGateEnv } from './gate-env.mjs';
+import { clientPackageFile } from './client-cache.mjs';
 
 const script = fileURLToPath(import.meta.url);
 const INSTALL_FAILED = 78;
@@ -35,8 +35,10 @@ export function installClient(pkg, prefix, env = process.env) {
     throw new Error(`capture_client_install_failed: ${error.message}: ${pkg} (${log})`);
   }
   const installEnv = privateGateEnv(prefix, env);
-  installEnv.npm_config_cache = packageFile === pkg && isReleaseUrl(pkg) ? path.join(installEnv.HOME, '.npm') : npmCacheDir(env);
-  // Keep npm diagnostics outside the disposable HOME. Only npm sees the cache path.
+  // The private HOME would start npm with an empty cache and download the
+  // whole client for every replay. Entries are checked by integrity hash.
+  if (env.HOME) installEnv.npm_config_cache ??= path.join(env.HOME, '.npm');
+  // Keep npm diagnostics outside the disposable HOME.
   const install = () => spawnSync('npm', ['install', '--prefix', prefix, '--no-audit', '--no-fund', '--logs-dir', path.join(prefix, 'npm-logs'), '--', packageFile], {
     env: installEnv, encoding: 'utf8', timeout: 5 * 60_000, maxBuffer: 16 << 20,
   });
