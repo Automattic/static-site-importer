@@ -415,22 +415,31 @@ confirm runs.
 A Cook on a structural editability finding (`block_nesting_deep`,
 `editor_list_view`, `block_wrapper_heavy`) gets a target instead of every
 comment on its issue (`wrapper-census.mjs`). While the import is served, the
-editor check matches saved `core/group` blocks to their frontend elements at
-390, 768 and 1440 px, with reduced motion and settled animations. It tests
-`display: contents` in disposable tabs, never saving the changes. Only plain
-rendered groups without identity, semantics, paint, clipping, sticky or fixed
-position, animation or generated content are eligible. A trial must leave
-all other element boxes within 0.6 px at every width; accepted groups stay
-dissolved for later trials. The whole page measurement has a 15-second
-budget; a timeout discards partial results.
+editor check aligns saved `core/group` blocks with frontend `.wp-block-group`
+elements in document order, without requiring a post-content container. The
+longest matching subsequence uses tag, id and saved classes (allowing extra
+frontend classes) and prefers consecutive matches to skip matching template
+chrome. Unmatched groups are counted, not targeted; if no saved group aligns,
+the page is unmeasured.
+
+The check tests `display: contents` at 390, 768 and 1440 px in disposable tabs
+with reduced motion and settled animations, never saving the changes. Only
+plain rendered groups without identity, semantics, paint, clipping, sticky or
+fixed position, animation or generated content are eligible. A trial must leave
+all other element boxes within 0.6 px at every tested width; accepted groups
+stay dissolved for later trials. An ancestor with `display: none` makes that
+width inconclusive, but a group's own `display: none` vetoes removal. At least
+one width must prove redundancy. The page has a 45-second measurement budget;
+a timeout discards partial results.
 
 Triage uses the finding's worst route and names up to three proven targets,
 with counts of redundant and total instances for each group/child class-family
 and attribute-kind key (builder hashes become `*`). Groups without a sole
 child use the group part of the key alone. The prompt distinguishes a measured
 zero, with counts, from an unmeasured page, with a reason. The wrapper-weight
-finding records redundant and unrendered group counts; neither the 1.1 limit,
-the groups-per-leaf ratio nor the finding's verdict depends on this measurement.
+finding records redundant, unrendered and unmatched group counts; neither the
+1.1 limit, the groups-per-leaf ratio nor the finding's verdict depends on this
+measurement.
 
 Each earlier Cook on the issue (from the scoreboards) gets one line: the key
 it targeted, its outcome and the next pass's measure. Each loop record also

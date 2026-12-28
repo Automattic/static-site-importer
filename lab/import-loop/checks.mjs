@@ -970,7 +970,7 @@ async function measureImport(args, getClient, freezeReference) {
       for (const finding of blockStructureFindings(blocks)) {
         const sample = wrapperRedundancy ?? { error: 'no browser result recorded' };
         const counts = finding.check === 'block_wrapper_heavy'
-          ? { redundant_groups: sample.redundant_groups ?? null, unrendered_groups: sample.unrendered_groups ?? null } : {};
+          ? { redundant_groups: sample.redundant_groups ?? null, unrendered_groups: sample.unrendered_groups ?? null, unmatched_groups: sample.unmatched_groups ?? null } : {};
         report({ ...finding, ...cell, evidence: { ...finding.evidence, ...counts, wrapper_redundancy: sample } });
       }
       const repeated = repeatedStructures(blocks);

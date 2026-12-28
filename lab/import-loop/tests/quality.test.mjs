@@ -1,6 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { chromium } from 'playwright';
 import { wrapperWeight, repeatedStructures, styleTokens, themeCss } from '../quality.mjs';
+import { attemptLines, earlierAttempts, measureWrappers, targetPrompt } from '../wrapper-census.mjs';
 
 // The flat list editor.mjs's walk records: document order, depth from 1, and a
 // `parent` index. Three product cards, each a group wrapping a group around an
@@ -56,4 +59,61 @@ test('theme CSS counts theme stylesheets and non-core inline styles, not theme.j
     { id: 'core-block-supports-inline-css', bytes: 4 * kb },
     { id: 'blocks-engine-dialog-inline-css', bytes: 6 * kb },
   ]), { kb: 126, largest: [{ source: '/wp-content/themes/imported/assets/styles.css', kb: 120 }, { source: '<style id="blocks-engine-dialog-inline-css">', kb: 6 }] });
+});
+
+const pair = 'group{sample-*}[] > paragraph{}[]';
+const group = (n) => `<!-- wp:group {"className":"sample-a${n}b"} --><div class="wp-block-group sample-a${n}b"><!-- wp:paragraph --><p>Group ${n}</p><!-- /wp:paragraph --></div><!-- /wp:group -->`;
+
+async function launchChromium() {
+  const executablePath = process.env.WRAPPER_TEST_CHROMIUM;
+  try { return await chromium.launch(executablePath ? { executablePath } : {}); }
+  catch (error) {
+    if (executablePath || !error.message.includes("Executable doesn't exist")) throw error;
+    const system = spawnSync('which', ['chromium'], { encoding: 'utf8' });
+    if (system.status !== 0) throw error;
+    return chromium.launch({ executablePath: system.stdout.trim() });
+  }
+}
+
+test('wrapper trials align saved groups through theme chrome and require proof at visible widths', async (t) => {
+  const browser = await launchChromium();
+  t.after(() => browser.close());
+  const content = [1, 2, 3, 4, 5, 6, 7, 8].map(group).join('\n');
+  const html = `<!doctype html><style>
+    p { margin: 0; }
+    header .sample-a1b, .sample-a2b { padding: 10px; }
+    .sample-a3b { padding: 10px; }
+    @media (min-width: 1000px) { .sample-a3b { padding: 0; } }
+    .sample-a4b { background: red; }
+    .sample-a8b { display: none; }
+    @media (max-width: 500px) { .sample-a5b, .hide-narrow { display: none; } }
+  </style><header>${group(1)}</header><main>
+    ${[1, 2, 3, 4, 5].map(group).join('\n').replace('wp-block-group sample-a2b', 'wp-block-group sample-a2b is-layout-flow')}
+    <section class="hide-narrow">${group(7)}</section>${group(8)}
+  </main>`;
+  const url = `data:text/html,${encodeURIComponent(html)}`;
+  assert.deepEqual(await measureWrappers(browser, url, content), {
+    groups: 8, redundant_groups: 2, unrendered_groups: 1, unmatched_groups: 1,
+    redundant: [0, 6], pairs: [{ pair, redundant: 2, count: 8, example: 'core/group .sample-a1b' }],
+  });
+  assert.deepEqual(await measureWrappers(browser, url, group(6)), { error: 'no saved groups aligned with the frontend' });
+});
+
+test('the structural prompt names only proven targets and distinguishes zero from unmeasured', () => {
+  const issue = 'https://github.com/Automattic/blocks-engine/issues/6107';
+  const measurement = { groups: 4, redundant_groups: 1, unrendered_groups: 1, unmatched_groups: 1, pairs: [{ pair, redundant: 1, count: 4, example: 'core/group .sample-a1b' }] };
+  const attempts = earlierAttempts([[
+    { at: '2026-12-01', iteration: 1, cooks: [{ issue, signature: 'sig', target: pair, terminal: 'no_change' }] },
+    { iteration: 2, blockers: { sig: 1 } },
+  ]], issue);
+  assert.ok(attemptLines(attempts)[0].includes(`targeted \`${pair}\`; no_change; blocker still found next pass; failed`));
+  const prompt = (sample) => targetPrompt('/', sample, attempts, (text) => `<data>${text}</data>`);
+  const proven = prompt(measurement);
+  assert.equal(proven.pair, pair);
+  assert.match(proven.lines.join('\n'), /1 of 4 groups redundant, 1 unrendered at all reference widths, 1 unmatched/);
+  assert.match(proven.lines.join('\n'), /<data>[^\n]*\n1\. 1 of 4 redundant.*earlier attempt failed/);
+  const empty = prompt({ ...measurement, redundant_groups: 0, pairs: [] });
+  assert.equal(empty.pair, null);
+  assert.match(empty.lines.join('\n'), /No provably redundant groups.*0 of 4.*1 unrendered.*1 unmatched/);
+  assert.match(prompt({ error: 'time budget exceeded' }).lines.join('\n'), /unmeasured.*time budget exceeded/s);
 });

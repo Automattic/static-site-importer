@@ -37,7 +37,7 @@ const blockKey = (block) => `${block.name.replace(/^core\//, '')}{${classFamilie
 const pairKey = (group, child) => `${blockKey(group)} > ${blockKey(child)}`;
 
 // Use the saved post's block grammar for the denominator and pair keys. Match
-// each group's saved tag, id and classes to the public post-content DOM, where
+// each group's saved tag, id and classes to the public DOM, where
 // WordPress may append layout classes. A group need not have a sole child to
 // be redundant; those without one use just the group half of the key.
 function savedGroups(content) {
@@ -62,10 +62,10 @@ function savedGroups(content) {
   return groups;
 }
 
-const PAGE_BUDGET_MS = 15_000;
+const PAGE_BUDGET_MS = 45_000;
 
-// One disposable tab per reference width. Keep the trials in lockstep: an
-// acceptance at one width is rolled back unless all widths accept it.
+// One disposable tab per reference width. Keep the trials in lockstep:
+// a trial needs at least one acceptance and no veto across the widths.
 export async function measureWrappers(browser, url, content) {
   let context;
   let timeout;
@@ -74,7 +74,7 @@ export async function measureWrappers(browser, url, content) {
   });
   const measure = async () => {
     const groups = savedGroups(content);
-    if (!groups.length) return { groups: 0, redundant_groups: 0, unrendered_groups: 0, redundant: [], pairs: [] };
+    if (!groups.length) return { groups: 0, redundant_groups: 0, unrendered_groups: 0, unmatched_groups: 0, redundant: [], pairs: [] };
     const session = await (context = browser.newContext({ reducedMotion: 'reduce' }));
     const saved = groups.map(({ match }) => match);
     const states = await Promise.all(WIDTHS.map(async (width) => {
@@ -88,11 +88,14 @@ export async function measureWrappers(browser, url, content) {
     }));
     const pairs = new Map();
     const redundant = [];
-    let unrendered_groups = 0, keep = false;
+    let unrendered_groups = 0, unmatched_groups = 0, aligned = false, keep = false;
     for (const [index, { pair, example }] of groups.entries()) {
       const trials = await Promise.all(states.map(({ page, state }) => page.evaluate(wrapperTrial, { state, index, keep })));
-      keep = trials.every((trial) => trial === 'redundant');
-      if (trials.every((trial) => trial === 'unrendered')) unrendered_groups++;
+      aligned ||= trials.some((trial) => trial !== 'unmatched');
+      keep = trials.includes('redundant') && trials.every((trial) => trial === 'redundant' || trial === 'hidden-by-ancestor');
+      // Count a missing counterpart at any width separately from CSS hiding.
+      if (trials.includes('unmatched')) unmatched_groups++;
+      else if (trials.every((trial) => trial === 'unrendered' || trial === 'hidden-by-ancestor')) unrendered_groups++;
       const entry = pairs.get(pair) || { pair, count: 0, redundant: 0 };
       entry.count++;
       if (keep) {
@@ -102,8 +105,9 @@ export async function measureWrappers(browser, url, content) {
       }
       pairs.set(pair, entry);
     }
+    if (!aligned) return { error: 'no saved groups aligned with the frontend' };
     // Ordinals identify the redundant core/group blocks in saved post order.
-    return { groups: groups.length, redundant_groups: redundant.length, unrendered_groups, redundant, pairs: [...pairs.values()].filter((entry) => entry.redundant) };
+    return { groups: groups.length, redundant_groups: redundant.length, unrendered_groups, unmatched_groups, redundant, pairs: [...pairs.values()].filter((entry) => entry.redundant) };
   };
   try {
     return await Promise.race([budget, measure()]);
@@ -183,7 +187,7 @@ export function targetPrompt(route, sample, attempts, wrap) {
     wrap(`${route || 'No measured route'}: ${sample?.error || 'no browser result recorded'}`),
     '',
   ] };
-  const counts = `${sample.redundant_groups} of ${sample.groups} groups redundant, ${sample.unrendered_groups} unrendered at all reference widths`;
+  const counts = `${sample.redundant_groups} of ${sample.groups} groups redundant, ${sample.unrendered_groups} unrendered at all reference widths, ${sample.unmatched_groups ?? 0} unmatched`;
   if (!sample.redundant_groups) return { pair: null, lines: [
     `No provably redundant groups on the worst page (${counts}).`,
     ...(route ? [wrap(route)] : []),

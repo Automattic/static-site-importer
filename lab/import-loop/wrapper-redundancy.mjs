@@ -3,32 +3,35 @@
 export function wrapperTrial({ state, saved, animated, index, keep }) {
   if (!state) {
     const elements = [...document.querySelectorAll('*')];
-    const root = document.querySelector('.wp-block-post-content') ?? document.querySelector('.entry-content');
-    if (!root) throw new Error('post content container not found');
-    const buckets = new Map();
-    for (const [i, group] of saved.entries()) {
-      if (!group) continue;
-      const key = JSON.stringify(group);
-      if (!buckets.has(key)) buckets.set(key, { group, indices: [], matches: [] });
-      buckets.get(key).indices.push(i);
-    }
+    const rendered = [...document.querySelectorAll('.wp-block-group')].map((el) => ({ el, tag: el.localName, id: el.getAttribute('id'), classes: new Set(el.classList) }));
     const groups = saved.map(() => null);
-    const candidates = [...buckets.values()];
-    for (const el of root.querySelectorAll('.wp-block-group')) {
-      const matching = candidates.filter(({ group }) => group.tag === el.localName && group.id === el.getAttribute('id') && group.classes.every((cls) => el.classList.contains(cls)));
-      matching.sort((a, b) => b.group.classes.length - a.group.classes.length);
-      if (!matching.length) continue;
-      if (matching[0].group.classes.length === matching[1]?.group.classes.length) throw new Error('ambiguous rendered group');
-      matching[0].matches.push(el);
+    // Longest common subsequence; among equally long alignments, prefer
+    // consecutive rendered matches. This favors post content over identical
+    // groups in the surrounding theme chrome without assuming a container.
+    const stride = rendered.length + 1;
+    const weight = saved.length + 1; // One match outweighs every adjacency bonus.
+    const best = new Float64Array((saved.length + 1) * stride);
+    const adjacent = new Float64Array(best.length); // Previous match was at j - 1.
+    const matches = (group, { tag, id, classes }) => group && group.tag === tag && group.id === id && group.classes.every((cls) => classes.has(cls));
+    for (let i = saved.length - 1; i >= 0; i--) {
+      for (let j = rendered.length - 1; j >= 0; j--) {
+        const at = i * stride + j;
+        const match = matches(saved[i], rendered[j]) ? weight + adjacent[at + stride + 1] : 0;
+        best[at] = Math.max(match, best[at + stride], best[at + 1]);
+        adjacent[at] = Math.max(match ? match + 1 : 0, adjacent[at + stride], best[at + 1]);
+      }
     }
-    for (const { indices, matches } of candidates) {
-      if (!matches.length) continue;
-      if (indices.length !== matches.length) throw new Error('saved and rendered groups could not be matched');
-      indices.forEach((i, n) => { groups[i] = matches[n]; });
-    }
-    const matched = groups.filter(Boolean);
-    if (matched.some((el, i) => i && !(matched[i - 1].compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING))) {
-      throw new Error('saved and rendered group order differs');
+    for (let i = 0, j = 0, consecutive = false; i < saved.length && j < rendered.length;) {
+      const at = i * stride + j;
+      const score = (consecutive ? adjacent : best)[at];
+      if (!score) break;
+      if (matches(saved[i], rendered[j]) && score === weight + adjacent[at + stride + 1] + Number(consecutive)) {
+        groups[i++] = rendered[j++].el;
+        consecutive = true;
+      } else if (score === best[at + 1]) {
+        j++;
+        consecutive = false;
+      } else i++;
     }
     const box = (el) => Array.from(el.getClientRects(), ({ x, y, width, height }) => [x, y, width, height]).flat();
     const original = elements.map(box);
@@ -46,13 +49,23 @@ export function wrapperTrial({ state, saved, animated, index, keep }) {
     else el.setAttribute('style', style);
     state.trial = null;
   }
-  if (!state.shown[index]) return 'unrendered';
   const el = state.groups[index];
+  if (!el) return 'unmatched';
   if (!el.isConnected) throw new Error('rendered groups changed during measurement');
   const css = getComputedStyle(el);
+  const semantic = el.localName !== 'div' || el.matches('[id], [role], [aria-label], [aria-labelledby], [title]');
+  if (!state.shown[index]) {
+    // A group's own display:none is a veto, even if an ancestor is hidden
+    // too. An ancestor's display:none alone provides no evidence either way.
+    if (!semantic && css.display !== 'none') {
+      for (let parent = el.parentElement; parent; parent = parent.parentElement) {
+        if (getComputedStyle(parent).display === 'none') return 'hidden-by-ancestor';
+      }
+    }
+    return 'unrendered';
+  }
   // Paint, clipping and semantics are not reliably detected by box deltas.
-  if (el.localName !== 'div' || el.matches('[id], [role], [aria-label], [aria-labelledby], [title]') ||
-      !el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true, contentVisibilityAuto: true }) ||
+  if (semantic || !el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true, contentVisibilityAuto: true }) ||
       css.backgroundColor !== 'rgba(0, 0, 0, 0)' || css.backgroundImage !== 'none' ||
       ['Top', 'Right', 'Bottom', 'Left'].some((side) => parseFloat(css[`border${side}Width`]) > 0) ||
       css.borderImageSource !== 'none' || css.boxShadow !== 'none' || css.outlineStyle !== 'none' ||
