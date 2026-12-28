@@ -43,8 +43,13 @@ run)
     : > "$first.log"
   fi
   capture_args=(--producer-package "$package"); while IFS= read -r arg; do capture_args+=("$arg"); done < <(jq -r '.capture_args[]' "$client")
+  package_file=$(node "$here/client-cache.mjs" "$package" 2> >(tee -a "$first.log" >&2))
+  npm_env=()
+  if [ "$package_file" = "$package" ] && [[ "$package" = http://* || "$package" = https://* ]]; then
+    npm_env=(env -u npm_config_cache -u NPM_CONFIG_CACHE)
+  fi
   capture_source() {
-    node "$here/gate-env.mjs" "$gate" npx --yes "--package=$package" -- node "$here/playwright.mjs" \
+    node "$here/gate-env.mjs" "$gate" "${npm_env[@]}" npx --yes "--package=$package_file" -- node "$here/playwright.mjs" \
       "$(jq -r .executable "$client")" "$url" --output "$first-source" "${capture_args[@]}" "$@" 2>&1 | tee -a "$first.log" >&2
   }
   status=0

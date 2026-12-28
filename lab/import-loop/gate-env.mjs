@@ -1,6 +1,7 @@
 // Gate processes need the toolchain, not the operator's GitHub credentials.
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { isEntry } from './entry.mjs';
 
@@ -13,9 +14,12 @@ export function gateImportEnv(env, home) {
   };
 }
 
+export const npmCacheDir = (env = process.env) => path.resolve(env.npm_config_cache || env.NPM_CONFIG_CACHE || env.IMPORT_LOOP_NPM_CACHE || path.join(env.HOME || os.homedir(), '.npm'));
+
 export function privateGateEnv(work, env = process.env) {
   fs.mkdirSync(work, { recursive: true });
-  return gateImportEnv(env, fs.mkdtempSync(path.join(path.resolve(work), '.gate-home-')));
+  // Remember the caller's cache through nested private gate homes.
+  return { ...gateImportEnv(env, fs.mkdtempSync(path.join(path.resolve(work), '.gate-home-'))), IMPORT_LOOP_NPM_CACHE: npmCacheDir(env) };
 }
 
 // Shell entry points use the same boundary as Node callers.
