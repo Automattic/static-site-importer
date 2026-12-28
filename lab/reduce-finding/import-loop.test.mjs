@@ -44,6 +44,11 @@ if [[ "$1" == */gates/reimport.sh ]]; then
 fi
 exec /bin/bash "$@"
 `, { mode: 0o755 });
+    fs.writeFileSync(path.join(dir, 'curl'), `#!/bin/bash
+while [[ $# -gt 0 && "$1" != --output ]]; do shift; done
+[[ "$1" == --output && -n "$2" ]] || exit 1
+tar -czf "$2" -C "$ENGINE_ROOT" php-transformer
+`, { mode: 0o755 });
     // The first attempt can fail before export. The retry must reuse its work.
     fs.writeFileSync(path.join(dir, 'npx'), `#!/bin/bash
 # Match the Playwright launcher after npx's options, then read its output flag.
