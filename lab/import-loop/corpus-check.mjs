@@ -16,7 +16,7 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { INSTRUCTIONS_CELL, metricChanges, metricRegressions, metricSummary, metricUnmeasured, phpMatches } from './corpus-metrics.mjs';
-import { baselineDir, staleBaselines, wordpressMatches } from './corpus.mjs';
+import { baselineDir, captureIdentity, staleBaselines, wordpressMatches } from './corpus.mjs';
 import { useStudio, wordpressVersion } from './studio.mjs';
 import { pooled, running } from './lib.mjs';
 import { splitFlaky } from './flake.mjs';
@@ -51,7 +51,15 @@ const refutationNote = (comments, marker, head) => {
   const note = body && JSON.parse(body.slice(marker.length, body.indexOf(' -->')));
   return note?.head === head ? note : null;
 };
-export const corpusRefutation = (comments, head) => refutationNote(comments, CORPUS_NOTE, head)?.regressed ?? null;
+export function corpusRefutation(comments, head, corpus) {
+  const regressed = refutationNote(comments, CORPUS_NOTE, head)?.regressed ?? null;
+  if (!corpus || !regressed) return regressed;
+  const current = regressed.filter(({ site, capture }) => {
+    try { return !capture || capture === captureIdentity(path.join(corpus, site, 'capture')); }
+    catch { return true; } // An unreadable capture is not evidence of a recapture.
+  });
+  return current.length ? current : null;
+}
 // The added lines (`file:line`) that name the imported site.
 export const namesRefutation = (comments, head) => refutationNote(comments, NAMES_NOTE, head)?.lines ?? null;
 export const namesNote = (head, lines) => [
@@ -91,13 +99,14 @@ export function corpusStatus({ failing, reasons, structure = [], flaky = [], pre
   return { state: 'success', description: `${namingUnmeasured(`no regression on ${count} corpus sites`, unbaselined)}${flickered}${moved}`.slice(0, STATUS_LIMIT) };
 }
 
+// Each regressed site may carry the capture identity from its replay baseline.
 export const corpusNote = (head, regressed, baseline) => [
   `${CORPUS_NOTE}${JSON.stringify({ head, regressed })} -->`,
   `Import loop refuted head \`${head.slice(0, 8)}\`: replaying the frozen capture corpus with it (static-site-importer \`lab/import-loop/corpus.mjs\`) makes other sites worse than the pass's trunk and release (baseline \`${path.basename(baseline)}\`):`,
   '',
   ...regressed.map((r) => `- ${r.site}: ${r.cells.map((c) => `\`${c}\``).join(', ')}`),
   '',
-  'A fix must leave every corpus site no worse. The next pass reworks this head on its branch.',
+  'A fix must leave every corpus site no worse. Triage reworks this head if any of these refusals still count.',
 ].join('\n');
 
 // The comment on a confirmed head that ran other over-budget blockers further
@@ -298,8 +307,15 @@ export async function corpusCheck({ corpus, sites, triage, here, log, heads, run
     head.verdict.structure = outcome.structure;
     head.verdict.flaky = outcome.flaky;
     head.verdict.preexisting = outcome.preexisting;
-    if (outcome.regressed.length) head.verdict.failing.push({ corpus: outcome.regressed, baseline });
-    else if (outcome.rebaseline.length) head.verdict.reasons.push(`corpus baseline needs a rebaseline: ${outcome.rebaseline.map((r) => `${r.site} (measured on ${r.baseline}, now ${r.measured})`).join(', ')}`.slice(0, 500));
+    if (outcome.regressed.length) {
+      // Use the replay's baseline identity: the files may have since been replaced.
+      const captures = new Map(result.sites.map((s) => [s.site, s.capture]));
+      const corpus = outcome.regressed.map((r) => {
+        const capture = captures.get(r.site);
+        return capture ? { ...r, capture } : r;
+      });
+      head.verdict.failing.push({ corpus, baseline });
+    } else if (outcome.rebaseline.length) head.verdict.reasons.push(`corpus baseline needs a rebaseline: ${outcome.rebaseline.map((r) => `${r.site} (measured on ${r.baseline}, now ${r.measured})`).join(', ')}`.slice(0, 500));
     else if (outcome.unmeasured.length) head.verdict.reasons.push(`corpus replay could not measure: ${outcome.unmeasured.join('; ').slice(0, 500)}`);
   }), Math.max(1, Number(concurrency) || 1));
   for (const head of measured) if (replayed.has(head)) summary.heads.push(replayed.get(head));

@@ -252,6 +252,7 @@ export async function replayCorpus(mode, args, evaluate) {
       } else {
         Object.assign(result, compareCells(expected.cells, result.cells));
         result.baseline_metrics = expected.metrics ?? null;
+        result.capture = expected.capture;
         // Page weight and import instructions worse than the baseline's beyond their noise floor.
         result.regressions.push(...metricRegressions(result.baseline_metrics, result.metrics));
         result.unmeasured.push(...metricUnmeasured({ baseline: result.baseline_metrics, head: result.metrics }));
