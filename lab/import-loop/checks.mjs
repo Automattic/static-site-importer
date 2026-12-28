@@ -395,15 +395,32 @@ export function captureCoverageFindings(receipt, templateReport) {
 // declares linked routes the capture never meant to export: one the source
 // answers 404, or a sampled-out member of a captured template. Those are already
 // reported (captureCoverageFindings' `coverage`), so they are not lost. Any other
-// omission stays unexported. Sampled members match by full URL: an omitted query
-// variant must not hide its lost page.
+// omission stays unexported unless it was declared only in the discovery
+// inventory and is already a template-sampling blocker. Match omissions by
+// full URL: an omitted query variant must not hide a lost page.
 const routeKey = (route, url) => new URL(route, url).pathname.replace(/(.)\/$/, '$1');
-export const unexportedRoutes = (held, parity, url, coverage = []) => {
+export const unexportedRoutes = (held, parity, url, coverage = [], reference = null) => {
   const reported = (name) => coverage.filter(({ check }) => check === name).flatMap(({ evidence }) => evidence.routes);
   const keys = new Set([...held, ...reported('capture_routes_absent').map((r) => r.url)].map((route) => routeKey(route, url)));
   const sampled = new Set(reported('capture_routes_uncompared').filter(({ status }) => status === 'omitted').map((r) => sourceKey(r.url)));
-  const declared = [...(parity?.scores || []), ...(parity?.pending || [])].map((s) => s.route);
-  return [...new Set(declared.filter((route) => !keys.has(routeKey(route, url)) && !sampled.has(sourceKey(new URL(route, url)))))].sort();
+  const discoveryOnly = new Set();
+  const keyOf = (route) => sourceKey(new URL(route, url));
+  if (Array.isArray(reference?.scope?.sourceUrls) && Array.isArray(reference.scope.cells) && Array.isArray(reference.entries)) {
+    // Compare emits pending rows from the broad source URL inventory, which
+    // includes links never selected for capture. The cells and entries are
+    // the narrower frozen compare scope. Don't treat an admitted cell as an
+    // omission, even if the receipt also records a sampling diagnostic.
+    const inventory = new Set(reference.scope.sourceUrls.map(keyOf));
+    const frozen = new Set([...reference.scope.cells, ...reference.entries].map((row) => row.sourceUrl ?? row.route).filter(Boolean).map(keyOf));
+    const failed = new Set(reported('capture_routes_missing').map((r) => keyOf(r.url)));
+    for (const { url: omitted, code } of reported('capture_routes_omitted')) {
+      if (code !== 'route_omitted_by_template_sampling') continue;
+      const key = keyOf(omitted);
+      if (inventory.has(key) && !frozen.has(key) && !failed.has(key)) discoveryOnly.add(key);
+    }
+  }
+  const declared = [...(parity?.scores || []), ...(parity?.pending || []).filter(({ route }) => !discoveryOnly.has(keyOf(route)))].map((s) => s.route);
+  return [...new Set(declared.filter((route) => !keys.has(routeKey(route, url)) && !sampled.has(keyOf(route))))].sort();
 };
 
 // Form controls a page renders, counted by tag and type: the exported page
@@ -876,7 +893,7 @@ async function measureImport(args, getClient, freezeReference) {
   const drift = referenceDrift(capture, args.url).filter(({ route }) => !measured.gated.includes(route));
   const drifted = new Set(drift.map(({ route, width }) => `${route}@${width}`));
   for (const { route, width, subject, evidence } of drift) report({ stage: 'capture', check: 'capture_reference_drift', owner_repo: compareClient.owner_repo, subject, evidence, route, width });
-  const unexported = !wholeVisual ? [] : unexportedRoutes(captureRoutes(captureRoot), parity, args.url, captureCoverage);
+  const unexported = !wholeVisual ? [] : unexportedRoutes(captureRoutes(captureRoot), parity, args.url, captureCoverage, measured.reference);
   if (parity && !unexported.length && wholeVisual) measuredCheck('capture_route_unexported');
   if (!wholeVisual && args.inherit) coverage.push(...(args.inherit.coverage || []).filter(({ check }) => check === 'capture_route_unexported'));
   if (unexported.length) report({ stage: 'capture', check: 'capture_route_unexported', measured: false, subject: 'portable_site', evidence: { routes: unexported, held: captureRoutes(captureRoot).length } });

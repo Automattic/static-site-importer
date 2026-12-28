@@ -1,11 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { importTimeFindings, measurePage, pageWeight, pageWeightFindings, resourceProducer } from '../performance.mjs';
+import { aloneRecord, importTimeFindings, measurePage, pageWeight, pageWeightFindings, resourceProducer } from '../performance.mjs';
 import { QUALITY } from '../quality.mjs';
 
 const fixture = path.join(path.dirname(fileURLToPath(import.meta.url)), 'fixtures', 'performance');
@@ -140,7 +141,7 @@ test('page_weight reports plugin runtime bytes without charging them to the budg
 // run.json (step timings live only there).
 const GiB = 1024 ** 3;
 const step = (name, seconds, calls = 1) => ({ step: name, ms: seconds * 1000, calls });
-function importedSite(t, { pages, phases, pageMs, pageCpu, composeCpu, peak, compose = [], compile = [], materialize, receipt = true }) {
+function importedSite(t, { pages, phases, pageMs, pageCpu, composeCpu, peak, compose = [], compile = [], materialize, receipt = true, sharedPlan = false }) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'import-budget-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const ids = Array.from({ length: pages }, (_, i) => (i ? `website/p${i}/index.html` : 'website/index.html'));
@@ -152,6 +153,7 @@ function importedSite(t, { pages, phases, pageMs, pageCpu, composeCpu, peak, com
   if (peak) observations.peak_memory_bytes = peak;
   const run = path.join(dir, 'wp-content/static-site-importer/direct-artifact-imports/.ssi-artifact-run-direct-abc');
   fs.mkdirSync(run, { recursive: true });
+  if (sharedPlan) fs.writeFileSync(path.join(run, 'shared-plan.json'), '{}');
   if (receipt) {
     fs.mkdirSync(path.join(dir, '.studio-import'));
     fs.writeFileSync(path.join(dir, '.studio-import/receipt.log'), 'Importing...\n' + JSON.stringify({ schema: 'static-site-importer/import-cli-receipt/v1', status: 'completed', response: { success: true, artifact_run: { ...artifact_run, ...observations } } }) + '\n');
@@ -238,15 +240,46 @@ test('import budgets report what the hosted importer would fail on', async (t) =
     ...[
       ['passes when each page is under the limit alone', { p5: 7_000, p3: 6_500 }],
       ['fails on the page that is over the limit alone too', { p5: 7_000, p3: 10_500 }, { route: '/p3/', value: 10_500 }],
+      ['reports the slowest alone when both were timed and are over', { p5: 10_500, p3: 10_750 }, { route: '/p3/', value: 10_750 }],
       ['keeps its recorded time when it was not timed alone', null, { route: '/p5/', value: 12_000 }],
     ].map(([name, alone, over]) => ({
       name: `a page over the limit during the import ${name}`,
       site: () => {
         const site = importedSite(t, { pages: 10, phases: fastPhases, pageMs: () => 13_000, pageCpu: (i) => (i === 5 ? 12_000 : i === 3 ? 11_000 : 6_000), composeCpu: 30_000, peak: { max: 0.5 * GiB } });
-        if (alone) fs.writeFileSync(path.join(site, '.studio-import/page-compile-alone.json'), JSON.stringify(Object.fromEntries(Object.entries(alone).map(([page, ms]) => [`website/${page}/index.html`, ms]))));
+        if (alone) fs.writeFileSync(aloneRecord(site), JSON.stringify(Object.fromEntries(Object.entries(alone).map(([page, ms]) => [`website/${page}/index.html`, ms]))));
         return site;
       },
       findings: over ? [{ check: 'page_compile', owner_repo: 'blocks-engine', subject: 'page_compile', route: over.route, measure: { value: over.value, limit: QUALITY.page_compile_ms } }] : [],
+    })),
+    ...[
+      ['stops when the first page is still over', [10_500, 10_750, 8_000], 1, { route: '/p5/', value: 10_500 }],
+      ['clears the first page and stops when the second is still over', [9_000, 10_500, 8_000], 2, { route: '/p3/', value: 10_500 }],
+      ['keeps going until all pages are cleared', [9_000, 10_000, 8_000], 3],
+    ].map(([name, alone, runs, over]) => ({
+      name: `re-timing ${name}`,
+      site: () => {
+        const cpu = [6_000, 12_000, 6_000, 13_000, 6_000, 14_000];
+        const site = importedSite(t, { pages: cpu.length, phases: fastPhases, pageMs: (i) => 20_000 - i * 1000, pageCpu: (i) => cpu[i], peak: { max: 0.5 * GiB }, sharedPlan: true });
+        const pages = ['p5', 'p3', 'p1'].map((page) => `website/${page}/index.html`);
+        const times = Object.fromEntries(pages.map((page, i) => [page, alone[i]]));
+        const wpCli = path.join(site, 'stub-wp');
+        const calls = path.join(site, 'wp-calls.log');
+        fs.writeFileSync(wpCli, `#!/usr/bin/env node
+const fs = require('node:fs');
+const page = process.argv.at(-1);
+fs.appendFileSync(${JSON.stringify(calls)}, page + '\\n');
+console.log(JSON.stringify({ cpu_ms: ${JSON.stringify(times)}[page] }));
+`, { mode: 0o755 });
+        execFileSync(process.execPath, [fileURLToPath(new URL('../page-compile-alone.mjs', import.meta.url)), site, wpCli]);
+        const retimed = pages.slice(0, runs);
+        assert.deepEqual(fs.readFileSync(calls, 'utf8').trim().split('\n'), retimed);
+        assert.deepEqual(JSON.parse(fs.readFileSync(aloneRecord(site), 'utf8')), Object.fromEntries(retimed.map((page) => [page, times[page]])));
+        return site;
+      },
+      findings: over ? [{ check: 'page_compile', owner_repo: 'blocks-engine', subject: 'page_compile', route: over.route, measure: { value: over.value, limit: QUALITY.page_compile_ms } }] : [],
+      evidence: (by) => {
+        if (over) assert.deepEqual([by.page_compile.alone_cpu_ms, by.page_compile.pages_over], [over.value, alone.length - (runs - 1)]);
+      },
     })),
     ...[
       ['no CPU times', undefined],

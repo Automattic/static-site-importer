@@ -364,7 +364,7 @@ log(['compare', ...cells.map(({ route, width }) => route + '@' + width)].join(' 
 const pending = (c) => state().compare === c.route + '@' + c.width;
 const entries = (list) => list.map(({ route, width }) => ({ stage: 'materialization', route, viewport: width, state: 'baseline', profile: 'desktop' }));
 fs.mkdirSync(capture + '/compare/materialization', { recursive: true });
-fs.writeFileSync(capture + '/compare/materialization/report.json', JSON.stringify({ scores: entries(cells.filter((c) => !pending(c))).map((c) => ({ ...c, pass: true, failures: [] })), pending: entries(cells.filter(pending)).map((c) => ({ ...c, reason: 'Observation HTTP 500' })) }));
+fs.writeFileSync(capture + '/compare/materialization/report.json', JSON.stringify({ scores: entries(cells.filter((c) => !pending(c))).map((c) => ({ ...c, pass: true, failures: [] })), pending: [...entries(cells.filter(pending)).map((c) => ({ ...c, reason: 'Observation HTTP 500' })), ...(state().declared || []).map((route) => ({ route }))] }));
 `);
   const probes = {
     'editor.mjs': `export async function editorPages(url, site, cli, report, cells, widths, capture, derived, sources, { inspect = true, theme = true, themeOnlyRoutes, onThemeError } = {}) {
@@ -518,6 +518,34 @@ test('tools gate: an unmeasured target is evaluated on its own check and cells, 
     imported(about);
     assert.deepEqual(held({ authoring: 'siblings' }), [['/', '/about/'], []], 'the import does not hold it');
   });
+});
+
+test('route export coverage measures past discovery-only template omissions', async (t) => {
+  const { full, write } = await servedPass(t);
+  const source = 'https://pass.example/';
+  const [omitted, frozen, lost] = ['recipes/cinnamon', 'recipes/lemon', 'recipes/oat'].map((route) => source + route);
+  const routes = ['', 'about/'].map((route) => ({ path: `website/${route}index.html`, url: source + route }));
+  write('capture/capture-receipt.json', {
+    producer: { name: 'data-liberation', version: '1.0.0' },
+    captureOptions: { routeLimit: 'templates', templateClusters: true },
+    routes,
+    discoveryDiagnostics: [omitted, frozen].map((url) => ({ url, code: 'route_omitted_by_template_sampling' })),
+  });
+  const cells = [...routes.map(({ url }) => url), frozen].map((sourceUrl) => ({ sourceUrl, viewport: 390 }));
+  write('capture/fidelity-reference.json', { scope: { sourceUrls: [...cells.map((c) => c.sourceUrl), omitted, lost], cells }, entries: [] });
+  const check = 'capture_route_unexported';
+  const scope = [{ check, cells: [{ route: null, width: null }] }];
+  const measured = full({ declared: [`${omitted}/`] }, scope);
+  assert.deepEqual(measured.coverage.find((entry) => entry.check === check), { check, status: 'measured' });
+  assert.ok(!measured.findings.some((finding) => finding.check === check));
+
+  const result = full({ declared: [omitted, frozen, lost, `${omitted}?sort=new`] });
+  const budget = result.findings.find((finding) => finding.check === 'capture_routes_omitted');
+  assert.equal(budget.severity, 'blocker');
+  assert.deepEqual(budget.evidence.routes.map(({ url }) => url), [omitted, frozen]);
+  const gap = result.findings.find((finding) => finding.check === check);
+  assert.equal(gap.measured, false);
+  assert.deepEqual(gap.evidence.routes, [`${omitted}?sort=new`, frozen, lost]);
 });
 
 test('tools gate: an evaluation has its own time limit once it holds the lock', async (t) => {
