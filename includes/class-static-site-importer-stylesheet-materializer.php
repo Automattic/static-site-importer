@@ -54,8 +54,8 @@ class Static_Site_Importer_Stylesheet_Materializer {
 		$partition = self::partition_overlays( $provider_layout_overlays );
 		// Overlays carry site-root asset paths (a captured button sprite, say);
 		// publish them as asset URLs relative to the stylesheet that serves them.
-		$provider = static fn( array $overlays, string $field, string $theme_base ): string => self::rewrite_css_asset_urls( self::provider_layout_overlay_css( $overlays, $field ), $assets, $theme_base );
-		$shared   = $partition['shared'];
+		$provider    = static fn( array $overlays, string $field, string $theme_base ): string => self::rewrite_css_asset_urls( self::provider_layout_overlay_css( $overlays, $field ), $assets, $theme_base );
+		$shared      = $partition['shared'];
 		$overlay_css = array();
 		foreach ( $partition['forms'] as $scope => $overlays ) {
 			$content = $provider( $overlays, 'context_css', '../../' ) . $provider( $overlays, 'css', '../../' );
