@@ -256,7 +256,9 @@ async function confirmTrunk(out, scope) {
 }
 const base = baseSite ? await measureBase('before', checks) : before;
 const flags = acceptanceConfirmation(base, after.measuredResult, args.signature, decision, repro);
-const sides = [{ side: 'candidate', state: after.measuredResult, cells: decision.cells }, { side: 'trunk', state: base, cells: decision.cells }];
+const { cells: selectedCells, visual_cells } = decision;
+const logScope = { cells: selectedCells, visual_cells };
+const sides = [{ side: 'candidate', state: after.measuredResult, ...logScope }, { side: 'trunk', state: base, ...logScope }];
 const routed = (list) => list.filter((cell) => routeOf(cell) != null);
 const ownScope = client && finding ? [ownFindingScope(finding, decision)] : [];
 let pair = null;

@@ -418,24 +418,27 @@ function gapReason(evidence) {
 }
 const withSubject = (subject, evidence) => [subject, gapReason(evidence)].filter(Boolean).join(': ');
 
-// What one measurement could not measure in `cells`: { measurement, cell, reason }.
+// What one measurement could not measure in scope: { measurement, cell, reason }.
 // `checks`: the checks whose missing coverage counted against the candidate;
 // `ownCheck`: the finding's own, which has to open its derived pages.
-function gapEntries({ state, cells, checks = [], ownCheck }) {
+function gapEntries({ state, cells, visual_cells, checks = [], ownCheck }) {
+  const visualCells = visualCellsOf({ cells, visual_cells });
   const entries = [];
   const add = (measurement, cell, reason) => entries.push({ measurement, cell: `${routeOf(cell) ?? '*'}@${cell.width ?? '*'}`, reason });
   for (const finding of state.findings) {
     const drift = finding.check === 'capture_reference_drift';
     if (finding.measured !== false && !drift) continue;
-    for (const o of finding.occurrences) if (inScope(cells, o)) add(measurementOf(finding), o, withSubject(drift ? `${finding.check} ${finding.subject}` : finding.subject, o.evidence));
+    const measurement = measurementOf(finding);
+    for (const o of finding.occurrences) if (inScope(measurement === 'visual_parity' ? visualCells : cells, o)) add(measurement, o, withSubject(drift ? `${finding.check} ${finding.subject}` : finding.subject, o.evidence));
   }
   const routed = uniqueCells(cells.filter((cell) => routeOf(cell) != null).map(asCell));
   const absent = new Set(routed.map(routeOf).filter((route) => !holdsRoute(state, route)));
   for (const route of absent) add('route', { route }, 'The import does not hold this route');
   if (ownCheck) for (const { route } of routed) if (!absent.has(route) && !readsRoute(state, route, ownCheck)) add(ownCheck, { route }, 'The check did not open this derived page');
   // A cell a capture finding explains (an unready source) has no unmeasured finding.
-  for (const cell of routed) {
-    if (cell.width == null || absent.has(cell.route) || !state.visual.length) continue;
+  // An explicit visual scope also tells us to expect results if none were recorded.
+  for (const cell of uniqueCells(visualCells.map(asCell))) {
+    if (cell.route == null || cell.width == null || !holdsRoute(state, cell.route) || (!visual_cells && !state.visual.length)) continue;
     const seen = visualFor(state, cell);
     if (seen?.verified || entries.some((entry) => entry.measurement === 'visual_parity' && entry.cell === keyOf(cell))) continue;
     add('visual_parity', cell, !seen ? 'No visual cell recorded' : gapReason(seen.pending)
@@ -461,13 +464,13 @@ const clip = (text, limit) => {
 };
 const oneLine = (text) => clip(withoutPages(plain(text)), GAP_REASON);
 // The gate log's account of what acceptance could not measure. `sides`: each
-// measurement as { side, state, cells }, the deciding ones first. Equal reasons
+// measurement as { side, state, cells, visual_cells? }, the deciding ones first. Equal reasons
 // share a line; `left_out` counts the gaps no line names.
 export function unmeasuredLines(sides, result, ownCheck = null) {
   const unseen = (when, trunk) => result.confirmation_unmeasured.filter((flag) => flag.paired[when]?.not_observed && (!trunk || flag.trunk === trunk)).map((flag) => flag.measurement);
   const checks = { candidate: [ownCheck], candidate_retry: unseen('after'), trunk: unseen('before', 'first'), trunk_retry: unseen('before', 'retry') };
   const groups = new Map();
-  for (const { side, state, cells } of sides) for (const { measurement, cell, reason } of gapEntries({ state, cells, checks: checks[side], ownCheck })) {
+  for (const { side, ...scope } of sides) for (const { measurement, cell, reason } of gapEntries({ ...scope, checks: checks[side], ownCheck })) {
     const key = JSON.stringify([side, measurement, oneLine(reason)]);
     groups.set(key, (groups.get(key) ?? new Set()).add(cell));
   }

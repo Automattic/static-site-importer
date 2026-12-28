@@ -869,8 +869,10 @@ test('the gate log names what acceptance could not measure, with the recorded re
   const covered = [{ check: 'editor', status: 'measured' }];
   const many = Array.from({ length: 9 }, (_, i) => `/p${i}/`);
   const line = (measurement, names, reason) => `import-loop-gate unmeasured side=candidate_retry measurement=${measurement} cells=${names} reason=${JSON.stringify(reason)}`;
-  for (const { label, cells = at('/'), findings = [], visual = cells.map((c) => cell(c.route, 1440)), held = cells.map((c) => c.route), coverage = covered, flags = [], expected } of [
+  for (const { label, cells = at('/'), visual_cells, findings = [], visual = cells.map((c) => cell(c.route, 1440)), held = cells.map((c) => c.route), coverage = covered, flags = [], expected } of [
     { label: 'everything measured', expected: [] },
+    { label: 'visual gaps only in visual scope', cells: at('/', '/missing/', '/skipped/'), visual_cells: at('/', '/missing/'), visual: [cell('/', 1440)],
+      findings: [gap('editor', 'block_editor', 'Timeout', at('/skipped/'))], expected: [line('editor', '/skipped/@1440', 'block_editor: Timeout'), line('visual_parity', '/missing/@1440', 'No visual cell recorded')] },
     { label: 'equal reasons share a line', cells: at('/', '/about/'), findings: [gap('editor', 'block_editor', 'Timeout\n  \u001b[2mwaiting\u001b[22m', at('/', '/about/'))], expected: [line('editor', '/@1440,/about/@1440', 'block_editor: Timeout waiting')] },
     { label: 'one error on different pages', cells: at('/', '/about/'), findings: ['', 'about/'].map((page) => gap('visual_parity', 'x', `net::ERR_CONNECTION_REFUSED at http://localhost:8881/${page}`, at(`/${page}`))), expected: [line('visual_parity', '/@1440,/about/@1440', 'x: net::ERR_CONNECTION_REFUSED at http://localhost:8881/…')] },
     { label: 'an asset that failed', findings: [gap('visual_parity', 'x', 'HTTP 404 http://localhost:8881/a/b.woff2?ver=1', at('/'))], expected: [line('visual_parity', '/@1440', 'x: HTTP 404 http://localhost:8881/a/b.woff2?ver=1')] },
@@ -882,7 +884,7 @@ test('the gate log names what acceptance could not measure, with the recorded re
     { label: 'a check that opened no page', coverage: [{ check: 'editor', status: 'unmeasured', reason: 'No page' }], flags: [{ measurement: 'editor', trunk: 'first', paired: { after: { not_observed: true } } }], expected: [line('editor', '*@*', 'unmeasured: No page')] },
     { label: 'more cells than a line names', cells: at(...many), findings: [gap('editor', 'x', 'y', at(...many))], expected: [line('editor', many.slice(0, 6).map((r) => `${r}@1440`).join(','), 'x: y'), 'import-loop-gate unmeasured left_out=3'] },
     { label: 'more reasons than the log lists', findings: many.concat(many).map((_, i) => gap('editor', 'x', `r${i}`, at('/'))), expected: [...Array.from({ length: 12 }, (_, i) => line('editor', '/@1440', `x: r${i}`)), 'import-loop-gate unmeasured left_out=6'] },
-  ]) assert.deepEqual(unmeasuredLines([{ side: 'candidate_retry', state: { routes: held, findings, visual, coverage }, cells }], { confirmation_unmeasured: flags }), expected, label);
+  ]) assert.deepEqual(unmeasuredLines([{ side: 'candidate_retry', state: { routes: held, findings, visual, coverage }, cells, visual_cells }], { confirmation_unmeasured: flags }), expected, label);
 });
 
 test('the gate log says what got worse, from the comparison that decided the verdict', () => {
