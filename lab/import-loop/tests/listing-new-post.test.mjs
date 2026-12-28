@@ -42,6 +42,7 @@ async function fixture(t, mode, run) {
       post_tag: [{ id: 13, url: 'https://wp.invalid/labels/one/' }],
       author: [{ id: 14, url: 'https://wp.invalid/writers/one/' }],
     } : {},
+    past_dates: mode === 'past-month' ? ['https://wp.invalid/journal/'] : [],
   };
   const server = http.createServer(async (req, res) => {
     if (req.method === 'POST') {
@@ -78,7 +79,7 @@ async function fixture(t, mode, run) {
     return result;
   });
   await run(measure);
-  assert.equal(publications, ['related', 'teaser', 'filtered', 'member'].includes(mode) ? 0 : 1);
+  assert.equal(publications, ['related', 'teaser', 'filtered', 'member', 'past-month'].includes(mode) ? 0 : 1);
   assert.equal(cleanups, 1);
   assert.equal(published, false);
 }
@@ -99,7 +100,7 @@ for (const [mode, widths] of [['fixed', [1440, 390]], ['live', []], ['phone-fixe
   }));
 }
 
-for (const mode of ['related', 'teaser', 'filtered', 'member']) {
+for (const mode of ['related', 'teaser', 'filtered', 'member', 'past-month']) {
   test(`${mode} selection is not probed`, async (t) => fixture(t, mode, async (measure) => {
     assert.deepEqual((await measure()).result, { findings: [], measured: true, listings: 0 });
   }));
