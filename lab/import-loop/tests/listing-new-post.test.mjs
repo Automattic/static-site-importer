@@ -21,7 +21,7 @@ const links = '<main><a href="/entry-a/">First</a><a href="/entry-b/">Second</a>
 async function fixture(t, mode, run) {
   const captureRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'listing-probe-'));
   t.after(() => fs.rmSync(captureRoot, { recursive: true, force: true }));
-  const files = mode === 'related' ? { 'entry-a': links.replace('/entry-a/', '/entry-c/') } : mode === 'teaser' ? { '': links } : { journal: links };
+  const files = mode === 'related' ? { 'entry-a': links.replace('/entry-a/', '/entry-c/') } : mode === 'teaser' ? { '': links } : mode === 'filtered' ? { journal: links.replace('/entry-a/', '/entry-c/') } : { journal: links };
   if (mode === 'archives') Object.assign(files, { 'topics/one': '', 'labels/one': '', 'writers/one': '' });
   const routes = Object.entries(files).map(([route, html]) => {
     const file = `website/${route ? `${route}/` : ''}index.html`;
@@ -73,7 +73,7 @@ async function fixture(t, mode, run) {
     return result;
   });
   await run(measure);
-  assert.equal(publications, ['related', 'teaser'].includes(mode) ? 0 : 1);
+  assert.equal(publications, ['related', 'teaser', 'filtered'].includes(mode) ? 0 : 1);
   assert.equal(cleanups, 1);
   assert.equal(published, false);
 }
@@ -94,7 +94,7 @@ for (const [mode, widths] of [['fixed', [1440, 390]], ['live', []], ['phone-fixe
   }));
 }
 
-for (const mode of ['related', 'teaser']) {
+for (const mode of ['related', 'teaser', 'filtered']) {
   test(`${mode} selection is not probed`, async (t) => fixture(t, mode, async (measure) => {
     assert.deepEqual((await measure()).result, { findings: [], notApplicable: true });
   }));

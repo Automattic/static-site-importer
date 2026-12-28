@@ -72,6 +72,9 @@ function listingTargets({ captureRoot, receipt, sourceUrl, wpUrl, importedRoutes
       if (postRoutes.has(key) || postRoutes.has(routeKey(source))) continue;
       const website = path.join(captureRoot, 'website');
       const { posts, paginated } = listingLinks(readCaptureHtml(website, path.join(captureRoot, row.path)), source, new URL(sourceRoute, source.origin), postRoutes);
+      // The inventory is newest first. A list without the newest posts shows
+      // one author's, one subject's or picked posts: a new post may not belong.
+      if (!inventory.posts.slice(0, 2).every(({ id }) => posts.has(id))) continue;
       if (posts.size < 2 || (!paginated && row.path === entry && posts.size < inventory.posts.length)) continue;
     }
     const declined = importReport?.diagnostics?.find((d) => (d.type === DECLINED || d.code === DECLINED) &&
