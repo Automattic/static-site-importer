@@ -385,15 +385,13 @@ export function notApplicableProbes(role, blocks, content) {
 }
 
 // Runs `checkPage` over `todo` in `tabs` parallel tabs, keeping `todo`'s
-// order. A page whose checks throw is reported through `failed(item, error)`
-// and its tab moves on in a fresh page: one page must not reject the whole
-// run, which closed the browser under the other tabs and reported their
-// in-flight checks as "Target page, context or browser has been closed".
+// order. When a page throws, its tab moves on in a fresh page instead of
+// rejecting the whole run and closing the browser under the other tabs.
 //
-// `checkPage` hands a probe that timed out to its third argument. Each such
-// probe runs once more after every tab has finished and closed, alone in a
-// fresh page: `checkPage(page, item, null, retry)` sets `retry.ran` when it
-// starts the probe. A retry that throws goes to `failed` with the retry.
+// Editor load timeouts and probes that `checkPage` defers through its third
+// argument share one retry list. They run alone in fresh pages after every
+// tab has closed. A whole-page retry fills the original result slot; a probe
+// retry sets `retry.ran` when it starts. Other page errors are reported at once.
 export async function checkPagesInTabs(todo, tabs, open, checkPage, failed) {
   const result = new Array(todo.length);
   const retries = [];
@@ -404,7 +402,8 @@ export async function checkPagesInTabs(todo, tabs, open, checkPage, failed) {
       while (next < todo.length) {
         const at = next++;
         try { result[at] = await checkPage(own, todo[at], (retry) => retries.push({ ...retry, item: todo[at] })); } catch (error) {
-          failed(todo[at], error);
+          if (error?.loadingEditor && timedOut(error)) retries.push({ wholePage: true, at, item: todo[at] });
+          else failed(todo[at], error);
           await own.close().catch(() => {});
           own = await open();
         }
@@ -416,8 +415,9 @@ export async function checkPagesInTabs(todo, tabs, open, checkPage, failed) {
     let own;
     try {
       own = await open();
-      await checkPage(own, retry.item, null, retry);
-      if (!retry.ran) throw new Error('the repeated page did not offer this probe');
+      const checked = await checkPage(own, retry.item, null, retry.wholePage ? null : retry);
+      if (retry.wholePage) result[retry.at] = checked;
+      else if (!retry.ran) throw new Error('the repeated page did not offer this probe');
     } catch (error) { failed(retry.item, error, retry); } finally { await own?.close().catch(() => {}); }
   }
   return result.filter(Boolean);
@@ -497,16 +497,18 @@ export async function editorPages(wpUrl, site, wpCli, report = () => {}, cells, 
       try { wp('post', 'update', String(ID), file, '--page_template='); } finally { unlinkSync(file); }
     };
     const checkPage = async (page, { ID, url }, retryLater, retry) => {
-      // The first attempt restored the post before its tab closed. Restore it
-      // again: a save still in flight then could have landed since.
+      // A load timeout happens before any edits. A probe's first attempt
+      // restored the post, but a save still in flight could have landed since.
       if (retry) restore(ID, retry.original);
-      await loadFront(page, new URL(`/wp-admin/post.php?post=${ID}&action=edit`, wpUrl).href);
-      // Ready, not non-empty: a page with no content (WooCommerce's Shop page)
-      // opens with zero blocks, and that is what an editor gets. The wait
-      // shares the navigation's budget: on a loaded runner an editor takes
-      // over 30s to boot, and a shorter wait reports a working editor as
-      // an unmeasured editor finding and refutes the fix under test.
-      await page.waitForFunction(() => window.wp?.data?.select('core/editor')?.__unstableIsEditorReady?.(), null, { timeout: 120_000 });
+      try {
+        await loadFront(page, new URL(`/wp-admin/post.php?post=${ID}&action=edit`, wpUrl).href);
+        // Ready, not non-empty: a page with no content (WooCommerce's Shop page)
+        // opens with zero blocks, and that is what an editor gets. The wait
+        // shares the navigation's budget: on a loaded runner an editor takes
+        // over 30s to boot, and a shorter wait reports a working editor as
+        // an unmeasured editor finding and refutes the fix under test.
+        await page.waitForFunction(() => window.wp?.data?.select('core/editor')?.__unstableIsEditorReady?.(), null, { timeout: 120_000 });
+      } catch (error) { throw Object.assign(error, { loadingEditor: true }); }
       const blocks = await page.evaluate(() => {
         const all = [];
         const walk = (list, depth, parent) => list.forEach((b) => {
@@ -566,7 +568,7 @@ export async function editorPages(wpUrl, site, wpCli, report = () => {}, cells, 
           // saved blocks. An interrupted probe is not one failing block.
           const measured = !error.unmeasured && (name !== 'editor_block_controls' || Number.isInteger(error.evidence?.count));
           const finding = { stage: 'editability', check: name, measured, owner_repo: 'blocks-engine', subject: name, route, width: 1440, evidence: image ? { image, error: evidence } : evidence };
-          if (!retry && timedOut(error)) retryLater({ key, original, image, finding });
+          if (retryLater && timedOut(error)) retryLater({ key, original, image, finding });
           else report(finding);
         }
       };
@@ -756,12 +758,13 @@ export async function editorPages(wpUrl, site, wpCli, report = () => {}, cells, 
     // Without `inspect`, the pages are only listed, for the theme checks.
     const result = !inspect ? todo.map(({ url }) => ({ route: new URL(url).pathname })) : await checkPagesInTabs(todo, Number(process.env.IMPORT_LOOP_EDITOR_TABS) || 4, open, checkPage, ({ url }, error, retry) => {
       // The probe never ran again, so nothing measured it: neither a pass nor a defect.
-      if (retry && !retry.ran) {
+      if (retry && !retry.wholePage && !retry.ran) {
         const evidence = triedTwice(`The second attempt did not reach the probe: ${error.message || error}`);
         report({ ...retry.finding, measured: false, evidence: retry.image ? { image: retry.image, error: evidence } : evidence });
         return;
       }
-      report({ stage: 'editability', check: 'editor', measured: false, subject: 'block_editor', route: new URL(url).pathname, width: 1440, evidence: String(error.message || error) });
+      const evidence = String(error.message || error);
+      report({ stage: 'editability', check: 'editor', measured: false, subject: 'block_editor', route: new URL(url).pathname, width: 1440, evidence: retry?.wholePage ? triedTwice(evidence) : evidence });
     });
     if (!theme) return result;
     const themeRoutes = result.map((p) => p.route);
