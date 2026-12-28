@@ -1,6 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { compareCells } from '../corpus.mjs';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { captureIdentity, compareCells } from '../corpus.mjs';
 
 const cell = (failures = [], verified = true) => ({ route: '/', width: 390, verified, pass: verified && !failures.length, scores: [{ state: 'default', profile: 'desktop', pass: !failures.length, failures }] });
 test('corpus compares classes per state: regression, improvement, unmeasured', () => {
@@ -16,13 +19,30 @@ test('corpus compares classes per state: regression, improvement, unmeasured', (
   assert.deepEqual(compareCells([cell()], [unknown]).regressions, ['/@390']);
 });
 
-test('a corpus refutation confirm records reworks that head only', async () => {
+test('a corpus refutation confirm records reworks only that head and its matching captures', async (t) => {
   const { corpusNote, corpusRefutation } = await import('../corpus-check.mjs');
-  const regressed = [{ site: 'bizcasual', cells: ['/@390'] }];
+  const regressed = [{ site: 'legacy-demo', cells: ['/@390'] }];
   const comments = [{ body: 'unrelated' }, { body: corpusNote('a'.repeat(40), regressed, '/c/.baselines/t-r') }];
   assert.deepEqual(corpusRefutation(comments, 'a'.repeat(40)), regressed);
   assert.equal(corpusRefutation(comments, 'b'.repeat(40)), null);
   assert.equal(corpusRefutation([{ body: 'unrelated' }], 'a'.repeat(40)), null);
+
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ssi-corpus-note-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const measured = [regressed[0].site, 'unchanged-demo', 'missing-demo'].map((site) => {
+    const capture = path.join(root, site, 'capture');
+    fs.mkdirSync(capture, { recursive: true });
+    fs.writeFileSync(path.join(capture, 'capture-receipt.json'), '{}');
+    return { site, cells: ['/@390'], capture: captureIdentity(capture) };
+  });
+  const [changed, unchanged, missing] = measured;
+  fs.writeFileSync(path.join(root, changed.site, 'capture', 'capture-receipt.json'), '{"recaptured":true}');
+  fs.rmSync(path.join(root, missing.site), { recursive: true });
+  const refusal = (sites) => [{ body: corpusNote('a'.repeat(40), sites, '/c/.baselines/t-r') }];
+  assert.deepEqual(corpusRefutation(refusal(measured), 'a'.repeat(40), root), [unchanged, missing]);
+  assert.equal(corpusRefutation(refusal([changed]), 'a'.repeat(40), root), null);
+  assert.deepEqual(corpusRefutation(comments, 'a'.repeat(40), root), regressed);
+  assert.deepEqual(corpusRefutation(refusal(measured), 'a'.repeat(40)), measured);
 });
 
 test('a confirmed head names each blocker it ran further past its limit once', async () => {

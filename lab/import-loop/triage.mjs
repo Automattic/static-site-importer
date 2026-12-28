@@ -7,7 +7,7 @@
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { args, canonicalSiteUrl, waitingLandings, unreleasedFix, cellsAtHead, checkHeads, gh, repoClone, linkedPullRequests, prHealth, collateralAtHead, containsCommit, cookHistory, servedNote, passInstance, withPullRequestNotes, toolsFixNotes, toolsPulls as toolsPullsOf, designScope, ownIssue, relatedIssues, findingSignature, scoredParity, divergenceRecord, divergenceMatches, nearMiss, ownNotCounted, refusalFeedback, trustedAccounts, trustedAuthor, trustedComment, trustedPullRequest, untrustedData, signatureHits, LOOP_DISCLOSURE, PR_TRUST_FIELDS, CAP_NOTICE, DESIGN_NOTICE, NEAR_MISS, REWORK_NOTE, UNREPRODUCED_NOTE } from './lib.mjs';
+import { args, canonicalSiteUrl, waitingLandings, unreleasedFix, cellsAtHead, checkHeads, gh, repoClone, linkedPullRequests, prHealth, CORPUS_CONTEXT, collateralAtHead, containsCommit, cookHistory, servedNote, passInstance, withPullRequestNotes, toolsFixNotes, toolsPulls as toolsPullsOf, designScope, ownIssue, relatedIssues, findingSignature, scoredParity, divergenceRecord, divergenceMatches, nearMiss, ownNotCounted, refusalFeedback, trustedAccounts, trustedAuthor, trustedComment, trustedPullRequest, untrustedData, signatureHits, LOOP_DISCLOSURE, PR_TRUST_FIELDS, CAP_NOTICE, DESIGN_NOTICE, NEAR_MISS, REWORK_NOTE, UNREPRODUCED_NOTE } from './lib.mjs';
 
 import { measuredBases } from './bases.mjs';
 import { captureDir } from './capture-dir.mjs';
@@ -120,6 +120,8 @@ const prComments = (url) => {
   if (!pullComments.has(url)) pullComments.set(url, trustedComments(JSON.parse(gh('pr', 'view', url, '--json', 'comments'))));
   return pullComments.get(url);
 };
+const corpusRefusal = (pr) => corpusRefutation(prComments(pr.url), pr.headRefOid, args.corpus);
+const corpusRefusalChanged = (pr, current) => (current?.length ?? 0) < (corpusRefutation(prComments(pr.url), pr.headRefOid)?.length ?? 0);
 const commentsOf = (url) => {
   if (!issueComments.has(url)) issueComments.set(url, trustedComments(JSON.parse(gh('issue', 'view', url, '--json', 'comments'))));
   return issueComments.get(url);
@@ -508,7 +510,14 @@ async function finish({ finding, facts, owned, route, selected, initial, pullReq
     item.cells = owned.occurrences;
   }
   facts.predicateGap = item.status !== 'tracked';
-  const past = previous.get(item.signature);
+  let past = previous.get(item.signature);
+  if (past && args.corpus && !replay) {
+    // A cached refusal must not prevent triage from seeing a recapture.
+    past = new Map(past);
+    for (const candidate of prs) {
+      if (past.get(candidate.url)?.head === candidate.headRefOid && !corpusRefusal(candidate) && corpusRefusalChanged(candidate, null)) past.delete(candidate.url);
+    }
+  }
   Object.assign(facts, { pr, previous: past?.get(pr?.url), recordHistory: context.history, path: route.path,
     ...stoppedCook(outcomes.get(recordIssue?.url), context.comments), unreproduced: unreproduced.has(item.signature) });
   const checkable = Boolean(repos[item.repo]?.candidate && item.cells?.length);
@@ -535,7 +544,10 @@ async function measureHead(context) {
   if (productCheck) item.head_check = { pr: pr.url, head: pr.headRefOid, cells, collateral };
   const trunkConflict = refuted.find((c) => /head conflicts with/.test(c.reason || ''));
   const conflicting = health.mergeable === 'CONFLICTING' || Boolean(trunkConflict);
-  const corpusRegressed = corpusRefutation(prComments(pr.url), pr.headRefOid);
+  const corpusRegressed = corpusRefusal(pr);
+  // Confirm also posts a commit status. Its old failure must not veto a replay
+  // after recapture; any remaining corpus regressions are reported by the note.
+  if (args.corpus && corpusRefusalChanged(pr, corpusRegressed)) health.failed = health.failed.filter((check) => check.name !== CORPUS_CONTEXT);
   const namesSite = namesRefutation(prComments(pr.url), pr.headRefOid);
   const toolFailure = item.tools_check && !item.tools_check.verdict.pass;
   if (toolFailure || refuted.length || collateral?.exit === 1 || health.failed.length || conflicting || corpusRegressed || namesSite) {
