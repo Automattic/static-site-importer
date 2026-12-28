@@ -165,9 +165,11 @@ const confirmed = entries.filter(([, v]) => !v.failing.length && !v.reasons.leng
 // A confirmed fix that ran another over-budget blocker further past its limit
 // says so on its pull request before it lands: the warning is recorded, and the
 // blocker stays tracked for the next pass.
-// A corpus regression is recorded on the pull request for that head, where the
-// next triage reads it and reworks the head on its branch.
-for (const [pr, v] of entries) for (const f of v.failing.filter((f) => f.corpus)) gh('pr', 'comment', pr, '--body', `${corpusNote(v.head, f.corpus, f.baseline)}\n\nAI disclosure: posted by the import loop (Franklin, Claude Opus via Pi).`);
+// Record the regressed cells and their measured captures so triage can
+// disregard refusals once those captures are replaced.
+for (const [pr, v] of entries) for (const { corpus: regressed, baseline } of v.failing) {
+  if (regressed) gh('pr', 'comment', pr, '--body', `${corpusNote(v.head, regressed, baseline)}\n\nAI disclosure: posted by the import loop (Franklin, Claude Opus via Pi).`);
+}
 for (const c of confirmed.filter((c) => c.warnings.length)) gh('pr', 'comment', c.pr, '--body', `${warningsNote(c.head, triage.url, c.warnings, readJson(triage.findings)?.findings)}\n\nAI disclosure: posted by the import loop (Franklin, Claude Opus via Pi).`);
 // `homeboy agent-task ship` returns structured outcomes even when some children
 // did not merge (nonzero exit). Read stdout before treating a command failure as a blocker.

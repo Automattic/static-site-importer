@@ -1402,10 +1402,11 @@ release's corpus baseline, `<corpus>/.baselines/<trunk sha>-<release>/<site>.jso
 the one the corpus check replays against; `before` is that baseline's score
 when it exists. Baselines of other trunks still name the previous capture:
 the next corpus check that uses one records the site again (see Corpus
-no-regression checks). If the new capture fails or `record` cannot measure all
-of it, the site keeps its previous capture and baseline and is reported
-`failed` with the reason. Stdout is one JSON document: the `client_package`
-used and, per site, `status` (`recaptured`, `current` or `failed`),
+no-regression checks). A replaced capture also stops counting toward any
+pull request refusal that names its old identity. If the new capture fails or
+`record` cannot measure all of it, the site keeps its previous capture and
+baseline and is reported `failed` with the reason. Stdout is one JSON document:
+the `client_package` used and, per site, `status` (`recaptured`, `current` or `failed`),
 `old_client` and `new_client` versions, and the baseline scores `before` and
 `after` (`cells`, `measured`, `passed`). Any failed site exits 1. `--out`
 keeps each site's capture log and record artifacts. A later `replay` measures
@@ -1606,8 +1607,12 @@ flaky (the same `splitFlaky` rule as the tools gate). Neither fails a head; the 
 
 - **The loop's confirm step** (`LOOP_CORPUS`, `LOOP_CORPUS_SITES` in `run.sh`)
   refutes its own fix when it regresses another site. It records the regressed
-  cells on the pull request, and the next triage reworks the head. The tools
-  gate needs the corpus too: a pass without `LOOP_CORPUS` queues no tools-lane
+  cells and each regressed site's measured capture identity on the pull request.
+  Triage drops sites whose capture identity has changed and lists only the
+  remaining sites for rework. If none remain, the same head can go back to
+  confirm. Sites with no recorded identity or no readable capture still count,
+  as do all sites when triage has no corpus directory. The tools gate needs
+  the corpus too: a pass without `LOOP_CORPUS` queues no tools-lane
   Cook and records the item as uncooked (`tools lane needs LOOP_CORPUS`).
 - **Open same-repository pull requests from allowlisted authors** in Blocks
   Engine and the importer get the commit status `import-loop/corpus` from
