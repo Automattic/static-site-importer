@@ -16,8 +16,9 @@
 #      IMPORT_LOOP_STUDIO, IMPORT_LOOP_STUDIO_HOME, IMPORT_LOOP_WP_VERSION (studio.sh)
 # The user-space instructions the import's PHP ran are recorded in
 # <site>/.studio-import/instructions.json (`studio.sh count`).
-# Pages over the compile limit are compiled again one at a time, and their CPU
-# times recorded in <site>/.studio-import/page-compile-alone.json.
+# Pages over the compile limit are compiled again one at a time, heaviest by
+# import CPU time first, until one is still over or all clear. Their CPU times
+# are recorded in <site>/.studio-import/page-compile-alone.json.
 # The plugins the import leaves on the site, with their versions, are recorded
 # in <site>/.studio-import/plugins.json ([{name, version}]). Given a base
 # import's record as IMPORT_LOOP_BASE_PLUGINS, those exact versions are
@@ -94,8 +95,8 @@ refuse() {
   exit 1
 }
 [ -e "$site/.maintenance" ] && refuse "$site/.maintenance exists after import; every page would serve the Maintenance screen"
-# A page over the compile limit is timed again on its own while the site still
-# has the importer (page-compile-alone.mjs). Without it the import's time stands.
+# Re-time over-budget pages while the site still has the importer
+# (page-compile-alone.mjs). For pages not re-timed, the import's time stands.
 node "$here/../page-compile-alone.mjs" "$site" "bash $here/../studio.sh wp" >&2 ||
   echo 'page_compile: a page over the limit was not timed on its own' >&2
 if [ "$imported" = 0 ]; then
