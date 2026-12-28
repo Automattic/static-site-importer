@@ -112,7 +112,7 @@ test('acceptance compares only visibly changed cells plus the finding and bounde
   const imported = new Map([['/', '/permalink/']]);
   const ownCells = [{ route: '/finding/', width: 390 }];
   const groups = { groups: held.slice(2).map((route) => ({ representative: route })) };
-  async function site({ renamed = false, text = 'Demo', target = '/read/', color = 'red', pseudo = 'first', shared = false, fail = false } = {}) {
+  async function site({ renamed = false, text = 'Demo', target = '/read/', color = 'red', pseudo = 'first', shared = false, fail = false, fadeIn = false } = {}) {
     const server = http.createServer((request, response) => {
       const origin = `http://${request.headers.host}`;
       const name = renamed ? 'renamed' : 'original';
@@ -124,18 +124,20 @@ test('acceptance compares only visibly changed cells plus the finding and bounde
         .${name}:not(.local)::before { content: 'first' }
         ${local && pseudo !== 'first' ? `.local::before { content: '${pseudo}' }` : ''}
         @media (min-width: 700px) { .${name} { color: ${local ? color : 'red'} } }
-        </style><a class="${name}${local ? ' local' : ''}" href="${origin}${local ? target : '/read/'}?redirect_to=${encodeURIComponent(origin)}&amp;_wpnonce=${randomBytes(5).toString('hex')}">${local ? text : 'Demo'}</a>`);
+        </style><a class="${name}${local ? ' local' : ''}" href="${origin}${local ? target : '/read/'}?redirect_to=${encodeURIComponent(origin)}&amp;_wpnonce=${randomBytes(5).toString('hex')}">${local ? text : 'Demo'}</a>
+        ${local && fadeIn ? `<script>document.querySelector('a').animate([{ opacity: 0 }, { opacity: 1 }], { delay: 750, duration: 150, fill: 'backwards' });</script>` : ''}`);
     });
     await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
     t.after(() => { server.close(); server.closeAllConnections(); });
     const url = `http://127.0.0.1:${server.address().port}/`;
 
-    return { served_digests: await servedDigests(url, held, imported), rendered_digests: await renderedDigests(url, held, WIDTHS, imported) };
+    return { url, served_digests: await servedDigests(url, held, imported), rendered_digests: await renderedDigests(url, held, WIDTHS, imported) };
   }
   const base = { routes: held, ...await site() };
   assert.ok(held.every((route) => WIDTHS.every((width) => /^[a-f0-9]{64}$/.test(base.rendered_digests[route][width]))));
   for (const { label, options, changed, sampled = [], missing } of [
     { label: 'class rename', options: { renamed: true }, changed: [] },
+    { label: 'delayed fade-in settles to the finished state', options: { fadeIn: true }, changed: [] },
     { label: 'one declaration at two widths', options: { color: 'blue' }, changed: [768, 1440] },
     { label: 'own text', options: { text: 'Edited' }, changed: WIDTHS },
     { label: 'link target', options: { target: '/other/' }, changed: WIDTHS },
@@ -145,6 +147,11 @@ test('acceptance compares only visibly changed cells plus the finding and bounde
     { label: 'failed render', options: { fail: true }, changed: WIDTHS },
   ]) {
     const candidate = await site(options);
+    if (options.fadeIn) {
+      const second = await renderedDigests(candidate.url, ['/'], WIDTHS, imported);
+      assert.deepEqual(second['/'], candidate.rendered_digests['/'], 'both reads of the fade-in agree');
+      assert.deepEqual(second['/'], base.rendered_digests['/'], label);
+    }
     if (missing) delete candidate.rendered_digests['/'][390];
     const select = (client = false, capture = false) => compareScope(base, candidate.served_digests, held, groups, ownCells, WIDTHS, (route) => route, client, [], candidate.rendered_digests, capture);
     const scope = select();

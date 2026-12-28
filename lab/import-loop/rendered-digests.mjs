@@ -2,11 +2,11 @@ import { createHash } from 'node:crypto';
 import { launchChromium } from './playwright.mjs';
 import { normalizeServed } from './changed-routes.mjs';
 
-async function snapshot() {
+async function settledSnapshot() {
   await document.fonts.ready;
   const properties = Array.from(getComputedStyle(document.body)).filter((name) => !name.startsWith('--'));
   const values = (style) => properties.map((name) => style.getPropertyValue(name));
-  return JSON.stringify(Array.from(document.querySelectorAll('*'), (element) => {
+  const snapshot = () => JSON.stringify(Array.from(document.querySelectorAll('*'), (element) => {
     if (element.matches('head, head *, script, style, link, template')) return null;
     const { x, y, width, height } = element.getBoundingClientRect();
     const text = Array.from(element.childNodes).filter((node) => node.nodeType === Node.TEXT_NODE).map((node) => node.nodeValue).join('');
@@ -24,6 +24,16 @@ async function snapshot() {
       element.matches('input:not([type=hidden]), textarea, select') ? [element.value, element.checked] : null,
       values(getComputedStyle(element)), pseudos];
   }).filter(Boolean));
+  let previous;
+  for (;;) {
+    await Promise.all(document.getAnimations()
+      .filter((animation) => Number.isFinite(animation.effect?.getComputedTiming().endTime))
+      .map((animation) => animation.finished.catch(() => {})));
+    const current = snapshot();
+    if (current === previous) return current;
+    previous = current;
+    await new Promise((resolve) => setTimeout(resolve, 250));
+  }
 }
 
 export async function renderedDigests(wpUrl, routes, widths, importedRoutes = new Map()) {
@@ -43,7 +53,7 @@ export async function renderedDigests(wpUrl, routes, widths, importedRoutes = ne
           const response = await page.goto(new URL(importedRoutes.get(route) ?? route, wpUrl).href, { timeout: 30_000 });
           if (!response?.ok()) continue;
           const rendered = await Promise.race([
-            page.evaluate(snapshot),
+            page.evaluate(settledSnapshot),
             new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('render_timeout')), 30_000); }),
           ]);
           result[route][width] = createHash('sha256').update(normalizeServed(rendered, wpUrl, false)).digest('hex');
