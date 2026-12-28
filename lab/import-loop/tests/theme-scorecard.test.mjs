@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { scorecardFindings, severityOf } from '../checks.mjs';
 import { compareImports } from '../progress.mjs';
 
@@ -49,6 +51,54 @@ test('scorecard findings are blockers except the provisional, noisy checks', () 
   assert.equal(severityOf('theme_scorecard_class_naming'), 'advisory');
   assert.equal(severityOf('theme_scorecard_design_scale'), 'advisory');
   assert.equal(severityOf('theme_scorecard_design_tokens'), 'blocker');
+});
+
+test('template economy counts shareable markup and interchangeable custom templates, not query internals or same-shaped frames', (t) => {
+  const site = fs.mkdtempSync(path.join(os.tmpdir(), 'template-economy-'));
+  t.after(() => fs.rmSync(site, { recursive: true, force: true }));
+  const dir = path.join(site, 'wp-content/themes/orchard/templates');
+  fs.mkdirSync(dir, { recursive: true });
+  const paging = '<!-- wp:query-pagination --><!-- wp:query-pagination-next {"label":"More recipes"} /--><!-- /wp:query-pagination -->';
+  const empty = '<!-- wp:query-no-results --><!-- wp:paragraph --><p>No recipes yet.</p><!-- /wp:paragraph --><!-- /wp:query-no-results -->';
+  const template = (frame, postType) => `<!-- wp:template-part {"slug":"${frame}"} /-->
+<!-- wp:query {"query":{"postType":"${postType}"}} -->${paging}${empty}<!-- /wp:query -->`;
+  const original = template('morning', 'breakfast');
+  const alternate = template('evening', 'supper');
+  const shared = '<!-- wp:paragraph --><p>Ask about seasonal specials.</p><!-- /wp:paragraph -->';
+  const file = (name, markup) => fs.writeFileSync(path.join(dir, `${name}.html`), markup);
+  const before = (bytes) => ({
+    source_of_truth: { generated_theme: { slug: 'orchard' } },
+    finding_packets: { packets: [{
+      type: 'block_theme_scorecard_check', owner: 'blocks-engine/php-transformer',
+      observed: { reason_code: 'block_theme_scorecard_template_economy', measured: {
+        custom_template_count: 2, distinct_template_structures: 1,
+        distinct_custom_template_structures: 1, repeated_block_markup_bytes: bytes,
+      } },
+      expected: { pass_threshold: { custom_templates_max: 1, repeated_block_markup_bytes_max: 0 } },
+    }] },
+  });
+  file('menu-a', original);
+  file('menu-b', alternate);
+  const queryBytes = Buffer.byteLength(paging + empty);
+  assert.deepEqual(scorecardFindings(before(queryBytes), site), []);
+
+  file('menu-a', original + shared);
+  file('menu-b', alternate + shared);
+  const sharedBytes = Buffer.byteLength(shared);
+  const [remaining] = scorecardFindings(before(queryBytes + sharedBytes), site);
+  assert.equal(remaining.evidence.measured.repeated_block_markup_bytes, sharedBytes);
+  assert.equal(remaining.evidence.pass_threshold.custom_templates_max, 2);
+  assert.deepEqual(remaining.evidence.measure, { value: sharedBytes, limit: 0 });
+
+  // Without matching files, the packet is still the only measurement.
+  assert.deepEqual(scorecardFindings(before(queryBytes), site), scorecardFindings(before(queryBytes)));
+  file('menu-a', original);
+  file('menu-b', original);
+  const wholeQueryBytes = Buffer.byteLength(original.split('\n')[1]);
+  const [identical] = scorecardFindings(before(wholeQueryBytes), site);
+  assert.equal(identical.evidence.measured.repeated_block_markup_bytes, wholeQueryBytes);
+  assert.equal(identical.evidence.pass_threshold.custom_templates_max, 1);
+  assert.deepEqual(identical.evidence.measure, { value: wholeQueryBytes + 1, limit: 0 });
 });
 
 test('a report without scorecard findings reports none', () => {
