@@ -64,11 +64,17 @@ final class Static_Site_Importer_Jetpack_Consent_Banner {
 		if ( ! Static_Site_Importer_Site_Plan_Persistence::write_option( 'cookie_consent_template', $state['resolved']['consent_banner_markup'] ?? self::markup( $fact ) ) ) {
 			return array( 'findings' => array( Static_Site_Importer_Consent_Banner::finding( 'consent_banner_not_materialized', 'The cookie_consent_template option could not be written.' ) ) );
 		}
-		return array(
+		$result = array(
 			'status' => 'materialized',
 			'block'  => 'jetpack/cookie-consent',
 			'option' => 'cookie_consent_template',
 		);
+		// The block has one action, and it stores consent.
+		$decline = trim( is_string( $fact['reject_label'] ?? null ) ? $fact['reject_label'] : '' );
+		if ( '' !== $decline ) {
+			$result['findings'] = array( Static_Site_Importer_Consent_Banner::finding( 'consent_banner_decline_dropped', sprintf( 'The source banner also has the button "%s", which declines. The jetpack/cookie-consent block can only accept, so visitors of the imported site cannot decline.', $decline ) ) );
+		}
+		return $result;
 	}
 
 	/** Match Jetpack save.jsx, block.json and its serialized fixture, not builder HTML. */

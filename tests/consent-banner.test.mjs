@@ -139,6 +139,14 @@ test('policy links render inline or standalone and use imported routes only for 
   }
  }
 });
+test('a decline button the block cannot offer is reported', () => {
+ const run = fact => JSON.parse(execFileSync('php', ['tests/fixtures/consent-banner/markup.php', 'materialize', JSON.stringify({ text: 'Cookies', accept_label: 'Accept', ...fact })], { encoding: 'utf8' }));
+ const declined = run({ reject_label: 'Only essential' });
+ assert.equal(declined.status, 'materialized');
+ assert.deepEqual(declined.findings.map(({ code }) => code), ['consent_banner_decline_dropped']);
+ assert.match(declined.findings[0].message, /"Only essential"/);
+ assert.equal(run({}).findings, undefined);
+});
 test('consent intent serializes against actual Jetpack save and core buttons', () => {
  const markup = execFileSync('php', ['tests/fixtures/consent-banner/markup.php'], { encoding: 'utf8' });
  const result = validateMarkup(markup);
