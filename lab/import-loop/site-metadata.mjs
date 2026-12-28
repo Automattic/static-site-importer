@@ -263,13 +263,17 @@ const siblingSuffixed = (page, post, slug, desired, snapshot, route) => {
 
 // The slug the source's own product catalog declares, by product route. A name
 // with a slash can split the product's URL (`/ribbon-5000/roll` for the slug
-// `ribbon-5000-roll`), so the route's last segment is not always the slug.
+// `ribbon-5000-roll`), so the route's last segment is not always the slug. When
+// it is, the plan already holds that slug as WordPress writes it (no accents).
 const catalogSlugs = (captureRoot) => {
   const file = path.join(captureRoot, 'commerce-catalog.json');
   const slugs = new Map();
   if (!fs.existsSync(file)) return slugs;
   for (const { source_url: url, slug } of readJson(file).products || []) {
-    try { if (slug) slugs.set(`${new URL(url).pathname.replace(/\/+$/, '')}/`, String(slug)); } catch { /* not a route */ }
+    try {
+      const route = new URL(url).pathname.replace(/\/+$/, '');
+      if (slug && decodeSlug(route.split('/').pop()) !== decodeSlug(String(slug))) slugs.set(`${route}/`, String(slug));
+    } catch { /* not a route */ }
   }
   return slugs;
 };
