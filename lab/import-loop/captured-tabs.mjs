@@ -261,6 +261,9 @@ function onlyIn(texts, others) {
 async function switchTabs(page, component, states, initial, left) {
   const labels = states.map(({ label }) => label);
   const failures = [], unjudged = [];
+  const mark = () => page.evaluate(markTriggers, { labels, component });
+  // A control that enters with the scroll can still be transparent here.
+  for (const deadline = Date.now() + SETTLE_MS; (await mark()).some(({ found }, i) => labels[i] && !found) && Date.now() < deadline;) await page.waitForTimeout(100);
   let previous = initial === null ? -1 : Math.max(0, states.findIndex(({ id }) => id === initial));
   const order = states.map((_, i) => i).filter((i) => i !== previous);
   if (states[previous]?.id === initial) order.push(previous);
@@ -268,7 +271,7 @@ async function switchTabs(page, component, states, initial, left) {
     const { label, texts } = states[i];
     if (!label) { unjudged.push({ state: states[i].id, reason: 'no_label' }); continue; }
     // Marked again before each click: a tab set may re-render its controls.
-    const { found, block } = (await page.evaluate(markTriggers, { labels, component }))[i];
+    const { found, block } = (await mark())[i];
     if (!found) { failures.push({ label, reason: 'trigger_missing', block }); continue; }
     // Every other tab failed, so this one is still open.
     if (i === previous) continue;

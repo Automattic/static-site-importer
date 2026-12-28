@@ -1750,8 +1750,9 @@ at rest. The expected tabs come from two places:
 
 The check opens the imported page once and clicks each state's control once, the
 resting state's last. The control is found by its captured label, not by class
-name or block. Links to other pages count as the controls only when no label has
-another control. A tab passes when text its panel has and the previous one lacks
+name or block. Controls that enter with the scroll get up to two seconds to
+become visible before one is called missing. Links to other pages count as the
+controls only when no label has another control. A tab passes when text its panel has and the previous one lacks
 appears, and most of the text only the previous panel has is hidden. Evidence
 lists each failing tab's `label`, `width`, the nearest `wp-block-*` element that
 holds it (`block`; for a missing control, the one that holds the tab set's other
