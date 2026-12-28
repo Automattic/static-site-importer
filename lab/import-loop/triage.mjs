@@ -27,7 +27,7 @@ import { contentRule, declareSite, namingRule, publicId } from './public-text.mj
 import { keep, keptComments, keptText, reasonFacts, recordFile } from './finding-record.mjs';
 import { corpusRefutation, namesRefutation } from './corpus-check.mjs';
 import { hostPathsAsText, promptComments } from './prompt-comments.mjs';
-import { STRUCTURAL_CHECKS, attemptLines, earlierAttempts, rankTargets, routeCensus, targetPrompt, worstRoute } from './wrapper-census.mjs';
+import { STRUCTURAL_CHECKS, attemptLines, earlierAttempts, targetPrompt, worstCell } from './wrapper-census.mjs';
 
 const here = path.dirname(new URL(import.meta.url).pathname);
 const dryRun = process.argv.includes('--dry-run');
@@ -214,18 +214,17 @@ function queueCook({ item, finding, pr, comments, shared = [], health = { failed
   const sharedError = toolsFinding(finding);
   if (sharedError && shared.length) request.shared = item.shared = shared.map(({ item: other }) => ({ signature: other.signature, check: other.check, issue_url: other.issue_url }));
   if (replay) { cook_items.push(request); return; }
-  // A structural editability Cook gets a target: the most repeated
-  // single-child wrapper pairs on the finding's worst route, with every pair
-  // an earlier Cook failed on ranked last, and earlier attempts as one line
-  // each (wrapper-census.mjs). The scoreboard records the pair it targeted.
+  // A structural Cook gets only targets proven redundant on the worst
+  // route while it was served. The scoreboard records the first target.
   const structural = !tools && STRUCTURAL_CHECKS.has(item.check);
   const attempts = structural ? earlierAttempts(scoreboards(runsRoot, args.scoreboard, Number(args.iteration), replayBefore), item.issue_url, merges.filter((merge) => merge.issue === item.issue_url).map((merge) => merge.pr)) : [];
-  let census = null;
-  if (structural) {
-    try { census = routeCensus({ site: result.site, wpCli: args['wp-cli'], route: worstRoute(finding) }); } catch (error) { log(item.signature, `wrapper census unavailable: ${String(error.message || error).split('\n')[0]}`); }
+  const worst = structural ? worstCell(finding) : null;
+  const structuralTarget = structural ? targetPrompt(worst?.route, worst?.evidence?.wrapper_redundancy, attempts, untrustedData) : null;
+  if (structuralTarget?.pair) {
+    request.target = structuralTarget.pair;
+    request.target_route = worst.route;
+    item.target = { pair: structuralTarget.pair, route: worst.route };
   }
-  const ranked = rankTargets(census, attempts);
-  if (ranked.length) { request.target = ranked[0].pair; request.target_route = census.route; item.target = { pair: ranked[0].pair, route: census.route }; }
   let gate;
   try {
     gate = tools ? { ...toolsGateCommand(item, toolsAt, reimport.studio), gate_inputs: [], provider_evidence: [{ id: 'base', source: toolsAt.findings }].map(JSON.stringify) }
@@ -272,7 +271,7 @@ function queueCook({ item, finding, pr, comments, shared = [], health = { failed
       '',
     ] : []),
     ...(structural ? [
-      ...targetPrompt(census, ranked, untrustedData),
+      ...structuralTarget.lines,
       'Earlier attempts and loop records on this issue, one line each, and guidance from allowlisted accounts and repository organization members or owners:',
       ...attemptLines(attempts, comments),
     ] : [

@@ -972,6 +972,7 @@ async function measureImport(args, getClient, freezeReference) {
     const inspect = runs('editor', 'block_duplicated_content');
     const pages = await editorPages(...editorInputs, reportEditor, ...editorScope, {
       inspect, theme: runs('theme_checks'),
+      needsWrapperMeasurement: (blocks) => blockStructureFindings(blocks).length > 0,
       onThemeError: (error, routes) => { themeFailure = { error, routes }; },
     });
     if (inspect && pages.length) cover({ check: 'editor', status: 'measured' });
@@ -979,7 +980,7 @@ async function measureImport(args, getClient, freezeReference) {
     else if (inspect) cover({ check: 'editor', status: 'unmeasured', reason: 'No published page among the selected cells at 1440px' });
     if (!themeFailure && runs('theme_checks')) cover({ check: 'theme_checks', status: 'measured' });
     const tally = (list, key) => list.reduce((m, b) => m.set(key(b), (m.get(key(b)) || 0) + 1), new Map());
-    for (const { route, blocks, duplicates, not_applicable: skipped } of inspect ? pages : []) {
+    for (const { route, blocks, duplicates, wrapperRedundancy, not_applicable: skipped } of inspect ? pages : []) {
       const sourceRoute = sourceRoutes.get(route) ?? route;
       const cell = { route, source_route: sourceRoute, width: 1440 };
       // A WooCommerce page with only WooCommerce's content, or a page whose
@@ -991,7 +992,12 @@ async function measureImport(args, getClient, freezeReference) {
       if (skipped) editorNotApplicable.push({ route, source_route: sourceRoute, ...skipped });
       for (const [name, count] of tally(blocks.filter((b) => !b.valid), (b) => b.name)) report({ stage: 'editability', check: 'editor_invalid_block', measurement: 'editor', owner_repo: 'blocks-engine', subject: name, evidence: { count }, ...cell });
       for (const finding of nonCoreBlockFindings(blocks, rawSlugs)) report({ ...finding, ...cell });
-      for (const finding of blockStructureFindings(blocks)) report({ ...finding, ...cell });
+      for (const finding of blockStructureFindings(blocks)) {
+        const sample = wrapperRedundancy ?? { error: 'no browser result recorded' };
+        const counts = finding.check === 'block_wrapper_heavy'
+          ? { redundant_groups: sample.redundant_groups ?? null, unrendered_groups: sample.unrendered_groups ?? null, unmatched_groups: sample.unmatched_groups ?? null } : {};
+        report({ ...finding, ...cell, evidence: { ...finding.evidence, ...counts, wrapper_redundancy: sample } });
+      }
       const repeated = repeatedStructures(blocks);
       if (repeated.length) report({ stage: 'editability', check: 'block_repeated_structure', measurement: 'editor', owner_repo: 'blocks-engine', subject: 'repeated_structure', evidence: repeated, ...cell });
       for (const finding of duplicatedContentFindings(duplicates, sourceRoute, [...findings.values()])) report({ ...finding, ...cell });
