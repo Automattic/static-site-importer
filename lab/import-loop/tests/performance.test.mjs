@@ -236,6 +236,19 @@ test('import budgets report what the hosted importer would fail on', async (t) =
       time: (time) => assert.deepEqual(time.page_compile, { pages: 10, clock: 'cpu', heaviest: { page: 'website/p5/index.html', ms: 17_000, cpu_ms: 8_000, value: 8_000, route: '/p5/' } }),
     },
     ...[
+      ['passes when each page is under the limit alone', { p5: 7_000, p3: 6_500 }],
+      ['fails on the page that is over the limit alone too', { p5: 7_000, p3: 10_500 }, { route: '/p3/', value: 10_500 }],
+      ['keeps its recorded time when it was not timed alone', null, { route: '/p5/', value: 12_000 }],
+    ].map(([name, alone, over]) => ({
+      name: `a page over the limit during the import ${name}`,
+      site: () => {
+        const site = importedSite(t, { pages: 10, phases: fastPhases, pageMs: () => 13_000, pageCpu: (i) => (i === 5 ? 12_000 : i === 3 ? 11_000 : 6_000), composeCpu: 30_000, peak: { max: 0.5 * GiB } });
+        if (alone) fs.writeFileSync(path.join(site, '.studio-import/page-compile-alone.json'), JSON.stringify(Object.fromEntries(Object.entries(alone).map(([page, ms]) => [`website/${page}/index.html`, ms]))));
+        return site;
+      },
+      findings: over ? [{ check: 'page_compile', owner_repo: 'blocks-engine', subject: 'page_compile', route: over.route, measure: { value: over.value, limit: QUALITY.page_compile_ms } }] : [],
+    })),
+    ...[
       ['no CPU times', undefined],
       ['a CPU time missing for one page', (i) => (i === 4 ? null : 6_000)],
       ['a CPU clock that is always zero', () => 0],
