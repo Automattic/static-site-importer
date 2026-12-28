@@ -12,7 +12,8 @@ import { compareScope, routeOf } from '../changed-routes.mjs';
 import { checkImport, WIDTHS } from '../checks.mjs';
 import { measurementOf } from '../progress.mjs';
 import { acceptanceConfirmation, acceptanceVerdict, ownFindingScope, refusalIsFinal, regressionLines, stoppedVerdict, trunkConfirmation, unmeasuredLines } from '../acceptance.mjs';
-import { deleteSite, siteErrorLogs } from '../studio.mjs';
+import { deleteSite, siteErrorLogs, wordpressVersion } from '../studio.mjs';
+import { acceptanceVerdictFile, writeCached } from '../evaluation-cache.mjs';
 import { wordpressRunner } from '../wordpress.mjs';
 import { evaluatePass } from './tools.mjs';
 
@@ -22,8 +23,17 @@ linkCapture(args.capture, path.join(source, captureName(args.url)));
 const before = JSON.parse(fs.readFileSync(args['base-findings'], 'utf8'));
 const finding = before.findings.find(({ signature }) => signature === args.signature);
 const cells = args.cells ? JSON.parse(args.cells) : (finding?.occurrences || []).map(({ route, source_route, width }) => ({ route, source_route, width }));
+const savedVerdict = acceptanceVerdictFile({
+  store: process.env.IMPORT_LOOP_ACCEPTANCE_FINDINGS, findings: args['base-findings'],
+  head: args['candidate-tree'], candidate: args['candidate-spec'] && JSON.parse(args['candidate-spec']), base: args['base-pin'],
+  tools: new URL('../../..', import.meta.url).pathname, capture: args['base-capture'] || args.capture,
+  zip: process.env.SSI_ZIP, transformer: args['prepare-base-transformer'], plugins: process.env.IMPORT_LOOP_BASE_PLUGINS,
+  wordpress: wordpressVersion(), url: args.url, signature: args.signature, cells, repro: args.repro,
+});
 const common = { url: args.url, source, 'wp-cli': args['wp-cli'] };
+const phases = [];
 function phase(line) {
+  phases.push(line);
   console.log(line);
   // Cook buffers stdout; when it provides fd 3 the phase is live.
   if (process.env.IMPORT_LOOP_STREAM_PHASES === '1') {
@@ -63,13 +73,18 @@ function finish(result, sides, pair = null) {
   const serverLogs = siteErrorLogs(args['candidate-site']);
   if (serverLogs.length) fs.writeFileSync(path.join(args.out, 'server-errors.log'), serverLogs.flatMap((log) => fs.readFileSync(log, 'utf8').split('\n')).filter((line) => /\[5\d\d\]|PHP (Fatal|Parse|Warning)/.test(line)).join('\n'));
   fs.writeFileSync(path.join(args.out, 'acceptance.json'), JSON.stringify(result, null, 2));
-  for (const line of unmeasuredLines(sides, result, finding && measurementOf(finding))) console.log(line);
-  for (const line of regressionLines(sides, result, pair)) console.log(line);
+  const lines = [...unmeasuredLines(sides, result, finding && measurementOf(finding)), ...regressionLines(sides, result, pair)];
   // Homeboy records a failure with this whole line at once instead of running the gate again.
-  if (refusalIsFinal(result, pair)) console.log('homeboy-gate-verdict final');
+  const final = refusalIsFinal(result, pair);
+  if (final) lines.push('homeboy-gate-verdict final');
   const count = (f) => `${f.signature}:${f.after}`;
-  console.log(JSON.stringify({ pass: result.pass, skipped: result.skipped, own: result.own, own_proved: result.own_proved, own_reason: result.own_reason, own_repro: result.own_repro, own_unmeasured: result.own_unmeasured, own_view_gone: result.own_view_gone, unmeasured_on_base: result.unmeasured_on_base, own_site: result.own_site, blockers_regressed: result.blockers.regressed.map(count), warnings: result.warnings, visual_regressions: result.visual_regressions, visual_dropped: result.visual_dropped.map((v) => `${v.route}@${v.width}:${v.profile}:${v.state}`), unconfirmed: { blockers: result.unconfirmed.blockers.map(count), visual: result.unconfirmed.visual }, visual_unmeasured: result.visual_unmeasured, confirmation_unmeasured: result.confirmation_unmeasured.length, noise: result.noise.length, measured_cells: result.acceptance_scope.measured_cells }));
+  lines.push(JSON.stringify({ pass: result.pass, skipped: result.skipped, own: result.own, own_proved: result.own_proved, own_reason: result.own_reason, own_repro: result.own_repro, own_unmeasured: result.own_unmeasured, own_view_gone: result.own_view_gone, unmeasured_on_base: result.unmeasured_on_base, own_site: result.own_site, blockers_regressed: result.blockers.regressed.map(count), warnings: result.warnings, visual_regressions: result.visual_regressions, visual_dropped: result.visual_dropped.map((v) => `${v.route}@${v.width}:${v.profile}:${v.state}`), unconfirmed: { blockers: result.unconfirmed.blockers.map(count), visual: result.unconfirmed.visual }, visual_unmeasured: result.visual_unmeasured, confirmation_unmeasured: result.confirmation_unmeasured.length, noise: result.noise.length, measured_cells: result.acceptance_scope.measured_cells }));
+  const stdout = `${lines.join('\n')}\n`;
+  process.stdout.write(stdout);
   process.exitCode = result.pass ? 0 : 1;
+  if (savedVerdict && (result.pass || final) && (!result.own_repro || [result.own_repro.before, result.own_repro.after].every((exit) => exit === 0 || exit === 1))) {
+    try { writeCached(savedVerdict, { status: process.exitCode, stdout: [...phases, stdout].join('\n') }); } catch { /* the verdict is optional */ }
+  }
 }
 async function stop(result, sides = []) {
   const { reason, checks: skipped, cells: unmeasured } = result.skipped;

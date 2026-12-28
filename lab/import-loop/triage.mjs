@@ -170,7 +170,7 @@ const toolsBase = path.resolve(here, '../..');
 let toolsCommit = null;
 try { toolsCommit = execFileSync('git', ['-C', toolsBase, 'rev-parse', 'HEAD'], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim(); } catch { /* not a git checkout: unresolved */ }
 const toolsAt = { base: toolsBase, clone: clones['static-site-importer'], work: path.resolve(args.work), corpus: args.corpus, sites: args['corpus-sites'], transformer, zip: reimport.ssi_zip, findings: path.resolve(args.findings), capture: reimport.capture, wpCli: args['wp-cli'] };
-const headAt = (item) => ({ clone: clones[item.repo], candidate: repos[item.repo]?.candidate, base: bases[item.repo], transformer, work: args.work, reimport, site: result.site, url: result.url, routes: result.routes, trunk, base_findings: path.resolve(args.findings) });
+const headAt = (item) => ({ clone: clones[item.repo], candidate: repos[item.repo]?.candidate, base: bases[item.repo], transformer, work: args.work, reimport, site: result.site, url: result.url, routes: result.routes, trunk, base_findings: path.resolve(args.findings), tools: path.resolve(args.work, 'gate-tools') });
 const deferred = [];
 const tracked = [];
 const untracked = [];
