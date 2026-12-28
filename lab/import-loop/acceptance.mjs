@@ -14,10 +14,13 @@ const inScope = (cells, occurrence) => routeOf(occurrence) == null || cells.some
 export const measurementPending = (finding, gaps) => finding.measured !== false && gaps.some((gap) => measurementOf(gap) === measurementOf(finding)
   && gap.occurrences.some((missing) => finding.occurrences.some((o) => overlaps(missing, o))));
 
-function scopedEvaluation(evaluation, cells) {
-  const findings = evaluation.findings.map((finding) => ({ ...finding, occurrences: finding.occurrences.filter((o) => inScope(cells, o)) }));
+const visualCellsOf = (scope) => scope.visual_cells ?? scope.cells;
+
+function scopedEvaluation(evaluation, cells, visualCells = cells) {
+  const findings = evaluation.findings.map((finding) => ({ ...finding, occurrences: finding.occurrences.filter((o) =>
+    inScope(['visual_parity', 'capture_route_unexported'].includes(measurementOf(finding)) ? visualCells : cells, o)) }));
   return { ...evaluation, findings: findings.filter((finding) => finding.occurrences.length), visual: evaluation.visual.filter((cell) =>
-    cells.some((selected) => routeOf(selected) === cell.route && selected.width === cell.width)) };
+    visualCells.some((selected) => routeOf(selected) === cell.route && selected.width === cell.width)) };
 }
 
 const keyOf = (cell) => `${routeOf(cell)}@${cell.width ?? '*'}`;
@@ -146,7 +149,7 @@ function ownProof(before, after, signature, scope, repro, gaps = [], pair = null
 
 export function acceptanceConfirmation(before, after, signature, scope, repro = null) {
   [before, after] = alignParity(before, after);
-  const base = scopedEvaluation(before, scope.cells);
+  const base = scopedEvaluation(before, scope.cells, visualCellsOf(scope));
   const result = compareCandidate(base, after, signature, scope.finding_cells);
   const shared = baseGaps(before, signature, scope);
   const blockers = result.blockers.regressed.flatMap((flag) => {
@@ -157,7 +160,7 @@ export function acceptanceConfirmation(before, after, signature, scope, repro = 
     const cells = uniqueCells(finding.occurrences.map(asCell)).filter((cell) => findingDelta(base, after, flag.signature, [cell]));
     return [{ ...flag, measurement: measurementOf(finding), cells }];
   });
-  const visual = scope.cells.filter((cell) => routeOf(cell) != null && cell.width != null).flatMap((selected) => {
+  const visual = visualCellsOf(scope).filter((cell) => routeOf(cell) != null && cell.width != null).flatMap((selected) => {
     const cell = asCell(selected);
     const first = visualPair(base, after, cell);
     const key = keyOf(cell);
@@ -256,7 +259,7 @@ const flagsOf = ({ blockers, visual, unmeasured }) => [...blockers, ...visual, .
 // none when a failed flag already decides the verdict (`skipped`). A pass
 // from another host cannot clear a client flag on its own.
 export function trunkConfirmation(before, scope, flags, candidate, { sameHost = true } = {}) {
-  const base = scopedEvaluation(before, scope.cells);
+  const base = scopedEvaluation(before, scope.cells, visualCellsOf(scope));
   const judge = judgeAgainst('first', base, candidate);
   const all = flagsOf(flags);
   const failed = all.filter((flag) => candidateFailed(candidate, flag));
@@ -301,7 +304,7 @@ function confirm(result, firstBase, firstAfter, pair, own) {
 // is the release re-export measured on the finding's own cells as well.
 export function acceptanceVerdict(before, measured, inherited, signature, scope, repro = null, siteBase = before, pair = null, clientBase = null) {
   [before, measured] = alignParity(before, measured);
-  const base = scopedEvaluation(before, scope.cells);
+  const base = scopedEvaluation(before, scope.cells, visualCellsOf(scope));
   const first = compareCandidate(base, measured, signature, scope.finding_cells);
   const confirmation = pair && confirm(first, base, measured, pair, signature);
   const shared = baseGaps(before, signature, scope);
@@ -309,7 +312,7 @@ export function acceptanceVerdict(before, measured, inherited, signature, scope,
   const allGaps = unmeasuredFindings(measured.findings);
   const sharedGaps = allGaps.flatMap((gap) => gap.occurrences.filter((o) => onBase(gap, o)).map((o) => `${measurementOf(gap)}:${keyOf(asCell(o))}`));
   const gaps = allGaps.map((gap) => ({ ...gap, occurrences: gap.occurrences.filter((o) => !onBase(gap, o)) })).filter((gap) => gap.occurrences.length);
-  const unmeasured = scope.cells.filter((cell) => routeOf(cell) != null && cell.width != null && !visualFor(measured, cell)?.verified && !shared.visual(asCell(cell)));
+  const unmeasured = visualCellsOf(scope).filter((cell) => routeOf(cell) != null && cell.width != null && !visualFor(measured, cell)?.verified && !shared.visual(asCell(cell)));
   const openGaps = pair ? [...pair.visual, ...pair.unmeasured] : [];
   const finding = findingFor(before, signature);
   const firstProof = ownProof(before, measured, signature, scope, repro, confirmation?.noise, pair, openGaps);
@@ -338,7 +341,7 @@ export function acceptanceVerdict(before, measured, inherited, signature, scope,
   const regressed = result.blockers.regressed.some((finding) => !result.warnings.includes(finding));
   const [siteBefore, siteAfter] = alignParity(siteBase, inherited);
   const siteOwn = { before: occurrences(findingFor(siteBefore, signature)), after: occurrences(findingFor(siteAfter, signature)) };
-  const sharedVisual = new Set(scope.cells.map(asCell).filter((cell) => routeOf(cell) != null && cell.width != null && shared.visual(cell)).map(keyOf));
+  const sharedVisual = new Set(visualCellsOf(scope).map(asCell).filter((cell) => routeOf(cell) != null && cell.width != null && shared.visual(cell)).map(keyOf));
   const visualUnmeasured = pair ? result.visual_unmeasured : [...new Set([...result.visual_unmeasured.filter((key) => !sharedVisual.has(key)), ...unmeasured.map(keyOf)])];
   const confirmationUnmeasured = confirmation?.confirmation_unmeasured ?? [];
   // Without a proof still possible, or with a flag the candidate retry could
@@ -415,24 +418,27 @@ function gapReason(evidence) {
 }
 const withSubject = (subject, evidence) => [subject, gapReason(evidence)].filter(Boolean).join(': ');
 
-// What one measurement could not measure in `cells`: { measurement, cell, reason }.
+// What one measurement could not measure in scope: { measurement, cell, reason }.
 // `checks`: the checks whose missing coverage counted against the candidate;
 // `ownCheck`: the finding's own, which has to open its derived pages.
-function gapEntries({ state, cells, checks = [], ownCheck }) {
+function gapEntries({ state, cells, visual_cells, checks = [], ownCheck }) {
+  const visualCells = visualCellsOf({ cells, visual_cells });
   const entries = [];
   const add = (measurement, cell, reason) => entries.push({ measurement, cell: `${routeOf(cell) ?? '*'}@${cell.width ?? '*'}`, reason });
   for (const finding of state.findings) {
     const drift = finding.check === 'capture_reference_drift';
     if (finding.measured !== false && !drift) continue;
-    for (const o of finding.occurrences) if (inScope(cells, o)) add(measurementOf(finding), o, withSubject(drift ? `${finding.check} ${finding.subject}` : finding.subject, o.evidence));
+    const measurement = measurementOf(finding);
+    for (const o of finding.occurrences) if (inScope(measurement === 'visual_parity' ? visualCells : cells, o)) add(measurement, o, withSubject(drift ? `${finding.check} ${finding.subject}` : finding.subject, o.evidence));
   }
   const routed = uniqueCells(cells.filter((cell) => routeOf(cell) != null).map(asCell));
   const absent = new Set(routed.map(routeOf).filter((route) => !holdsRoute(state, route)));
   for (const route of absent) add('route', { route }, 'The import does not hold this route');
   if (ownCheck) for (const { route } of routed) if (!absent.has(route) && !readsRoute(state, route, ownCheck)) add(ownCheck, { route }, 'The check did not open this derived page');
   // A cell a capture finding explains (an unready source) has no unmeasured finding.
-  for (const cell of routed) {
-    if (cell.width == null || absent.has(cell.route) || !state.visual.length) continue;
+  // An explicit visual scope also tells us to expect results if none were recorded.
+  for (const cell of uniqueCells(visualCells.map(asCell))) {
+    if (cell.route == null || cell.width == null || !holdsRoute(state, cell.route) || (!visual_cells && !state.visual.length)) continue;
     const seen = visualFor(state, cell);
     if (seen?.verified || entries.some((entry) => entry.measurement === 'visual_parity' && entry.cell === keyOf(cell))) continue;
     add('visual_parity', cell, !seen ? 'No visual cell recorded' : gapReason(seen.pending)
@@ -458,13 +464,13 @@ const clip = (text, limit) => {
 };
 const oneLine = (text) => clip(withoutPages(plain(text)), GAP_REASON);
 // The gate log's account of what acceptance could not measure. `sides`: each
-// measurement as { side, state, cells }, the deciding ones first. Equal reasons
+// measurement as { side, state, cells, visual_cells? }, the deciding ones first. Equal reasons
 // share a line; `left_out` counts the gaps no line names.
 export function unmeasuredLines(sides, result, ownCheck = null) {
   const unseen = (when, trunk) => result.confirmation_unmeasured.filter((flag) => flag.paired[when]?.not_observed && (!trunk || flag.trunk === trunk)).map((flag) => flag.measurement);
   const checks = { candidate: [ownCheck], candidate_retry: unseen('after'), trunk: unseen('before', 'first'), trunk_retry: unseen('before', 'retry') };
   const groups = new Map();
-  for (const { side, state, cells } of sides) for (const { measurement, cell, reason } of gapEntries({ state, cells, checks: checks[side], ownCheck })) {
+  for (const { side, ...scope } of sides) for (const { measurement, cell, reason } of gapEntries({ ...scope, checks: checks[side], ownCheck })) {
     const key = JSON.stringify([side, measurement, oneLine(reason)]);
     groups.set(key, (groups.get(key) ?? new Set()).add(cell));
   }

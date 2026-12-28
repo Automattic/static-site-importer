@@ -11,14 +11,14 @@ const sha = (text) => createHash('sha256').update(text).digest('hex');
 // origin (the base and the candidate are served on different ports), nonces
 // and cache-busting query values. Asset bytes are digested on their own, so a
 // changed `?ver=` loses nothing.
-export function normalizeServed(text, origin) {
+export function normalizeServed(text, origin, cacheKeys = true) {
   const { origin: base, host } = new URL(origin);
   let out = String(text);
   for (const form of [base, base.replace(/\//g, '\\/'), encodeURIComponent(base), host]) out = out.split(form).join('__ORIGIN__');
-  return out
+  out = out
     .replace(/(nonce[\w-]*["']?\s*[:=]\s*["']?)[A-Za-z0-9+/=_-]{6,}/gi, '$1__NONCE__')
-    .replace(/(\bname=["'][^"']*nonce[^"']*["'][^>]*?\bvalue=["'])[^"']+/gi, '$1__NONCE__')
-    .replace(/([?&](?:amp;|#038;)?(?:ver|v|t|ts|time|timestamp|cb)=)[^"'&\s<>\\]+/gi, '$1__VOLATILE__');
+    .replace(/(\bname=["'][^"']*nonce[^"']*["'][^>]*?\bvalue=["'])[^"']+/gi, '$1__NONCE__');
+  return cacheKeys ? out.replace(/([?&](?:amp;|#038;)?(?:ver|v|t|ts|time|timestamp|cb)=)[^"'&\s<>\\]+/gi, '$1__VOLATILE__') : out;
 }
 
 function resolveAsset(value, base, origin) {
@@ -156,10 +156,13 @@ export async function servedDigests(wpUrl, routes, importedRoutes = new Map(), {
 
 export const routeOf = (cell) => cell.source_route ?? cell.route;
 
-export function compareScope(base, digests, routes, templateGroups, findingCells, widths, routeForUrl, clientChanged = false, derivedRoutes = []) {
+const expand = (routes, widths) => routes.flatMap((route) => widths.map((width) => ({ route, width })));
+const unique = (cells) => [...new Map(cells.map((cell) => [`${routeOf(cell)}@${cell.width ?? '*'}`, cell])).values()];
+
+export function compareScope(base, digests, routes, templateGroups, findingCells, widths, routeForUrl, clientChanged = false, derivedRoutes = [], rendered = null, captureChanged = false) {
   const recorded = base.served_digests;
   const comparable = recorded?.schema === SERVED_DIGESTS_SCHEMA && recorded.routes;
-  const reason = clientChanged ? 'capture_client_changed' : !comparable ? 'base_digests_missing'
+  const reason = clientChanged ? 'capture_client_changed' : captureChanged ? 'capture_changed' : !comparable ? 'base_digests_missing'
     : !recorded.site || recorded.site !== digests.site ? 'site_inputs_changed'
       : !findingCells.some((cell) => routeOf(cell) != null) ? 'site_wide_finding' : 'served_digests';
   const changedRoutes = routes.filter((route) => !base.routes?.includes(route) || !digests.routes[route]
@@ -167,15 +170,33 @@ export function compareScope(base, digests, routes, templateGroups, findingCells
   const sample = reason !== 'served_digests' ? (templateGroups?.groups || []).map(({ representative, members = [] }) =>
     [representative, ...members].filter(Boolean).map(routeForUrl).find((route) => routes.includes(route))) : [];
   // Older captures without a group report still get a bounded site sample.
-  const sampledRoutes = reason !== 'served_digests' && !sample.some(Boolean) ? routes.slice(0, 1) : [...new Set(sample.filter(Boolean))];
+  const legacySample = reason !== 'served_digests' && !sample.some(Boolean) ? routes.slice(0, 1) : [...new Set(sample.filter(Boolean))];
   // A width selects visual and editor cells, which a derived page never has.
   const selected = findingCells.map((cell) => (derivedRoutes.includes(routeOf(cell)) ? { ...cell, width: null } : cell));
-  const cells = [...new Map([
-    ...selected,
-    ...[...new Set([...changedRoutes, ...sampledRoutes, ...findingCells.filter((cell) => cell.width == null && routeOf(cell) != null && !derivedRoutes.includes(routeOf(cell))).map(routeOf)])].flatMap((route) => widths.map((width) => ({ route, width }))),
-  ].map((cell) => [`${routeOf(cell)}@${cell.width ?? '*'}`, cell])).values()];
-  const inheritedRoutes = routes.filter((route) => !cells.some((cell) => routeOf(cell) === route));
-  return { finding_cells: findingCells, changed_routes: changedRoutes, sampled_routes: sampledRoutes, inherited_routes: inheritedRoutes, reason, cells };
+  const wholeFinding = findingCells.filter((cell) => cell.width == null && routeOf(cell) != null && !derivedRoutes.includes(routeOf(cell))).map(routeOf);
+  const full = captureChanged || (clientChanged && !!base.rendered_digests);
+  const cells = unique([...selected, ...expand([...changedRoutes, ...legacySample, ...wholeFinding], widths)]);
+  const inherited = (visualCells = []) => {
+    const measured = new Set([...cells, ...visualCells].map(routeOf));
+    return routes.filter((route) => !measured.has(route));
+  };
+  const scope = { finding_cells: findingCells, changed_routes: changedRoutes, sampled_routes: legacySample, inherited_routes: inherited(), reason, cells };
+  if (full) return { ...scope, sampled_routes: [], inherited_routes: [], visual_cells: unique([...selected, ...expand(routes, widths)]).filter((cell) => cell.width != null) };
+  if (!rendered || !base.rendered_digests || !comparable) return scope;
+
+  const changed = new Set(changedRoutes);
+  const renderedCells = expand(routes, widths).filter(({ route, width }) => {
+    const before = base.rendered_digests[route]?.[width];
+    const after = rendered[route]?.[width];
+    // Unchanged served inputs need no browser read. An attempted but missing
+    // digest, or a missing baseline, can never justify inheriting a cell.
+    const checked = changed.has(route) || reason === 'site_inputs_changed' || Object.hasOwn(rendered, route);
+    return !digests.routes[route] || !before || (checked && before !== after);
+  });
+  const renderedChanged = [...new Set(renderedCells.map(routeOf))];
+  const sampledRoutes = reason === 'site_inputs_changed' ? legacySample.filter((route) => !renderedChanged.includes(route)).slice(0, 3) : legacySample;
+  const visualCells = unique([...selected, ...expand(wholeFinding, widths), ...renderedCells, ...expand(sampledRoutes, widths)]).filter((cell) => cell.width != null);
+  return { ...scope, sampled_routes: sampledRoutes, inherited_routes: inherited(visualCells), rendered_changed_routes: renderedChanged, visual_cells: visualCells };
 }
 
 // Restore base evidence outside the actual measurement, including unscored

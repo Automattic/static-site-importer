@@ -23,6 +23,16 @@ export function installChromium(from = import.meta.url, browser = 'chromium-head
   if (run.status !== 0) throw new Error(`playwright_browser_unavailable: ${cli} install ${browser}: ${run.error?.message ?? (run.signal || `exit ${run.status}`)}`);
 }
 
+export async function launchChromium() {
+  const { chromium } = createRequire(import.meta.url)('playwright');
+  try { return await chromium.launch(); }
+  catch (error) {
+    if (!missingBrowser(error.message)) throw error;
+    installChromium();
+    return chromium.launch();
+  }
+}
+
 const { executable } = JSON.parse(fs.readFileSync(new URL('./compare-client.json', import.meta.url), 'utf8'));
 
 export function installClient(pkg, prefix, env = process.env) {
