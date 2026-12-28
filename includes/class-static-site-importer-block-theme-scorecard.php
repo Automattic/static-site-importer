@@ -456,13 +456,14 @@ final class Static_Site_Importer_Block_Theme_Scorecard {
 			$served  = self::served_template( $route, $template_blocks, $context );
 			// A header or footer in page content duplicates the site shell on any
 			// route. Another part shares markup some templates have in common: it
-			// is duplicated only where the route's own template renders it too.
+			// is duplicated only where the route's own template renders it too,
+			// and only when it shows something: two empty boxes are not a copy.
 			$rendered = array();
 			foreach ( null === $served ? array() : self::part_references( $template_blocks[ $served ], $parts ) as $block ) {
 				$rendered[ (string) ( $block['attrs']['slug'] ?? '' ) ] = true;
 			}
 			foreach ( $parts as $slug => $markup ) {
-				if ( ! isset( $variants[ self::part_area( $slug, $json ) ] ) && ! isset( $rendered[ $slug ] ) ) {
+				if ( ! isset( $variants[ self::part_area( $slug, $json ) ] ) && ( ! isset( $rendered[ $slug ] ) || ! self::shows_content( parse_blocks( $markup ) ) ) ) {
 					continue;
 				}
 				$needle = preg_replace( '/\s+/', '', trim( $markup ) );
@@ -800,6 +801,22 @@ final class Static_Site_Importer_Block_Theme_Scorecard {
 		$html = self::block_html( $blocks );
 		$text = function_exists( 'wp_strip_all_tags' ) ? wp_strip_all_tags( $html ) : strip_tags( $html ); // phpcs:ignore WordPress.WP.AlternativeFunctions.strip_tags_strip_tags -- Fallback only for runtime-free smoke tests.
 		return Static_Site_Importer_Unrendered_Landmarks::text_fingerprint( html_entity_decode( $text, ENT_QUOTES | ENT_HTML5, 'UTF-8' ) );
+	}
+
+	/** Whether blocks show text, media, a control, an image or a rendered block. */
+	private static function shows_content( array $blocks ): bool {
+		foreach ( self::flatten( $blocks ) as $block ) {
+			// A block that saves no markup is rendered by the server.
+			if ( ! empty( $block['blockName'] ) && '' === trim( implode( '', array_filter( $block['innerContent'] ?? array(), 'is_string' ) ) ) && empty( $block['innerBlocks'] ) ) {
+				return true;
+			}
+		}
+		$html = self::block_html( $blocks );
+		if ( preg_match( '/<(?:img|svg|picture|video|audio|canvas|iframe|embed|object|input|select|textarea|button|hr)\b|url\(/i', $html ) ) {
+			return true;
+		}
+		$text = html_entity_decode( (string) preg_replace( '/<[^>]*>/', '', $html ), ENT_QUOTES | ENT_HTML5, 'UTF-8' );
+		return 1 === preg_match( '/[^\s\p{Z}\p{Cf}]/u', $text );
 	}
 
 	/** Saved HTML of parsed blocks, inner blocks in place. */
