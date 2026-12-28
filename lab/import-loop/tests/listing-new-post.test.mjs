@@ -22,6 +22,11 @@ async function fixture(t, mode, run) {
   const captureRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'listing-probe-'));
   t.after(() => fs.rmSync(captureRoot, { recursive: true, force: true }));
   const files = mode === 'related' ? { 'entry-a': links.replace('/entry-a/', '/entry-c/') } : mode === 'teaser' ? { '': links } : mode === 'filtered' ? { journal: links.replace('/entry-a/', '/entry-c/') } : { journal: links };
+  if (mode === 'member') {
+    const articles = ['a', 'b'].map(key => ({ '@type': 'Article', url: `https://capture.invalid/entry-${key}/` }));
+    const profile = { '@context': 'https://schema.org', '@type': 'ProfilePage', mainEntity: { '@type': 'Person', name: 'Mira Baker' }, hasPart: articles };
+    files.journal = `<head><script type="application/ld+json">${JSON.stringify(profile)}</script></head><body>${links}</body>`;
+  }
   if (mode === 'archives') Object.assign(files, { 'topics/one': '', 'labels/one': '', 'writers/one': '' });
   const routes = Object.entries(files).map(([route, html]) => {
     const file = `website/${route ? `${route}/` : ''}index.html`;
@@ -73,7 +78,7 @@ async function fixture(t, mode, run) {
     return result;
   });
   await run(measure);
-  assert.equal(publications, ['related', 'teaser', 'filtered'].includes(mode) ? 0 : 1);
+  assert.equal(publications, ['related', 'teaser', 'filtered', 'member'].includes(mode) ? 0 : 1);
   assert.equal(cleanups, 1);
   assert.equal(published, false);
 }
@@ -94,7 +99,7 @@ for (const [mode, widths] of [['fixed', [1440, 390]], ['live', []], ['phone-fixe
   }));
 }
 
-for (const mode of ['related', 'teaser', 'filtered']) {
+for (const mode of ['related', 'teaser', 'filtered', 'member']) {
   test(`${mode} selection is not probed`, async (t) => fixture(t, mode, async (measure) => {
     assert.deepEqual((await measure()).result, { findings: [], measured: true, listings: 0 });
   }));
