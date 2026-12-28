@@ -24,6 +24,7 @@ import { importTimeFindings, pageWeightFindings } from './performance.mjs';
 import { purchaseFlow, purchaseFlowFinding } from './commerce.mjs';
 import { capturedPopupsFindings } from './captured-popups.mjs';
 import { capturedTabsFindings } from './captured-tabs.mjs';
+import { remeasureTemplateEconomy } from './template-economy.mjs';
 
 import { SOURCE_UNOBSERVED, WIDTHS, compareInvocation, visualCells } from './visual.mjs';
 import { logSourceObservations, sourceObservationsDir, sourceObservationsFor } from './source-observations.mjs';
@@ -206,13 +207,18 @@ export function blockStructureFindings(blocks) {
 // The import report writes one finding packet per failing scorecard check
 // (`finding_packets.packets[]`, type `block_theme_scorecard_check`); the
 // check name is the packet's reason code after `block_theme_scorecard_`.
-export const scorecardFindings = (importReport) => (importReport?.finding_packets?.packets || [])
+export const scorecardFindings = (importReport, site) => (importReport?.finding_packets?.packets || [])
   .filter((packet) => packet?.type === 'block_theme_scorecard_check')
-  .map((packet) => {
+  .flatMap((packet) => {
     const check = String(packet.observed?.reason_code || '').replace(/^block_theme_scorecard_/, '');
-    const measured = packet.observed?.measured ?? null, pass_threshold = packet.expected?.pass_threshold ?? null;
-    const measure = scorecardMeasure(measured, pass_threshold);
-    return { stage: 'theme', check: `theme_scorecard_${check}`, owner_repo: SCORECARD_OWNERS[packet.owner] || packet.owner || 'blocks-engine', subject: check, evidence: { measured, pass_threshold, ...(measure ? { measure } : {}) } };
+    let measured = packet.observed?.measured ?? null, pass_threshold = packet.expected?.pass_threshold ?? null;
+    const corrected = check === 'template_economy' && remeasureTemplateEconomy(site, importReport.source_of_truth?.generated_theme?.slug, measured, pass_threshold);
+    if (corrected) ({ measured, pass_threshold } = corrected);
+    // The report's custom_templates_max bounds custom_template_count, not a
+    // field named custom_templates. Keep the legacy measure for unverified packets.
+    const measure = scorecardMeasure(corrected ? { ...measured, custom_templates: measured.custom_template_count } : measured, pass_threshold);
+    if (corrected && measure?.value === 0) return [];
+    return [{ stage: 'theme', check: `theme_scorecard_${check}`, owner_repo: SCORECARD_OWNERS[packet.owner] || packet.owner || 'blocks-engine', subject: check, evidence: { measured, pass_threshold, ...(measure ? { measure } : {}) } }];
   });
 
 // The commerce scorecard (Static_Site_Importer_Commerce_Scorecard, in the
@@ -780,7 +786,7 @@ async function measureImport(args, getClient, freezeReference) {
       ownerRoutes = [...importedSourceRoutes(desired, snapshot).values()];
       cover({ check: 'owner_metadata', status: 'measured' });
     }, { needed: true });
-    for (const finding of scorecardFindings(imported)) report({ ...finding, measurement: 'import_report' });
+    for (const finding of scorecardFindings(imported, args.site)) report({ ...finding, measurement: 'import_report' });
     for (const finding of commerceScorecardFindings(imported)) report({ ...finding, measurement: 'import_report' });
     for (const finding of coreHtmlFindings(imported, routes)) report({ ...finding, measurement: 'import_report' });
     const metrics = imported.design_system?.metrics || {};
