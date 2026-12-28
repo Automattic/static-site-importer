@@ -319,6 +319,21 @@ test('tools gate: an unchanged Cook only re-evaluates a measured target if its t
   }
 });
 
+test('tools gate: two candidates share the pinned base second sample on the pass', async (t) => {
+  const { tree, corpus, capture, transformer, passFindings, calls, toolsGate } = await gateFixture(t);
+  const at = { base: tree('base', 'base', [wrong, other]), corpus, capture, transformer, signature: wrong.signature,
+    findings: passFindings([wrong, other]), replay: () => assert.fail('the corpus was replayed') };
+  for (const [candidate, expectedCalls] of [
+    [tree('first', 'first', []), ['first', 'base', 'first']],
+    [tree('second', 'second', [over]), ['second', 'second']],
+  ]) {
+    const { pass, site } = await toolsGate({ ...at, candidate });
+    assert.equal(pass, false);
+    assert.ok(site.differences.includes(`${other.check}: changed or removed measured finding ${other.signature}`));
+    assert.deepEqual(calls(), expectedCalls);
+  }
+});
+
 // The real checkImport, through the gate, on a two-route pass. Only the
 // external probes are stubbed (the browser, WordPress and the capture client);
 // each logs its name. `state` says what they answer; the site is really served.
@@ -406,10 +421,11 @@ const server = http.createServer((request, response) => {
     setState(state);
     return evaluate(repo, { url: 'https://pass.example/', 'wp-url': `http://127.0.0.1:${String(port).trim()}`, site, source, out: path.join(root, `full-${++runs}`), 'wp-cli': 'false', ...(scope ? { 'check-scope': scope } : {}) }, process.env);
   };
-  const gate = (pass, signature, state) => {
+  const gate = (pass, signature, state, { unchanged = true } = {}) => {
     setState(state);
     const findings = write(`eval-${++runs}/findings.json`, pass);
-    return toolsGate({ base: repo, candidate: repo, corpus, transformer, findings, signature, capture, wpCli: 'false', unchanged: true });
+    const replay = async () => ({ sites: [{ site: 'example', unmeasured: [] }] });
+    return toolsGate({ base: repo, candidate: repo, corpus, transformer, findings, signature, capture, wpCli: 'false', unchanged, replay });
   };
   return { full, gate, calls, write };
 }
@@ -446,6 +462,16 @@ test('tools gate: an unmeasured target is evaluated on its own check and cells, 
     // measured, which a scoped evaluation does not ask.
     const decided = ({ coverage, ...site }) => pass ? { ...site, coverage } : site;
     assert.deepEqual(decided(verdict.site), decided(whole));
+  });
+  await t.test('a measured target still gets every check on every route', async () => {
+    const base = full({ authoring: 'fails' });
+    const target = base.findings.find((f) => f.check === 'authoring_parity' && f.measured !== false);
+    calls();
+    const everything = (full({}), calls().sort());
+    const verdict = await gate(base, target.signature, {}, { unchanged: false });
+    assert.deepEqual(calls().sort(), everything);
+    assert.deepEqual(verdict.site, { pass: true, check: 'authoring_parity', measured: true });
+    for (const probe of ['authoring', 'compare /@390 /@768 /@1440 /about/@390 /about/@768 /about/@1440', 'editor / /about/', 'theme', 'purchase', 'GET /']) assert.ok(everything.includes(probe), probe);
   });
   // The scopes of the other caller, acceptance: its own finding's names the
   // finding and its check, the rest names cells only.
