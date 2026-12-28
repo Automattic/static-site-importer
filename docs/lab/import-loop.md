@@ -1479,9 +1479,11 @@ No gate measures again what another gate already measured
 files, transformer, importer release, captures, WordPress version), so a Cook's
 candidate and its published head match although their commits differ:
 
-- The unchanged Cook base is evaluated once per pass and scope (below). The
-  repro runs Homeboy makes before dispatch share an evaluation when they need
-  the same work, and skip the corpus: a base has no change for it to check.
+- For a measured target, an unchanged Cook base whose tools match the pass's
+  pinned tools fails from the pass's findings alone: `measured target is unchanged`.
+  An unchanged base with different tools still evaluates, as does an unmeasured
+  target. Repro runs share those evaluations when they need the same work and
+  always skip the corpus.
 - A passing verdict is kept in the pass's evaluation directory (`tools-gate/`).
   Confirm returns it for a head with the same tools files and inputs, and
   measures any other head.
@@ -1492,10 +1494,11 @@ candidate and its published head match although their commits differ:
 The site evaluation of an unmeasured target runs only what its verdict reads:
 the target's check, on the cells where the pass could not measure that check
 (`toolsSiteScope`, passed to `checkImport` as `check-scope`). A finding with no
-route is site-wide, so its check runs on the whole site. A measured target gets
-the full evaluation, because every other finding must stay the same, and the
-corpus replay always runs every check. The scope is part of the cache keys, so
-a scoped result never stands in for a full one or for another target's scope.
+route is site-wide, so its check runs on the whole site. When a measured target
+needs re-evaluation, every check runs because all other findings must stay the
+same. The corpus replay also runs every check. The scope is part of the cache
+keys, so a scoped result never stands in for a full one or for another target's
+scope.
 
 Fresh evaluations of one pass, including acceptance confirmations on its site,
 take turns on its lock. Their one-hour limit starts when an evaluation gets
@@ -1529,9 +1532,9 @@ Neither fails a head, and corpus-pr lists both in the status. The site check
 for a measured target takes the same second sample: when the target changed
 alongside other differences, the gate compares the pass's original findings and
 one shared pinned-base evaluation against two fresh candidate evaluations
-(`recheckToolsSite`). The pinned-base sample reuses the unchanged Cook repro
-when the tools files, scope and pass findings match; otherwise the first gate
-that needs it measures and saves it beside the repro evaluations in `tools-gate/`.
+(`recheckToolsSite`). The first gate that needs the pinned-base sample measures
+and saves it beside the repro evaluations in `tools-gate/`; later gates on the
+same pass reuse it when the pinned tools match.
 A non-target difference that flips between base runs, or that the candidate's
 rerun drops, is reported as `flaky` on the site verdict and does not fail it;
 one the candidate repeats while the base stays steady still fails. Both halves of the tools gate and the
