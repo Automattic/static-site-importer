@@ -515,7 +515,10 @@ final class Static_Site_Importer_Woo_Product_Listing_Materializer {
 			'collection' => 'woocommerce/product-collection/product-catalog',
 		);
 		if ( ! $page && ! empty( $grid['items'] ) ) {
-			$attrs['query']['perPage'] = count( $grid['items'] );
+			$shown = count( $grid['items'] );
+			// A list that shows everything it counts has no page size of its own:
+			// its length must not become one for the products added later.
+			$attrs['query']['perPage'] = self::lists_everything( $entity, $shown ) ? max( $attrs['query']['perPage'], $shown ) : $shown;
 		}
 		if ( $paged ) {
 			// Page 1 is the source page: its products carry menu orders below the
@@ -572,6 +575,16 @@ final class Static_Site_Importer_Woo_Product_Listing_Materializer {
 		return '<!-- wp:woocommerce/product-collection ' . $json . ' -->' . $opening
 			. serialize_block( $listing )
 			. '</div><!-- /wp:woocommerce/product-collection -->';
+	}
+
+	/** Whether the source's own result count names no more products than the `$shown` it lists. */
+	private static function lists_everything( array $entity, int $shown ): bool {
+		foreach ( is_array( $entity['controls'] ?? null ) ? $entity['controls'] : array() as $control ) {
+			if ( 'result_count' === ( $control['kind'] ?? '' ) && preg_match_all( '/\d+/', (string) ( $control['label'] ?? '' ), $numbers ) > 0 ) {
+				return max( array_map( 'intval', $numbers[0] ) ) <= $shown;
+			}
+		}
+		return false;
 	}
 
 	/**
