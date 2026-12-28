@@ -1003,8 +1003,7 @@ async function measureImport(args, getClient, freezeReference) {
       captureRoot, receipt, captureRoutes: new Set(allRoutes), sourceUrl: args.url, wpUrl: args['wp-url'], importedRoutes, importReport, inScope,
     });
     for (const finding of listing.findings) report(finding);
-    if (listing.notApplicable) cover({ check: LISTING_CHECK, status: 'not_applicable', reason: { eligible_captured_listings: 0 } });
-    else cover({ check: LISTING_CHECK, status: listing.measured ? 'measured' : 'unmeasured' });
+    cover({ check: LISTING_CHECK, status: listing.measured ? 'measured' : 'unmeasured', listings: listing.listings });
   }, { browser: true });
   timings[LISTING_CHECK] = Date.now() - mark; mark = Date.now();
   // Commerce scorecard purchase_flow (commerce.mjs): a shopper buys the first

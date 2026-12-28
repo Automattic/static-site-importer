@@ -96,7 +96,7 @@ for (const [mode, widths] of [['fixed', [1440, 390]], ['live', []], ['phone-fixe
 
 for (const mode of ['related', 'teaser', 'filtered']) {
   test(`${mode} selection is not probed`, async (t) => fixture(t, mode, async (measure) => {
-    assert.deepEqual((await measure()).result, { findings: [], notApplicable: true });
+    assert.deepEqual((await measure()).result, { findings: [], measured: true, listings: 0 });
   }));
 }
 

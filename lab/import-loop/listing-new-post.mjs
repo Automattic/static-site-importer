@@ -134,7 +134,8 @@ export async function listingNewPost({ browser, page, endpoint, inScope, ...inpu
   const inventory = await rpc(page, endpoint, { operation: 'listing_inventory' });
   const { candidates, listing } = listingTargets(inputs, inventory);
   const targets = [...candidates.values()].filter(({ route, source_route }) => inScope(route, source_route));
-  if (!targets.length) return { findings: [], notApplicable: true };
+  // Finding no listing is a measurement too: the captured pages were read.
+  if (!targets.length) return { findings: [], measured: true, listings: 0 };
   const probe = await rpc(page, endpoint, { operation: 'create', listing });
   if (!probe.id || !probe.title) throw new Error('No published listing probe');
   const findings = [];
