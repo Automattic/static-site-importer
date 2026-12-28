@@ -78,6 +78,7 @@ add_filter(
 			'persisted_binding_fragment' => array( Static_Site_Importer_Woo_Plan::class, 'match_fragment' ),
 			'provider_listing_routes'    => array( Static_Site_Importer_Woo_Routes::class, 'listing_routes' ),
 			'provider_action_routes'     => array( Static_Site_Importer_Woo_Routes::class, 'action_routes' ),
+			'translate_provider_pages'   => array( Static_Site_Importer_Woo_Routes::class, 'translate_page_titles' ),
 			'route_destination'          => array( Static_Site_Importer_Woo_Routes::class, 'destination' ),
 			'storefront_receipt'         => array( Static_Site_Importer_Woo_Storefront_Readiness::class, 'receipt' ),
 			'scorecard_listing_routes'   => array( Static_Site_Importer_Woo_Routes::class, 'scorecard' ),
