@@ -1673,7 +1673,9 @@ the deepest root-to-leaf chain with each level's className/anchor
 checks: each occurrence records `evidence.measure` (`{ value, limit }`), so a
 fix that only lowers depth or folds some wrappers reduces `excess()` and counts
 as progress before the route passes. `block_nesting_deep` measures max depth
-against 10 and `block_wrapper_heavy` groups per leaf against 1.1.
+against 10, leaving out levels a block type requires (a tab panel inside Tabs, a
+product template inside its collection; a column still counts), with the plain
+depth as `block_depth`, and `block_wrapper_heavy` groups per leaf against 1.1.
 `editor_list_view` fails only past both depth 8 and a group share of half, so
 its measure is `{ value, limit: 0 }` with value the sum of both normalized
 excesses, `(depth - 8) / 8 + (share - 0.5) / 0.5`; its evidence and message
