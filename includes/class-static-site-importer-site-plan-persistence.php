@@ -1956,6 +1956,12 @@ final class Static_Site_Importer_Site_Plan_Persistence {
 				$functions .= $delivery;
 			}
 		}
+		if ( isset( $writes[ $state['theme_dir'] . '/' . Static_Site_Importer_Stylesheet_Materializer::PRODUCT_OVERLAY_STYLESHEET ] ) ) {
+			$delivery = Static_Site_Importer_Entity_Materializer_Registry::filter( 'product_overlay_delivery', '', Static_Site_Importer_Stylesheet_Materializer::PRODUCT_OVERLAY_STYLESHEET );
+			if ( is_string( $delivery ) && ! str_contains( $functions, $delivery ) ) {
+				$functions .= $delivery;
+			}
+		}
 		$writes[ $state['theme_dir'] . '/functions.php' ] = $functions;
 		return $writes;
 	}
