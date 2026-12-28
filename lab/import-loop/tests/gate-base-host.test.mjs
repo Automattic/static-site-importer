@@ -14,19 +14,19 @@ const repo = path.resolve(new URL('../../..', import.meta.url).pathname);
 const item = { signature: 'a1b2c3d4e5f6', repo: 'static-site-importer', check: 'visual_parity', issue_url: 'https://github.com/Automattic/static-site-importer/issues/3788', cells: [{ route: '/', width: 390 }] };
 
 // Stand-in tools: every re-import and the comparator log their arguments.
-function stubTools(root, log) {
+function stubTools(root, log, cached) {
   const tools = path.join(root, 'tools', 'lab', 'import-loop');
   fs.mkdirSync(path.join(tools, 'gates'), { recursive: true });
   fs.writeFileSync(path.join(tools, 'gate-env.mjs'), "import { spawnSync } from 'node:child_process';\nprocess.exitCode = spawnSync(process.argv[3], process.argv.slice(4), { stdio: 'inherit' }).status;\n");
   fs.writeFileSync(path.join(tools, 'gates', 'reimport.sh'), `echo "reimport $*" >> ${log}; echo "http://$(basename "$3")"\n`);
   fs.writeFileSync(path.join(tools, 'gates', 'client-candidate.sh'), `echo "client $*" >> ${log}; echo "http://$(basename "$6")"\n`);
   fs.writeFileSync(path.join(tools, 'gates', 'merge-onto.sh'), 'exit 0\n');
-  fs.writeFileSync(path.join(tools, 'gates', 'accept.mjs'), `import fs from 'node:fs';\nfs.appendFileSync(${JSON.stringify(log)}, 'accept ' + process.argv.slice(2).join(' ') + (process.env.IMPORT_LOOP_CLIENT_PACKAGE ? ' package=' + process.env.IMPORT_LOOP_CLIENT_PACKAGE : '') + '\\n');\n`);
+  fs.writeFileSync(path.join(tools, 'gates', 'accept.mjs'), `import fs from 'node:fs';\nfs.appendFileSync(${JSON.stringify(log)}, 'accept ' + process.argv.slice(2).join(' ') + (process.env.IMPORT_LOOP_CLIENT_PACKAGE ? ' package=' + process.env.IMPORT_LOOP_CLIENT_PACKAGE : '') + '\\n');\nif (process.argv.includes('--cache-only')) process.exitCode = ${cached ? 1 : 3};\n`);
   fs.writeFileSync(path.join(tools, 'studio.sh'), 'exit 0\n');
   return path.join(root, 'tools');
 }
 
-function runGate(host, { advance, change = true, published = true, status = 0, output = null, slot = 'importer' } = {}) {
+function runGate(host, { advance, change = true, published = true, status = 0, output = null, slot = 'importer', cached = false } = {}) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'gate-base-host-'));
   try {
     const log = path.join(root, 'calls.log');
@@ -53,7 +53,7 @@ function runGate(host, { advance, change = true, published = true, status = 0, o
     fs.writeFileSync(zip, '');
     const { acceptanceGate } = cookGateEffects({ here: path.join(repo, 'lab/import-loop'), args: { work, findings }, bases: { [item.repo]: trunk }, reimport: { capture: path.join(work, 'capture'), ssi_zip: zip, wordpress: '6.8' }, result: { url: 'https://example.com/' }, studioInstall: path.join(work, 'studio-cli'), trunkTransformer: path.join(work, 'engine') });
     acceptanceGate(item, { branch: 'main', candidate: { slot, paths: ['includes'] } });
-    const env = { ...process.env, IMPORT_LOOP_TOOLS: stubTools(root, log), IMPORT_LOOP_STUDIO_CLI: path.join(work, 'studio-cli'), IMPORT_LOOP_CAPTURE: path.join(work, 'capture'), IMPORT_LOOP_SSI_ZIP: zip, IMPORT_LOOP_BASE: findings, IMPORT_LOOP_TRANSFORMER: path.join(work, 'engine') };
+    const env = { ...process.env, IMPORT_LOOP_TOOLS: stubTools(root, log, cached), IMPORT_LOOP_STUDIO_CLI: path.join(work, 'studio-cli'), IMPORT_LOOP_CAPTURE: path.join(work, 'capture'), IMPORT_LOOP_SSI_ZIP: zip, IMPORT_LOOP_BASE: findings, IMPORT_LOOP_TRANSFORMER: path.join(work, 'engine') };
     const run = spawnSync('bash', [path.join(work, `${item.signature}.accept.sh`)], { cwd: candidate, env, encoding: 'utf8' });
     assert.equal(run.status, status, run.stdout + run.stderr);
     if (output) assert.match(run.stdout, output);
@@ -70,17 +70,24 @@ test('acceptance gate re-measures trunk beside the candidate only on another hos
   const here = runGate(os.hostname());
   assert.equal(here.filter((call) => call.startsWith('reimport')).length, 1, here.join('\n'));
   assert.doesNotMatch(here.at(-1), /--base-site/);
-  assert.match(here.at(-1), /--prepare-base-transformer \S+\/engine\/php-transformer --prepare-base-site \S+\/base-site /, 'the same-host gate can prepare trunk lazily for confirmation');
+  assert.match(here.at(-1), /--prepare-base-transformer \S+\/engine\/php-transformer .*--prepare-base-site \S+\/base-site /, 'the same-host gate can prepare trunk lazily for confirmation');
 });
 
 test('the client Cook gate delegates release preparation to acceptance on either host', () => {
   for (const host of [os.hostname(), 'the-controller']) {
     const calls = runGate(host, { slot: 'client' });
-    assert.equal(calls.length, 2, calls.join('\n'));
-    assert.match(calls[0], /^client \S+\/merged https:\/\/example\.com\/ \S+\/work\/capture \S+\/capture \S+\/engine\/php-transformer \S+\/site$/);
-    assert.match(calls[1], /^accept .*--prepare-base-transformer \S+\/engine\/php-transformer --prepare-base-site \S+\/base-site --base-capture \S+\/work\/capture .*package=\S+\/capture\/\.client\.tgz$/);
-    assert.doesNotMatch(calls[1], /--base-site /);
+    assert.equal(calls.length, 3, calls.join('\n'));
+    assert.match(calls[0], /^accept .*--cache-only 1$/);
+    assert.match(calls[1], /^client \S+\/merged https:\/\/example\.com\/ \S+\/work\/capture \S+\/capture \S+\/engine\/php-transformer \S+\/site$/);
+    assert.match(calls[2], /^accept .*--prepare-base-transformer \S+\/engine\/php-transformer --base-capture \S+\/work\/capture .*--prepare-base-site \S+\/base-site .*package=\S+\/capture\/\.client\.tgz$/);
+    assert.doesNotMatch(calls[2], /--base-site /);
   }
+});
+
+test('the client Cook gate skips re-export when acceptance has a saved refusal', () => {
+  const calls = runGate(os.hostname(), { slot: 'client', cached: true, status: 1 });
+  assert.equal(calls.length, 1);
+  assert.match(calls[0], /^accept .*--cache-only 1$/);
 });
 
 test('the client gate resumes with a released package without building it', (t) => {

@@ -727,12 +727,12 @@ test('merge-onto puts only the own change of a candidate on the measured commit'
   git('init', '-q', '-b', 'main');
   const measured = commit({ '.gitattributes': '/lab export-ignore\n', [own]: 'base\n', [shared]: 'base\n', 'includes/rest.php': 'base\n' });
   execFileSync('git', ['clone', '-q', origin, clone]);
-  commit({ [newer]: 'trunk\n' });
+  commit({ [newer]: 'trunk\n', 'trunk.test.ts': 'trunk\n' });
   const tip = commit({ [shared]: 'trunk\n' });
   branch('old', measured);
   const old = commit({ [own]: 'own\n' });
   branch('fresh', tip);
-  const fresh = commit({ [own]: 'own\n' });
+  const fresh = commit({ [own]: 'own\n', 'candidate.test.ts': 'own\n' });
   branch('merged', old);
   git('merge', '-q', '--no-edit', 'main');
   const merged = commit({ 'lab/import-loop/more.mjs': 'own\n' });
@@ -760,8 +760,9 @@ test('merge-onto puts only the own change of a candidate on the measured commit'
   })) await t.test(name, () => {
     before();
     const out = path.join(root, name.replaceAll(' ', '-'));
-    const result = spawnSync('bash', [new URL('../gates/merge-onto.sh', import.meta.url).pathname, clone, onto, rev, out, ...TOOLS_PATHS], { encoding: 'utf8', env: { ...process.env, IMPORT_LOOP_TRUNK_BRANCH: trunk } });
+    const result = spawnSync('bash', [new URL('../gates/merge-onto.sh', import.meta.url).pathname, clone, onto, rev, out, ...TOOLS_PATHS], { encoding: 'utf8', env: { ...process.env, IMPORT_LOOP_TRUNK_BRANCH: trunk, IMPORT_LOOP_OWN_TESTS_FILE: `${out}-own-tests` } });
     assert.equal(result.status, status, result.stderr);
+    if (status === 0) assert.equal(fs.readFileSync(`${out}-own-tests`, 'utf8'), rev === fresh ? 'candidate.test.ts\0' : '');
     assert.match(result.stderr, log);
     assert.equal(result.stdout, '', 'callers parse their own stdout');
     for (const [file, text] of Object.entries(files)) assert.equal(fs.existsSync(path.join(out, file)) ? fs.readFileSync(path.join(out, file), 'utf8') : null, text, file);

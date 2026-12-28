@@ -5,21 +5,20 @@ import fs from 'node:fs';
 import { execFileSync, spawnSync } from 'node:child_process';
 import os from 'node:os';
 import path from 'node:path';
-import { args, linkCapture, predicateExit, reproEnv } from '../lib.mjs';
+import { args, linkCapture, predicateExit, printedVerdict, reproEnv, treeAt } from '../lib.mjs';
 import { captureName } from '../capture-dir.mjs';
 import { privateGateEnv } from '../gate-env.mjs';
 import { compareScope, routeOf } from '../changed-routes.mjs';
 import { checkImport, WIDTHS } from '../checks.mjs';
 import { measurementOf } from '../progress.mjs';
-import { acceptanceConfirmation, acceptanceVerdict, ownFindingScope, refusalIsFinal, regressionLines, stoppedVerdict, trunkConfirmation, unmeasuredLines } from '../acceptance.mjs';
+import { acceptanceConfirmation, acceptanceVerdict, discoveryFinding, discoveryProofRequired, ownFindingScope, refusalIsFinal, regressionLines, stoppedVerdict, trunkConfirmation, unmeasuredLines } from '../acceptance.mjs';
 import { deleteSite, siteErrorLogs, wordpressVersion } from '../studio.mjs';
-import { acceptanceVerdictFile, writeCached } from '../evaluation-cache.mjs';
+import { acceptanceVerdictFile, readCached, writeCached } from '../evaluation-cache.mjs';
 import { wordpressRunner } from '../wordpress.mjs';
 import { evaluatePass } from './tools.mjs';
+import { clientDiscoveryRepro } from './client-discovery-repro.mjs';
 
-for (const key of ['base-findings', 'candidate-url', 'candidate-site', 'capture', 'url', 'signature', 'wp-cli', 'out']) if (!args[key]) throw new Error(`accept_argument_missing: ${key}`);
-const source = path.join(args.out, 'source');
-linkCapture(args.capture, path.join(source, captureName(args.url)));
+for (const key of ['base-findings', 'url', 'signature']) if (!args[key]) throw new Error(`accept_argument_missing: ${key}`);
 const before = JSON.parse(fs.readFileSync(args['base-findings'], 'utf8'));
 const finding = before.findings.find(({ signature }) => signature === args.signature);
 const cells = args.cells ? JSON.parse(args.cells) : (finding?.occurrences || []).map(({ route, source_route, width }) => ({ route, source_route, width }));
@@ -30,6 +29,16 @@ const savedVerdict = acceptanceVerdictFile({
   zip: process.env.SSI_ZIP, transformer: args['prepare-base-transformer'], plugins: process.env.IMPORT_LOOP_BASE_PLUGINS,
   wordpress: wordpressVersion(), url: args.url, signature: args.signature, cells, repro: args.repro,
 });
+const cached = savedVerdict && readCached(savedVerdict);
+if (cached?.status === 1 && typeof cached.stdout === 'string' && cached.stdout.split('\n').includes('homeboy-gate-verdict final')
+  && printedVerdict(cached.stdout)?.own_shared_clear) {
+  await new Promise((resolve) => process.stdout.write(cached.stdout, resolve));
+  process.exit(1);
+}
+if (args['cache-only']) process.exit(3);
+for (const key of ['candidate-url', 'candidate-site', 'capture', 'wp-cli', 'out']) if (!args[key]) throw new Error(`accept_argument_missing: ${key}`);
+const source = path.join(args.out, 'source');
+linkCapture(args.capture, path.join(source, captureName(args.url)));
 const common = { url: args.url, source, 'wp-cli': args['wp-cli'] };
 const phases = [];
 function phase(line) {
@@ -50,6 +59,7 @@ process.on('uncaughtException', (error) => {
   console.error(`Error: gate transport failed: ${error.message}`);
 });
 const client = Boolean(process.env.IMPORT_LOOP_CLIENT_PACKAGE);
+const discovery = client && discoveryFinding(finding);
 const otherHost = before.host !== os.hostname();
 const baseSite = client ? null : args['base-site'];
 const baseSource = path.join(args.out, 'base-source');
@@ -67,6 +77,11 @@ const measureCandidate = (out, select) => checkCandidate(out, { inherit: before,
     const captureChanged = Boolean(before.capture_digest && before.capture_digest !== captureDigest);
     const compare = (rendered) => compareScope(before, digests, routes, templateReport, cells, widths, routeForUrl, client, derivedRoutes, rendered, captureChanged);
     decision = compare(null);
+    if (discovery) {
+      const full = [...new Set([...routes, ...(before.routes ?? [])])].flatMap((route) => widths.map((width) => ({ route, width })));
+      const derived = (derivedRoutes ?? []).map((route) => ({ route, width: null }));
+      decision = { ...decision, cells: [...full, ...derived, ...cells.filter((cell) => routeOf(cell) == null)], visual_cells: full, sampled_routes: [], inherited_routes: [] };
+    }
     if (out === 'after' && before.rendered_digests && !client && !captureChanged && decision.reason !== 'base_digests_missing') {
       const selected = decision.reason === 'site_inputs_changed' ? routes : decision.changed_routes;
       decision = compare(await render(selected, widths));
@@ -85,7 +100,7 @@ function finish(result, sides, pair = null) {
   const final = refusalIsFinal(result, pair);
   if (final) lines.push('homeboy-gate-verdict final');
   const count = (f) => `${f.signature}:${f.after}`;
-  lines.push(JSON.stringify({ pass: result.pass, skipped: result.skipped, own: result.own, own_proved: result.own_proved, own_reason: result.own_reason, own_repro: result.own_repro, own_unmeasured: result.own_unmeasured, own_view_gone: result.own_view_gone, unmeasured_on_base: result.unmeasured_on_base, own_site: result.own_site, blockers_regressed: result.blockers.regressed.map(count), warnings: result.warnings, visual_regressions: result.visual_regressions, visual_dropped: result.visual_dropped.map((v) => `${v.route}@${v.width}:${v.profile}:${v.state}`), unconfirmed: { blockers: result.unconfirmed.blockers.map(count), visual: result.unconfirmed.visual }, visual_unmeasured: result.visual_unmeasured, confirmation_unmeasured: result.confirmation_unmeasured.length, noise: result.noise.length, measured_cells: result.acceptance_scope.measured_cells }));
+  lines.push(JSON.stringify({ pass: result.pass, skipped: result.skipped, own: result.own, own_proved: result.own_proved, own_reason: result.own_reason, own_shared_clear: result.own_shared_clear, discovery_regression: result.discovery_regression, discovery_lost_pages: result.discovery_lost_pages, own_repro: result.own_repro, own_unmeasured: result.own_unmeasured, own_view_gone: result.own_view_gone, unmeasured_on_base: result.unmeasured_on_base, own_site: result.own_site, blockers_regressed: result.blockers.regressed.map(count), warnings: result.warnings, visual_regressions: result.visual_regressions, visual_dropped: result.visual_dropped.map((v) => `${v.route}@${v.width}:${v.profile}:${v.state}`), unconfirmed: { blockers: result.unconfirmed.blockers.map(count), visual: result.unconfirmed.visual }, visual_unmeasured: result.visual_unmeasured, confirmation_unmeasured: result.confirmation_unmeasured.length, noise: result.noise.length, measured_cells: result.acceptance_scope.measured_cells }));
   const stdout = `${lines.join('\n')}\n`;
   process.stdout.write(stdout);
   process.exitCode = result.pass ? 0 : 1;
@@ -105,7 +120,18 @@ async function stop(result, sides = []) {
 // candidate that does not improve it is refused whatever the rest shows. A reduced
 // page decides alone; else the finding's own check runs on its own cells.
 let repro = null;
-if (args.repro) {
+if (discovery) {
+  const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'client-discovery-'));
+  try {
+    const tree = args['candidate-tree'];
+    const tests = tree && `${tree}-own-tests`;
+    const base = tests && fs.existsSync(tests) && fs.statSync(tests).size && args['client-repo'] && args['base-pin']
+      && treeAt(args['base-pin'], path.join(scratch, 'base'), { clone: args['client-repo'], paths: ['.'] });
+    repro = { discovery: true, ...(clientDiscoveryRepro(base, tree, tests, scratch) ?? { before: null, after: null }) };
+  } finally {
+    fs.rmSync(scratch, { recursive: true, force: true });
+  }
+} else if (args.repro) {
   const saved = JSON.parse(fs.readFileSync(args.repro, 'utf8'));
   const { check } = saved;
   if (!/^[a-z0-9_]+$/.test(check)) throw new Error('accept_invalid_predicate');
@@ -132,9 +158,9 @@ if (args.repro) {
 }
 const ownSkipped = repro ? null : !finding ? 'finding_not_in_base' : finding.measured === false ? 'finding_unmeasured_in_base' : null;
 if (repro) {
-  phase(`import-loop-gate phase=acceptance_own_finding proof=reduced_page before=${repro.before} after=${repro.after}`);
+  phase(`import-loop-gate phase=acceptance_own_finding proof=${discovery ? 'discovery_test' : 'reduced_page'} before=${repro.before} after=${repro.after}`);
   const refused = stoppedVerdict(before, null, null, args.signature, { finding_cells: cells, cells: [] }, repro);
-  if (refused) await stop(refused);
+  if (refused) await stop(discovery ? { ...refused, own_reason: discoveryProofRequired } : refused);
 } else if (ownSkipped) phase(`import-loop-gate phase=acceptance_own_finding skipped=${ownSkipped} scope=full`);
 else {
   const started = Date.now();
@@ -154,7 +180,8 @@ else {
 }
 const after = await measureCandidate('after', (scope) => {
   const { cells: selected, visual_cells: visualCells, ...rest } = scope;
-  const selection = { cells: selected.filter((cell) => routeOf(cell) != null), visualCells: visualCells?.filter((cell) => routeOf(cell) != null) };
+  const selection = discovery ? { cells: [{ route: null, width: null }] }
+    : { cells: selected.filter((cell) => routeOf(cell) != null), visualCells: visualCells?.filter((cell) => routeOf(cell) != null) };
   checks = [selection];
   phase(`import-loop-gate phase=acceptance_scope acceptance_scope=${JSON.stringify({ ...rest, selected_cells: selected.length,
     served_changed: scope.changed_routes.length, rendered_changed: scope.rendered_changed_routes?.length ?? null,
@@ -260,7 +287,8 @@ const { cells: selectedCells, visual_cells } = decision;
 const logScope = { cells: selectedCells, visual_cells };
 const sides = [{ side: 'candidate', state: after.measuredResult, ...logScope }, { side: 'trunk', state: base, ...logScope }];
 const routed = (list) => list.filter((cell) => routeOf(cell) != null);
-const ownScope = client && finding ? [ownFindingScope(finding, decision)] : [];
+const ownScope = discovery ? [{ cells: [{ route: null, width: null }] }]
+  : client && finding ? [ownFindingScope(finding, decision)] : [];
 let pair = null;
 let trunkScope = [];
 let trunkCells = [];
@@ -281,10 +309,12 @@ const provisional = client ? verdict(null) : null;
 let clientBase = null;
 if (!client && trunkScope.length) pair.before = await confirmTrunk('confirm-before', trunkScope);
 // An open gap on the finding itself can still be resolved by the paired retry.
+// Discovery uses a full release measurement, but never needs it after the
+// candidate has already failed on a missing page or unmeasured retry.
 else if (client && (provisional.pass || (trunkScope.length && !provisional.own_unfixed && !provisional.own_view_gone))) {
   const hasOpenFlags = trunkScope.length > 0;
   trunkScope.push(...ownScope);
-  clientBase = await confirmTrunk('confirm-before', trunkScope);
+  clientBase = await confirmTrunk('confirm-before', discovery ? ownScope : trunkScope);
   if (hasOpenFlags) pair.before = clientBase;
 }
 const trunkState = clientBase || pair?.before;

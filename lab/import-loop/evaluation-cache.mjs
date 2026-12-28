@@ -48,7 +48,8 @@ export function acceptanceVerdictFile({ store, findings, head, candidate, base, 
     if (!fs.statSync(head).isDirectory() || !fs.statSync(transformer).isDirectory()) return null;
     const key = cacheKey([candidate.slot, candidate.paths, base, treeDigest(head, candidate.paths), treeDigest(tools, ['lab', 'tools', 'lib']),
       findingsDigest, fileDigest(path.join(capture, 'capture-receipt.json')), fileDigest(zip), treeDigest(transformer), fileDigest(plugins), wordpress,
-      url, signature, cells, repro ? [fileDigest(repro), fileDigest(path.join(path.dirname(repro), 'source.html'))] : null]);
+      url, signature, cells, repro ? [fileDigest(repro), fileDigest(path.join(path.dirname(repro), 'source.html'))] : null,
+      candidate.slot === 'client' && fs.existsSync(`${head}-own-tests`) ? fileDigest(`${head}-own-tests`) : null]);
     return path.join(path.dirname(path.resolve(store)), 'acceptance-gate', `verdict-${key}.json`);
   } catch { return null; }
 }
