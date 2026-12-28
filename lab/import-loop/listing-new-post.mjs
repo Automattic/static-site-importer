@@ -15,7 +15,27 @@ const urlOf = (value, base) => {
   try { return new URL(value, base); } catch { return null; }
 };
 
-function listingLinks(html, source, portable, postRoutes) {
+// A document that describes a profile is not evidence of a site-wide feed:
+// the profile's own posts can happen to be the newest on the site.
+function isProfilePage(doc) {
+  const head = doc.childNodes.find((node) => node.tagName === 'html')?.childNodes.find((node) => node.tagName === 'head');
+  return (head?.childNodes || []).some((node) => {
+    if (node.tagName !== 'script' || attrs(node).type?.trim().toLowerCase() !== 'application/ld+json') return false;
+    let data;
+    try { data = JSON.parse(node.childNodes.map((child) => child.value).join('')); } catch { return false; }
+    const pending = [data];
+    while (pending.length) {
+      const item = pending.pop();
+      if (!item || typeof item !== 'object') continue;
+      if ([item['@type']].flat().includes('ProfilePage')) return true;
+      // Only top-level entities (including graph entries), not embedded references.
+      for (const entry of Array.isArray(item) ? item : [item['@graph']]) pending.push(entry);
+    }
+    return false;
+  });
+}
+
+function listingLinks(doc, source, portable, postRoutes) {
   const posts = new Set();
   let paginated = false;
   const visit = (node, content = false) => {
@@ -33,7 +53,7 @@ function listingLinks(html, source, portable, postRoutes) {
     }
     for (const child of node.childNodes || []) visit(child, content || ['main', 'article'].includes(node.tagName));
   };
-  visit(parse(html));
+  visit(doc);
   return { posts, paginated };
 }
 
@@ -71,7 +91,9 @@ function listingTargets({ captureRoot, receipt, sourceUrl, wpUrl, importedRoutes
     } else {
       if (postRoutes.has(key) || postRoutes.has(routeKey(source))) continue;
       const website = path.join(captureRoot, 'website');
-      const { posts, paginated } = listingLinks(readCaptureHtml(website, path.join(captureRoot, row.path)), source, new URL(sourceRoute, source.origin), postRoutes);
+      const doc = parse(readCaptureHtml(website, path.join(captureRoot, row.path)));
+      if (isProfilePage(doc)) continue;
+      const { posts, paginated } = listingLinks(doc, source, new URL(sourceRoute, source.origin), postRoutes);
       // The inventory is newest first. A list without the newest posts shows
       // one author's, one subject's or picked posts: a new post may not belong.
       if (!inventory.posts.slice(0, 2).every(({ id }) => posts.has(id))) continue;
