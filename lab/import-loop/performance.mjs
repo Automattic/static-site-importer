@@ -342,24 +342,25 @@ export function overBudgetSteps(list, limit) {
 // (page_compile's CPU time too). Peak memory and page weight are not.
 export const TIME_CHECKS = ['import_wall', 'page_compile', 'compose_step', 'materialize_step'];
 
-// What reimport.sh measured for each page over page_compile by CPU time: the
-// CPU time it needs when nothing else compiles beside it (page-compile-alone.mjs).
+// CPU times reimport.sh measured with no other pages compiling alongside,
+// up to and including the first page still over budget (page-compile-alone.mjs).
 export const aloneRecord = (site) => path.join(site, '.studio-import', 'page-compile-alone.json');
 
-// The pages over the budget, heaviest first. An import compiles a page on every
-// CPU at once, which costs each page more CPU time for the same work (#4468), so
-// a page is judged on its time alone where that was recorded.
+// An import compiles a page on every CPU at once, which costs each page more
+// CPU time for the same work (#4468). Judge pages on their time alone when
+// recorded, and rank proven failures ahead of untested pages. Within each
+// group, report the heaviest first (including for older, complete records).
 function pagesOverBudget(pages, clock, alone) {
   return pages.filter(({ value }) => value > QUALITY.page_compile_ms)
     .map((page) => (clock === 'cpu' && alone[page.page] > 0 ? { ...page, alone_cpu_ms: alone[page.page], value: alone[page.page] } : page))
     .filter(({ value }) => value > QUALITY.page_compile_ms)
-    .sort((a, b) => b.value - a.value);
+    .sort((a, b) => Number(b.alone_cpu_ms !== undefined) - Number(a.alone_cpu_ms !== undefined) || b.value - a.value);
 }
 
 // The hosted importer's budgets for one imported site, as findings
 // checkImport reports: the whole import's wall time (import_wall), the
-// heaviest page compile (page_compile, CPU time when recorded, the
-// page's time alone when that is over), the run's peak memory (peak_memory)
+// slowest proven page compile (page_compile, falling back to the heaviest
+// recorded compile when none is proven over alone), the run's peak memory (peak_memory)
 // and each compose and materialize step (compose_step, materialize_step). A
 // run that records no page compile times or peak memory skips those budgets
 // and says so in the time's `skipped`.
@@ -376,9 +377,9 @@ export function importTimeFindings(site) {
   if (alone && time.page_compile) time.page_compile.alone_cpu_ms = alone;
   const over = time.page_compile ? pagesOverBudget(time.run.page_compiles, time.page_compile.clock, alone ?? {}) : [];
   if (over.length) {
-    const [heaviest] = over;
-    const route = receiptRoute(heaviest.page);
-    finding('page_compile', 'blocks-engine', 'page_compile', { page: heaviest.page, route, ms: heaviest.ms, ...(heaviest.cpu_ms === undefined ? {} : { cpu_ms: heaviest.cpu_ms }), ...(heaviest.alone_cpu_ms === undefined ? {} : { alone_cpu_ms: heaviest.alone_cpu_ms }), clock: time.page_compile.clock, pages_over: over.length, pages: time.page_compile.pages, measure: { value: heaviest.value, limit: QUALITY.page_compile_ms } }, route);
+    const [{ page, ms, cpu_ms, alone_cpu_ms, value }] = over;
+    const route = receiptRoute(page);
+    finding('page_compile', 'blocks-engine', 'page_compile', { page, route, ms, ...(cpu_ms === undefined ? {} : { cpu_ms }), ...(alone_cpu_ms === undefined ? {} : { alone_cpu_ms }), clock: time.page_compile.clock, pages_over: over.length, pages: time.page_compile.pages, measure: { value, limit: QUALITY.page_compile_ms } }, route);
   }
   if (peak && peak.max > QUALITY.peak_memory_bytes) {
     finding('peak_memory', peak.phase ? phaseOwner(peak.phase) : 'static-site-importer', 'peak_memory', { phase: peak.phase, max_bytes: peak.max, by_phase: peak.by_phase, measure: { value: peak.max, limit: QUALITY.peak_memory_bytes } });
