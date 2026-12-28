@@ -269,8 +269,9 @@ const corpusCaptures = (corpus) => fs.readdirSync(corpus).sort().flatMap((site) 
 // later gate with the same tools files and inputs returns it (`reused`):
 // confirm does not repeat what the Cook's gate just proved.
 // unchanged: the candidate is the Cook base itself (Homeboy's repro run before
-// dispatch). Its evaluation of the pass is shared by the pass's Cooks, and it
-// has no change for the corpus to check.
+// dispatch). It uses the pass's findings for a measured target when the tools
+// match the pin; otherwise its evaluation is shared by the pass's Cooks. It
+// skips the corpus.
 // An unmeasured target's site evaluation is scoped (toolsSiteScope), with the
 // pass's evidence for the rest of the site; the scope is in both cache keys.
 // `signature` can list several unmeasured targets (findings that share a Cook):
@@ -305,6 +306,11 @@ export async function toolsGate({ base, candidate, corpus, sites, transformer, z
       return { url: sourceUrl, 'wp-url': url, site, source, out: path.join(dir, 'checks'), 'wp-cli': wp };
     };
     if (findings) {
+      const target = unchanged && candidateTools === baseTools && pass.findings.find((f) => f.signature === signatures[0]);
+      if (target && target.measured !== false) {
+        const site = measuredTargetOutcome(pass, pass, target);
+        return { pass: site.pass, site, corpus: [] };
+      }
       const args = inputs({ capture, site: pass.site, url: wpUrl || pass.wp_url, sourceUrl: pass.url, dir: path.resolve(out || path.join(scratch, 'site')) });
       const env = privateGateEnv(scratch);
       // An unchanged Cook can start from newer tools than the pinned base.
@@ -350,9 +356,7 @@ export async function toolsGate({ base, candidate, corpus, sites, transformer, z
         return left.filter((reason) => kept.includes(reason));
       }, compareToolsCorpus(before, after));
       if (!differences.length) return { differences, flaky: [], preexisting: [] };
-      // A finding near its threshold appears in one evaluation and not the next
-      // (on the Lab, agency's visual-parity region did, with no check code
-      // changed, and sdnunca's editor block controls did on the candidate side).
+      // A finding near its threshold can appear in one evaluation and not the next.
       // Evaluate each side again: a difference counts only when it holds for
       // both candidate runs against both base runs (classifyToolsDifferences).
       const again = baseRun(2);
