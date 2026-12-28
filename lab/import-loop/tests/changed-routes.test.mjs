@@ -283,7 +283,9 @@ async function runAccept(t, { before, measurements, cells, repro, wpCli = 'false
   const file = (name, content, mode) => { const to = path.join(dir, name); fs.mkdirSync(path.dirname(to), { recursive: true }); fs.writeFileSync(to, content, { mode }); return to; };
   const log = file('calls.log', '');
   file('bin/bash', `#!/bin/sh
-if [ "\${1##*/}" = client-candidate.sh ]; then
+if [ "\${1##*/}" = merge-onto.sh ]; then
+  exec /bin/bash "$@"
+elif [ "\${1##*/}" = client-candidate.sh ]; then
   echo "client $2 $3 $4 \${5##*/} \${6##*/} \${7##*/}" >> ${log}
   mkdir -p "$5" "$7"
   printf '%s' '{"producer":{"package":"@demo/client@1.0.0"}}' > "$5/capture-receipt.json"
@@ -296,6 +298,28 @@ echo ${served.url}
   file('bin/node', `#!/bin/sh\necho predicate >> ${log}\nexit "$(basename "$2")"\n`, 0o755);
   // macOS has no flock: a stand-in that runs the command without the lock.
   if (spawnSync('flock', ['--version']).error) file('bin/flock', '#!/bin/sh\n[ "$1" = --version ] && exit\nshift 2\nexec "$@"\n', 0o755);
+  if (client) {
+    file('trunk/discovery.txt', client.proof === 'green' ? 'present' : 'omitted');
+    file('merged/discovery.txt', 'present');
+    if (client.proof) {
+      file('merged/discovery.test.ts', 'present');
+      file('merged-own-tests', 'discovery.test.ts\0');
+    }
+    const git = (...args) => spawnSync('git', ['-C', path.join(dir, 'trunk'), '-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { encoding: 'utf8' });
+    for (const args of [['init', '-q'], ['add', '.'], ['commit', '-qm', 'base']]) assert.equal(git(...args).status, 0);
+    // Stand in for npm/Vitest, but execute the same test input against each tree.
+    file('bin/npm', `#!/bin/sh
+[ "$1" = ci ] && exit 0
+while [ "$1" != --outputFile ]; do shift; done
+${process.execPath} -e '
+  const fs = require("node:fs");
+  const test = process.argv[2];
+  const red = fs.readFileSync("discovery.txt", "utf8") !== fs.readFileSync(test, "utf8");
+  fs.writeFileSync(process.argv[1], JSON.stringify({ numFailedTests: Number(red), testResults: [{ name: require("node:path").resolve(test), assertionResults: [{ fullName: "discovers the late page", status: red ? "failed" : "passed" }] }] }));
+  process.exitCode = Number(red);
+' "$2" "$3"
+`, 0o755);
+  }
   const checks = file('checks.mjs', `import fs from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import { whileServed } from ${JSON.stringify(new URL('../studio.mjs', import.meta.url).href)};
@@ -331,15 +355,19 @@ export const checkImport = (args, { serve = true } = {}) => whileServed(args, as
 registerHooks({ resolve: (specifier, context, next) => ((specifier === '../checks.mjs' && context.parentURL?.endsWith('/gates/accept.mjs')) || (specifier.startsWith('file:') && specifier.endsWith('/lab/import-loop/checks.mjs'))
   ? { url: ${JSON.stringify(`file://${checks}`)}, shortCircuit: true } : next(specifier, context)) });`);
   const out = path.join(dir, 'out');
-  const child = spawn(process.execPath, [new URL('../gates/accept.mjs', import.meta.url).pathname,
-    '--base-findings', file('base.json', JSON.stringify(before)), '--capture', path.dirname(file('capture/capture-receipt.json', JSON.stringify({ producer: { package: '@demo/client@2.0.0' } }))), '--url', 'https://example.com/',
+  const baseFindings = file('base.json', JSON.stringify(before));
+  const argv = [new URL('../gates/accept.mjs', import.meta.url).pathname,
+    '--base-findings', baseFindings, '--capture', path.dirname(file('capture/capture-receipt.json', JSON.stringify({ producer: { package: '@demo/client@2.0.0' } }))), '--url', 'https://example.com/',
     ...(client ? ['--base-capture', path.dirname(file('frozen/capture-receipt.json', JSON.stringify({ producer: { package: '@demo/client@1.0.0' } })))] : []),
     '--candidate-url', candidate.url, '--candidate-site', candidate.site, '--signature', signature, '--cells', JSON.stringify(cells), '--wp-cli', wpCli, '--out', out,
     '--prepare-base-transformer', path.join(dir, 'trunk'), '--prepare-base-site', path.join(dir, 'base-site'),
     ...(baseSite ? ['--base-site', path.join(dir, 'other-base'), '--base-url', served.url] : []),
+    ...(client ? ['--client-repo', path.join(dir, 'trunk'), '--candidate-tree', path.join(dir, 'merged'), '--candidate-spec', JSON.stringify({ slot: 'client', paths: ['.'] }), '--base-pin', 'HEAD'] : []),
     // The stand-in predicate exits with its transformer's name.
     ...(repro ? ['--repro', file('repro.json', JSON.stringify({ subject: 'text_content', check: 'visual_parity', cell: cells[0] })), '--base-transformer', `/${repro[0]}`, '--candidate-transformer', `/${repro[1]}`, ...(zip ? ['--ssi-zip', zip] : [])] : []),
-  ], { env: { ...process.env, NODE_OPTIONS: `--import=${stub}`, PATH: `${path.join(dir, 'bin')}${path.delimiter}${process.env.PATH}`, IMPORT_LOOP_STUDIO_HOME: dir, ...(client ? { IMPORT_LOOP_CLIENT_PACKAGE: '@demo/client@2.0.0', IMPORT_LOOP_STUDIO: '/dev/null' } : {}) } });
+  ];
+  const env = { ...process.env, NODE_OPTIONS: `--import=${stub}`, PATH: `${path.join(dir, 'bin')}${path.delimiter}${process.env.PATH}`, IMPORT_LOOP_STUDIO_HOME: dir, ...(client ? { IMPORT_LOOP_CLIENT_PACKAGE: '@demo/client@2.0.0', IMPORT_LOOP_STUDIO: '/dev/null', IMPORT_LOOP_ACCEPTANCE_FINDINGS: baseFindings, SSI_ZIP: file('ssi.zip', '') } : {}) };
+  const child = spawn(process.execPath, argv, { env });
   const run = { stdout: '', stderr: '' };
   for (const stream of ['stdout', 'stderr']) child[stream].on('data', (chunk) => { run[stream] += chunk; });
   run.status = await new Promise((resolve) => child.on('close', resolve));
@@ -348,7 +376,16 @@ registerHooks({ resolve: (specifier, context, next) => ((specifier === '../check
   if (client) for (const name of ['base-site', 'base-site-capture']) assert.equal(fs.existsSync(path.join(dir, name)), false, `${name} was cleaned up`);
   const scopeOf = (name) => { const at = path.join(out, name, 'scope.json'); return fs.existsSync(at) ? JSON.parse(fs.readFileSync(at, 'utf8')) : null; };
   const trunkCells = scopeOf('confirm-before')?.flatMap((entry) => entry.cells.map((c) => `${c.route}@${c.width ?? '*'}`)) ?? null;
-  return { run, trunkCells, ownScope: scopeOf('own'), calls: fs.readFileSync(log, 'utf8').trim().split('\n'), result: fs.existsSync(verdict) ? JSON.parse(fs.readFileSync(verdict, 'utf8')) : null };
+  const calls = () => fs.readFileSync(log, 'utf8').trim().split('\n');
+  const initialCalls = calls();
+  const cached = client?.repeat && spawnSync(process.execPath, [...argv, '--cache-only', '1'], { env, encoding: 'utf8', timeout: 60_000 });
+  if (cached) {
+    assert.match(cached.stdout, /homeboy-gate-verdict final/);
+    file('merged/discovery.txt', 'another patch');
+    const miss = spawnSync(process.execPath, [...argv, '--cache-only', '1'], { env, encoding: 'utf8', timeout: 60_000 });
+    assert.equal(miss.status, 3, 'a changed patch does not inherit the refusal');
+  }
+  return { run, trunkCells, ownScope: scopeOf('own'), calls: initialCalls, reused: cached && { status: cached.status, calls: calls() }, result: fs.existsSync(verdict) ? JSON.parse(fs.readFileSync(verdict, 'utf8')) : null };
 }
 
 // A pass's own site: its server, and the Studio that starts and stops it.
@@ -454,6 +491,40 @@ test('client acceptance attributes differences to the candidate only against the
       const reason = 'the unchanged client also clears the finding when it re-exports the same capture';
       assert.equal(result.own_reason, reason);
       assert.match(refusalFeedback({ url: 'https://example.com/pull/1', headRefOid: 'a1b2c3d4e5f6' }, report).join('\n'), new RegExp(reason));
+    }
+  });
+});
+
+test('discovery client acceptance requires a gate-run red/green test without dropping regression checks', async (t) => {
+  const cells = [{ route: null, width: null }];
+  const routes = ['/', '/contact/'];
+  const green = evaluation(routes.map((route) => cell(route, 390)), { routes });
+  const worse = { ...green, visual: [cell('/', 390, [pixelFailure]), cell('/contact/', 390)] };
+  for (const { label, proof, check = 'capture_routes_omitted', extra = green, release = green, prior = green, pass = false, repeat = false } of [
+    { label: 'a test fails only on the base', proof: 'red', pass: true },
+    { label: 'an export gap is not a discovery finding', check: 'capture_route_unexported', proof: 'red' },
+    { label: 'there is no changed test' },
+    { label: 'the changed test also passes on base', proof: 'green' },
+    { label: 'an unrelated check cannot use a test instead', check: 'capture_reference_unscoped', proof: 'red', repeat: true },
+    { label: 'a visual regression still refuses', proof: 'red', extra: worse },
+    { label: 'a regression visible only against the release still refuses', proof: 'red', extra: worse, prior: worse },
+    { label: 'an unmeasured cell still refuses', proof: 'red', extra: lost },
+    { label: 'an unmeasured release cell still refuses', proof: 'red', release: lost },
+    { label: 'a lost page still refuses', proof: 'red', extra: { ...green, routes: ['/'], visual: [cell('/', 390)] } },
+  ]) await t.test(label, async (t) => {
+    const before = { ...prior, host: os.hostname(), findings: [{ signature: own, check, stage: 'capture', severity: 'blocker', occurrences: cells }] };
+    const { run, result, calls, reused } = await runAccept(t, { before, cells, client: { proof, repeat },
+      measurements: { after: extra, 'confirm-after': extra, 'confirm-before': release } });
+    assert.equal(run.status, pass ? 0 : 1, run.stdout + run.stderr);
+    assert.equal(result.pass, pass);
+    if (proof === 'red' && check === 'capture_routes_omitted') {
+      assert.deepEqual(result.own_repro, { discovery: true, before: 0, after: 1 });
+      assert.ok(calls.includes('after'), 'proof does not skip the re-export measurements');
+    }
+    if (!proof || proof === 'green') assert.match(result.own_reason, /test.*fails on the base.*passes on the candidate/);
+    if (repeat) {
+      assert.match(result.own_reason, /unchanged client also clears/);
+      assert.deepEqual(reused, { status: 1, calls });
     }
   });
 });

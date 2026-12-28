@@ -6,7 +6,8 @@
 # difference does not apply to <onto> alone, all of <rev> is merged, and one line
 # on stderr counts the trunk commits that includes. Exit 3 when that conflicts.
 # IMPORT_LOOP_TRUNK_BRANCH names the trunk branch on origin (repos.json
-# `branch`); it is required unless <rev> is <onto>.
+# `branch`); it is required unless <rev> is <onto>. IMPORT_LOOP_OWN_TESTS_FILE,
+# when set, receives a NUL-separated list of test paths in the own diff.
 # Usage: merge-onto.sh <git dir> <onto> <rev> <out> <path>...
 set -euo pipefail
 # shellcheck source=lab/import-loop/git-network.sh
@@ -30,7 +31,7 @@ trunk_tips() {
   fi
   if [ -n "$tracking" ]; then echo "$tracking"; fi
 }
-merged=
+merged=; base=$onto
 if [ "$rev" != "$onto" ]; then
   tips=$(trunk_tips "${IMPORT_LOOP_TRUNK_BRANCH:?merge-onto needs the trunk branch name}")
   # shellcheck disable=SC2086 # one argument per commit
@@ -57,6 +58,11 @@ if [ -z "$merged" ] && ! merged=$(merge); then
 fi
 tree=${merged%%$'\n'*}
 if [ -n "${IMPORT_LOOP_MERGED_TREE_FILE:-}" ]; then printf '%s\n' "$tree" > "$IMPORT_LOOP_MERGED_TREE_FILE"; fi
+if [ -n "${IMPORT_LOOP_OWN_TESTS_FILE:-}" ]; then
+  mkdir -p "$(dirname "$IMPORT_LOOP_OWN_TESTS_FILE")"
+  if [ -n "$base" ]; then git -C "$repo" diff --no-renames --name-only -z --diff-filter=AM "$base" "$rev" -- '*.test.ts' > "$IMPORT_LOOP_OWN_TESTS_FILE"
+  else : > "$IMPORT_LOOP_OWN_TESTS_FILE"; fi
+fi
 mkdir -p "$out"
 lab=0
 for p in "$@"; do [[ $p == lab || $p == lab/* ]] && lab=1; done

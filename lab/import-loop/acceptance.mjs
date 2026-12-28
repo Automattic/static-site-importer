@@ -3,6 +3,9 @@ import { didNoMoreWork } from './corpus-metrics.mjs';
 import { TIME_CHECKS } from './performance.mjs';
 import { alignParity, comparableFindings, compareImports, derivedPage, excess, holdsRoute, measurementOf, occurrences, overlaps, ownChange, readsRoute, regressedViews, unmeasuredFindings, viewLoss } from './progress.mjs';
 
+export const discoveryFinding = (finding) => finding?.check === 'capture_routes_omitted';
+export const discoveryProofRequired = 'add a discovery regression test in the candidate diff that fails on the base client source and passes on the candidate source';
+
 const inScope = (cells, occurrence) => routeOf(occurrence) == null || cells.some((cell) => routeOf(cell) === routeOf(occurrence)
   && (cell.width == null || occurrence.width == null || cell.width === occurrence.width));
 
@@ -351,11 +354,28 @@ export function acceptanceVerdict(before, measured, inherited, signature, scope,
   const skipped = Boolean(unretried) && !unretried.provable;
   const unconfirmed = confirmation?.unconfirmed ?? { blockers: skipped ? result.blockers.regressed : [], visual: skipped ? result.visual_regressions : [] };
   const reported = skipped ? { ...result, blockers: { ...result.blockers, regressed: [] }, warnings: [], visual_regressions: [] } : result;
+  const discovery = discoveryFinding(finding) && repro?.discovery === true;
+  const lostRoutes = discovery && [before, clientBase].filter(Boolean).some((state) =>
+    [...state.routes, ...(state.derived_routes || []).map(({ route }) => route)].some((route) => !holdsRoute(measured, route)));
+  // The full release re-export can expose regressions the frozen pass did not
+  // flag (for example, when discovery changes which pages the release holds).
+  const checked = pair?.after ?? measured;
+  const release = discovery && clientBase && compareCandidate(clientBase, checked, signature, scope.finding_cells);
+  // A gap the pass itself had is not the candidate's, as in the scoped checks.
+  const uncheckedOnBase = new Set((before.coverage ?? []).filter(({ status }) => status === 'unmeasured').map(({ check }) => check));
+  const hasGap = (state) => unmeasuredFindings(state.findings).some((gap) => gap.occurrences.some((o) => !onBase(gap, o)))
+    || (state.coverage ?? []).some(({ check, status }) => status === 'unmeasured' && !uncheckedOnBase.has(check))
+    || visualCellsOf(scope).some((cell) => state.routes.includes(routeOf(cell)) && !visualFor(state, cell)?.verified && !shared.visual(asCell(cell)));
+  const discoveryGap = discovery && (hasGap(checked) || (release && (release.visual_unmeasured.length || hasGap(clientBase))));
+  const releaseRegression = release && (release.visual_regressions.length || release.visual_dropped.length
+    || release.blockers.regressed.some((f) => !release.warnings.includes(f)));
   const ownProved = proof && firstProof.proved && !trunkUnmeasured;
-  return { ...reported, unconfirmed, own_proved: ownProved, own_reason: ownReason, pass: ownProved && !ownUnmeasured && !(pair ? confirmationUnmeasured.length : gaps.length) && !regressed
+  return { ...reported, unconfirmed, own_proved: ownProved, own_reason: ownReason, own_shared_clear: Boolean(sharedClear),
+    ...(discovery ? { discovery_regression: releaseRegression ? 'release_reexport' : undefined, discovery_lost_pages: Boolean(lostRoutes) } : {}),
+    pass: ownProved && !lostRoutes && !discoveryGap && !releaseRegression && !(discovery && result.visual_dropped.length) && !ownUnmeasured && !(pair ? confirmationUnmeasured.length : gaps.length) && !regressed
       && !result.visual_regressions.length && !visualUnmeasured.length && !unconfirmed.blockers.length && !unconfirmed.visual.length,
     own, own_site: { ...siteOwn, delta: siteOwn.after - siteOwn.before }, own_repro: repro,
-    own_unmeasured: ownUnmeasured, own_unsettled: unsettled, own_unfixed: clientBase ? !trunkUnmeasured && (Boolean(sharedClear) || unfixed) : unretried ? unretried.unfixed : unfixed, own_view_gone: ownViewGone, visual_unmeasured: visualUnmeasured, unmeasured_on_base: [...new Set([...[...sharedVisual].map((key) => `visual_parity:${key}`), ...sharedGaps])], noise: confirmation?.noise ?? [], confirmation_unmeasured: confirmationUnmeasured,
+    own_unmeasured: ownUnmeasured || lostRoutes || Boolean(discoveryGap), own_unsettled: unsettled, own_unfixed: clientBase ? !trunkUnmeasured && (Boolean(sharedClear) || unfixed) : unretried ? unretried.unfixed : unfixed, own_view_gone: ownViewGone, visual_unmeasured: visualUnmeasured, unmeasured_on_base: [...new Set([...[...sharedVisual].map((key) => `visual_parity:${key}`), ...sharedGaps])], noise: confirmation?.noise ?? [], confirmation_unmeasured: confirmationUnmeasured,
     acceptance_scope: { ...scope, measured_cells: measured.visual.filter((cell) => cell.verified).length } };
 }
 

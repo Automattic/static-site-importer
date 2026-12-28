@@ -761,9 +761,10 @@ const repos = JSON.parse(fs.readFileSync(new URL('./repos.json', import.meta.url
 export const headDir = (item, pr, { base, work }) => `${work}/heads/${item.repo}-${pr.number}-${pr.headRefOid.slice(0, 8)}-own-on-${base.slice(0, 8)}`;
 export function mergedHead(item, pr, { clone, candidate, base, work }) {
   const dir = headDir(item, pr, { base, work });
-  if (!heads.has(dir) && !fs.existsSync(dir)) {
+  const ownTests = candidate.slot === 'client' ? `${dir}-own-tests` : '';
+  if (!heads.has(dir) && (!fs.existsSync(dir) || (ownTests && !fs.existsSync(ownTests)))) {
     gitNetwork(['-C', clone, 'fetch', '-q', 'origin', base, `pull/${pr.number}/head`]);
-    const merge = spawnSync('bash', [new URL('./gates/merge-onto.sh', import.meta.url).pathname, clone, base, pr.headRefOid, dir, ...candidate.paths], { encoding: 'utf8', env: { ...process.env, IMPORT_LOOP_TRUNK_BRANCH: repos[item.repo].branch } });
+    const merge = spawnSync('bash', [new URL('./gates/merge-onto.sh', import.meta.url).pathname, clone, base, pr.headRefOid, dir, ...candidate.paths], { encoding: 'utf8', env: { ...process.env, IMPORT_LOOP_TRUNK_BRANCH: repos[item.repo].branch, IMPORT_LOOP_OWN_TESTS_FILE: ownTests } });
     // The log says when a whole merge includes newer trunk commits.
     if (merge.stderr) process.stderr.write(merge.stderr);
     const reason = merge.stderr?.trim().split('\n').pop() || `merge_onto_exit_${merge.status}`;
@@ -887,10 +888,11 @@ function reuseAcceptance(item, head, { reimport, base_findings, candidate, base,
 
 // The candidate's scoped acceptance against the pass's evaluation (gates/accept.mjs).
 // Each client side compares on its own re-export with its own package.
-export function compareRun(item, head, { reimport, base_findings, candidate, url, transformer, tools = defaultTools }) {
+export function compareRun(item, head, { reimport, base_findings, candidate, url, transformer, clone, base, tools = defaultTools }) {
   const client = candidate.slot === 'client';
   const out = comparisonDir(item, head);
   const argv = [path.join(tools, 'lab/import-loop/gates/accept.mjs'), '--base-findings', base_findings, '--candidate-url', heads.get(head), '--candidate-site', `${head}-site`, '--capture', client ? `${head}-capture` : reimport.capture, '--url', url, '--signature', item.signature, '--cells', JSON.stringify(acceptanceCells(item.cells)), '--wp-cli', STUDIO_WP, '--out', out];
+  if (client && clone && base) argv.push('--client-repo', clone, '--base-pin', base, '--candidate-tree', head);
   if (candidate.slot === 'transformer' && item.repro) argv.push('--repro', item.repro, '--ssi-zip', reimport.ssi_zip, '--base-transformer', transformer, '--candidate-transformer', path.join(head, candidate.paths[0]));
   if (client || (transformer && reimport.ssi_zip)) argv.push('--prepare-base-transformer', transformer, '--prepare-base-site', `${out}-base-site`, '--base-capture', reimport.capture);
   return [argv, privateGateEnv(path.dirname(head), { ...process.env, SSI_ZIP: reimport.ssi_zip, ...pinned(reimport.plugins), ...(client ? { IMPORT_LOOP_CLIENT_PACKAGE: `${head}-capture/.client.tgz`, IMPORT_LOOP_STUDIO: useStudio(reimport.studio) } : {}) })];
