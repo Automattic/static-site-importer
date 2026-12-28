@@ -191,19 +191,18 @@ try {
 			}
 			// Archives of past periods, at WordPress's and the source's routes: a post published now belongs in none of them.
 			$past_dates = array();
-			$today      = explode( '-', current_time( 'Y-m-d' ) );
+			$today      = array_map( 'intval', explode( '-', current_time( 'Y-m-d' ) ) );
 			foreach ( $posts as $item ) {
-				$date = explode( '-', get_the_date( 'Y-m-d', $item['id'] ) );
-				foreach ( array( 'get_year_link', 'get_month_link', 'get_day_link' ) as $depth => $link ) {
-					$period = array_slice( $date, 0, $depth + 1 );
-					if ( array_slice( $today, 0, $depth + 1 ) !== $period ) {
-						$past_dates[] = $link( ...$period );
+				$date  = array_pad( array_map( 'intval', explode( '-', (string) get_post_time( 'Y-m-d', false, $item['id'] ) ) ), 3, 0 );
+				$links = array( get_year_link( $date[0] ), get_month_link( $date[0], $date[1] ), get_day_link( $date[0], $date[1], $date[2] ) );
+				foreach ( $links as $depth => $link ) {
+					if ( array_slice( $today, 0, $depth + 1 ) !== array_slice( $date, 0, $depth + 1 ) ) {
+						$past_dates[] = $link;
 					}
 				}
 			}
 			foreach ( (array) get_option( 'static_site_importer_date_archive_routes', array() ) as $route => $query ) {
-				$period = array_map( 'intval', array_slice( $today, 0, count( $query ) ) );
-				if ( array_values( $query ) !== $period ) {
+				if ( array_values( $query ) !== array_slice( $today, 0, count( $query ) ) ) {
 					$past_dates[] = home_url( $route );
 				}
 			}
