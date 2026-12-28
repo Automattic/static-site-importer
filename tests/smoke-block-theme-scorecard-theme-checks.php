@@ -8,7 +8,7 @@
  * directory with WordPress's block parser.
  */
 define( 'ABSPATH', __DIR__ . '/' );
-function apply_filters( $hook, $value, ...$args ) { return $value; }
+function apply_filters( $hook, $value, ...$args ) { return isset( $GLOBALS['scorecard_filters'][ $hook ] ) ? $GLOBALS['scorecard_filters'][ $hook ]( $value ) : $value; }
 function wp_json_encode( $value, $flags = 0, $depth = 512 ) { return json_encode( $value, $flags, $depth ); }
 require_once __DIR__ . '/fixtures/core-block-parser.php';
 ssi_test_require_core_block_parser( require __DIR__ . '/fixtures/wordpress-core-root.php' );
@@ -71,6 +71,17 @@ try {
 	theme_checks_assert( 'pass' === $checks['template_hierarchy']['status'], 'Front page resolves to page' );
 	$checks = theme_checks_score( $dir, array( 'home' => $shell, 'index' => $shell ), $nav, array_slice( $pages, 0, 1 ) );
 	theme_checks_assert( array( '/' => 'index' ) === $checks['template_hierarchy']['measured']['uncovered_page_types'][0]['resolved'], 'Front page served by index fails' );
+	// A theme can choose its own template for new pages. It serves pages once
+	// theme.json declares it for them, and is unknown until then.
+	$GLOBALS['scorecard_filters']['page_template_hierarchy'] = static fn( array $slugs ): array => array_merge( array( 'new-page' ), $slugs );
+	$templates = array( 'index' => $shell, 'page' => $shell, 'new-page' => $shell );
+	foreach ( array( 'post' => 'fail', 'page' => 'pass' ) as $post_type => $status ) {
+		file_put_contents( $dir . '/theme.json', json_encode( array( 'version' => 3, 'customTemplates' => array( array( 'name' => 'new-page', 'title' => 'New page', 'postTypes' => array( $post_type ) ) ) ) ) );
+		$checks = theme_checks_score( $dir, $templates, $nav, array_slice( $pages, 1, 1 ) );
+		theme_checks_assert( $status === $checks['template_hierarchy']['status'], "A chosen template declared for {$post_type} must {$status} page coverage" );
+	}
+	unlink( $dir . '/theme.json' );
+	$GLOBALS['scorecard_filters'] = array();
 
 	// Navigation: a navigation block without a saved menu fails, whether it has
 	// no ref or references a menu that is not saved.

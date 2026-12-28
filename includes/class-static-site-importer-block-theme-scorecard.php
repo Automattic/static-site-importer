@@ -203,7 +203,7 @@ final class Static_Site_Importer_Block_Theme_Scorecard {
 			'schema' => 'static-site-importer/block-theme-scorecard/v1',
 			'gating' => false,
 			'checks' => array(
-				'template_hierarchy'   => self::template_hierarchy( $templates, $routes, $context ),
+				'template_hierarchy'   => self::template_hierarchy( $templates, $routes, $context, $json ),
 				'shared_shell'         => self::shared_shell( $template_blocks, $parts, $json, $routes, $route_blocks, $context ),
 				'navigation'           => self::navigation( $template_blocks, $part_blocks, $route_blocks, $context ),
 				'design_tokens'        => self::design_tokens( $json, $context, $template_blocks, $part_blocks, $route_blocks ),
@@ -222,16 +222,19 @@ final class Static_Site_Importer_Block_Theme_Scorecard {
 	 * Measure template coverage: every source page type is served by a
 	 * template of its own (more specific `<slug>-*` templates count too), as
 	 * WordPress's template hierarchy resolves each route against the theme's
-	 * templates. A page type whose routes resolve to a generic fallback
+	 * templates. A template `theme.json` declares for a post type serves it
+	 * too: a theme can choose one for new entries through WordPress's
+	 * hierarchy filters. A page type whose routes resolve to a generic fallback
 	 * (`index`, or `single`) cannot be edited in one place. A
 	 * route the site plan does not name is a page.
 	 *
 	 * @param array<string,string> $templates Theme templates keyed by slug.
 	 * @param array<array-key,mixed> $routes  Materialized routes.
 	 * @param array<string,mixed>  $context   Scorecard context (`site_plan`, `registered_templates`).
+	 * @param array<string,mixed>  $json      Decoded theme.json.
 	 * @return array<string,mixed>
 	 */
-	private static function template_hierarchy( array $templates, array $routes, array $context ): array {
+	private static function template_hierarchy( array $templates, array $routes, array $context, array $json ): array {
 		$plan = $context['site_plan'] ?? array();
 		if ( empty( $plan['pages'] ) ) {
 			$plan['pages'] = array();
@@ -245,8 +248,14 @@ final class Static_Site_Importer_Block_Theme_Scorecard {
 		}
 		$available = array_values( array_unique( array_merge( array_map( 'strval', array_keys( $templates ) ), $context['registered_templates'] ?? array() ) ) );
 		$paths     = array_merge( array_column( $plan['pages'], 'route' ), array_column( $plan['archives'] ?? array(), 'route' ), array_filter( array( $plan['posts_index'] ?? null ), 'is_string' ) );
-		$types     = array();
-		$seen      = array();
+		$declared  = array();
+		foreach ( $json['customTemplates'] ?? array() as $template ) {
+			foreach ( $template['postTypes'] ?? array( 'page' ) as $post_type ) {
+				$declared[ $post_type ][] = (string) ( $template['name'] ?? '' );
+			}
+		}
+		$types = array();
+		$seen  = array();
 		foreach ( $paths as $path ) {
 			$key = self::route_key( (string) $path );
 			if ( isset( $seen[ $key ] ) ) {
@@ -286,7 +295,8 @@ final class Static_Site_Importer_Block_Theme_Scorecard {
 		foreach ( $types as $type ) {
 			$failing = array();
 			foreach ( $type['routes'] as $index => $path ) {
-				if ( ! self::serves_type( $type['expected'], $type['resolved'][ $index ] ) ) {
+				$slug = $type['resolved'][ $index ];
+				if ( ! self::serves_type( $type['expected'], $slug ) && ! in_array( $slug, $declared[ $type['page_type'] ] ?? array(), true ) ) {
 					$failing[ $path ] = $type['resolved'][ $index ];
 				}
 			}
