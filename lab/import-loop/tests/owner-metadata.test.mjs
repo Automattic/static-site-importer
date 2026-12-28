@@ -148,3 +148,18 @@ test('a product whose name splits its URL is compared with its catalog slug', ()
   assert.deepEqual(evaluate(product('ribbon-5000-roll')), finding);
   assert.deepEqual(evaluate(product('ribbon-5000-roll', 'page'), catalog), finding);
 });
+
+// WordPress writes a slug without accents, as the plan does; the catalog keeps them.
+test('a product with an accented catalog slug is compared with its planned slug', () => {
+  const route = '/shop/cr%C3%A8me/';
+  const catalog = { products: [{ name: 'Crème', slug: 'crème', source_url: 'https://apex-auto-crafted.lovable.app/shop/crème' }] };
+  const product = (postName) => (state) => {
+    const source = 'website/shop/cr%C3%A8me/index.html';
+    state.receipt.routes.push({ url: `https://apex-auto-crafted.lovable.app${route}`, path: source });
+    state.import.desired_pages.push({ source_path: source, materialized_post_id: 71, slug: 'creme', post_type: 'page' });
+    state.import.plan_pages.push({ ...state.import.plan_pages[2], source_path: source, slug: 'creme' });
+    state.wordpress.posts[71] = { ...post(state, 31), post_type: 'product', post_name: postName, permalink: `http://127.0.0.1:42685/product/${postName}/` };
+  };
+  assert.deepEqual(evaluate(product('creme'), catalog), []);
+  assert.deepEqual(evaluate(product('creme-2'), catalog), [{ check: 'page_slug', owner_repo: ssi, subject: 'post_name', route }]);
+});
