@@ -28,7 +28,7 @@ const gapsIn = (state, cells, measurement) => unmeasuredFindings(state.findings)
   measurementOf(finding) === measurement && finding.occurrences.some((o) => inScope(cells, o)));
 const missingRoutes = (state, cells, measurement) => cells.some((cell) => routeOf(cell) != null && !readsRoute(state, routeOf(cell), measurement));
 // Whether a check that reports its coverage did not measure this state.
-const unobserved = (state, check) => ['editor', 'theme_checks', 'authoring_parity'].includes(check) && !state.coverage.some((entry) => entry.check === check && entry.status === 'measured');
+const unobserved = (state, check) => ['editor', 'theme_checks', 'authoring_parity', 'listing_new_post'].includes(check) && !state.coverage.some((entry) => entry.check === check && entry.status === 'measured');
 const visualFor = (state, cell) => state.visual.find((v) => keyOf(v) === keyOf(cell)) ?? null;
 const visualPair = (before, after, cell) => ({ before: visualFor(before, cell), after: visualFor(after, cell) });
 const visualGap = (pair) => !pair.before?.verified || !pair.after?.verified;
@@ -72,7 +72,7 @@ function compareCandidate(before, after, signature, cells) {
 
 // Checks that open the selected routes: what they report without a route (an
 // invalid template block) depends on which routes those were.
-const ROUTE_PROBES = ['editor', 'theme_checks', 'authoring_parity', 'page_weight'];
+const ROUTE_PROBES = ['editor', 'theme_checks', 'authoring_parity', 'listing_new_post', 'page_weight'];
 // Whether `after` opened a route that shows a route-less occurrence. One that
 // names its imported routes in its evidence is missing, not fixed, when none
 // of them was selected.

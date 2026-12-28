@@ -262,6 +262,9 @@ function measuredIn(state) {
     const route = o.source_route ?? o.route;
     if (state.routes && route != null && !readsRoute(state, route, measurement)) return false;
     if (measurement === 'visual_parity' && o.width != null && !scored.has(`${route}@${o.width}`)) return false;
+    // Earlier evaluations did not publish a probe, so a listing blocker is
+    // newly measured, not a regression against those passes.
+    if (measurement === 'listing_new_post' && !state.coverage?.some(({ check, status }) => check === measurement && status === 'measured')) return false;
     return !gaps.some((gap) => gap.measurement === measurement && covers(gap, o));
   };
 }
