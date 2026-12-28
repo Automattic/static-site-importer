@@ -5,6 +5,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isEntry } from './entry.mjs';
 import { privateGateEnv } from './gate-env.mjs';
+import { clientPackageFile } from './client-cache.mjs';
 
 const script = fileURLToPath(import.meta.url);
 const INSTALL_FAILED = 78;
@@ -27,16 +28,21 @@ const { executable } = JSON.parse(fs.readFileSync(new URL('./compare-client.json
 export function installClient(pkg, prefix, env = process.env) {
   fs.mkdirSync(prefix, { recursive: true });
   const log = path.join(prefix, 'install.log');
+  let packageFile;
+  try { packageFile = clientPackageFile(pkg, env); }
+  catch (error) {
+    fs.writeFileSync(log, `${error.message}\n`);
+    throw new Error(`capture_client_install_failed: ${error.message}: ${pkg} (${log})`);
+  }
   const installEnv = privateGateEnv(prefix, env);
   // The private HOME would start npm with an empty cache and download the
   // whole client for every replay. Entries are checked by integrity hash.
   if (env.HOME) installEnv.npm_config_cache ??= path.join(env.HOME, '.npm');
-  // Use npm's normal package resolution and integrity verification for the
-  // exact receipt spec, and keep debug logs outside the disposable HOME.
-  const install = () => spawnSync('npm', ['install', '--prefix', prefix, '--no-audit', '--no-fund', '--logs-dir', path.join(prefix, 'npm-logs'), '--', pkg], {
+  // Keep npm diagnostics outside the disposable HOME.
+  const install = () => spawnSync('npm', ['install', '--prefix', prefix, '--no-audit', '--no-fund', '--logs-dir', path.join(prefix, 'npm-logs'), '--', packageFile], {
     env: installEnv, encoding: 'utf8', timeout: 5 * 60_000, maxBuffer: 16 << 20,
   });
-  // One failed download would leave the whole site unmeasured; try again once.
+  // One failed npm install would leave the whole site unmeasured; try again once.
   const runs = [install()];
   if (runs[0].status !== 0) runs.push(install());
   const run = runs.at(-1);

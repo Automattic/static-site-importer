@@ -37,6 +37,8 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { clientCacheDir } from './client-cache.mjs';
+import { withLock } from './lock.mjs';
 import { RECORDS, expireRecords } from './finding-record.mjs';
 import { SITE_SECRET } from './public-text.mjs';
 import { sourceObservationsDir } from './source-observations.mjs';
@@ -335,6 +337,24 @@ export function expireSourceObservations(days = maxAgeDays(), dir = sourceObserv
     fs.rmSync(file, { force: true });
     return true;
   }).length;
+}
+
+// Cache hits refresh the archive's mtime; interrupted downloads age out too.
+// Do not wait for active downloads. Recheck the age under their lock.
+export function expireClientPackages(days = maxAgeDays(), dir = clientCacheDir()) {
+  const cutoff = Date.now() - days * 86400e3;
+  let names;
+  try { names = fs.readdirSync(dir); } catch { return; }
+  for (const name of names) {
+    if (!/^[a-f0-9]{64}\.tgz(?:\.part)?$/.test(name)) continue;
+    const file = path.join(dir, name);
+    if (touched(file, cutoff)) continue;
+    try {
+      withLock(`${file.replace(/\.part$/, '')}.lock`, () => {
+        if (!touched(file, cutoff)) fs.rmSync(file, { force: true });
+      }, { wait: false });
+    } catch {} // An unavailable cache should not interrupt scoring.
+  }
 }
 
 export function sweep(runs, staleDays = 2, ageDays = maxAgeDays(), gh = undefined) {

@@ -16,7 +16,7 @@ import path from 'node:path';
 import { args } from './lib.mjs';
 import { blockerMeasures, excess, improvedSignatures, newlyMeasuredOnly, unmeasuredFindings } from './progress.mjs';
 import { passCost, passTiming } from './cost.mjs';
-import { expireSourceObservations, maxAgeDays, retain, sweep } from './retain.mjs';
+import { expireClientPackages, expireSourceObservations, maxAgeDays, retain, sweep } from './retain.mjs';
 
 process.on('uncaughtException', (error) => { console.error(`[score] skipped: ${error.message}`); process.exit(0); });
 
@@ -229,5 +229,6 @@ const removed = retain(args.runs, args.slug, args.iteration);
 const ageDays = maxAgeDays(args['max-age-days'] || undefined);
 const { stale, expired } = sweep(args.runs, 2, ageDays);
 const observations = expireSourceObservations(ageDays);
+expireClientPackages(ageDays);
 const swept = stale.filter((s) => s.removed);
 console.error(`[score] retention: ${removed} sites removed for ${args.slug}${swept.length ? `; swept ${swept.map((s) => `${s.slug}:${s.removed}`).join(' ')}` : ''}${expired.length ? `; expired ${expired.join(' ')}` : ''}${observations ? `; ${observations} source observations expired` : ''}`);

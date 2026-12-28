@@ -93,13 +93,18 @@ test('an unreachable URL keeps the old capture and baseline (capture.sh)', async
   const bin = fs.mkdtempSync(path.join(os.tmpdir(), 'ssi-recapture-bin-'));
   fs.writeFileSync(path.join(bin, 'gh'), `#!/bin/bash\necho ${NEW}\n`, { mode: 0o755 });
   fs.writeFileSync(path.join(bin, 'npx'), '#!/bin/bash\necho "getaddrinfo ENOTFOUND" >&2\nexit 1\n', { mode: 0o755 });
-  const PATH = process.env.PATH;
+  fs.writeFileSync(path.join(bin, 'curl'), '#!/bin/bash\nexit 23\n', { mode: 0o755 }); // Unwritable download cache: use the original spec.
+  const { PATH, IMPORT_LOOP_STUDIO_HOME: studioHome } = process.env;
   process.env.PATH = `${bin}:${PATH}`;
+  process.env.IMPORT_LOOP_STUDIO_HOME = path.join(bin, 'studio-home');
   let result;
   try {
     result = await recaptureCorpus(args(dir), { record: async () => assert.fail('recorded a failed capture'), trunk: trunk(dir) });
   } finally {
     process.env.PATH = PATH;
+    if (studioHome === undefined) delete process.env.IMPORT_LOOP_STUDIO_HOME;
+    else process.env.IMPORT_LOOP_STUDIO_HOME = studioHome;
+    fs.rmSync(bin, { recursive: true, force: true });
   }
   assert.equal(result.client_package, NEW);
   assert.equal(result.failed, true);

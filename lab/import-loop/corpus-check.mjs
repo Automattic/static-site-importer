@@ -20,6 +20,7 @@ import { baselineDir, staleBaselines, wordpressMatches } from './corpus.mjs';
 import { useStudio, wordpressVersion } from './studio.mjs';
 import { pooled, running } from './lib.mjs';
 import { splitFlaky } from './flake.mjs';
+import { withLock } from './lock.mjs';
 import { publicId } from './public-text.mjs';
 
 const KNOWN_SITES = JSON.parse(fs.readFileSync(new URL('./sites.json', import.meta.url), 'utf8'));
@@ -151,26 +152,6 @@ export function recheckedCells(headAgain, baseAgain) {
 const parsed = (run) => {
   try { return JSON.parse(String(run.stdout || '').trim().split('\n').at(-1)); } catch { return { sites: [], unmeasured: [`corpus.mjs exit ${run.status}: ${String(run.stderr || run.stdout || '').trim().slice(-300)}`] }; }
 };
-const sleep = (ms) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
-
-function holderAlive(lock) {
-  let pid;
-  try { pid = Number(fs.readFileSync(path.join(lock, 'pid'), 'utf8')); } catch { return true; } // still being written
-  try { process.kill(pid, 0); return true; } catch (error) { return error.code === 'EPERM'; }
-}
-
-function withLock(lock, fn) {
-  for (const start = Date.now(); ;) {
-    try { fs.mkdirSync(lock); fs.writeFileSync(path.join(lock, 'pid'), String(process.pid)); break; } catch (error) {
-      if (error.code !== 'EEXIST') throw error;
-      // A lock whose holder has exited, or older than the longest recording, is stale.
-      if (!holderAlive(lock) || Date.now() - fs.statSync(lock).mtimeMs > 2 * 3600_000) { fs.rmSync(lock, { recursive: true, force: true }); continue; }
-      if (Date.now() - start > 2 * 3600_000) throw new Error(`corpus_baseline_lock_timeout: ${lock}`);
-      sleep(10_000);
-    }
-  }
-  try { return fn(); } finally { fs.rmSync(lock, { recursive: true, force: true }); }
-}
 
 // Failures of the recording's own setup (playwright.mjs, or the whole run),
 // which say nothing about the site: the next run records it again. Any other
@@ -265,7 +246,7 @@ export async function corpusCheck({ corpus, sites, triage, here, log, heads, run
     const reported = corpusOutcome({ sites: result.sites }).unmeasured;
     const unreported = unbaselinedSites(root, baseline, sites).filter((site) => !result.sites?.some((s) => s.site === site));
     fs.writeFileSync(recorded, JSON.stringify({ seconds: (Date.now() - start) / 1000, wordpress, unmeasured: [...reported, ...unreported.map((site) => `${site}: ${lossReason(result, site)}`)] }, null, 2));
-  });
+  }, { purpose: 'corpus_baseline' });
   // Sites trunk itself cannot measure have no baseline: reported, never dropped silently.
   const baselined = !fs.existsSync(recorded) ? [] : baselinedSites(baseline, sites);
   Object.assign(summary, { baseline, wordpress, sites: baselined, unbaselined: fs.existsSync(recorded) ? JSON.parse(fs.readFileSync(recorded, 'utf8')).unmeasured : unrecorded?.length ? unrecorded : ['no site measured at trunk'] });
@@ -295,7 +276,7 @@ export async function corpusCheck({ corpus, sites, triage, here, log, heads, run
     // another are recorded again, and only their sites replayed again.
     const recount = (result.sites || []).filter((s) => s.rebaseline?.php);
     if (recount.length) {
-      withLock(`${baseline}.lock`, () => rerecordStale({ root, baseline, recorded, sites, recordRun, triage, log, wordpress, php: recount[0].rebaseline.php }));
+      withLock(`${baseline}.lock`, () => rerecordStale({ root, baseline, recorded, sites, recordRun, triage, log, wordpress, php: recount[0].rebaseline.php }), { purpose: 'corpus_baseline' });
       const on = recount.map((s) => s.site).filter((site) => fs.existsSync(path.join(baseline, `${site}.json`)));
       const again = on.length ? (await replay(head, on)).sites || [] : [];
       result = { ...result, sites: result.sites.map((s) => again.find((a) => a.site === s.site) || s) };

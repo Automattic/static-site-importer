@@ -29,8 +29,9 @@ mkdir -p "$work/source"; cp -RL "$base" "$kept"; chmod -R u+w "$kept"; rm -f "$k
 mkdir -p "$(dirname "$capture")"
 kept_package=$package
 if [ -n "$built" ]; then kept_package="$(cd "$(dirname "$capture")" && pwd)/$(basename "$capture")/.client.tgz"; fi
+package_file=$(node "$here/../client-cache.mjs" "$package")
 status=0
-npx --yes "--package=$package" -- node "$here/../playwright.mjs" "$(jq -r .executable "$client")" "$url" --output "$work/source" --resume --producer-package "$kept_package" "${capture_args[@]}" >&2 || status=$?
+npx --yes "--package=$package_file" -- node "$here/../playwright.mjs" "$(jq -r .executable "$client")" "$url" --output "$work/source" --resume --producer-package "$kept_package" "${capture_args[@]}" >&2 || status=$?
 # A candidate can still be measured on a partial export, but never on the copied
 # receipt from before it ran. A failed release export is not a usable baseline.
 if [ "$status" -ne 0 ] && { [ -z "$built" ] || [ "$status" -eq 78 ]; }; then exit "$status"; fi

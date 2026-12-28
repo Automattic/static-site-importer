@@ -89,16 +89,20 @@ test('the client gate resumes with a released package without building it', (t) 
   const tools = path.join(root, 'tools'), gates = path.join(tools, 'gates');
   const bin = path.join(root, 'bin'), frozen = path.join(root, 'frozen'), output = path.join(root, 'export');
   for (const dir of [gates, bin, frozen]) fs.mkdirSync(dir, { recursive: true });
-  for (const file of ['gates/client-candidate.sh', 'capture-dir.mjs', 'entry.mjs', 'compare-client.json']) {
+  for (const file of ['gates/client-candidate.sh', 'capture-dir.mjs', 'client-cache.mjs', 'studio.mjs', 'lock.mjs', 'entry.mjs', 'compare-client.json', 'loop.json']) {
     fs.copyFileSync(path.join(repo, 'lab/import-loop', file), path.join(tools, file));
   }
-  const pkg = '@demo/client@1.0.0', url = 'https://example.com/';
+  const pkg = 'https://example.test/releases/client.tgz', url = 'https://example.com/';
   const receipt = 'capture-receipt.json';
   fs.writeFileSync(path.join(frozen, receipt), '{}');
   fs.writeFileSync(path.join(bin, 'npm'), '#!/bin/sh\nexit 99\n', { mode: 0o755 });
+  fs.writeFileSync(path.join(bin, 'curl'), `#!/bin/bash
+while [[ "$1" != --output ]]; do shift; done
+[ "$4" = '${pkg}' ] && tar -czf "$2" -C '${frozen}' '${receipt}'
+`, { mode: 0o755 });
   fs.writeFileSync(path.join(bin, 'npx'), `#!/bin/bash
 set -e
-[ "$2" = '--package=${pkg}' ]
+[[ "$2" == --package='${root}/studio-home/clients/'*.tgz ]]
 [ "$7" = '${url}' ]
 [ "$8" = '--output' ]
 [ "\${10}" = '--resume' ]
@@ -110,7 +114,7 @@ printf '%s' '{"producer":{"package":"${pkg}"}}' > "\${work[0]}/${receipt}"
 `, { mode: 0o755 });
   fs.writeFileSync(path.join(gates, 'reimport.sh'), 'test -f "$2/capture-receipt.json" && echo http://demo.local\n');
   const run = spawnSync('bash', [path.join(gates, 'client-candidate.sh'), pkg, url, frozen, output, 'trunk', 'site'], {
-    env: { ...process.env, PATH: `${bin}${path.delimiter}${process.env.PATH}` }, encoding: 'utf8',
+    env: { ...process.env, PATH: `${bin}${path.delimiter}${process.env.PATH}`, IMPORT_LOOP_STUDIO_HOME: path.join(root, 'studio-home') }, encoding: 'utf8',
   });
   assert.equal(run.status, 0, run.stderr);
   assert.equal(run.stdout.trim(), 'http://demo.local');

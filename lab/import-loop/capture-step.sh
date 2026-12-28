@@ -23,6 +23,7 @@ if [ "$(jq -r .reused <<< "$decision")" = true ]; then
 else
   echo "[capture] capturing $url: $(jq -c '[.recapture_reason, .recapture_detail]' <<< "$decision")" >&2
   package=$(bash "$here/capture.sh" package)
+  # capture.sh resolves the shared archive; the step records the release URL.
   kept=$(bash "$here/capture.sh" run "$package" "$url" "$first" "$first-gate")
   mkdir -p "$(dirname "$capture")"
   if [ -d "$capture" ]; then
