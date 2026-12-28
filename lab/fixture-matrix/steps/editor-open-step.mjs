@@ -46,10 +46,12 @@ export function editorOpenStep(input = {}) {
 
   args.push('capture=screenshot,editor-state,editor-validity');
   args.push(`presentation-url=${presentationUrl}`);
-  args.push('presentation-frontend-selector=.wp-block-post-content');
-  // Post-only editors put this class on the canvas root; template-locked editors
-  // put it on the post-content block, so both sides compare the same region.
-  args.push('presentation-editor-selector=.wp-block-post-content');
+  // Compare the outermost of the page's <main> and its post content. A <main>
+  // the template keeps around the content belongs to the page, and the theme
+  // renders that content without a box of its own, so its class is only in the
+  // editor. Template-locked editors show the same <main>.
+  args.push('presentation-frontend-selector=main, .wp-block-post-content');
+  args.push('presentation-editor-selector=main, .wp-block-post-content');
   args.push(`artifact-prefix=${artifactPrefix}`);
 
   return {

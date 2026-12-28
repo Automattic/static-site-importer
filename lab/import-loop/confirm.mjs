@@ -121,6 +121,7 @@ for (const item of scope) {
     verdict.failing.push(...cells.filter((c) => c.exit === 'import_failed'));
     if (cells.some((c) => c.exit === 'import_failed')) continue;
     const collateral = prior?.collateral || collateralAtHead(item, pr, at);
+    if (collateral.reused) log(pr.url, item.signature, 'reuses the Cook gate acceptance verdict');
     log(pr.url, item.signature, `collateral=${collateral.exit}`);
     if (collateral.exit === 1) verdict.failing.push({ signature: item.signature, collateral: collateral.report });
     else if (collateral.exit === 0) verdict.warnings.push(...collateralWarnings(collateral.report));

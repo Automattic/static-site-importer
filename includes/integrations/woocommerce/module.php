@@ -18,6 +18,7 @@ require_once __DIR__ . '/class-static-site-importer-woocommerce-runtime-adapter.
 require_once __DIR__ . '/class-static-site-importer-commerce-manifest-validator.php';
 require_once __DIR__ . '/class-static-site-importer-commerce-presentation.php';
 require_once __DIR__ . '/class-static-site-importer-product-fallback-reconciler.php';
+require_once __DIR__ . '/class-static-site-importer-product-overlay-delivery.php';
 require_once __DIR__ . '/class-static-site-importer-woo-plan.php';
 require_once __DIR__ . '/class-static-site-importer-woo-routes.php';
 require_once __DIR__ . '/class-static-site-importer-woo-storefront-readiness.php';
@@ -70,6 +71,7 @@ add_filter(
 			'bind_provider_fallbacks'    => array( Static_Site_Importer_Product_Fallback_Reconciler::class, 'with_product_form_bindings' ),
 			'capture_page_presentations' => array( Static_Site_Importer_Woo_Plan::class, 'capture_product_presentations' ),
 			'bound_document_projection'  => array( Static_Site_Importer_Woo_Plan::class, 'project_archive' ),
+			'product_overlay_delivery'   => array( Static_Site_Importer_Product_Overlay_Delivery::class, 'delivery' ),
 			'prune_replaced_assets'      => array( Static_Site_Importer_Woo_Plan::class, 'prune_replaced_product_photos' ),
 			'share_page_templates'       => array( Static_Site_Importer_Woo_Plan::class, 'share_product_templates' ),
 			'whole_page_markup'          => array( Static_Site_Importer_Woo_Plan::class, 'bind_document' ),

@@ -5,7 +5,8 @@ import { createHash, createHmac } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { STUDIO_WP, stopSite, useStudio } from './studio.mjs';
+import { STUDIO_WP, stopSite, useStudio, wordpressVersion } from './studio.mjs';
+import { acceptanceVerdictFile, readCached } from './evaluation-cache.mjs';
 import { privateGateEnv } from './gate-env.mjs';
 import { TOOLS_LANE } from './decide.mjs';
 import { isToolsPath } from './tools-paths.mjs';
@@ -806,7 +807,7 @@ function served(dir, at) {
 // cell, or 'import_failed' (with a reason) when the importer refuses the site.
 export function cellsAtHead(item, pr, at) {
   const dir = mergedHead(item, pr, at);
-  const site = served(dir, at);
+  const site = reuseAcceptance(item, dir, at) ? null : served(dir, at);
   if (site instanceof Error) return item.cells.map((cell) => ({ route: cell.route, width: cell.width, exit: 'import_failed', reason: site.message }));
   // The scoped gate below measures the fix and its collateral together.
   return item.cells.map((cell) => ({ route: cell.route, width: cell.width, exit: 'imported' }));
@@ -826,11 +827,13 @@ export function importAtHead(item, pr, at) {
 // Returns {exit, report}; exit 0 means none, 2 means it could not be compared.
 export function collateralAtHead(item, pr, at) {
   const head = mergedHead(item, pr, at);
+  if (reuseAcceptance(item, head, at)) return collaterals.get(comparisonDir(item, head));
   if (!heads.has(head)) throw new Error('collateral_requires_cellsAtHead_first');
   if (heads.get(head) instanceof Error) return { exit: 2, report: [heads.get(head).message] };
-  const key = `${head}-checks-${item.signature}`;
-  if (!collaterals.has(key)) { const [argv, env] = compareRun(item, head, at); collaterals.set(key, collateralResult(spawnSync('node', argv, { env, encoding: 'utf8', maxBuffer: 64 << 20 }))); }
-  return collaterals.get(key);
+  const [argv, env] = compareRun(item, head, at);
+  const result = collateralResult(spawnSync('node', argv, { env, encoding: 'utf8', maxBuffer: 64 << 20 }));
+  collaterals.set(comparisonDir(item, head), result);
+  return result;
 }
 const collaterals = new Map();
 // accept.mjs exits 1 only after printing its verdict ({"pass":false,…}). A
@@ -865,13 +868,31 @@ export function refusalFeedback(pr, report) {
 // Acceptance matches only these fields; large evidence can exceed argv limits.
 export const acceptanceCells = (cells) => cells.map(({ route, source_route, width }) => ({ route, source_route, width }));
 
+const defaultTools = new URL('../..', import.meta.url).pathname;
+const comparisonDir = (item, head) => `${head}-checks-${item.signature}`;
+const acceptanceRepro = (item, candidate) => candidate.slot === 'transformer' ? item.repro : null;
+function reuseAcceptance(item, head, { reimport, base_findings, candidate, base, url, transformer, tools = defaultTools }) {
+  if (heads.get(head) instanceof Error) return false;
+  const key = comparisonDir(item, head);
+  if (collaterals.has(key)) return true;
+  const file = acceptanceVerdictFile({ store: base_findings, findings: base_findings, head, candidate, base, tools,
+    capture: reimport.capture, zip: reimport.ssi_zip, transformer, plugins: reimport.plugins, wordpress: wordpressVersion(),
+    url, signature: item.signature, cells: acceptanceCells(item.cells), repro: acceptanceRepro(item, candidate) });
+  const run = file && readCached(file);
+  if (![0, 1].includes(run?.status) || typeof run.stdout !== 'string' || printedVerdict(run.stdout)?.pass !== (run.status === 0)) return false;
+  if (run.status === 1 && !run.stdout.split('\n').includes('homeboy-gate-verdict final')) return false;
+  collaterals.set(key, { ...collateralResult(run), reused: true });
+  return true;
+}
+
 // The candidate's scoped acceptance against the pass's evaluation (gates/accept.mjs).
 // Each client side compares on its own re-export with its own package.
-export function compareRun(item, head, { reimport, base_findings, candidate, url, transformer }) {
+export function compareRun(item, head, { reimport, base_findings, candidate, url, transformer, tools = defaultTools }) {
   const client = candidate.slot === 'client';
-  const argv = [new URL('./gates/accept.mjs', import.meta.url).pathname, '--base-findings', base_findings, '--candidate-url', heads.get(head), '--candidate-site', `${head}-site`, '--capture', client ? `${head}-capture` : reimport.capture, '--url', url, '--signature', item.signature, '--cells', JSON.stringify(acceptanceCells(item.cells)), '--wp-cli', STUDIO_WP, '--out', `${head}-checks-${item.signature}`];
+  const out = comparisonDir(item, head);
+  const argv = [path.join(tools, 'lab/import-loop/gates/accept.mjs'), '--base-findings', base_findings, '--candidate-url', heads.get(head), '--candidate-site', `${head}-site`, '--capture', client ? `${head}-capture` : reimport.capture, '--url', url, '--signature', item.signature, '--cells', JSON.stringify(acceptanceCells(item.cells)), '--wp-cli', STUDIO_WP, '--out', out];
   if (candidate.slot === 'transformer' && item.repro) argv.push('--repro', item.repro, '--ssi-zip', reimport.ssi_zip, '--base-transformer', transformer, '--candidate-transformer', path.join(head, candidate.paths[0]));
-  if (client || (transformer && reimport.ssi_zip)) argv.push('--prepare-base-transformer', transformer, '--prepare-base-site', `${head}-checks-${item.signature}-base-site`, '--base-capture', reimport.capture);
+  if (client || (transformer && reimport.ssi_zip)) argv.push('--prepare-base-transformer', transformer, '--prepare-base-site', `${out}-base-site`, '--base-capture', reimport.capture);
   return [argv, privateGateEnv(path.dirname(head), { ...process.env, SSI_ZIP: reimport.ssi_zip, ...pinned(reimport.plugins), ...(client ? { IMPORT_LOOP_CLIENT_PACKAGE: `${head}-capture/.client.tgz`, IMPORT_LOOP_STUDIO: useStudio(reimport.studio) } : {}) })];
 }
 
@@ -893,7 +914,8 @@ export async function pooled(tasks, width) {
   await Promise.all(Array.from({ length: Math.min(width, queue.length) }, async () => { while (queue.length) await queue.shift()(); }));
 }
 export async function checkHeads(checks, width = Math.max(1, Math.floor(os.availableParallelism() / 4))) {
-  const merged = checks.map((check) => ({ ...check, head: mergedHead(check.item, check.pr, check.at) }));
+  const merged = checks.map((check) => ({ ...check, head: mergedHead(check.item, check.pr, check.at) }))
+    .filter(({ item, head, at }) => !reuseAcceptance(item, head, at));
   const serves = new Map(merged.filter(({ head }) => !heads.has(head)).map((check) => [check.head, check]));
   await pooled([...serves.values()].map(({ head, at }) => async () => {
     const [gate, ...rest] = servedRun(head, at);
@@ -901,10 +923,10 @@ export async function checkHeads(checks, width = Math.max(1, Math.floor(os.avail
     const run = await running('bash', [gate, ...rest], options);
     settle(head, () => reimportUrl(run, `${head}-site`));
   }), width);
-  const compared = merged.filter(({ item, head }) => !(heads.get(head) instanceof Error) && !collaterals.has(`${head}-checks-${item.signature}`));
+  const compared = merged.filter(({ head }) => !(heads.get(head) instanceof Error));
   await pooled(compared.map(({ item, head, at }) => async () => {
     const [argv, env] = compareRun(item, head, at);
-    collaterals.set(`${head}-checks-${item.signature}`, collateralResult(await running('node', argv, { env })));
+    collaterals.set(comparisonDir(item, head), collateralResult(await running('node', argv, { env })));
   }), width);
 }
 

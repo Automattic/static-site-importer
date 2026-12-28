@@ -296,6 +296,21 @@ foreach ( array( true, false ) as $is_block_theme ) {
 		}
 	}
 }
+// The product stylesheet follows the same rule: only where a product's block renders.
+foreach ( array( true, false ) as $is_block_theme ) {
+	foreach ( array( '<p>Cart</p>' => false, '<form class="cart ssi-product-123456789abc"></form>' => true ) as $html => $has_product ) {
+		$GLOBALS['ssi_plan_hooks']       = array();
+		$GLOBALS['ssi_plan_filters']     = array();
+		$GLOBALS['ssi_plan_style_queue'] = array();
+		$GLOBALS['ssi_plan_block_theme'] = $is_block_theme;
+		file_put_contents( $delivery_file, '<?php' . Static_Site_Importer_Product_Overlay_Delivery::delivery( '', 'assets/css/product-overlays.css' ) ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Execute the generated local fixture.
+		require $delivery_file;
+		$assert( apply_filters( 'render_block', $html ) === $html, 'the product stylesheet leaves block markup unchanged' );
+		$run_style_hook( 'wp_enqueue_scripts', PHP_INT_MAX );
+		$run_style_hook( 'wp_footer', 20 );
+		$assert( ( $has_product ? array( 'static-site-importer-product-overlays' ) : array() ) === $GLOBALS['ssi_plan_style_queue'], 'only a page that renders a product loads the product stylesheet' );
+	}
+}
 $GLOBALS['ssi_plan_hooks']   = $saved_hooks;
 $GLOBALS['ssi_plan_filters'] = $saved_filters;
 unlink( $delivery_file ); // phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Remove the generated local fixture.

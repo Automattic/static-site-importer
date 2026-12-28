@@ -79,6 +79,7 @@ if ( $capture !== Static_Site_Importer_Product_Presentation::capture( $fixture )
 	throw new RuntimeException( 'Binding receipt lost captured presentation.' );
 }
 $writes = Static_Site_Importer_Stylesheet_Materializer::stylesheet_writes( '/theme', 'Captured', '', array(), array(), array( $capture ) );
+unset( $writes['/theme/style.css'] ); // The theme header; product rules are in their own stylesheet.
 $cases  = array(
 	'variation' => array( '.variations tr:nth-child(1) select', 'width:634px', 'height:55px', 'border-radius:23.84px', 'font-size:16px', 'border-color:rgb(48,54,54)' ),
 	'quantity'  => array( 'input.qty', 'width:42px', 'height:27px', 'border:1px solid rgb(48,54,54)', 'border-radius:23.84px', 'font-size:16px' ),
@@ -668,6 +669,7 @@ foreach ( $gallery_cases as $label => list( $direction, $first, $has_thumbs, $po
 		throw new RuntimeException( $label . ': gallery receipt failed validation.' );
 	}
 	$writes = Static_Site_Importer_Stylesheet_Materializer::stylesheet_writes( '/theme', 'Captured', '', array(), array(), $overlays );
+	unset( $writes['/theme/style.css'] );
 	foreach ( $writes as $css ) {
 		foreach ( array( '.woocommerce-product-gallery', '.flex-viewport', 'width:600px', 'height:800px' ) as $expected ) {
 			if ( ! str_contains( $css, $expected ) ) {
@@ -999,14 +1001,18 @@ $writes = Static_Site_Importer_Site_Plan_Persistence::provider_layout_stylesheet
 	),
 	array( $overlay )
 );
-$css   = $writes['/theme/style.css'];
+// The product rules have their own stylesheet, which only pages showing a product load.
+if ( str_contains( $writes['/theme/style.css'], 'ssi-product-' ) || ! str_contains( $writes['/theme/functions.php'], 'assets/css/product-overlays.css' ) ) {
+	throw new RuntimeException( 'Product rules must stay out of the stylesheet every page loads.' );
+}
+$css   = $writes['/theme/assets/css/product-overlays.css'];
 $scope = '.' . $overlay['className'] . '.' . $overlay['className'] . ' .single_add_to_cart_button';
 if ( ! str_contains( $writes['/theme/assets/css/editor-style.css'], 'url(../../assets/website/media/hl.png)' ) ) {
 	throw new RuntimeException( 'Editor stylesheet must resolve sprites from its own directory.' );
 }
 foreach ( array(
-	$scope . '{'         => array( 'background:url(assets/website/media/large.png) no-repeat 100% -126px', 'background-image:url(assets/website/media/hl.png)', 'color:#fff', 'padding:0px 20px 0px 20px' ),
-	$scope . '::before{' => array( 'content:""', 'inset:0px 10px 0px 0px', 'z-index:-1', 'background:url(assets/website/media/large.png) no-repeat 0 0' ),
+	$scope . '{'         => array( 'background:url(../../assets/website/media/large.png) no-repeat 100% -126px', 'background-image:url(../../assets/website/media/hl.png)', 'color:#fff', 'padding:0px 20px 0px 20px' ),
+	$scope . '::before{' => array( 'content:""', 'inset:0px 10px 0px 0px', 'z-index:-1', 'background:url(../../assets/website/media/large.png) no-repeat 0 0' ),
 	'@media (max-width:750px){' . $scope . '{' => array( 'background:linear-gradient(to bottom, #45A2E4 0%,#338FD1 100%)', 'border-radius:4px' ),
 	'@media (max-width:750px){' . $scope . '::before{' => array( 'background:none' ),
 ) as $selector => $expected ) {

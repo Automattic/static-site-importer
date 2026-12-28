@@ -153,6 +153,7 @@ export function cookGateEffects({ here, args, bases, reimport, result, studioIns
     const checked = repo.candidate && item.cells.length;
     const importer = repo.candidate?.slot === 'importer';
     const client = repo.candidate?.slot === 'client';
+    const cacheArgs = checked ? ` --candidate-tree "$scratch/merged" --candidate-spec ${quote(JSON.stringify(repo.candidate))} --base-pin ${quote(bases[item.repo])}` : '';
     const repro = checked && repo.candidate.slot === 'transformer' && item.repro;
     const reproArgs = repro ? ` --repro "$IMPORT_LOOP_REPRO/repro.json" --ssi-zip "$IMPORT_LOOP_SSI_ZIP" --base-transformer "$IMPORT_LOOP_TRANSFORMER/php-transformer" --candidate-transformer "$scratch/merged/${repo.candidate.paths[0]}"` : '';
     // Contracts CI runs that the repository's verify command does not.
@@ -210,7 +211,7 @@ export function cookGateEffects({ here, args, bases, reimport, result, studioIns
         // Pixel scores compare only on one host (#3788). For a client, accept.mjs
         // prepares the release re-export lazily, regardless of the pass's host.
         ...(!client ? [`base=(); if ! node -e 'process.exit(JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).host === require("os").hostname() ? 0 : 1)' "$IMPORT_LOOP_BASE"; then base_url=$(${reimportLine('"$IMPORT_LOOP_TRANSFORMER/php-transformer"', '"$base_site"')}) || exit 1; base=(--base-site "$base_site" --base-url "$(tail -n1 <<<"$base_url")"); phase "base_reimport reason=other_host"; fi`] : []),
-        `${client ? 'IMPORT_LOOP_CLIENT_PACKAGE="$scratch/capture/.client.tgz" ' : ''}IMPORT_LOOP_STREAM_PHASES=1 SSI_ZIP="$IMPORT_LOOP_SSI_ZIP" node "$tools/gates/accept.mjs" --base-findings "$IMPORT_LOOP_BASE"${client ? '' : ' "${base[@]}"'} --prepare-base-transformer "$IMPORT_LOOP_TRANSFORMER/php-transformer" --prepare-base-site "$base_site" --base-capture "$IMPORT_LOOP_CAPTURE"${reproArgs} --candidate-url "$url" --candidate-site "$site" --capture "${client ? '$scratch/capture' : '$IMPORT_LOOP_CAPTURE'}" --url ${quote(result.url)} --signature ${quote(item.signature)} --cells ${quote(JSON.stringify(acceptanceCells(item.cells)))} --wp-cli "bash $tools/studio.sh wp" --out "\${IMPORT_LOOP_OUT:-$scratch/checks}" || failed=1; phase accept`,
+        `${client ? 'IMPORT_LOOP_CLIENT_PACKAGE="$scratch/capture/.client.tgz" ' : ''}IMPORT_LOOP_STREAM_PHASES=1 SSI_ZIP="$IMPORT_LOOP_SSI_ZIP" node "$tools/gates/accept.mjs" --base-findings "$IMPORT_LOOP_BASE"${cacheArgs}${client ? '' : ' "${base[@]}"'} --prepare-base-transformer "$IMPORT_LOOP_TRANSFORMER/php-transformer" --prepare-base-site "$base_site" --base-capture "$IMPORT_LOOP_CAPTURE"${reproArgs} --candidate-url "$url" --candidate-site "$site" --capture "${client ? '$scratch/capture' : '$IMPORT_LOOP_CAPTURE'}" --url ${quote(result.url)} --signature ${quote(item.signature)} --cells ${quote(JSON.stringify(acceptanceCells(item.cells)))} --wp-cli "bash $tools/studio.sh wp" --out "\${IMPORT_LOOP_OUT:-$scratch/checks}" || failed=1; phase accept`,
       ] : []),
       'exit $failed',
     ].join('\n') + '\n');
@@ -250,6 +251,8 @@ export function cookGateEffects({ here, args, bases, reimport, result, studioIns
       acceptance: `acceptance=$(mktemp); bash "$IMPORT_LOOP_GATE" 3>&1 >"$acceptance" 2>&1 & gate=$!; (while kill -0 $gate 2>/dev/null; do sleep 60; echo "import-loop-gate acceptance running"; done) & wait $gate; accept=$?; cat "$acceptance"; grep "^import-loop-gate phase=" "$acceptance"; rm -f "$acceptance"; echo "import-loop-gate acceptance_exit=$accept"; [ $accept -eq 0 ]`,
       gate_inputs: inputs.map((input) => JSON.stringify(input)),
       provider_evidence: evidence.map((input) => JSON.stringify(input)),
+      // Only a runner that already sees the original pass evaluation can publish.
+      ...(checked ? { gate_env: [`IMPORT_LOOP_ACCEPTANCE_FINDINGS=${path.resolve(args.findings)}`] } : {}),
       pixel_evidence: evidence.some((e) => e.id === 'pixel-evidence'),
       ...(pages.length ? { compile_routes: `SSI_ZIP="$IMPORT_LOOP_SSI_ZIP" bash "$IMPORT_LOOP_TOOLS/lab/import-loop/gates/compile-routes.sh" "$IMPORT_LOOP_REPLAY/run" ${quote(repo.candidate.paths[0])} "$TMPDIR/compiled-routes" ${pages.map(quote).join(' ')}` } : {}),
     };

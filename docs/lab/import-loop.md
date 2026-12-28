@@ -253,6 +253,8 @@ Each kind has at most 12 lines, and its `left_out` counts the rest. Lists and lo
 
 When a refusal rests on something measured (the finding did not improve enough, by the rule above, or trunk's retry confirmed a regression), the gate also prints the line `homeboy-gate-verdict final`, and Homeboy records the failure without running the gate again. A refusal only for what could not be measured (including one where the finding did improve enough, or where only occurrences the retry could not measure leave too many), or an end without a verdict, does not print it and keeps Homeboy's second run.
 
+A Cook runner that can write beside the original pass evaluation saves passing and final refusal reports in `acceptance-gate/`, using the [tools gate's cache helpers](#tools-self-repair). Triage and confirm reuse the report before importing or measuring when the pinned base, exported candidate tree, staged tools, findings, frozen capture receipt, importer zip, trunk transformer, plugin and WordPress pins, URL, signature, cells and optional reduced repro match. For client candidates this keys the merged client source, not the generated package or re-export. Missing, inaccessible or changed inputs fall back to measurement; crashes and non-final refusals are not saved. Confirm logs reuse, preserves warnings and refusal feedback, and still requires the usual corpus check for a passing head.
+
 The Cook gate deletes its working files when it ends, so this log is what remains of its measurements. A head that triage or confirm checks keeps `acceptance.json` and each measurement's `findings.json` in its `<head>-checks-<signature>` directory, under the [retention](#automating-the-loop-with-homeboy) rules.
 
 ### Bounded performance replays

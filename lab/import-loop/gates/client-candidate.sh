@@ -17,7 +17,8 @@ client="$here/../compare-client.json"
 work=$(mktemp -d); trap 'chmod -R u+w "$work" 2>/dev/null; rm -rf "$work"' EXIT
 built=
 if [ -d "$package" ]; then
-  (cd "$package" && npm ci --ignore-scripts --no-audit --no-fund && npm run build && npm pack --ignore-scripts --pack-destination "$work") >&2 \
+  # Keep the exported merge intact: acceptance keys it by source contents.
+  (cp -R "$package" "$work/client" && cd "$work/client" && npm ci --ignore-scripts --no-audit --no-fund && npm run build && npm pack --ignore-scripts --pack-destination "$work") >&2 \
     || { echo "import_failed: the candidate client does not build" >&2; exit 1; }
   packages=("$work"/*.tgz); package=${packages[0]}; built=1
 fi
