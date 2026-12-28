@@ -88,6 +88,17 @@ add_filter(
 	0
 );
 
+// WooCommerce's own pages take their titles from the site language.
+add_filter(
+	'static_site_importer_provider_operations',
+	static function ( array $operations ): array {
+		return $operations + array(
+			'translate_provider_pages' => array( Static_Site_Importer_Woo_Routes::class, 'translate_page_titles' ),
+		);
+	},
+	0
+);
+
 // The commerce scorecard grades a store import against its source catalog.
 add_filter(
 	'static_site_importer_provider_operations',

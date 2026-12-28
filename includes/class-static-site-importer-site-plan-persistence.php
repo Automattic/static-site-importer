@@ -773,6 +773,11 @@ final class Static_Site_Importer_Site_Plan_Persistence {
 			// that cannot be installed keeps the site default and records an
 			// owner-handoff decision.
 			$state['applied']['site_language'] = Static_Site_Importer_Site_Language::materialize_site_language( $state );
+			// A provider created its pages before the language was known.
+			$translate_pages = Static_Site_Importer_Entity_Materializer_Registry::operation( 'translate_provider_pages' );
+			if ( null !== $translate_pages && 'applied' === $state['applied']['site_language']['status'] ) {
+				$state['applied']['site_language']['page_titles'] = $translate_pages( $state, $state['applied']['site_language']['locale'] );
+			}
 			if ( ! isset( $args['disable_smilies'] ) || false !== (bool) $args['disable_smilies'] ) {
 				if ( ! self::write_option( 'use_smilies', false ) ) {
 					return self::failed_receipt( $state, 'disable_smilies_not_applied' );
