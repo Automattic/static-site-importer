@@ -602,6 +602,22 @@ $assert( str_contains( $brand_data, '<!-- wp:query-title {"level":1,"type":"arch
 // The archive title is the shop page's own title, so the page takes the
 // heading it shows rather than its document title.
 $assert( 'Sun' === $brand_archive['pages'][0]['title'], 'archive-page-is-titled-by-its-visible-heading', (string) $brand_archive['pages'][0]['title'] );
+// A homepage that lists the products keeps its own title, and a heading
+// broken over two lines keeps the space between its words.
+foreach ( array( 'Home' => true, 'Made to live with.' => false ) as $expected => $entrypoint ) {
+	$heading              = 'Made to<br><em>live</em> with.';
+	$markup               = $catalog_page( $heading );
+	$headline             = $catalog_plan;
+	$headline['pages'][0] = array(
+		'source_path'            => 'sun/index.html',
+		'title'                  => 'Home',
+		'entrypoint'             => $entrypoint,
+		'resolved_block_markup'  => $markup,
+		'canonical_block_markup' => $markup,
+	);
+	$headline             = Static_Site_Importer_Woo_Plan::project_archive( $headline, array( 'sun/index.html' => array( 'index' => 0 ) ), array( $catalog_listing( 'sun/index.html', $heading, 24, '' ) ) );
+	$assert( $expected === $headline['pages'][0]['title'], 'homepage-keeps-its-title-and-a-shop-page-takes-its-heading', (string) $headline['pages'][0]['title'] );
+}
 
 // --- 6. The archive pages through the catalog at the source listing's page size.
 $assert( 12 === Static_Site_Importer_Woo_Product_Listing_Materializer::archive_per_page( 12 ), 'theme-without-an-archive-design-keeps-woocommerce-defaults' );

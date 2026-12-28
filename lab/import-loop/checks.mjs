@@ -188,10 +188,16 @@ export function templateInvalidBlockFindings(pages) {
 // failing, scores as progress (#3689): block_nesting_deep measures the max
 // depth against QUALITY.depth, block_wrapper_heavy groups per leaf against
 // QUALITY.groups_per_leaf.
+//
+// Depth leaves out the levels a block type requires (`required`, editor.mjs):
+// core Tabs is one choice, though its panels cannot sit less than two levels
+// inside it. A column still counts: columns are a layout the import chose.
 export function blockStructureFindings(blocks) {
   const findings = [];
-  const depth = Math.max(0, ...blocks.map((b) => b.depth));
-  if (depth > QUALITY.depth) findings.push({ stage: 'editability', check: 'block_nesting_deep', measurement: 'editor', owner_repo: 'blocks-engine', subject: 'block_depth', evidence: { depth, threshold: QUALITY.depth, measure: { value: depth, limit: QUALITY.depth } } });
+  const levels = [];
+  for (const b of blocks) levels.push((levels[b.parent] ?? 0) + (b.required && b.name !== 'core/column' ? 0 : 1));
+  const depth = Math.max(0, ...levels);
+  if (depth > QUALITY.depth) findings.push({ stage: 'editability', check: 'block_nesting_deep', measurement: 'editor', owner_repo: 'blocks-engine', subject: 'block_depth', evidence: { depth, block_depth: Math.max(...blocks.map((b) => b.depth)), threshold: QUALITY.depth, measure: { value: depth, limit: QUALITY.depth } } });
   const weight = wrapperWeight(blocks);
   if (weight.heavy) findings.push({ stage: 'editability', check: 'block_wrapper_heavy', measurement: 'editor', owner_repo: 'blocks-engine', subject: 'block_wrappers', evidence: { ...weight, threshold: QUALITY.groups_per_leaf, measure: { value: weight.groups / Math.max(1, weight.leaves), limit: QUALITY.groups_per_leaf } } });
   return findings;

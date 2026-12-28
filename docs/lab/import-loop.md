@@ -1678,7 +1678,9 @@ the deepest root-to-leaf chain with each level's className/anchor
 checks: each occurrence records `evidence.measure` (`{ value, limit }`), so a
 fix that only lowers depth or folds some wrappers reduces `excess()` and counts
 as progress before the route passes. `block_nesting_deep` measures max depth
-against 10 and `block_wrapper_heavy` groups per leaf against 1.1.
+against 10, leaving out levels a block type requires (a tab panel inside Tabs, a
+product template inside its collection; a column still counts), with the plain
+depth as `block_depth`, and `block_wrapper_heavy` groups per leaf against 1.1.
 `editor_list_view` fails only past both depth 8 and a group share of half, so
 its measure is `{ value, limit: 0 }` with value the sum of both normalized
 excesses, `(depth - 8) / 8 + (share - 0.5) / 0.5`; its evidence and message
@@ -1753,8 +1755,9 @@ at rest. The expected tabs come from two places:
 
 The check opens the imported page once and clicks each state's control once, the
 resting state's last. The control is found by its captured label, not by class
-name or block. Links to other pages count as the controls only when no label has
-another control. A tab passes when text its panel has and the previous one lacks
+name or block. Controls that enter with the scroll get up to two seconds to
+become visible before one is called missing. Links to other pages count as the
+controls only when no label has another control. A tab passes when text its panel has and the previous one lacks
 appears, and most of the text only the previous panel has is hidden. Evidence
 lists each failing tab's `label`, `width`, the nearest `wp-block-*` element that
 holds it (`block`; for a missing control, the one that holds the tab set's other

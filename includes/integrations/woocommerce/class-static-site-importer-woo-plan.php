@@ -92,7 +92,9 @@ final class Static_Site_Importer_Woo_Plan {
 		}
 		// The archive title shows the page's own title where no category is
 		// open, so the page takes its visible heading, not its document title.
-		$heading = '' === trim( $term ) ? self::page_heading( $canonical ) : '';
+		// A homepage that lists the products is not the shop page: its heading
+		// is a headline, and it keeps its own title.
+		$heading = '' === trim( $term ) && empty( $page['entrypoint'] ) ? self::page_heading( $canonical ) : '';
 		if ( '' !== $heading ) {
 			$plan['pages'][ $index ]['title'] = $heading;
 		}
@@ -145,7 +147,14 @@ final class Static_Site_Importer_Woo_Plan {
 		if ( 1 !== preg_match( '/<!-- wp:heading(?:\s+\{.*?\})?\s+-->\s*(<h1\b.*?)<!-- \/wp:heading -->/is', $markup, $heading ) ) {
 			return '';
 		}
-		return trim( html_entity_decode( wp_strip_all_tags( $heading[1] ), ENT_QUOTES | ENT_HTML5, 'UTF-8' ) );
+		return self::heading_text( $heading[1] );
+	}
+
+
+	/** A heading's text on one line, with a line break read as a space. */
+	private static function heading_text( string $html ): string {
+		$text = wp_strip_all_tags( (string) preg_replace( '/<br\b[^>]*>/i', ' ', $html ) );
+		return trim( (string) preg_replace( '/\s+/u', ' ', html_entity_decode( $text, ENT_QUOTES | ENT_HTML5, 'UTF-8' ) ) );
 	}
 
 
@@ -161,7 +170,7 @@ final class Static_Site_Importer_Woo_Plan {
 	 */
 	private static function archive_title_markup( string $markup, string $term ): string {
 		$pattern = '/<!-- wp:heading(?:\s+(\{.*?\}))?\s+-->(.*?)<!-- \/wp:heading -->/s';
-		$text    = static fn( string $heading ): string => strtolower( trim( html_entity_decode( wp_strip_all_tags( $heading ), ENT_QUOTES | ENT_HTML5, 'UTF-8' ) ) );
+		$text    = static fn( string $heading ): string => strtolower( self::heading_text( $heading ) );
 		$name    = strtolower( trim( $term ) );
 		if ( '' === $name ) {
 			$name = strtolower( self::page_heading( $markup ) );
