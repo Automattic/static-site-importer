@@ -36,6 +36,25 @@ if ( 'policy-link' === ( $argv[1] ?? '' ) ) {
 	);
 	Static_Site_Importer_Site_Plan_Persistence::rewrite_materialized_route_links( $state );
 	echo $state['resolved']['consent_banner_markup'];
+} elseif ( 'materialize' === ( $argv[1] ?? '' ) ) {
+	final class WP_Block_Type_Registry {
+		public static function get_instance(): self {
+			return new self();
+		}
+		public function is_registered( string $name ): bool {
+			return 'jetpack/cookie-consent' === $name;
+		}
+	}
+	final class Static_Site_Importer_Persistence_Journal {
+		public static function journal_option( array &$state, string $name ): void {}
+	}
+	final class Static_Site_Importer_Site_Plan_Persistence {
+		public static function write_option( string $name, $value ): bool {
+			return true;
+		}
+	}
+	$state = array( 'args' => array( 'consent_banner' => json_decode( $argv[2], true ) ) );
+	echo json_encode( Static_Site_Importer_Jetpack_Consent_Banner::materialize( $state ) );
 } elseif ( 'link-color' === ( $argv[1] ?? '' ) ) {
 	$fact = $args['consent_banner'];
 	$fact['colors']['link'] = $argv[2];
