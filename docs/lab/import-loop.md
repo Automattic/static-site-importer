@@ -414,18 +414,29 @@ confirm runs.
 
 A Cook on a structural editability finding (`block_nesting_deep`,
 `editor_list_view`, `block_wrapper_heavy`) gets a target instead of every
-comment on its issue (`wrapper-census.mjs`). Triage reads the imported post
-content of the finding's worst route through WP-CLI and parses it with the
-block grammar the editor uses. It then counts each single-child `core/group`
-with its sole child, keyed by their class families (builder hashes become
-`*`) and attribute kinds. The pairs are ranked by count, then by how often
-they sit on the deepest group chain. The prompt names the top three with one
-example each. Each earlier Cook on the issue (from the scoreboards) gets one
-line: the pair it targeted, its outcome and the next pass's measure. Each loop
-record also gets one line, and guidance a person wrote stays whole. A pair an
-earlier Cook failed on ranks last. The Cook item carries the pair as `target`
-(and `target_route`), and `score.mjs` copies both onto the Cook's scoreboard
-entry, so hit rate per pair can be measured.
+comment on its issue (`wrapper-census.mjs`). While the import is served, the
+editor check matches saved `core/group` blocks to their frontend elements at
+390, 768 and 1440 px, with reduced motion and settled animations. It tests
+`display: contents` in disposable tabs, never saving the changes. Only plain
+rendered groups without identity, semantics, paint, clipping, sticky or fixed
+position, animation or generated content are eligible. A trial must leave
+all other element boxes within 0.6 px at every width; accepted groups stay
+dissolved for later trials. The whole page measurement has a 15-second
+budget; a timeout discards partial results.
+
+Triage uses the finding's worst route and names up to three proven targets,
+with counts of redundant and total instances for each group/child class-family
+and attribute-kind key (builder hashes become `*`). Groups without a sole
+child use the group part of the key alone. The prompt distinguishes a measured
+zero, with counts, from an unmeasured page, with a reason. The wrapper-weight
+finding records redundant and unrendered group counts; neither the 1.1 limit,
+the groups-per-leaf ratio nor the finding's verdict depends on this measurement.
+
+Each earlier Cook on the issue (from the scoreboards) gets one line: the key
+it targeted, its outcome and the next pass's measure. Each loop record also
+gets one line, and guidance a person wrote stays whole. Proven targets that
+failed before are listed last. The Cook item carries the first key as `target`
+(and `target_route`), and `score.mjs` copies both onto the scoreboard.
 
 The tools lane always uses Static Site Importer. For a measured finding, a
 measured owner wins. Otherwise the

@@ -19,6 +19,7 @@ import { themeChecks } from './theme.mjs';
 import { imageSubject } from './image-subject.mjs';
 import { frontendImagePaths } from './image-paths.mjs';
 import { duplicatedContentOnPage } from './duplicated-content.mjs';
+import { measureWrappers } from './wrapper-census.mjs';
 import { sampleCanvas, canvasParityMismatches, canvasParityEvidence, templatePartsRendered, renderingModeSettled, showsEmptyCart, setCartViews, EMPTY_CART_VIEW } from './canvas-parity.mjs';
 
 // Text the user can edit: Gutenberg marks template and template-part blocks
@@ -422,7 +423,7 @@ export async function checkPagesInTabs(todo, tabs, open, checkPage, failed) {
   return result.filter(Boolean);
 }
 
-export async function editorPages(wpUrl, site, wpCli, report = () => {}, cells, widths = [1440], captureRoot, derivedRoutes = [], sourceRoutes = new Map(), { themeOnlyRoutes, onThemeError, inspect = true, theme = true } = {}) {
+export async function editorPages(wpUrl, site, wpCli, report = () => {}, cells, widths = [1440], captureRoot, derivedRoutes = [], sourceRoutes = new Map(), { themeOnlyRoutes, onThemeError, inspect = true, theme = true, needsWrapperMeasurement = () => false } = {}) {
   const wp = wordpressRunner(site, wpCli);
   const user = wp('user', 'list', '--role=administrator', '--field=user_login').split('\n')[0];
   const pass = randomBytes(12).toString('hex');
@@ -536,6 +537,9 @@ export async function editorPages(wpUrl, site, wpCli, report = () => {}, cells, 
       // The saved content before any probe edits it, rendered at each width:
       // content saved twice and shown at disjoint widths (duplicated-content.mjs).
       const original = retry?.original ?? wp('post', 'get', String(ID), '--field=post_content');
+      const listFailure = listViewFailure(blocks);
+      const wrapperRedundancy = !retry && (listFailure || needsWrapperMeasurement(blocks))
+        ? await measureWrappers(browser, new URL(`${route}${new URL(url).search}`, wpUrl).href, original) : undefined;
       let duplicates;
       if (!retry) try { duplicates = await duplicatedContentOnPage(browser, url, original, widths); }
       catch (error) { duplicates = { error: String(error.message || error) }; }
@@ -611,8 +615,9 @@ export async function editorPages(wpUrl, site, wpCli, report = () => {}, cells, 
         // deepest chain, whose classNames and anchors map to the capture's DOM.
         // The evidence's `measure` lets a partial simplification count as
         // progress before the route stops failing (#3689).
-        const failure = listViewFailure(blocks);
-        if (failure) throw Object.assign(new Error(failure.message), { evidence: failure.evidence });
+        if (listFailure) throw Object.assign(new Error(listFailure.message), {
+          evidence: { ...listFailure.evidence, wrapper_redundancy: wrapperRedundancy ?? { error: 'no browser result recorded' } },
+        });
       }));
       // The canvas width the editing probes below act at: 1440, the width
       // their findings report, unless a panel was left open.
@@ -745,7 +750,7 @@ export async function editorPages(wpUrl, site, wpCli, report = () => {}, cells, 
       } finally {
         restore(ID, original);
       }
-      return { id: ID, route, blocks, duplicates, templateBlocks, canvas_width: canvasWidth, ...(skipped ? { not_applicable: skipped } : {}) };
+      return { id: ID, route, blocks, duplicates, wrapperRedundancy, templateBlocks, canvas_width: canvasWidth, ...(skipped ? { not_applicable: skipped } : {}) };
     };
     const open = async () => { const own = await context.newPage(); own.setDefaultTimeout(10_000); return own; };
     // Without `inspect`, the pages are only listed, for the theme checks.
