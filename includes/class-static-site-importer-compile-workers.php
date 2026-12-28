@@ -305,7 +305,9 @@ final class Static_Site_Importer_Compile_Workers {
 	 */
 	public static function run( string $import_id, array $shards, ?int $concurrency = null, array $bounds = array() ): array {
 		// Bundled WP-CLI PHARs are readable PHP entrypoints, not necessarily executables.
-		$base_command = array( PHP_BINARY, '-d', 'memory_limit=' . ini_get( 'memory_limit' ), (string) $_SERVER['argv'][0], '--path=' . ABSPATH );
+		// A worker runs the converter for seconds, so its optimized opcodes repay
+		// themselves; PHP leaves OPcache off on the command line by default.
+		$base_command = array( PHP_BINARY, '-d', 'memory_limit=' . ini_get( 'memory_limit' ), '-d', 'opcache.enable_cli=1', (string) $_SERVER['argv'][0], '--path=' . ABSPATH );
 		$config       = WP_CLI::get_runner()->config ?? array();
 		foreach ( array( 'url', 'user' ) as $key ) {
 			if ( '' !== (string) ( $config[ $key ] ?? '' ) ) {

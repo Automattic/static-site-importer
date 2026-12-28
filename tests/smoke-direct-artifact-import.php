@@ -1437,6 +1437,7 @@ $worker_events = $test_root . '/worker-events.log';
 $worker_script = $test_root . '/fake-wp-worker';
 $worker_source = '#!' . PHP_BINARY . "\n<?php\n"
 	. 'if (ini_get("memory_limit") !== "384M") exit(3);' . "\n"
+	. 'if ("0" === ini_get("opcache.enable_cli")) exit(4);' . "\n"
 	. '$pages = array_values(array_filter($argv, static fn($arg) => str_starts_with($arg, "--pages=")));' . "\n"
 	. '$decoded = json_decode(rawurldecode(substr($pages[0] ?? "", 8)), true);' . "\n"
 	. '$events = $decoded[0] ?? ""; $marker = $decoded[1] ?? "missing";' . "\n"
