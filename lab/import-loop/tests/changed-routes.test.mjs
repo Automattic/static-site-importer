@@ -3,7 +3,7 @@
 // the base import and once as each candidate, on different ports with fresh
 // nonces and cache-busting tokens on every request.
 import assert from 'node:assert/strict';
-import { spawn, spawnSync } from 'node:child_process';
+import { execFileSync, spawn, spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
@@ -13,7 +13,7 @@ import test from 'node:test';
 import { compareScope, inheritRoutes, servedDigests } from '../changed-routes.mjs';
 import { parityCellReports, WIDTHS } from '../checks.mjs';
 import { exceptionDisposition } from '../decide.mjs';
-import { collateralResult, findingSignature, nearMiss, ownNotCounted, refusalFeedback } from '../lib.mjs';
+import { cellsAtHead, checkHeads, collateralAtHead, collateralResult, findingSignature, nearMiss, ownNotCounted, printedVerdict, refusalFeedback } from '../lib.mjs';
 import { acceptanceConfirmation, acceptanceVerdict, refusalIsFinal, regressionLines, stoppedVerdict, trunkConfirmation, unmeasuredLines } from '../acceptance.mjs';
 import { importedSourceRoutes } from '../site-metadata.mjs';
 import { compareImports } from '../progress.mjs';
@@ -535,6 +535,109 @@ test('acceptance confirms other differences only while its own finding can still
     assert.ok(feedback.includes(reason), feedback);
     if (stopped) assert.match(feedback, /does not prove its fix[\s\S]*neither cleared nor unchanged/);
     else assert.match(feedback, skipped ? /does not prove its fix[\s\S]*not known regressions[\s\S]*"blockers_regressed":\[\]/ : /improves the finding but restyles/);
+  });
+});
+
+test('head checks reuse only decided Cook acceptance on identical inputs', async (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'acceptance-reuse-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const clone = path.join(root, 'repo');
+  fs.mkdirSync(path.join(clone, 'includes'), { recursive: true });
+  const git = (...argv) => execFileSync('git', ['-C', clone, '-c', 'user.name=Test', '-c', 'user.email=test@example.com', ...argv], { encoding: 'utf8' }).trim();
+  const commit = (file, body) => { fs.writeFileSync(path.join(clone, file), body); git('add', '.'); git('commit', '-qm', body); return git('rev-parse', 'HEAD'); };
+  git('init', '-qb', 'main');
+  git('remote', 'add', 'origin', '.');
+  const base = commit('includes/demo.php', 'base');
+  const newerBase = commit('README.md', 'new base, identical candidate paths');
+  git('checkout', '-qb', 'fix');
+  const head = commit('includes/demo.php', 'fix');
+  const newerHead = commit('includes/demo.php', 'updated fix');
+  for (const [number, rev] of [[1, head], [2, newerHead]]) git('update-ref', `refs/pull/${number}/head`, rev);
+  git('checkout', '-q', 'fix~1');
+
+  const url = 'https://example.com/';
+  const before = evaluation(WIDTHS.map((width) => cell('/', width, width === 390 ? [textFailure] : [])), { routes: ['/'], host: os.hostname() });
+  const cleared = evaluation(WIDTHS.map((width) => cell('/', width)), { routes: ['/'] });
+  const gap = { ...cleared, visual: cleared.visual.map((view) => ({ ...view, scores: [], verified: false })) };
+  const item = { repo: 'static-site-importer', signature: own, check: 'visual_parity', issue_url: 'https://example.com/issues/1', cells: before.findings[0].occurrences };
+  const candidateSpec = { slot: 'importer', paths: ['includes'] };
+  const work = path.join(root, 'cook'), engine = path.join(root, 'engine'), studio = path.join(root, 'studio');
+  for (const dir of [work, studio, path.join(engine, 'php-transformer')]) fs.mkdirSync(dir, { recursive: true });
+  const calls = path.join(root, 'calls'), sample = path.join(root, 'sample.json');
+  const cookTools = path.join(work, 'gate-tools'), tools = path.join(root, 'confirm-tools');
+  const effects = (findings, reimport) => cookGateEffects({ here: new URL('../', import.meta.url).pathname, args: { work, findings }, bases: { [item.repo]: base }, reimport, result: { url }, studioInstall: studio, trunkTransformer: engine });
+  effects(null, {}).stageTools();
+  const bin = path.join(root, 'bin');
+  fs.mkdirSync(bin);
+  const bash = execFileSync('which', ['bash'], { encoding: 'utf8' }).trim();
+  fs.writeFileSync(path.join(bin, 'bash'), `#!/bin/sh\ncase "$1" in
+  */gates/client-candidate.sh) mkdir -p "$5"; echo '{}' > "$5/capture-receipt.json"; echo import >> '${calls}'; echo http://demo.local;;
+  */gates/reimport.sh) echo import >> '${calls}'; echo http://demo.local;;
+  *) exec '${bash}' "$@";;
+esac\n`, { mode: 0o755 });
+  const originalPath = process.env.PATH;
+  process.env.PATH = `${bin}${path.delimiter}${originalPath}`;
+  t.after(() => { process.env.PATH = originalPath; });
+  fs.writeFileSync(path.join(cookTools, 'lab/import-loop/checks.mjs'), `import fs from 'node:fs';
+export const WIDTHS = ${JSON.stringify(WIDTHS)};
+export const captureRoutes = () => [];
+export function checkImport(args) {
+  fs.appendFileSync(${JSON.stringify(calls)}, 'measure\\n');
+  if (typeof args['check-scope'] === 'function') args['check-scope']({ digests: { routes: {} }, routes: ['/'], routeForUrl: (route) => route });
+  const result = JSON.parse(fs.readFileSync(${JSON.stringify(sample)}));
+  return { result, measuredResult: result };
+}`);
+  fs.cpSync(cookTools, tools, { recursive: true, verbatimSymlinks: true });
+
+  for (const [label, measured, hit, change, candidate = candidateSpec] of [
+    ['pass', cleared, true], ['final refusal', before, true], ['non-final refusal', gap, false],
+    ['head', cleared, false, ({ pr }) => Object.assign(pr, { number: 2, headRefOid: newerHead })],
+    ['base', cleared, false, ({ at }) => { at.base = newerBase; }],
+    ['findings', cleared, false, ({ at }) => fs.appendFileSync(at.base_findings, '\n')],
+    ['capture', cleared, false, ({ at }) => fs.appendFileSync(path.join(at.reimport.capture, 'capture-receipt.json'), ' ')],
+    ['release', cleared, false, ({ at }) => fs.appendFileSync(at.reimport.ssi_zip, 'changed')],
+    ['unwritable store', cleared, false],
+    ['unreadable verdict', cleared, false, ({ at }) => {
+      const store = path.join(path.dirname(at.base_findings), 'acceptance-gate');
+      fs.writeFileSync(path.join(store, fs.readdirSync(store)[0]), 'not JSON');
+    }],
+    ['client source', before, true, null, { slot: 'client', paths: ['.'] }],
+    ['tools file', cleared, false, () => fs.appendFileSync(path.join(tools, 'lab/import-loop/checks.mjs'), '\n// changed tools\n')],
+  ]) await t.test(label, async () => {
+    const dir = fs.mkdtempSync(path.join(root, 'case-')), findings = path.join(dir, 'findings.json'), hydrated = path.join(dir, 'input');
+    const reimport = { capture: path.join(dir, 'capture'), ssi_zip: path.join(dir, 'ssi.zip'), plugins: path.join(dir, 'plugins.json') };
+    fs.mkdirSync(reimport.capture);
+    fs.writeFileSync(path.join(reimport.capture, 'capture-receipt.json'), '{}');
+    fs.writeFileSync(reimport.ssi_zip, 'release');
+    fs.writeFileSync(reimport.plugins, '[]');
+    fs.writeFileSync(findings, JSON.stringify(before));
+    fs.copyFileSync(findings, hydrated);
+    const inputs = path.join(dir, 'inputs');
+    fs.mkdirSync(inputs);
+    for (const input of [...Object.values(reimport), engine]) fs.cpSync(input, path.join(inputs, path.basename(input)), { recursive: true });
+    if (label === 'unwritable store') fs.writeFileSync(path.join(dir, 'acceptance-gate'), 'not a directory');
+    fs.writeFileSync(sample, JSON.stringify(measured));
+    fs.writeFileSync(calls, '');
+    const gate = effects(findings, reimport).acceptanceGate(item, { branch: 'main', candidate });
+    const env = { ...process.env, ...Object.fromEntries((gate.gate_env || []).map((entry) => entry.split('='))), IMPORT_LOOP_BASE: hydrated,
+      IMPORT_LOOP_TOOLS: cookTools, IMPORT_LOOP_STUDIO_CLI: studio, IMPORT_LOOP_CAPTURE: path.join(inputs, 'capture'), IMPORT_LOOP_SSI_ZIP: path.join(inputs, 'ssi.zip'),
+      IMPORT_LOOP_TRANSFORMER: path.join(inputs, 'engine'), IMPORT_LOOP_BASE_PLUGINS: path.join(inputs, 'plugins.json') };
+    const cook = spawnSync('bash', ['-c', 'exec bash "$1" 3>"$2"', 'gate', path.join(work, `${own}.accept.sh`), path.join(dir, 'phases')], { cwd: clone, env, encoding: 'utf8' });
+    assert.equal(cook.status, measured === cleared ? 0 : 1, cook.stdout + cook.stderr);
+    assert.equal(cook.stdout.includes('homeboy-gate-verdict final'), measured === before);
+    assert.match(fs.readFileSync(calls, 'utf8'), /^import\nmeasure\n/);
+    fs.writeFileSync(calls, '');
+    const pr = { number: 1, headRefOid: head, url: 'https://example.com/pull/1' };
+    const at = { base, clone, candidate, tools, work: dir, reimport, base_findings: findings, transformer: path.join(engine, 'php-transformer'), url };
+    change?.({ at, pr });
+    if (label !== 'final refusal') await checkHeads([{ item, pr, at }]);
+    assert.deepEqual(cellsAtHead(item, pr, at).map(({ exit }) => exit), ['imported']);
+    const outcome = collateralAtHead(item, pr, at);
+    assert.match(fs.readFileSync(calls, 'utf8'), hit ? /^$/ : /^import\nmeasure\n/, 'work done by the head check');
+    assert.equal(Boolean(outcome.reused), hit);
+    assert.equal(outcome.exit, cook.status, outcome.report.join('\n'));
+    assert.deepEqual(printedVerdict(outcome.report[0]), printedVerdict(cook.stdout));
+    if (measured === before) assert.deepEqual(refusalFeedback(pr, outcome.report), refusalFeedback(pr, [cook.stdout]));
   });
 });
 
