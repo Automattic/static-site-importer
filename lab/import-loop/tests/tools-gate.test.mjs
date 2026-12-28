@@ -373,6 +373,7 @@ export const frontPageOnly = () => ({ pages: 1 });
 export async function authoringListing() { log('listing'); if (state().listing) throw new Error(state().listing); return { findings: [], measured: true, listings: 0 }; }`,
     'commerce.mjs': `export async function purchaseFlow() { log('purchase'); if (state().purchase) throw new Error(state().purchase); return { status: 'not_applicable', reason: { woocommerce_active: false } }; }
 export const purchaseFlowFinding = () => null;`,
+    'rendered-digests.mjs': 'export const renderedDigests = async () => ({});',
     'playwright.mjs': `export const installChromium = () => {}, assertClientBrowser = () => {}, installClient = () => 'client', rethrowMissingBrowser = () => {};
 export const clientCommand = (...args) => [process.execPath, ${JSON.stringify(client)}, ...args];`,
   };
@@ -479,6 +480,14 @@ test('tools gate: an unmeasured target is evaluated on its own check and cells, 
     const ran = calls();
     for (const probe of ['authoring', 'compare /about/@1440', 'editor /about/', 'theme', 'purchase']) assert.ok(ran.includes(probe), `${probe}: ${ran}`);
     assert.ok(!ran.includes('GET /'), String(ran));
+  });
+  await t.test('visual scope does not narrow the editor or other checks', () => {
+    calls();
+    const cells = [{ route: '/about/', width: 768 }, { route: '/about/', width: 1440 }];
+    const result = full({}, [{ cells, visualCells: cells.slice(0, 1) }]);
+    const ran = calls();
+    for (const probe of ['authoring', 'GET /tag/about/', 'compare /about/@768', 'editor /about/', 'theme']) assert.ok(ran.includes(probe), `${probe}: ${ran}`);
+    assert.deepEqual(result.visual.map(({ route, width }) => ({ route, width })), cells.slice(0, 1));
   });
   await t.test('a derived page is recorded apart from the routes, with the checks that measured it', () => {
     const url = 'https://pass.example/derived/', at = { route: '/post/derived/', source_route: '/derived/', width: null };

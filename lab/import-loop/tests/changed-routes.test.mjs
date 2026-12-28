@@ -11,6 +11,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { compareScope, inheritRoutes, servedDigests } from '../changed-routes.mjs';
+import { renderedDigests } from '../rendered-digests.mjs';
 import { parityCellReports, WIDTHS } from '../checks.mjs';
 import { exceptionDisposition } from '../decide.mjs';
 import { cellsAtHead, checkHeads, collateralAtHead, collateralResult, findingSignature, nearMiss, ownNotCounted, printedVerdict, refusalFeedback } from '../lib.mjs';
@@ -103,6 +104,68 @@ test('Cook acceptance scopes shared changes and accepts local proof without a si
     const verdict = acceptanceVerdict(was, measured, merged, countUnchanged ? 'weight' : own, selected, repro);
     assert.equal(verdict.pass, pass, label);
     if (countUnchanged) assert.deepEqual(verdict.own_site, { before: 2, after: 2, delta: 0 });
+  }
+});
+
+test('acceptance compares only visibly changed cells plus the finding and bounded sample', async (t) => {
+  const held = ['/', '/finding/', '/one/', '/two/', '/three/', '/four/'];
+  const imported = new Map([['/', '/permalink/']]);
+  const ownCells = [{ route: '/finding/', width: 390 }];
+  const groups = { groups: held.slice(2).map((route) => ({ representative: route })) };
+  async function site({ renamed = false, text = 'Demo', target = '/read/', color = 'red', pseudo = 'first', shared = false, fail = false } = {}) {
+    const server = http.createServer((request, response) => {
+      const origin = `http://${request.headers.host}`;
+      const name = renamed ? 'renamed' : 'original';
+      if (request.url === '/shared.css') return response.writeHead(200, { 'content-type': 'text/css' }).end(`.local::before { content: '${shared ? 'shared change' : 'first'}' }`);
+      if (request.url === '/' || (fail && request.url === '/permalink/')) return response.writeHead(404).end();
+      const local = request.url === '/permalink/';
+      response.writeHead(200, { 'content-type': 'text/html' }).end(`<!doctype html>
+        <link rel="stylesheet" href="/shared.css"><style>
+        .${name}:not(.local)::before { content: 'first' }
+        ${local && pseudo !== 'first' ? `.local::before { content: '${pseudo}' }` : ''}
+        @media (min-width: 700px) { .${name} { color: ${local ? color : 'red'} } }
+        </style><a class="${name}${local ? ' local' : ''}" href="${origin}${local ? target : '/read/'}?redirect_to=${encodeURIComponent(origin)}&amp;_wpnonce=${randomBytes(5).toString('hex')}">${local ? text : 'Demo'}</a>`);
+    });
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+    t.after(() => { server.close(); server.closeAllConnections(); });
+    const url = `http://127.0.0.1:${server.address().port}/`;
+
+    return { served_digests: await servedDigests(url, held, imported), rendered_digests: await renderedDigests(url, held, WIDTHS, imported) };
+  }
+  const base = { routes: held, ...await site() };
+  assert.ok(held.every((route) => WIDTHS.every((width) => /^[a-f0-9]{64}$/.test(base.rendered_digests[route][width]))));
+  for (const { label, options, changed, sampled = [], missing } of [
+    { label: 'class rename', options: { renamed: true }, changed: [] },
+    { label: 'one declaration at two widths', options: { color: 'blue' }, changed: [768, 1440] },
+    { label: 'own text', options: { text: 'Edited' }, changed: WIDTHS },
+    { label: 'link target', options: { target: '/other/' }, changed: WIDTHS },
+    { label: 'pseudo-element', options: { pseudo: 'second' }, changed: WIDTHS },
+    { label: 'shared input changes one render without changing local digests', options: { shared: true }, changed: WIDTHS, sampled: held.slice(2, 5) },
+    { label: 'missing digest', options: { renamed: true }, missing: true, changed: [390] },
+    { label: 'failed render', options: { fail: true }, changed: WIDTHS },
+  ]) {
+    const candidate = await site(options);
+    if (missing) delete candidate.rendered_digests['/'][390];
+    const select = (client = false, capture = false) => compareScope(base, candidate.served_digests, held, groups, ownCells, WIDTHS, (route) => route, client, [], candidate.rendered_digests, capture);
+    const scope = select();
+    assert.deepEqual(scope.rendered_changed_routes, changed.length ? ['/'] : [], label);
+    assert.deepEqual(scope.sampled_routes, sampled, label);
+    if (options.shared) assert.deepEqual(scope.changed_routes, [], label);
+    assert.deepEqual(scope.visual_cells, [...ownCells, ...changed.map((width) => ({ route: '/', width })),
+      ...sampled.flatMap((route) => WIDTHS.map((width) => ({ route, width })))], label);
+    if (options.renamed) assert.equal(scope.cells.length, held.length * WIDTHS.length, 'nonvisual checks keep their scope');
+    if (options.shared) {
+      assert.equal(scope.cells.length, ownCells.length + 4 * WIDTHS.length, 'nonvisual template sample is not capped');
+      for (const full of [select(true), select(false, true)]) assert.equal(full.visual_cells.length, held.length * WIDTHS.length, full.reason);
+    }
+    const state = (visual) => evaluation(visual, { routes: held });
+    const previous = state(held.flatMap((route) => WIDTHS.map((width) => cell(route, width))));
+    const measured = state(scope.visual_cells.map(({ route, width }) => cell(route, width)));
+    const measuredVisual = (route, width) => scope.visual_cells.some((c) => c.route === route && c.width === width);
+    const inherited = inheritRoutes(previous, measured, held, () => true, measuredVisual);
+    assert.equal(inherited.visual.find((c) => c.route === '/' && c.width === 390),
+      (changed.includes(390) ? measured : previous).visual.find((c) => c.route === '/' && c.width === 390), label);
+    assert.deepEqual(acceptanceConfirmation(previous, measured, own, scope).visual, [], label);
   }
 });
 
@@ -240,7 +303,7 @@ export const checkImport = (args, { serve = true } = {}) => whileServed(args, as
     const receipt = JSON.parse(fs.readFileSync(join(capture, 'capture-receipt.json')));
     if (receipt.producer.package !== (trunk ? '@demo/client@1.0.0' : '@demo/client@2.0.0') || (trunk ? args['client-package'] !== null || capture !== join(${JSON.stringify(dir)}, 'base-site-capture') : args['client-package'] === null)) throw new Error('wrong source or package');
   }
-  const selected = typeof scope !== 'function' ? scope : scope({ digests: { site: 'same', routes: {} }, routes: ['/', '/contact/'], templateReport: null, routeForUrl: (route) => route });
+  const selected = typeof scope !== 'function' ? scope : await scope({ digests: { site: 'same', routes: {} }, routes: ['/', '/contact/'], templateReport: null, routeForUrl: (route) => route });
   if (fs.existsSync(turns)) {
     fs.appendFileSync(turns, 'start ' + process.pid + '\\n');
     await new Promise((resolve) => setTimeout(resolve, 500));
@@ -581,9 +644,9 @@ esac\n`, { mode: 0o755 });
   fs.writeFileSync(path.join(cookTools, 'lab/import-loop/checks.mjs'), `import fs from 'node:fs';
 export const WIDTHS = ${JSON.stringify(WIDTHS)};
 export const captureRoutes = () => [];
-export function checkImport(args) {
+export async function checkImport(args) {
   fs.appendFileSync(${JSON.stringify(calls)}, 'measure\\n');
-  if (typeof args['check-scope'] === 'function') args['check-scope']({ digests: { routes: {} }, routes: ['/'], routeForUrl: (route) => route });
+  if (typeof args['check-scope'] === 'function') await args['check-scope']({ digests: { routes: {} }, routes: ['/'], routeForUrl: (route) => route });
   const result = JSON.parse(fs.readFileSync(${JSON.stringify(sample)}));
   return { result, measuredResult: result };
 }`);

@@ -62,8 +62,15 @@ const checkCandidate = (out, extra) => checkImport({ ...common, site: args['cand
 // Measures the candidate, selecting the scope once the import's digests are read.
 let decision, checks;
 const measureCandidate = (out, select) => checkCandidate(out, { inherit: before,
-  'check-scope': ({ digests, routes, derivedRoutes, templateReport, routeForUrl }) => {
-    decision = compareScope(before, digests, routes, templateReport, cells, before.widths ?? WIDTHS, routeForUrl, client, derivedRoutes);
+  'check-scope': async ({ digests, routes, derivedRoutes, templateReport, routeForUrl, captureDigest, render }) => {
+    const widths = before.widths ?? WIDTHS;
+    const captureChanged = Boolean(before.capture_digest && before.capture_digest !== captureDigest);
+    const compare = (rendered) => compareScope(before, digests, routes, templateReport, cells, widths, routeForUrl, client, derivedRoutes, rendered, captureChanged);
+    decision = compare(null);
+    if (out === 'after' && before.rendered_digests && !client && !captureChanged && decision.reason !== 'base_digests_missing') {
+      const selected = decision.reason === 'site_inputs_changed' ? routes : decision.changed_routes;
+      decision = compare(await render(selected, widths));
+    }
     return [select(decision)];
   },
 });
@@ -146,10 +153,12 @@ else {
   if (refused) await stop(refused, sides);
 }
 const after = await measureCandidate('after', (scope) => {
-  const { cells: selected, ...rest } = scope;
-  const selection = { cells: selected.filter((cell) => routeOf(cell) != null) };
+  const { cells: selected, visual_cells: visualCells, ...rest } = scope;
+  const selection = { cells: selected.filter((cell) => routeOf(cell) != null), visualCells: visualCells?.filter((cell) => routeOf(cell) != null) };
   checks = [selection];
-  phase(`import-loop-gate phase=acceptance_scope acceptance_scope=${JSON.stringify({ ...rest, selected_cells: selected.length })}`);
+  phase(`import-loop-gate phase=acceptance_scope acceptance_scope=${JSON.stringify({ ...rest, selected_cells: selected.length,
+    served_changed: scope.changed_routes.length, rendered_changed: scope.rendered_changed_routes?.length ?? null,
+    sampled: scope.sampled_routes.length, selected_visual_cells: visualCells?.length ?? selected.length })}`);
   return selection;
 });
 // Why the pass's own trunk site cannot be measured here, or null.

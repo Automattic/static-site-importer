@@ -31,6 +31,8 @@ import { assertClientBrowser, clientCommand, installChromium, installClient, ret
 import { fixedViewports, servedCandidates, withCandidateRoutes } from './candidate-routes.mjs';
 import { whileServed } from './studio.mjs';
 import { inheritRoutes, routeOf, servedDigests as routeDigests } from './changed-routes.mjs';
+import { renderedDigests as renderRoutes } from './rendered-digests.mjs';
+import { fileDigest } from './evaluation-cache.mjs';
 export { WIDTHS } from './visual.mjs';
 const compareClient = JSON.parse(fs.readFileSync(new URL('./compare-client.json', import.meta.url), 'utf8'));
 const slugStem = (slug) => slug.replace(/-[0-9a-f]{64}$/, '');
@@ -653,24 +655,26 @@ async function measureImport(args, getClient, freezeReference) {
   }
   // `check-scope` selects the work: entries of `{ cells, check?, signature? }`.
   // `cells` are routes and widths (a cell without a route is the whole site),
+  // `visualCells` can override those cells for visual comparison only,
   // `check` is a finding's measurement (measurementOf; without one, every
   // check) and `signature` keeps only that measured finding. A probe runs only
   // when an entry selects a check it measures.
   const resolveScope = typeof args['check-scope'] === 'function' ? args['check-scope'] : null;
   let scope = resolveScope ? null : args['check-scope'];
+  const VISUAL = ['visual_parity', 'capture_route_unexported'];
   const selects = (s, checks) => s.check == null || checks.includes(s.check);
+  const cellsFor = (s, check) => VISUAL.includes(check) ? s.visualCells ?? s.cells : s.cells;
   // Without a check: whether the scope selects every check.
   const runs = (...checks) => !scope || scope.some((s) => selects(s, checks));
   // Whether these checks run on the whole site, as without a scope.
   const wholeSite = (...checks) => !scope || scope.some((s) => selects(s, checks) && s.cells.some((c) => routeOf(c) == null));
-  const VISUAL = ['visual_parity', 'capture_route_unexported'];
   const matchesCell = (c, route, sourceRoute, width) => routeOf(c) == null || (c.source_route != null ? c.source_route === sourceRoute : (c.route === route || c.route === sourceRoute)) && (c.width == null || width == null || c.width === width);
-  const scopedCell = (route, sourceRoute, width, finding) => !scope || scope.some((s) => (!finding || selects(s, [measurementOf(finding)])) && s.cells.some((c) => matchesCell(c, route, sourceRoute, width)));
+  const scopedCell = (route, sourceRoute, width, finding) => !scope || scope.some((s) => (!finding || selects(s, [measurementOf(finding)])) && cellsFor(s, finding && measurementOf(finding)).some((c) => matchesCell(c, route, sourceRoute, width)));
   // Visual cells are scoped only by an exact route and width: the scoped
   // compare (scoped-compare.mjs) scores exactly those, so a whole-route
   // finding (no width) never puts unscored visual cells in scope. The whole
   // site runs the full compare.
-  const scopedVisual = (route, width) => wholeSite(...VISUAL) || scope.some((s) => selects(s, VISUAL) && s.cells.some((c) => routeOf(c) === route && c.width != null && c.width === width));
+  const scopedVisual = (route, width) => wholeSite(...VISUAL) || scope.some((s) => selects(s, VISUAL) && cellsFor(s, 'visual_parity').some((c) => routeOf(c) === route && c.width != null && c.width === width));
   const receipt = readReceipt(captureRoot);
   const derived = derivedKeys(receipt);
   const derivedRoutes = portableRoutes((receipt.routes || []).filter(({ url }) => url && derived.has(sourceKey(url))));
@@ -692,7 +696,7 @@ async function measureImport(args, getClient, freezeReference) {
     if (!measured) owner_repo = 'static-site-importer';
     const signature = findingSignature(stage, check, owner_repo, subject);
     if (scope && !scope.some((s) => selects(s, [measurementOf({ check, measurement })]) && (!measured || s.signature == null || s.signature === signature)
-      && (route == null || s.cells.some((c) => matchesCell(c, route, source_route, width))))) return;
+      && (route == null || cellsFor(s, measurementOf({ check, measurement })).some((c) => matchesCell(c, route, source_route, width))))) return;
     const finding = findings.get(signature) || { signature, severity: measured ? severity || severityOf(check) : 'blocker', stage, check, owner_repo, subject, evidence, occurrences: [] };
     if (attempts) finding.attempts = attempts;
     if (measurement !== check) finding.measurement = measurement;
@@ -801,8 +805,11 @@ async function measureImport(args, getClient, freezeReference) {
   const servedDigests = runs() ? await routeDigests(args['wp-url'], routes, importedRoutes) : null;
   const byUrl = new Map((receipt.routes || []).filter(({ url }) => url).map(({ url, path: file }) => [sourceKey(url), receiptRoute(file)]));
   const routeForUrl = (url) => byUrl.get(sourceKey(url));
+  const captureDigest = fileDigest(path.join(captureRoot, 'capture-receipt.json'));
+  let renderedDigests = !scope && !resolveScope ? await renderRoutes(args['wp-url'], routes, WIDTHS, importedRoutes) : null;
   if (resolveScope) {
-    scope = await resolveScope({ digests: servedDigests, routes, derivedRoutes, templateReport, routeForUrl });
+    scope = await resolveScope({ digests: servedDigests, routes, derivedRoutes, templateReport, routeForUrl, captureDigest,
+      render: async (selected, widths) => (renderedDigests = await renderRoutes(args['wp-url'], selected, widths, importedRoutes)) });
     routes = allRoutes.filter((route) => scopedCell(route, route));
     const entries = deferred;
     deferred = null;
@@ -816,8 +823,9 @@ async function measureImport(args, getClient, freezeReference) {
   fs.rmSync(capture, { recursive: true, force: true });
   if (runs(...VISUAL)) fs.cpSync(captureRoot, capture, { recursive: true, dereference: true });
   const wholeVisual = wholeSite(...VISUAL);
-  const visualScope = wholeVisual ? null : scope.filter((s) => selects(s, VISUAL));
+  const visualScope = wholeVisual ? null : scope.filter((s) => selects(s, VISUAL)).map((s) => ({ ...s, cells: cellsFor(s, 'visual_parity') }));
   const hasVisualScope = wholeVisual || visualScope.some((s) => s.cells.some((c) => routeOf(c) != null && c.width != null));
+  const visualRoutes = wholeVisual || !scope.some((s) => s.visualCells) ? routes : allRoutes.filter((route) => visualScope.some((s) => s.cells.some((c) => routeOf(c) === route && c.width != null)));
   const clientEntry = hasVisualScope ? getClient(clientPackage) : null;
   const { command, reportPath, timeoutMs } = compareInvocation(capture, args['wp-url'], clientEntry);
   // Pixel evidence must also come from this invocation, not the copied capture.
@@ -831,7 +839,7 @@ async function measureImport(args, getClient, freezeReference) {
   // Pages WordPress serves only at their permalink, not at the capture route
   // compare visits. The map stays in the findings: the capture route's 404 is
   // recorded even though the page is measured.
-  const compareRoutes = hasVisualScope ? await servedCandidates(args['wp-url'], routes, importedRoutes) : {};
+  const compareRoutes = hasVisualScope ? await servedCandidates(args['wp-url'], visualRoutes, importedRoutes) : {};
   const servedLayouts = path.resolve(args.out, 'served-layouts.json');
   fs.rmSync(servedLayouts, { force: true });
   if (hasVisualScope && (Object.keys(compareRoutes).length || viewports.size)) {
@@ -858,7 +866,7 @@ async function measureImport(args, getClient, freezeReference) {
   // A cell whose frozen reference drifted from the exported page compares the
   // import with a page it was not given: its pixel scores measure the capture,
   // which this drift finding owns, not the materializer.
-  const measured = visualCells(capture, routes, parity, args.url);
+  const measured = visualCells(capture, visualRoutes, parity, args.url);
   const drift = referenceDrift(capture, args.url).filter(({ route }) => !measured.gated.includes(route));
   const drifted = new Set(drift.map(({ route, width }) => `${route}@${width}`));
   for (const { route, width, subject, evidence } of drift) report({ stage: 'capture', check: 'capture_reference_drift', owner_repo: compareClient.owner_repo, subject, evidence, route, width });
@@ -1048,7 +1056,7 @@ async function measureImport(args, getClient, freezeReference) {
 
   // `host`: pixel scores are comparable only between evaluations on one host;
   // an acceptance gate elsewhere re-measures its base beside the candidate.
-  let result = { timings_ms: timings, ...(retries.length ? { check_attempts: checkAttempts } : {}), authoring_parity_evidence: authoring, editor_not_applicable: editorNotApplicable, purchase_flow_evidence: purchase, schema: 'import-loop/findings/v1', host: os.hostname(), url: args.url, site: args.site, wp_url: args['wp-url'], routes, derived_routes: derivedPages, widths: WIDTHS, import_report: reportFile, performance, verdict: measuredList.some((f) => f.severity === 'blocker') ? 'findings' : 'accepted', findings: measuredList, coverage, visual, parity_command: compareCommand, compare_routes: compareRoutes, served_digests: servedDigests };
+  let result = { timings_ms: timings, ...(retries.length ? { check_attempts: checkAttempts } : {}), authoring_parity_evidence: authoring, editor_not_applicable: editorNotApplicable, purchase_flow_evidence: purchase, schema: 'import-loop/findings/v2', capture_digest: captureDigest, rendered_digests: renderedDigests, host: os.hostname(), url: args.url, site: args.site, wp_url: args['wp-url'], routes: [...new Set([...routes, ...visualRoutes])], derived_routes: derivedPages, widths: WIDTHS, import_report: reportFile, performance, verdict: measuredList.some((f) => f.severity === 'blocker') ? 'findings' : 'accepted', findings: measuredList, coverage, visual, parity_command: compareCommand, compare_routes: compareRoutes, served_digests: servedDigests };
   const measuredResult = result;
   if (args.inherit && scope) result = inheritRoutes(args.inherit, result, allRoutes, scopedCell, scopedVisual);
   const list = result.findings;

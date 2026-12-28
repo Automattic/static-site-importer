@@ -96,6 +96,7 @@ export async function editorPages(url, site, cli, report) {
 }`,
       'authoring-parity.mjs': 'export async function authoringParity() { log("authoring"); return [{ cluster: "page", pass: true }]; } export function frontPageOnly() {} export async function authoringListing() { return { findings: [], measured: true, listings: 0 }; }',
       'commerce.mjs': 'export async function purchaseFlow() { log("purchase"); return { status: "pass" }; } export function purchaseFlowFinding() {}',
+      'rendered-digests.mjs': 'export const renderedDigests = async () => ({});',
       'playwright.mjs': 'export function installChromium() {} export function assertClientBrowser() {} export function installClient() { return null; } export function clientCommand() { return ["false"]; } export function rethrowMissingBrowser() {}',
     };
     const log = `import { appendFileSync } from 'node:fs'; const log = (name) => appendFileSync(${JSON.stringify(calls)}, name + '\\n');`;
