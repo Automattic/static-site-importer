@@ -304,6 +304,19 @@ try {
 	);
 	$duplicated = Static_Site_Importer_Block_Theme_Scorecard::measure( $shared_theme, $shared_routes, $context )['checks']['shared_shell']['measured']['duplicated_parts_by_route'];
 	scorecard_assert( array( '/contact' => array( 'header' ), '/news' => array( 'chrome-1' ) ) === $duplicated, 'Only parts the route renders, and headers and footers, are duplicated: ' . json_encode( $duplicated ) );
+	// An empty box or a zero-width character shows nothing, so a page that has one
+	// too repeats no chrome. A part with an image or a server-rendered block does.
+	$shown = array(
+		'<!-- wp:group {"className":"spacer"} --><div class="wp-block-group spacer"></div><!-- /wp:group -->' => false,
+		"<!-- wp:paragraph --><p><mark>\u{200B}</mark></p><!-- /wp:paragraph -->" => false,
+		'<!-- wp:group --><div class="wp-block-group"><!-- wp:image --><figure class="wp-block-image"><img src="a.png" alt=""/></figure><!-- /wp:image --></div><!-- /wp:group -->' => true,
+		'<!-- wp:group --><div class="wp-block-group"><!-- wp:site-title /--></div><!-- /wp:group -->' => true,
+	);
+	foreach ( $shown as $part => $counts ) {
+		file_put_contents( $shared_theme . '/parts/chrome-1.html', $part );
+		$measured = Static_Site_Importer_Block_Theme_Scorecard::measure( $shared_theme, array( array( 'route' => '/news', 'post_type' => 'post', 'post_content' => $part ) ), $context )['checks']['shared_shell']['measured']['duplicated_parts_by_route'];
+		scorecard_assert( ( $counts ? array( '/news' => array( 'chrome-1' ) ) : array() ) === $measured, 'Only a part that shows something is duplicated: ' . $part . json_encode( $measured ) );
+	}
 	file_put_contents( $root . '/bad/parts/footer-unused.html', $footer );
 	$repeated = '<!-- wp:group --><div><!-- wp:paragraph --><p>Sidebar</p><!-- /wp:paragraph --></div><!-- /wp:group -->';
 	for ( $i = 1; $i <= 3; ++$i ) { file_put_contents( $root . '/bad/templates/page-' . $i . '.html', $template . $repeated . '<!-- wp:heading {"anchor":"id-' . $i . '"} --><h2>Page ' . $i . '</h2><!-- /wp:heading -->' ); }
