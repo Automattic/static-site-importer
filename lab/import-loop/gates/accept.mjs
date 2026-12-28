@@ -18,7 +18,11 @@ import { wordpressRunner } from '../wordpress.mjs';
 import { evaluatePass } from './tools.mjs';
 import { clientDiscoveryRepro } from './client-discovery-repro.mjs';
 
-for (const key of ['base-findings', 'url', 'signature']) if (!args[key]) throw new Error(`accept_argument_missing: ${key}`);
+// `--cache-only` answers from a saved refusal, before the candidate has a site.
+const required = ['base-findings', 'url', 'signature', ...(args['cache-only'] ? [] : ['candidate-url', 'candidate-site', 'capture', 'wp-cli', 'out'])];
+for (const key of required) if (!args[key]) throw new Error(`accept_argument_missing: ${key}`);
+const source = args['cache-only'] ? null : path.join(args.out, 'source');
+if (source) linkCapture(args.capture, path.join(source, captureName(args.url)));
 const before = JSON.parse(fs.readFileSync(args['base-findings'], 'utf8'));
 const finding = before.findings.find(({ signature }) => signature === args.signature);
 const cells = args.cells ? JSON.parse(args.cells) : (finding?.occurrences || []).map(({ route, source_route, width }) => ({ route, source_route, width }));
@@ -36,9 +40,6 @@ if (cached?.status === 1 && typeof cached.stdout === 'string' && cached.stdout.s
   process.exit(1);
 }
 if (args['cache-only']) process.exit(3);
-for (const key of ['candidate-url', 'candidate-site', 'capture', 'wp-cli', 'out']) if (!args[key]) throw new Error(`accept_argument_missing: ${key}`);
-const source = path.join(args.out, 'source');
-linkCapture(args.capture, path.join(source, captureName(args.url)));
 const common = { url: args.url, source, 'wp-cli': args['wp-cli'] };
 const phases = [];
 function phase(line) {

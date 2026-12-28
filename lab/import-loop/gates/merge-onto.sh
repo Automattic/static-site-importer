@@ -59,6 +59,7 @@ fi
 tree=${merged%%$'\n'*}
 if [ -n "${IMPORT_LOOP_MERGED_TREE_FILE:-}" ]; then printf '%s\n' "$tree" > "$IMPORT_LOOP_MERGED_TREE_FILE"; fi
 if [ -n "${IMPORT_LOOP_OWN_TESTS_FILE:-}" ]; then
+  mkdir -p "$(dirname "$IMPORT_LOOP_OWN_TESTS_FILE")"
   if [ -n "$base" ]; then git -C "$repo" diff --no-renames --name-only -z --diff-filter=AM "$base" "$rev" -- '*.test.ts' > "$IMPORT_LOOP_OWN_TESTS_FILE"
   else : > "$IMPORT_LOOP_OWN_TESTS_FILE"; fi
 fi
