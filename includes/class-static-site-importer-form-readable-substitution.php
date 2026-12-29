@@ -990,7 +990,7 @@ class Static_Site_Importer_Form_Readable_Substitution {
 			// A choice group's label is its caption; the first choice's own label is an option.
 			if ( ! isset( $state->radio_groups['groups'][ $index ] ) && 'control' === ( $block['form_field']['kind'] ?? null ) && is_string( $block['form_field']['label'] ?? null ) ) {
 				$field = self::with_label_text_frame( $field, $block['form_field']['label'] );
-				$field = self::with_label_links( $field, $block['form_field']['label'] );
+				$field = self::with_label_markup( $field, $block['form_field']['label'] );
 			}
 			if ( 'core/button' === $field['name'] && preg_match_all( '/(?:^|\s)ssi-source-submit--(\S+)/', $field['attrs']['className'] ?? '', $source ) ) {
 				// The wrapper is the source button's box (with_source_box_submit_wrapper()).
@@ -2899,17 +2899,18 @@ class Static_Site_Importer_Form_Readable_Substitution {
 	}
 
 	/**
-	 * A provider label links the same words as the source label.
+	 * A provider label links and styles the same words as the source label.
 	 *
 	 * The label text is already settled (its description and required marker
-	 * moved out), so each source link is placed on its own words there. A label
-	 * missing any of those words stays plain text.
+	 * moved out), so each source run is placed on its own words there. A label
+	 * missing any linked words stays plain text; a styled run whose words moved
+	 * out is left out.
 	 *
 	 * @param array<string,mixed> $field Provider field.
 	 * @param string              $html  Source label content.
 	 */
-	private static function with_label_links( array $field, string $html ): array {
-		if ( false === stripos( $html, '<a ' ) || ! class_exists( 'DOMDocument' ) ) {
+	private static function with_label_markup( array $field, string $html ): array {
+		if ( ( false === stripos( $html, '<a ' ) && false === stripos( $html, '<span ' ) ) || ! class_exists( 'DOMDocument' ) ) {
 			return $field;
 		}
 		$doc      = new DOMDocument();
@@ -2917,34 +2918,111 @@ class Static_Site_Importer_Form_Readable_Substitution {
 		$doc->loadHTML( '<?xml encoding="UTF-8"><div>' . $html . '</div>', LIBXML_NONET );
 		libxml_clear_errors();
 		libxml_use_internal_errors( $previous );
-		$links = array();
-		foreach ( $doc->getElementsByTagName( 'a' ) as $anchor ) {
-			$text = trim( (string) preg_replace( '/\s+/u', ' ', $anchor->textContent ) ); // phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- DOM API.
-			$href = (string) preg_replace( '/[\x00-\x20]+/', '', $anchor->getAttribute( 'href' ) );
-			if ( '' === $text || '' === $href || 1 === preg_match( '/^(?!https?:|mailto:|tel:)[a-z][a-z0-9+.-]*:/i', $href ) ) {
-				continue;
-			}
-			$target  = '_blank' === $anchor->getAttribute( 'target' ) ? ' target="_blank"' : '';
-			$links[] = array( $text, '<a href="' . esc_attr( $href ) . '"' . $target . '>' . esc_html( $text ) . '</a>' );
-		}
-		foreach ( array() === $links ? array() : $field['innerBlocks'] ?? array() as $key => $child ) {
+		$root = $doc->getElementsByTagName( 'div' )->item( 0 );
+		foreach ( $root instanceof DOMElement ? $field['innerBlocks'] ?? array() : array() as $key => $child ) {
 			if ( ! in_array( $child['name'] ?? '', array( self::provider_markup( 'label' ), self::provider_markup( 'option' ) ), true ) ) {
 				continue;
 			}
-			$label  = (string) ( $child['attrs']['label'] ?? '' );
-			$linked = '';
+			$label = (string) ( $child['attrs']['label'] ?? '' );
+			// An optional field's required marker is already provider markup.
+			$end    = strpos( $label, '<span class="grunion-label-required"' );
+			$marker = false === $end ? '' : substr( $label, $end );
+			$label  = false === $end ? $label : substr( $label, 0, $end );
+			$marked = '';
 			$offset = 0;
-			foreach ( $links as list( $text, $link ) ) {
+			foreach ( self::label_runs( $root, array( self::label_text( $root ), trim( $label ) ) ) as list( $text, $markup, $linked ) ) {
 				$at = strpos( $label, $text, $offset );
 				if ( false === $at ) {
-					continue 2;
+					if ( $linked ) {
+						continue 2;
+					}
+					continue;
 				}
-				$linked .= esc_html( substr( $label, $offset, $at - $offset ) ) . $link;
+				$marked .= self::label_html( substr( $label, $offset, $at - $offset ) ) . $markup;
 				$offset  = $at + strlen( $text );
 			}
-			$field['innerBlocks'][ $key ]['attrs']['label'] = $linked . esc_html( substr( $label, $offset ) );
+			if ( $offset > 0 ) {
+				$field['innerBlocks'][ $key ]['attrs']['label'] = $marked . self::label_html( substr( $label, $offset ) ) . $marker;
+			}
 		}
 		return $field;
+	}
+
+	/**
+	 * The outermost linked or styled runs of a source label, in order.
+	 *
+	 * A span around the whole label, with or without its required marker, is
+	 * the caption itself and not a run in it (see with_label_text_frame()).
+	 *
+	 * @param DOMElement        $parent_element Label content or an element inside it.
+	 * @param array<int,string> $captions       Whole label text in the source and in the provider label.
+	 * @return array<int,array{0:string,1:string,2:bool}> Text, markup and whether it holds a link.
+	 */
+	private static function label_runs( DOMElement $parent_element, array $captions ): array {
+		$runs = array();
+		foreach ( $parent_element->childNodes as $node ) { // phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- DOM API.
+			if ( ! $node instanceof DOMElement ) {
+				continue;
+			}
+			$text = self::label_text( $node );
+			$tags = '' === $text || ( 'span' === $node->tagName && in_array( $text, $captions, true ) ) ? null : self::label_run_tags( $node ); // phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- DOM API.
+			if ( null === $tags ) {
+				$runs = array_merge( $runs, self::label_runs( $node, $captions ) );
+				continue;
+			}
+			$inner  = trim( self::label_run_content( $node ) );
+			$runs[] = array( $text, $tags[0] . $inner . $tags[1], str_contains( $tags[0] . $inner, '<a ' ) );
+		}
+		return $runs;
+	}
+
+	/** The content of a label run: its text, with the links and styled runs inside it. */
+	private static function label_run_content( DOMElement $element ): string {
+		$content = '';
+		foreach ( $element->childNodes as $node ) { // phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- DOM API.
+			if ( $node instanceof DOMElement ) {
+				$tags     = self::label_run_tags( $node ) ?? array( '', '' );
+				$content .= $tags[0] . self::label_run_content( $node ) . $tags[1];
+			} elseif ( $node instanceof DOMText ) {
+				$content .= self::label_html( (string) preg_replace( '/\s+/u', ' ', $node->data ) );
+			}
+		}
+		return $content;
+	}
+
+	/**
+	 * The provider rich-text format of a source link or styled span.
+	 *
+	 * RichText keeps a `<mark>` but no bare span. The producer states a styled
+	 * span's own paint, and the marker its stylesheet rules select, inline.
+	 *
+	 * @return array{0:string,1:string}|null Opening and closing tag, or null for no format.
+	 */
+	private static function label_run_tags( DOMElement $element ): ?array {
+		$tag = $element->tagName; // phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- DOM API.
+		if ( 'a' === $tag ) {
+			$href = (string) preg_replace( '/[\x00-\x20]+/', '', $element->getAttribute( 'href' ) );
+			if ( '' === $href || 1 === preg_match( '/^(?!https?:|mailto:|tel:)[a-z][a-z0-9+.-]*:/i', $href ) ) {
+				return null;
+			}
+			return array( '<a href="' . esc_attr( $href ) . '"' . ( '_blank' === $element->getAttribute( 'target' ) ? ' target="_blank"' : '' ) . '>', '</a>' );
+		}
+		$style = trim( $element->getAttribute( 'style' ) );
+		if ( 'span' !== $tag || ! str_contains( $style, '--blocks-engine-richtext-marker:' ) ) {
+			return null;
+		}
+		$class = trim( $element->getAttribute( 'class' ) . ( 1 === preg_match( '/(?:^|;)\s*color\s*:/i', $style ) ? ' has-inline-color' : '' ) );
+		return array( '<mark style="' . esc_attr( $style ) . '"' . ( '' === $class ? '' : ' class="' . esc_attr( $class ) . '"' ) . '>', '</mark>' );
+	}
+
+	/** The text of a label element, with its white space collapsed. */
+	private static function label_text( DOMElement $element ): string {
+		return trim( (string) preg_replace( '/\s+/u', ' ', $element->textContent ) ); // phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- DOM API.
+	}
+
+	/** Label text as RichText saves it: the provider stores quotes as written with each submission. */
+	private static function label_html( string $text ): string {
+		return htmlspecialchars( $text, ENT_NOQUOTES | ENT_HTML5, 'UTF-8' );
 	}
 
 	/** Insert visible description copy immediately after the provider caption. */
