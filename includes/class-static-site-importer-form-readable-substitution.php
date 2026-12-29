@@ -990,7 +990,7 @@ class Static_Site_Importer_Form_Readable_Substitution {
 			// A choice group's label is its caption; the first choice's own label is an option.
 			if ( ! isset( $state->radio_groups['groups'][ $index ] ) && 'control' === ( $block['form_field']['kind'] ?? null ) && is_string( $block['form_field']['label'] ?? null ) ) {
 				$field = self::with_label_text_frame( $field, $block['form_field']['label'] );
-				$field = self::with_label_links( $field, $block['form_field']['label'] );
+				$field = self::with_label_runs( $field, $block['form_field']['label'] );
 			}
 			if ( 'core/button' === $field['name'] && preg_match_all( '/(?:^|\s)ssi-source-submit--(\S+)/', $field['attrs']['className'] ?? '', $source ) ) {
 				// The wrapper is the source button's box (with_source_box_submit_wrapper()).
@@ -2899,17 +2899,18 @@ class Static_Site_Importer_Form_Readable_Substitution {
 	}
 
 	/**
-	 * A provider label links the same words as the source label.
+	 * A provider label links and styles the same words as the source label.
 	 *
 	 * The label text is already settled (its description and required marker
-	 * moved out), so each source link is placed on its own words there. A label
-	 * missing any of those words stays plain text.
+	 * moved out), so each source run is placed on its own words there. A label
+	 * missing the words of a link stays plain text; styled words that moved out
+	 * are skipped.
 	 *
 	 * @param array<string,mixed> $field Provider field.
 	 * @param string              $html  Source label content.
 	 */
-	private static function with_label_links( array $field, string $html ): array {
-		if ( false === stripos( $html, '<a ' ) || ! class_exists( 'DOMDocument' ) ) {
+	private static function with_label_runs( array $field, string $html ): array {
+		if ( ! str_contains( $html, '<' ) || ! class_exists( 'DOMDocument' ) ) {
 			return $field;
 		}
 		$doc      = new DOMDocument();
@@ -2917,34 +2918,64 @@ class Static_Site_Importer_Form_Readable_Substitution {
 		$doc->loadHTML( '<?xml encoding="UTF-8"><div>' . $html . '</div>', LIBXML_NONET );
 		libxml_clear_errors();
 		libxml_use_internal_errors( $previous );
-		$links = array();
-		foreach ( $doc->getElementsByTagName( 'a' ) as $anchor ) {
-			$text = trim( (string) preg_replace( '/\s+/u', ' ', $anchor->textContent ) ); // phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- DOM API.
-			$href = (string) preg_replace( '/[\x00-\x20]+/', '', $anchor->getAttribute( 'href' ) );
-			if ( '' === $text || '' === $href || 1 === preg_match( '/^(?!https?:|mailto:|tel:)[a-z][a-z0-9+.-]*:/i', $href ) ) {
+		$emphasis = 'self::em or self::strong or self::i or self::b or self::small or self::sub or self::sup';
+		$elements = ( new DOMXPath( $doc ) )->query( "//a | //*[$emphasis or self::span[@style]][not(.//a) and not(ancestor::a) and not(ancestor::*[$emphasis or self::span[@style]])]" );
+		$runs     = array();
+		foreach ( false === $elements ? array() : $elements as $element ) {
+			$text = trim( (string) preg_replace( '/\s+/u', ' ', $element->textContent ) ); // phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- DOM API.
+			$tag  = $element->nodeName; // phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- DOM API.
+			if ( '' === $text || ! $element instanceof DOMElement ) {
 				continue;
 			}
-			$target  = '_blank' === $anchor->getAttribute( 'target' ) ? ' target="_blank"' : '';
-			$links[] = array( $text, '<a href="' . esc_attr( $href ) . '"' . $target . '>' . esc_html( $text ) . '</a>' );
+			if ( 'a' !== $tag ) {
+				$style = self::label_text_style( $element->getAttribute( 'style' ) );
+				if ( 'span' !== $tag || '' !== $style ) {
+					$runs[] = array( $text, "<$tag" . ( '' === $style ? '' : ' style="' . esc_attr( $style ) . '"' ) . '>' . esc_html( $text ) . "</$tag>", false );
+				}
+				continue;
+			}
+			$href = (string) preg_replace( '/[\x00-\x20]+/', '', $element->getAttribute( 'href' ) );
+			if ( '' === $href || 1 === preg_match( '/^(?!https?:|mailto:|tel:)[a-z][a-z0-9+.-]*:/i', $href ) ) {
+				continue;
+			}
+			$target = '_blank' === $element->getAttribute( 'target' ) ? ' target="_blank"' : '';
+			$runs[] = array( $text, '<a href="' . esc_attr( $href ) . '"' . $target . '>' . esc_html( $text ) . '</a>', true );
 		}
-		foreach ( array() === $links ? array() : $field['innerBlocks'] ?? array() as $key => $child ) {
+		foreach ( array() === $runs ? array() : $field['innerBlocks'] ?? array() as $key => $child ) {
 			if ( ! in_array( $child['name'] ?? '', array( self::provider_markup( 'label' ), self::provider_markup( 'option' ) ), true ) ) {
 				continue;
 			}
 			$label  = (string) ( $child['attrs']['label'] ?? '' );
-			$linked = '';
+			$marked = '';
 			$offset = 0;
-			foreach ( $links as list( $text, $link ) ) {
+			foreach ( $runs as list( $text, $markup, $required ) ) {
 				$at = strpos( $label, $text, $offset );
 				if ( false === $at ) {
-					continue 2;
+					if ( $required ) {
+						continue 2;
+					}
+					continue;
 				}
-				$linked .= esc_html( substr( $label, $offset, $at - $offset ) ) . $link;
+				$marked .= esc_html( substr( $label, $offset, $at - $offset ) ) . $markup;
 				$offset  = $at + strlen( $text );
 			}
-			$field['innerBlocks'][ $key ]['attrs']['label'] = $linked . esc_html( substr( $label, $offset ) );
+			if ( '' !== $marked ) {
+				$field['innerBlocks'][ $key ]['attrs']['label'] = $marked . esc_html( substr( $label, $offset ) );
+			}
 		}
 		return $field;
+	}
+
+	/** The text paint of a label's inline style; layout and markers stay out. */
+	private static function label_text_style( string $style ): string {
+		$kept = array();
+		foreach ( explode( ';', $style ) as $declaration ) {
+			list( $property, $value ) = array_map( 'trim', explode( ':', $declaration, 2 ) + array( 1 => '' ) );
+			if ( in_array( strtolower( $property ), array( 'color', 'font-size', 'font-style', 'font-weight', 'letter-spacing', 'text-decoration', 'text-transform' ), true ) && 1 === preg_match( '/^[\w\s#%.,()+*\/-]+$/D', $value ) && 1 !== preg_match( '/url\s*\(/i', $value ) ) {
+				$kept[] = strtolower( $property ) . ':' . $value;
+			}
+		}
+		return implode( ';', $kept );
 	}
 
 	/** Insert visible description copy immediately after the provider caption. */
