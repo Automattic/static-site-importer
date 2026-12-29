@@ -38,6 +38,7 @@ require_once __DIR__ . '/fixtures/form-seeder-cli-stubs.php';
 require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-content-policy.php';
 require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-client-script-policy.php';
 require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-image-assets.php';
+require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-request-bundle.php';
 require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-site-plan-persistence.php';
 require_once dirname( __DIR__ ) . '/includes/integrations/jetpack/class-static-site-importer-provider-form-runtime.php';
 
@@ -314,6 +315,8 @@ if ( ! class_exists( $contract ) ) {
 	$assert( ! str_contains( $unsupported['artifact']['files'][0]['content'], '<script' ), 'frame-document-filtered-without-engine-isolation' );
 	eval( 'namespace Automattic\\BlocksEngine\\PhpTransformer\\Contract; final class EmbeddedDocument { public const TARGET_MIME = "text/plain"; }' );
 }
+$assert( ! Static_Site_Importer_Request_Bundle::is_read_source( substr( $framed_path, 8 ) ), 'frame-document-budgeted-as-opaque-media' );
+$assert( Static_Site_Importer_Request_Bundle::is_read_source( 'index.html' ), 'page-budgeted-as-a-read-source' );
 $inline = array( 'path' => $framed_path, 'content' => $framed );
 $kept   = $apply( $inline );
 $assert( array( $inline ) === $kept['artifact']['files'] && array() === $kept['report']['dropped'], 'frame-document-kept-byte-for-byte' );

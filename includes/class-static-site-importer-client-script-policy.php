@@ -23,6 +23,10 @@ if ( ! class_exists( 'Static_Site_Importer_Box_Tree_Binding' ) ) {
 	require_once __DIR__ . '/class-static-site-importer-box-tree-binding.php';
 }
 
+if ( ! class_exists( 'Static_Site_Importer_Embedded_Document' ) ) {
+	require_once __DIR__ . '/class-static-site-importer-embedded-document.php';
+}
+
 /** Applies an explicit, provenance-bound client-script policy before compilation. */
 class Static_Site_Importer_Client_Script_Policy {
 	/**
@@ -351,28 +355,14 @@ class Static_Site_Importer_Client_Script_Policy {
 		return '';
 	}
 
-	/**
-	 * Whether a file is a captured frame document Blocks Engine isolates.
-	 *
-	 * Such a document is stored as plain text and only served under a
-	 * `Content-Security-Policy: sandbox` header, so its scripts never run on the
-	 * site's origin. Its name is the hash of its bytes; anything else at that
-	 * path, or an engine that would publish it as HTML, gets the normal policy.
-	 *
-	 * @param array<string,mixed> $file           Artifact file.
-	 * @param object|null         $payload_reader Reader for reference-backed files.
-	 */
+	/** Whether a file is an intact captured frame document, which Blocks Engine isolates. */
 	private static function is_isolated_document( array $file, ?object $payload_reader ): bool {
 		$path = is_string( $file['path'] ?? null ) ? $file['path'] : '';
-		if ( 1 !== preg_match( '~\Awebsite/embedded-documents/([a-f0-9]{64})\.html\z~', $path, $match ) ) {
-			return false;
-		}
-		$stored_as = 'Automattic\\BlocksEngine\\PhpTransformer\\Contract\\EmbeddedDocument::TARGET_MIME';
-		if ( ! class_exists( strstr( $stored_as, '::', true ) ) || ! defined( $stored_as ) || 'text/plain' !== constant( $stored_as ) ) {
+		if ( ! Static_Site_Importer_Embedded_Document::is_isolated_path( $path ) ) {
 			return false;
 		}
 		$content = self::is_reference_backed( $file ) ? self::referenced_content( $file, $payload_reader ) : self::file_content( $file );
-		return null !== $content && hash_equals( $match[1], hash( 'sha256', $content ) );
+		return null !== $content && Static_Site_Importer_Embedded_Document::is_intact( $path, $content );
 	}
 
 	private static function is_html_file( array $file ): bool {
