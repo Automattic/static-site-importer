@@ -24,6 +24,7 @@ import { importTimeFindings, pageWeightFindings } from './performance.mjs';
 import { purchaseFlow, purchaseFlowFinding } from './commerce.mjs';
 import { capturedPopupsFindings } from './captured-popups.mjs';
 import { capturedTabsFindings } from './captured-tabs.mjs';
+import { sourcePlatformFindings } from './source-platform.mjs';
 import { remeasureTemplateEconomy } from './template-economy.mjs';
 
 import { SOURCE_UNOBSERVED, WIDTHS, compareInvocation, visualCells } from './visual.mjs';
@@ -1105,15 +1106,27 @@ async function measureImport(args, getClient, freezeReference) {
     for (const finding of popups.findings) report(finding);
     if (popups.measured) cover({ check: 'popup_does_not_open', status: 'measured', ...popups.coverage });
   }, { browser: true });
-  timings.captured_popups = Date.now() - mark;
+  timings.captured_popups = Date.now() - mark; mark = Date.now();
+  // Content still loaded from the source platform (source-platform.mjs). It
+  // needs no reference, so it reads the derived pages the import holds too.
+  const heldDerived = () => derivedRoutes.filter((route) => importedRoutes.has(route) || ownerRoutes.includes(route));
+  let platformRoutes = [];
+  await runCheck({ stage: 'materialization', check: 'content_on_source_platform', subject: 'source_platform' }, 'source_platform', async (report, cover) => {
+    const selected = [...routes, ...heldDerived().filter((route) => scopedCell(route, route, null, { check: 'content_on_source_platform' }))];
+    const platform = await sourcePlatformFindings({ url: args.url, wpUrl: args['wp-url'], captureRoot, receipt, routes: selected, importedRoutes });
+    for (const finding of platform.findings) report(finding);
+    if (platform.measured) cover({ check: 'content_on_source_platform', status: 'measured', ...platform.coverage });
+    platformRoutes = selected;
+  });
+  timings.source_platform = Date.now() - mark;
   for (const retry of retries) await retry();
 
   // The derived pages the import holds, each with the checks that measured it
   // (progress.mjs derivedPage). The receipt check reads every captured page.
   const authored = new Set(authoring.filter((row) => !notApplicable(row)).flatMap((row) => [row, ...(row.siblings || [])]).filter(({ sibling }) => sibling && onAuthoringRoute(sibling, args['wp-url'], authoringRoutes))
     .map(({ sibling }) => new URL(sibling, args['wp-url']).pathname).map((route) => sourceRoutes.get(route) ?? route));
-  const derivedPages = derivedRoutes.filter((route) => importedRoutes.has(route) || ownerRoutes.includes(route)).map((route) => ({ route,
-    checks: ['source_device_documents', ...(ownerRoutes.includes(route) ? ['owner_metadata'] : []), ...(authored.has(route) ? ['authoring_parity'] : [])] }));
+  const derivedPages = heldDerived().map((route) => ({ route,
+    checks: ['source_device_documents', ...(ownerRoutes.includes(route) ? ['owner_metadata'] : []), ...(authored.has(route) ? ['authoring_parity'] : []), ...(platformRoutes.includes(route) ? ['content_on_source_platform'] : [])] }));
 
   const measuredList = [...findings.values()].sort((a, b) => a.signature.localeCompare(b.signature));
 

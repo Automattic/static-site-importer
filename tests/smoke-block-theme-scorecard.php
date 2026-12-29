@@ -340,6 +340,13 @@ try {
 		$economy = Static_Site_Importer_Block_Theme_Scorecard::measure( $dir, $routes, $context )['checks']['template_economy'];
 		scorecard_assert( strlen( $copied ) === $economy['measured']['repeated_block_markup_bytes'] && ( '' === $copied ? 'pass' : 'fail' ) === $economy['status'], $name . ': only the copied section counts as repeated: ' . json_encode( $economy ) );
 	}
+	// Nor does a copied box that shows nothing: there is nothing to edit in it.
+	foreach ( $shown as $box => $counts ) {
+		$dir = $root . '/copied-box-' . md5( $box ); mkdir( $dir . '/templates', 0777, true );
+		foreach ( array( 'page', 'single' ) as $slug ) { file_put_contents( $dir . '/templates/' . $slug . '.html', $template . $box ); }
+		$measured = Static_Site_Importer_Block_Theme_Scorecard::measure( $dir, $routes, $context )['checks']['template_economy']['measured']['repeated_block_markup_bytes'];
+		scorecard_assert( ( $counts ? strlen( $box ) : 0 ) === $measured, 'Only a copied box that shows something counts as repeated: ' . $box . $measured );
+	}
 	$report = Static_Site_Importer_Import_Report::from_array( array( 'materialization_receipt' => array( 'theme' => array( 'dir' => $root . '/good' ), 'scorecard_context' => $context ) ) );
 	Static_Site_Importer_Diagnostic_Projection::refresh_projections( $report, array(), false );
 	scorecard_assert( 'pass' === $report['block_theme_scorecard']['checks']['shared_shell']['status'], 'Projection measures theme' );

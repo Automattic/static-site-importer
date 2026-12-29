@@ -210,7 +210,7 @@ The gate runs a capture-client candidate's own check on its own cells first. If 
 
 For a non-client candidate, a finding whose own check had a measurement gap is not refused there, unless the cells it did measure already leave too many occurrences: the gate continues, as it does for an improved one, with the whole scope. That measurement decides the verdict and includes the own cells again, so a candidate that gets past the first step without a reduced page pays for its own check twice.
 
-A finding on a derived page (`derived_routes`) is judged there by its own check. `authoring_parity` compares the import's pages with each other and needs no reference, so it also opens the derived pages in its scope, on the candidate and on trunk. It always reads every page of the import, because the layouts pages share decide which clusters a new page must match; the scope narrows only what is reported. Finding nothing on such a page counts as fixed only when that measurement lists the finding's check for it. Otherwise the finding is `own_unmeasured`, and an `unmeasured` line gives the reason: `The check did not open this derived page`, or `The import does not hold this route` when the page is lost. An evaluation written before `derived_routes` existed reads as holding no derived pages.
+A finding on a derived page (`derived_routes`) is judged there by its own check. `authoring_parity` compares the import's pages with each other and needs no reference, so it also opens the derived pages in its scope, on the candidate and on trunk; so does `content_on_source_platform`. `authoring_parity` always reads every page of the import, because the layouts pages share decide which clusters a new page must match; the scope narrows only what is reported. Finding nothing on such a page counts as fixed only when that measurement lists the finding's check for it. Otherwise the finding is `own_unmeasured`, and an `unmeasured` line gives the reason: `The check did not open this derived page`, or `The import does not hold this route` when the page is lost. An evaluation written before `derived_routes` existed reads as holding no derived pages.
 
 Both sides' sites must answer before each measurement. After one that lost pages, acceptance looks again: a site that stopped is started and that measurement is repeated once. If the site still does not answer, or stops again, the gate ends with `import-loop-gate phase=acceptance_stopped reason=site_not_serving side=candidate` (or `trunk`) and no verdict, so triage leaves the head unconfirmed. Its last line, `Error: gate transport failed: site_not_serving: …`, is what Homeboy classifies as an environment failure rather than a candidate failure; `reimport.sh` prints the same marker when Studio reports no URL for a site. A candidate that answers with a server error (5xx) is measured and refused as its own failure; trunk answering 5xx is `site_not_serving`.
 
@@ -1894,6 +1894,36 @@ not show (`not_shown`) or past the limit (`over_limit`) are listed in the
 check's coverage and are not findings. A page that is not served, a click that
 fails, or a panel with nothing to recognize is `measured: false`. How an open
 popup looks is not judged.
+
+`content_on_source_platform` (`source-platform.mjs`, owned by
+`data-liberation-agent`, which decides what is copied into the portable site)
+reports what an imported page still loads from the source site or from the
+platform that hosts it. That content disappears when the owner closes the old
+account. It reads each served page and the stylesheets the import serves:
+frames, images (`srcset` and posters too), video, audio, stylesheets, scripts,
+fonts and CSS `url()`. Links, connection hints and other third parties, such as
+a map, a video service or a font service, are not reported. It is a blocker,
+except for fonts, which are advisory because the text still shows without them.
+
+The hosts it looks for, with their subdomains, come from:
+
+- the source's own host;
+- the platform in the capture receipt (`source.platform`): the hosts in
+  `PLATFORM_HOSTS`, the one table, plus every host in the capture's
+  `source-request-attribution.json` whose domain starts with the platform's id.
+  The attribution lists third parties too, so it cannot name the others.
+
+When the capture detected no platform, the table entry that holds the source's
+host is used; without one, only the source's own host is checked. The check's
+coverage lists the `platform` and `hosts` it used.
+
+There is one finding per kind and domain (`frame on filesusr.com`). Each route's
+occurrence has the `count` of resources (an image with several candidates counts
+once) and up to ten `urls`. It needs no reference, so it also reads the derived
+pages the import holds. CSS counts when a stylesheet the page links names the
+file, whether or not a rule uses it. What a script loads later is not seen. A
+page that is not served, or a stylesheet of the import that cannot be read, is
+`measured: false`.
 
 Owner metadata checks (`site-metadata.mjs`, stage `owner_metadata`) measure
 what an owner sees first in wp-admin. One WP-CLI evaluation reads the Site

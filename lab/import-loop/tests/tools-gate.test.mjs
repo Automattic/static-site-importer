@@ -519,7 +519,7 @@ test('tools gate: an unmeasured target is evaluated on its own check and cells, 
     write('capture/capture-receipt.json', { producer: { name: 'data-liberation', version: '1.0.0' }, discoveryDiagnostics: [{ code: 'route_template_derived', url }],
       routes: ['', 'about/', 'derived/'].map((route) => ({ path: `website/${route}index.html`, url: `https://pass.example/${route}` })) });
     const imported = (...routes) => write('pass/site/wp-content/static-site-importer/run/materialization-receipt.json', { skipped_targets: routes.map(([source, wordpress_route]) => ({ source_path: `website/${source}/index.html`, wordpress_route })) });
-    const about = ['about', '/tag/about/'], authored = [{ route: '/derived/', checks: ['source_device_documents', 'authoring_parity'] }];
+    const about = ['about', '/tag/about/'], authored = [{ route: '/derived/', checks: ['source_device_documents', 'authoring_parity', 'content_on_source_platform'] }];
     const held = (state, cells) => { const { routes, derived_routes } = full(state, cells && [{ cells }]); return [routes, derived_routes]; };
     imported(about, ['derived', '/post/derived/']);
     assert.deepEqual(held({ authoring: 'siblings' }), [['/', '/about/'], authored]);
@@ -529,7 +529,7 @@ test('tools gate: an unmeasured target is evaluated on its own check and cells, 
     assert.ok(ran.includes('editor /about/'), String(ran));
     const unopened = [{ route: '/derived/', checks: ['source_device_documents'] }];
     assert.deepEqual(held({ authoring: 'siblings' }, [{ route: '/about/', width: 1440 }]), [['/about/'], unopened], 'another scope does not');
-    assert.deepEqual(held({ authoring: 'throws' }), [['/', '/about/'], unopened]);
+    assert.deepEqual(held({ authoring: 'throws' }), [['/', '/about/'], [{ route: '/derived/', checks: ['source_device_documents', 'content_on_source_platform'] }]]);
     imported(about);
     assert.deepEqual(held({ authoring: 'siblings' }), [['/', '/about/'], []], 'the import does not hold it');
   });
