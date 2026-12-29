@@ -2059,7 +2059,7 @@ class Static_Site_Importer_Form_Presentation_Overlay {
 	 * @param array<int,string> $declarations Emitted source declarations.
 	 */
 	private static function paints_own_arrow( array $declarations ): bool {
-		$paint = implode( ';', preg_grep( '/^background/', $declarations ) );
+		$paint = implode( ';', array_filter( $declarations, static fn( string $declaration ): bool => str_starts_with( $declaration, 'background' ) ) );
 		return in_array( 'appearance:none', $declarations, true )
 			&& 1 === preg_match( '/(?:url|gradient)\(/i', $paint )
 			&& str_contains( $paint, 'no-repeat' );
