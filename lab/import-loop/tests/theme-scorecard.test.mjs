@@ -90,6 +90,12 @@ test('template economy counts shareable markup and interchangeable custom templa
   assert.equal(remaining.evidence.pass_threshold.custom_templates_max, 2);
   assert.deepEqual(remaining.evidence.measure, { value: sharedBytes, limit: 0 });
 
+  // A copied box that shows nothing is not counted, as in the scorecard.
+  const nothing = '<!-- wp:group {"className":"gap"} --><div class="wp-block-group gap"></div><!-- /wp:group --><!-- wp:paragraph --><p><mark>\u200b&nbsp;</mark></p><!-- /wp:paragraph -->';
+  file('menu-a', original + shared + nothing);
+  file('menu-b', alternate + shared + nothing);
+  assert.equal(scorecardFindings(before(queryBytes + sharedBytes), site)[0].evidence.measured.repeated_block_markup_bytes, sharedBytes);
+
   // Without matching files, the packet is still the only measurement.
   assert.deepEqual(scorecardFindings(before(queryBytes), site), scorecardFindings(before(queryBytes)));
   file('menu-a', original);

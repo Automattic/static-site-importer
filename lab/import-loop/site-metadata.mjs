@@ -223,6 +223,15 @@ const capturedFiles = (captureRoot) => {
 // (`website/about/index.html` → `/about/`) or a file (`website/about.html` →
 // `/about.html`).
 export const receiptRoute = (file) => '/' + file.replace(/^website\//, '').replace(/(?:^|\/)index\.html$/, (m) => (m.startsWith('/') ? '/' : ''));
+
+// Match DLA's document identity for slash variants, without conflating query routes.
+export const sourceKey = (url) => {
+  const parsed = new URL(url);
+  parsed.hash = '';
+  parsed.pathname = parsed.pathname.replace(/\/$/, '') || '/';
+  return parsed.href;
+};
+
 // Join the actual permalink (not the planned slug) to the capture path via
 // the same materialized post ID that page identity uses. Native archive
 // documents have no post ID, so their links come from the receipt instead.

@@ -537,7 +537,9 @@
           "--iteration",
           "{{inputs.iteration}}",
           "--max-age-days",
-          "{{inputs.runs_max_age_days}}"
+          "{{inputs.runs_max_age_days}}",
+          "--corpus",
+          "{{inputs.corpus}}"
         ]
       }
     }

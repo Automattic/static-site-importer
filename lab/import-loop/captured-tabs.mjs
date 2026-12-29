@@ -12,7 +12,7 @@ import { routeDocument } from './lib.mjs';
 import { NAVIGATION_TIMEOUT_MS } from './navigation.mjs';
 
 const CHECK = 'tabs_do_not_switch';
-const EVIDENCE = 'interaction-states.json';
+export const EVIDENCE = 'interaction-states.json';
 const SETTLE_MS = 2_000;
 // Stands for a visible image, video, frame or field in countVisible().
 export const MEDIA = '\u0000media';
@@ -20,10 +20,10 @@ export const MEDIA = '\u0000media';
 // Widths at which the captured page is searched for ARIA tab sets.
 const WIDTHS = [1440, 390];
 
-// Each captured page's tabs and carousel components. A component
-// several pages share is a `ref` into `sharedComponents`; one that does not
-// resolve is listed in `unresolved`, because nothing says what it was.
-function capturedTabs(report) {
+// Each captured page's components. A component several pages share is a `ref`
+// into `sharedComponents`; one that does not resolve is listed in
+// `unresolved`, because nothing says what it was.
+export function capturedComponents(report) {
   if (!Array.isArray(report?.pages)) throw new Error(`${EVIDENCE} has no pages`);
   return report.pages.map(({ sourceUrl, components }) => {
     const unresolved = [];
@@ -32,7 +32,7 @@ function capturedTabs(report) {
       if (Object.hasOwn(report.sharedComponents || {}, component.ref)) return [report.sharedComponents[component.ref]];
       unresolved.push(component.ref);
       return [];
-    }).filter(({ kind }) => kind === 'tabs' || kind === 'carousel');
+    });
     return { sourceUrl, recorded, unresolved };
   });
 }
@@ -105,7 +105,7 @@ function readTabSets({ components }) {
 
 // Scroll the imported page through once: a control that enters with the scroll
 // is transparent until then.
-async function scrollThrough() {
+export async function scrollThrough() {
   const frame = () => new Promise((resolve) => requestAnimationFrame(() => setTimeout(resolve)));
   for (let y = 0; y < Math.min(document.documentElement.scrollHeight, 100 * innerHeight); y += innerHeight) {
     scrollTo({ top: y, behavior: 'instant' });
@@ -117,7 +117,7 @@ async function scrollThrough() {
 
 // Answer every later attempt of the page to leave its address with "no
 // content", which keeps the page as it is, and list where it wanted to go.
-async function holdPage(page) {
+export async function holdPage(page) {
   const left = [];
   const leaves = (request) => {
     if (!request.isNavigationRequest()) return false;
@@ -315,7 +315,8 @@ function scriptedDocument(captureRoot, url) {
 export async function capturedTabsFindings({ wpUrl, captureRoot, receipt, routes, routeForUrl, importedRoutes = new Map() }) {
   const file = path.join(captureRoot, EVIDENCE);
   const hasEvidence = fs.existsSync(file) || Boolean(receipt.reports?.includes(EVIDENCE));
-  const evidence = new Map((hasEvidence ? capturedTabs(JSON.parse(fs.readFileSync(file, 'utf8'))) : []).map((page) => [routeForUrl(page.sourceUrl), page]));
+  const evidence = new Map((hasEvidence ? capturedComponents(JSON.parse(fs.readFileSync(file, 'utf8'))) : [])
+    .map((page) => [routeForUrl(page.sourceUrl), { ...page, recorded: page.recorded.filter(({ kind }) => kind === 'tabs' || kind === 'carousel') }]));
   const website = path.resolve(captureRoot, 'website');
   const pages = routes.map((sourceRoute) => {
     const source = routeDocument(website, sourceRoute);

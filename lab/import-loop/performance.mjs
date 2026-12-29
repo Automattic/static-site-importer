@@ -17,13 +17,13 @@ import { receiptRoute } from './site-metadata.mjs';
 
 export const TYPES = ['document', 'css', 'js', 'image', 'font'];
 const CAPTURE = 'https://capture.invalid';
-const JS_TYPES = /^(|module|(text|application)\/(java|ecma)script)$/i;
+export const JS_TYPES = /^(|module|(text|application)\/(java|ecma)script)$/i;
 
 const attr = (tag, name) => {
   const m = tag.match(new RegExp(`\\s${name}\\s*=\\s*(?:"([^"]*)"|'([^']*)'|([^\\s>]+))`, 'i'));
   return m ? (m[1] ?? m[2] ?? m[3]).replace(/&amp;/g, '&').replace(/&#0?38;/g, '&') : null;
 };
-const resolve = (href, base) => {
+export const resolve = (href, base) => {
   if (!href || /^(data|blob|javascript):/i.test(href.trim())) return null;
   try { const url = new URL(href.trim(), base); url.hash = ''; return url.href; } catch { return null; }
 };
