@@ -15,9 +15,14 @@ $GLOBALS['ssi_options_missing']  = array();
 $GLOBALS['ssi_post_meta']        = array();
 $GLOBALS['ssi_meta_exists']      = array();
 $GLOBALS['ssi_available']        = array();
-$GLOBALS['ssi_pack_result']      = true;
+$GLOBALS['ssi_pack_results']     = array();
 $GLOBALS['ssi_pack_calls']       = array();
+$GLOBALS['ssi_catalog']          = array( 'translations' => array( array( 'language' => 'nl_NL' ) ) );
+$GLOBALS['ssi_catalog_cache']    = false;
+$GLOBALS['ssi_catalog_calls']    = 0;
+$GLOBALS['ssi_retry_pauses']     = array();
 $GLOBALS['ssi_file_mod_allowed'] = true;
+$GLOBALS['ssi_filters']          = array();
 
 function get_option( string $option, mixed $default_value = false ): mixed {
 	if ( array_key_exists( $option, $GLOBALS['ssi_options'] ) ) {
@@ -45,11 +50,37 @@ function get_available_languages(): array {
 	return $GLOBALS['ssi_available']; }
 function wp_is_file_mod_allowed( string $context ): bool {
 	return $GLOBALS['ssi_file_mod_allowed']; }
+function add_filter( string $hook, callable $callback, int ...$args ): void {
+	$GLOBALS['ssi_filters'][ $hook ] = $callback;
+}
+function remove_filter( string $hook, callable $callback, int $priority = 10 ): void {
+	if ( ( $GLOBALS['ssi_filters'][ $hook ] ?? null ) === $callback ) {
+		unset( $GLOBALS['ssi_filters'][ $hook ] );
+	}
+}
+function apply_filters( string $hook, mixed $value, mixed ...$args ): mixed {
+	return isset( $GLOBALS['ssi_filters'][ $hook ] ) ? $GLOBALS['ssi_filters'][ $hook ]( $value, ...$args ) : $value;
+}
+function get_site_transient( string $name ): array|false {
+	return 'available_translations' === $name ? $GLOBALS['ssi_catalog_cache'] : false;
+}
 function wp_download_language_pack( string $download ): string|false {
 	$GLOBALS['ssi_pack_calls'][] = $download;
-	if ( ! $GLOBALS['ssi_file_mod_allowed'] || array() === $GLOBALS['ssi_pack_result'] ) {
-		return false; }
-	return true === $GLOBALS['ssi_pack_result'] ? $download : (string) $GLOBALS['ssi_pack_result']; }
+	if ( ! $GLOBALS['ssi_file_mod_allowed'] ) {
+		return false;
+	}
+	$translations = get_site_transient( 'available_translations' );
+	if ( false === $translations ) {
+		++$GLOBALS['ssi_catalog_calls'];
+		$catalog = apply_filters( 'translations_api_result', $GLOBALS['ssi_catalog'], 'core' );
+		if ( is_wp_error( $catalog ) || empty( $catalog['translations'] ) ) {
+			return false;
+		}
+		$translations = array_column( $catalog['translations'], null, 'language' );
+		$GLOBALS['ssi_catalog_cache'] = $translations;
+	}
+	return isset( $translations[ $download ] ) && ( array_shift( $GLOBALS['ssi_pack_results'] ) ?? true ) ? $download : false;
+}
 // WordPress.org translation API (network): the update check offers packs per locale.
 $GLOBALS['ssi_translation_updates'] = array();
 function is_wp_error( mixed $thing ): bool {
@@ -107,9 +138,13 @@ $reset_runtime = static function (): void {
 	$GLOBALS['ssi_post_meta']        = array();
 	$GLOBALS['ssi_meta_exists']      = array();
 	$GLOBALS['ssi_available']        = array();
-	$GLOBALS['ssi_pack_result']      = true;
-	$GLOBALS['ssi_pack_calls']       = array();
-	$GLOBALS['ssi_file_mod_allowed'] = true;
+	$GLOBALS['ssi_pack_results']        = array();
+	$GLOBALS['ssi_pack_calls']          = array();
+	$GLOBALS['ssi_catalog']             = array( 'translations' => array( array( 'language' => 'nl_NL' ) ) );
+	$GLOBALS['ssi_catalog_cache']       = false;
+	$GLOBALS['ssi_catalog_calls']       = 0;
+	$GLOBALS['ssi_retry_pauses']        = array();
+	$GLOBALS['ssi_file_mod_allowed']    = true;
 	$GLOBALS['ssi_translation_updates'] = array();
 	Static_Site_Importer_Site_Plan_Persistence::reset();
 };
@@ -198,20 +233,50 @@ $download_state = array(
 $downloaded = Static_Site_Importer_Site_Language::materialize_site_language( $download_state );
 $assert( 'applied' === $downloaded['status'] && array( 'nl_NL' ) === $GLOBALS['ssi_pack_calls'] && 'nl_NL' === get_option( 'WPLANG' ), 'An uninstalled pack goes through the core download path.' );
 
-// Owner handoff: a pack that cannot install keeps the site default and records why. Never a failure.
+// Retry without sleeping in the smoke, but verify where the production pauses fall.
+$skip_retry_pause = static function ( int $delay ): int {
+	$GLOBALS['ssi_retry_pauses'][] = array( count( $GLOBALS['ssi_pack_calls'] ), $delay > 0 );
+	return 0;
+};
+add_filter( 'static_site_importer_language_pack_retry_delay_us', $skip_retry_pause );
 $reset_runtime();
-$GLOBALS['ssi_pack_result'] = false;
-$handoff_state = array(
-	'ordered_pages' => array( $html_lang_page( 'index.html', 'nl', true ) ),
-	'args'          => array(),
-	'source_ids'    => array( 'index.html' => 11 ),
-	'diagnostics'   => array(),
-	'rollback'      => array( 'options' => array() ),
-);
-$handoff = Static_Site_Importer_Site_Language::materialize_site_language( $handoff_state );
-$assert( 'owner_handoff' === $handoff['status'] && 'language_pack_not_installed' === $handoff['reason'] && 'en_US' === $handoff['kept_locale'], 'An un-installable pack is an owner-handoff decision with a reason.' );
-$assert( ! array_key_exists( 'WPLANG', $GLOBALS['ssi_options'] ), 'The site default survives a failed pack install.' );
-$assert( 'site_language_pack_unavailable' === ( $handoff_state['diagnostics'][0]['reason_code'] ?? '' ) && 'owner_handoff' === ( $handoff_state['diagnostics'][0]['constraints'] ?? '' ), 'The owner-handoff decision is recorded as a diagnostic.' );
+$GLOBALS['ssi_pack_results'] = array( false, true );
+$retry_state = $download_state;
+$retried     = Static_Site_Importer_Site_Language::materialize_site_language( $retry_state );
+$assert( 'applied' === $retried['status'] && 'nl_NL' === get_option( 'WPLANG' ), 'A transient download failure does not keep the site in the default language.' );
+$assert( array( 'nl_NL', 'nl_NL' ) === $GLOBALS['ssi_pack_calls'] && array( array( 1, true ) ) === $GLOBALS['ssi_retry_pauses'], 'A failed download is retried after one pause.' );
+
+// Both an unreachable catalog and a broken download keep the default after three attempts.
+foreach ( array( 'catalog', 'download' ) as $failure ) {
+	$reset_runtime();
+	if ( 'catalog' === $failure ) {
+		$GLOBALS['ssi_catalog'] = new WP_Error( 'translations_api_failed' );
+	} else {
+		$GLOBALS['ssi_pack_results'] = array( false, false, false );
+	}
+	$handoff_state = $download_state;
+	$handoff       = Static_Site_Importer_Site_Language::materialize_site_language( $handoff_state );
+	$assert( 'owner_handoff' === $handoff['status'] && 'language_pack_download_failed' === $handoff['reason'] && 'en_US' === $handoff['kept_locale'], 'A persistent failure is an owner handoff with the download reason.' );
+	$assert( array( 'nl_NL', 'nl_NL', 'nl_NL' ) === $GLOBALS['ssi_pack_calls'] && array( array( 1, true ), array( 2, true ) ) === $GLOBALS['ssi_retry_pauses'], 'A persistent failure gets exactly three attempts and two pauses.' );
+	$assert( ( 'catalog' === $failure ? 3 : 1 ) === $GLOBALS['ssi_catalog_calls'], 'Core reuses a successful catalog but retries a failed lookup.' );
+	$assert( ! array_key_exists( 'WPLANG', $GLOBALS['ssi_options'] ), 'The site default survives a failed pack install.' );
+	$diagnostic = $handoff_state['diagnostics'][0];
+	$assert( 'site_language_pack_unavailable' === $diagnostic['reason_code'] && 'owner_handoff' === $diagnostic['constraints'] && 'language_pack_download_failed' === $diagnostic['pack_reason'], 'The diagnostic retains the download reason.' );
+}
+
+// A successful catalog without the locale is conclusive, including on a cache hit.
+foreach ( array( false, true ) as $cached ) {
+	$reset_runtime();
+	if ( $cached ) {
+		$GLOBALS['ssi_catalog_cache'] = array( 'nl_NL' => array( 'language' => 'nl_NL' ) );
+	}
+	$missing_state = $download_state;
+	$missing_state['ordered_pages'] = array( $html_lang_page( 'index.html', 'xx-YY', true ) );
+	$missing                        = Static_Site_Importer_Site_Language::materialize_site_language( $missing_state );
+	$assert( 'owner_handoff' === $missing['status'] && 'language_pack_not_available' === $missing['reason'] && 'en_US' === $missing['kept_locale'], 'A locale without a pack has a distinct handoff reason.' );
+	$assert( array( 'xx_YY' ) === $GLOBALS['ssi_pack_calls'] && ( $cached ? 0 : 1 ) === $GLOBALS['ssi_catalog_calls'] && array() === $GLOBALS['ssi_retry_pauses'], 'A locale without a pack is checked once without a pause.' );
+	$assert( ! array_key_exists( 'WPLANG', $GLOBALS['ssi_options'] ) && 'language_pack_not_available' === $missing_state['diagnostics'][0]['pack_reason'], 'The missing pack is recorded and the default is kept.' );
+}
 $reset_runtime();
 $GLOBALS['ssi_file_mod_allowed'] = false;
 $disallowed_state = array(
@@ -223,6 +288,8 @@ $disallowed_state = array(
 );
 $disallowed = Static_Site_Importer_Site_Language::materialize_site_language( $disallowed_state );
 $assert( 'owner_handoff' === $disallowed['status'] && ! array_key_exists( 'WPLANG', $GLOBALS['ssi_options'] ), 'A runtime that forbids file changes keeps the default and hands off.' );
+$assert( array() === $GLOBALS['ssi_pack_calls'] && array() === $GLOBALS['ssi_retry_pauses'], 'A runtime that forbids file changes does not attempt downloads.' );
+remove_filter( 'static_site_importer_language_pack_retry_delay_us', $skip_retry_pause );
 $reset_runtime();
 $absent_state = array(
 	'ordered_pages' => array( $page( 'index.html', array(), true ) ),
@@ -272,11 +339,6 @@ $vendor_pages = array(
 	),
 );
 $canonical = "<?php\n" . Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\DocumentRootContext::bootstrap( $vendor_pages );
-$GLOBALS['ssi_filters'] = array();
-function add_filter( string $hook, callable $callback, int ...$args ): void {
-	$GLOBALS['ssi_filters'][ $hook ] = $callback; }
-function apply_filters( string $hook, mixed $value ): mixed {
-	return $value; }
 function is_singular(): bool {
 	return false; }
 function get_queried_object_id(): int {
