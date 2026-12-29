@@ -846,10 +846,23 @@ async function measureImport(args, getClient, freezeReference) {
   fs.rmSync(capture, { recursive: true, force: true });
   if (runs(...VISUAL)) fs.cpSync(captureRoot, capture, { recursive: true, dereference: true });
   const wholeVisual = wholeSite(...VISUAL);
-  const visualScope = wholeVisual ? null : scope.filter((s) => selects(s, VISUAL)).map((s) => ({ ...s, cells: cellsFor(s, 'visual_parity') }));
-  const hasVisualScope = wholeVisual || visualScope.some((s) => s.cells.some((c) => routeOf(c) != null && c.width != null));
+  // A source test can widen the release comparison after its own cells have
+  // already run. Keep that parity report and score only the remaining cells.
+  const reuse = args['reuse-visual'];
+  const priorCapture = reuse && path.join(reuse, 'parity-capture');
+  const priorReport = priorCapture && path.join(priorCapture, 'compare', 'materialization', 'report.json');
+  const priorParity = priorReport && fs.existsSync(priorReport) ? JSON.parse(fs.readFileSync(priorReport, 'utf8')) : null;
+  const cellKey = (cell) => `${routeOf(cell)}@${cell.width}`;
+  const priorScope = priorParity ? JSON.parse(fs.readFileSync(path.join(reuse, 'check-scope.json'), 'utf8')) : [];
+  const already = new Set(priorScope.flatMap(({ cells }) => cells).map(cellKey));
+  const remaining = () => allRoutes.flatMap((route) => WIDTHS.map((width) => ({ route, width }))).filter((cell) => !already.has(cellKey(cell)));
+  const visualScope = wholeVisual ? (priorParity ? [{ cells: remaining() }] : null)
+    : scope.filter((s) => selects(s, VISUAL)).map((s) => ({ ...s, cells: cellsFor(s, 'visual_parity') }));
+  const hasVisualScope = !visualScope || visualScope.some((s) => s.cells.some((c) => routeOf(c) != null && c.width != null));
   const visualRoutes = wholeVisual || !scope.some((s) => s.visualCells) ? routes : allRoutes.filter((route) => visualScope.some((s) => s.cells.some((c) => routeOf(c) === route && c.width != null)));
-  const clientEntry = hasVisualScope ? getClient(clientPackage) : null;
+  const clientEntry = hasVisualScope || priorParity ? getClient(clientPackage) : null;
+  const priorReference = priorCapture && path.join(priorCapture, 'fidelity-reference.json');
+  if (priorParity && fs.existsSync(priorReference)) fs.copyFileSync(priorReference, path.join(capture, 'fidelity-reference.json'));
   const { command, reportPath, timeoutMs } = compareInvocation(capture, args['wp-url'], clientEntry);
   // Pixel evidence must also come from this invocation, not the copied capture.
   fs.rmSync(path.join(capture, 'compare'), { recursive: true, force: true });
@@ -879,7 +892,10 @@ async function measureImport(args, getClient, freezeReference) {
   fs.writeFileSync(compareLog, `${run.stdout || ''}\n${run.stderr || ''}`);
   logSourceObservations(run.stderr);
   const compared = hasVisualScope ? compareResult(run, reportPath, { timeoutMs, elapsedMs: Date.now() - mark }) : { parity: { scores: [], pending: [] } };
-  const parity = compared.parity;
+  const parity = priorParity && compared.parity ? {
+    scores: [...(priorParity.scores ?? []), ...(compared.parity.scores ?? [])],
+    pending: [...(priorParity.pending ?? []), ...(compared.parity.pending ?? [])],
+  } : compared.parity;
   assertClientBrowser(run, parity, compareLog);
   if (runs('editor', 'block_duplicated_content', 'theme_checks', 'authoring_parity', LISTING_CHECK, 'commerce_scorecard_purchase_flow', 'tabs_do_not_switch', 'popup_does_not_open')) installChromium();
   if (compared.failure) report({ stage: 'materialization', check: 'visual_parity', measured: false, subject: 'compare', evidence: { command: compareCommand, ...compared.failure } });
@@ -902,7 +918,15 @@ async function measureImport(args, getClient, freezeReference) {
   // captures). An unsampled route has no reference, so its cells are never
   // measured: each is a blocker, never inferred from the sampled ones. A
   // sampled route without scores fails too.
-  const visual = measured.cells.filter(c => scopedVisual(c.route, c.width));
+  // The earlier scores already include focus-pixel filtering and source
+  // attribution, which use artifacts in the earlier comparison's directory.
+  const priorVisual = new Map((priorParity ? readPrevious(path.join(reuse, 'findings.json')).visual : []).map((cell) => [cellKey(cell), cell]));
+  const visual = measured.cells.filter(c => scopedVisual(c.route, c.width)).map((cell) => {
+    const old = priorVisual.get(cellKey(cell));
+    if (!old) return cell;
+    const { parity_signatures, ...fullCell } = old;
+    return fullCell;
+  });
   if (wholeVisual) for (const route of measured.gated) report({ stage: 'capture', check: 'capture_route_gated', measurement: 'visual_parity', owner_repo: compareClient.owner_repo, subject: 'members_only', severity: 'advisory', evidence: { route, reason: 'The source shows only its login here, so the page was imported as an owner note and not compared' }, route });
   for (const { route, width } of measured.unsampled) {
     if (scopedVisual(route, width)) report({ stage: 'capture', check: 'visual_parity', measured: false, subject: 'reference_sample', evidence: { route, width, reference_sample: measured.reference?.scope?.referenceSample ?? null }, route, width });
@@ -913,7 +937,7 @@ async function measureImport(args, getClient, freezeReference) {
     const identity = createHash('sha256').update(JSON.stringify([receipt, measured.reference])).digest('hex');
     for (const cell of visual) cell.capture_identity = identity;
   }
-  observeCaptureParity(visual.filter((cell) => !drifted.has(`${cell.route}@${cell.width}`)), { capture, clientEntry, out: args.out, timeoutMs });
+  observeCaptureParity(visual.filter((cell) => !priorVisual.has(cellKey(cell)) && !drifted.has(cellKey(cell))), { capture, clientEntry, out: args.out, timeoutMs });
   timings.visual_parity = Date.now() - mark; mark = Date.now();
   // Compare scores are keyed by the frozen reference route, not by the
   // WordPress permalink that the page predicates need for frontend probes.
@@ -929,7 +953,8 @@ async function measureImport(args, getClient, freezeReference) {
   // Phone cells compared with the source's fixed-width viewport
   // (candidate-routes.mjs): the viewport itself is one advisory, with the
   // layout visitors are served. Everything else at that width was still scored.
-  const layouts = fs.existsSync(servedLayouts) ? JSON.parse(fs.readFileSync(servedLayouts, 'utf8')) : [];
+  const layouts = [priorParity && path.join(reuse, 'served-layouts.json'), servedLayouts]
+    .filter((file) => file && fs.existsSync(file)).flatMap((file) => JSON.parse(fs.readFileSync(file, 'utf8')));
   for (const cell of visual) {
     const layout = layouts.find(({ asked, width }) => width === cell.width && asked === new URL(cell.route, args['wp-url']).href);
     if (layout) report({
