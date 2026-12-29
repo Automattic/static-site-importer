@@ -1384,13 +1384,18 @@ final class Static_Site_Importer_Block_Theme_Scorecard {
 	 * markup or inner blocks has nothing to edit. A layout container that
 	 * opens before the post content and closes after it cannot be a template
 	 * part, and the Site Editor inlines a pattern into each template. The
-	 * blocks beside the content are still measured one by one.
+	 * blocks beside the content are still measured one by one. A box that shows
+	 * nothing (an empty spacer, a zero-width character) has nothing to edit, and
+	 * a part for it would only fill the Site Editor's list of parts.
 	 */
 	private static function shareable( array $block ): bool {
 		if ( in_array( $block['blockName'], array( 'core/template-part', 'core/pattern', 'core/block', 'core/post-content' ), true ) ) {
 			return false;
 		}
 		if ( array() === ( $block['attrs'] ?? array() ) && array() === ( $block['innerBlocks'] ?? array() ) && '' === trim( $block['innerHTML'] ?? '' ) ) {
+			return false;
+		}
+		if ( ! self::shows_content( array( $block ) ) ) {
 			return false;
 		}
 		return ! in_array( $block['blockName'], array( 'core/group', 'core/columns', 'core/column' ), true )
