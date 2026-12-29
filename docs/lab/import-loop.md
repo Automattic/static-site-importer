@@ -1439,9 +1439,13 @@ and the routes to compare. Keep this directory outside the repository, on the
 corpus machine. Use a pass in the runs directory that holds the `site-id-secret`.
 
 Visual comparison, page weight and route CSS use only the listed routes. The
-tools gate scopes its per-page checks to the same routes. The import still uses
-the whole capture. By default `add` selects at most six pages to keep pull
-request checks fast. It starts with the front page if measured, then picks one
+tools gate scopes its per-page checks to the same routes. When the selection
+includes the URL capture's entry page, replay imports only the compared pages,
+keeping the assets and shared parts. Comparison still reads the full, unchanged
+frozen capture. A selection without the entry page still imports the full site
+so its routes do not move. Folder uploads still import the original upload
+snapshot. By default `add` selects at most six pages to keep pull request checks
+fast. It starts with the front page if measured, then picks one
 measured page per remaining layout from the capture's `template-groups.json`,
 largest layouts first and ties in the capture's order. Without layout
 information it picks just one measured page. A selected route must have been
