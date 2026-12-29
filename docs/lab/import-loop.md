@@ -1517,9 +1517,11 @@ candidate and its published head match although their commits differ:
 - A passing verdict is kept in the pass's evaluation directory (`tools-gate/`).
   Confirm returns it for a head with the same tools files and inputs, and
   measures any other head.
-- The base tools' evaluations of a corpus site are kept in
+- The base tools' first evaluation of a corpus site is kept in
   `<corpus>/.tools-base/`, shared by Cook gates, confirm and `corpus-pr.mjs`,
-  and removed after a week.
+  and removed after a week. If the first comparison finds a difference, both
+  sides run again on the current gate's import so differences between imports
+  can be classified as flaky. The second base evaluation is not cached.
 
 The site evaluation of an unmeasured target runs only what its verdict reads:
 the target's check, on the cells where the pass could not measure that check
@@ -1554,8 +1556,9 @@ not the import. Existing measured corpus findings must stay identical; new findi
 where the base could not measure. A candidate cannot replace a base measurement
 with not-applicable coverage; it may replace a base not-applicable entry whose
 reason is not structural (a legacy string) with a structural one for the same
-check. Each side is evaluated twice (`classifyToolsDifferences`): a difference
-counts only when it holds for both candidate runs against both base runs. One
+check. If the first comparison finds a difference, each side is evaluated again
+(`classifyToolsDifferences`): a difference counts only when it holds for both
+candidate runs against both base runs. One
 that every self-comparison on both sides reports (each side against its own
 second run) is pre-existing on trunk; one that flips between runs is flaky.
 Neither fails a head, and corpus-pr lists both in the status. The site check
