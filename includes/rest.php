@@ -1065,7 +1065,7 @@ function static_site_importer_rest_archive_entry_limit( array $stat, array $limi
  * @return string
  */
 function static_site_importer_rest_archive_entry_path( string $entry, array $report_paths ): string {
-	if ( '' === $entry || str_ends_with( $entry, '/' ) || str_starts_with( $entry, '__MACOSX/' ) ) {
+	if ( '' === $entry || str_ends_with( $entry, '/' ) ) {
 		return '';
 	}
 	$path = static_site_importer_rest_source_file_path( $entry, $report_paths );
@@ -1282,7 +1282,7 @@ function static_site_importer_rest_should_include_artifact_file( string $path ):
 		return false;
 	}
 
-	if ( '.DS_Store' === $name ) {
+	if ( '.DS_Store' === $name || str_starts_with( $name, '._' ) || in_array( '__MACOSX', array_slice( $parts, 0, -1 ), true ) ) {
 		return false;
 	}
 
