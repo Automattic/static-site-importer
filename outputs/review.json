@@ -1,19 +1,17 @@
 {
   "status": "ready_for_review",
   "review_form": {
-    "title": "feat(import-loop): gate import speed on CPU time",
-    "description": "Fixes https://github.com/Automattic/static-site-importer/issues/3969. The corpus speed ratchet now checks PHP CPU milliseconds per page at a 10% noise floor. Wall time remains visible but does not gate; a missing CPU measurement is reported as unmeasured.",
+    "title": "feat(import-loop): report buttons that do nothing after import",
+    "description": "Fixes https://github.com/Automattic/static-site-importer/issues/4538. The import loop now reports visible, enabled controls that do nothing, without rechecking captured tabs, popups, or form submits. It groups repeated controls, routes findings by capture evidence, and flags unreachable text.\n\nThe probe waits for bounded quiet after scrolling, excludes completion of pending viewport entrances from click effects, and runs the two devices concurrently. The same 24-route, two-width Chromium table took 227.4 s before and 106.0 s after in the check itself (9.48 to 4.41 s per route across both widths). The previous candidate missed four transition cases; all 47 tests passed after the change.\n\nThe check was run on a real WordPress Studio import of the repository’s one-page fixture: 3.54 s before and 1.61 s after for both widths, with two presses and no findings in either run. The reviewer also ran the previous candidate on a separate 26-page import (443 s on a busy host); that larger import was not rerun here.\n\nAI disclosure: Implemented by Franklin (Claude Opus via Pi, Roadie).",
     "changes": [
-      "Record per-page compile CPU and compose CPU beside the wall timings, outside checkpoint identities.",
-      "Measure each page in a separate compiler call, even when multiple pages are scheduled in one in-process batch. Worker shards already compile each page separately.",
-      "Keep the table-driven test for +15% CPU, +5% CPU, and wall-only changes. Extend the import smoke to check CPU coverage in multi-page batches and worker shards."
+      "Learn background changes until the page is quiet or the settle limit is reached; discount completion of entrances already in view or running.",
+      "Run mobile and desktop probes concurrently with independent samples and deterministic result order.",
+      "Cover timer and transition entrances around dead controls and a press-triggered reveal at both widths; document the probe beside captured popups."
     ],
     "evidence": {
-      "lab": "Ran corpus.mjs record on the Lab against the same frozen bizcasual capture, WordPress 7.1.5, Studio 2.7.1, and the bundled Blocks Engine 0.60.73. With normal fanout on the same two CPUs, the run without added load recorded 2,143.06 CPU ms/page and 2,828 wall ms/page; with one contention job on each CPU it recorded 2,172.76 CPU ms/page and 6,162 wall ms/page (+1.39% CPU, +117.89% wall). Both wrote fresh baselines and reported no unmeasured results.",
-      "coverage": "Both fanout receipts carried 4 of 4 page CPU samples. A separate recorder run with a test-only policy override forcing two in-process pages per batch also recorded 4 of 4 samples across two batches and wrote a baseline with no unmeasured results.",
-      "local_checks": "19 targeted Node tests passed. The direct-artifact PHP smoke passed with the cached WordPress Core fixture. PHP syntax, test inventory, and git diff --check passed.",
-      "limits": "The load pair held CPU affinity fixed; it is not evidence that timings are comparable across runner configurations. An extra unpinned fanout recording measured 1,749.42 CPU ms/page and 2,155 wall ms/page. Refresh shared corpus baselines using the CPU-capable release and the same runner settings as replay. Homeboy runs the declared gates separately."
+      "local_checks": "The focused real-browser test passed 47 tests with no skips. Test inventory and git diff --check passed.",
+      "limits": "The Studio smoke covers one fixture route, not the 26-page import. Homeboy runs the declared verification gates separately."
     },
-    "ai_disclosure": "AI-assisted importer changes, smoke coverage, and Lab evidence collection using the Pi coding agent."
+    "ai_disclosure": "AI disclosure: Implemented by Franklin (Claude Opus via Pi, Roadie)."
   }
 }

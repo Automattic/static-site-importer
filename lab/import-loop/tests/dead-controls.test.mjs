@@ -12,6 +12,26 @@ const TEXT = 'A long description of the service that goes on for several lines a
 const more = (n = '') => `<p id="more${n}" style="${CLAMP}">${TEXT}</p><button aria-expanded="false" aria-controls="more${n}">Show more</button>`;
 const NO_RECORD = 'data-liberation-agent', ENGINE = 'blocks-engine';
 
+// The entrance first intersects when the check centers the button, not on its
+// initial viewport-at-a-time scroll. Opacity stays above zero inside it.
+const entrance = (placement, delay, end) => {
+  const button = `<button>Read details (${placement}, ${end})</button>`;
+  const reveal = placement === 'reveal';
+  return `<style>body { min-height: 300vh } section { position: absolute; top: ${reveal ? '20' : '85'}vh }
+  #entrance { opacity: .7; transition: opacity ${delay}ms linear } #entrance.running { opacity: 1 }</style>
+  <section>${placement === 'inside' ? '' : button}<div id="entrance" ${at}viewport-entrance='{"attributes":{"data-motion-enter":{"before":null,"after":"done"}}}' ${reveal ? 'hidden' : ''}>${placement === 'inside' ? button : 'More details'}</div></section>
+  <script>const el = document.querySelector('#entrance');
+  const done = () => el.setAttribute('data-motion-enter', 'done');
+  const observer = new IntersectionObserver(([entry]) => {
+    if (!entry.isIntersecting) return;
+    observer.disconnect();
+    ${end === 'timer' ? `setTimeout(done, ${delay});` : "el.addEventListener('transitionend', done, { once: true }); el.classList.add('running');"}
+  }, { rootMargin: '-140px 0px' });
+  observer.observe(el);
+  ${reveal ? "document.querySelector('button').onclick = () => { el.hidden = false; };" : ''}
+  </script>`;
+};
+
 // Each case: the imported page, the captured page when it differs, and the
 // dead controls as [label, count, owner]. One control is pressed on three pages,
 // so a name repeats on no more.
@@ -29,6 +49,10 @@ const cases = {
 <script>let n = 0; const next = () => { document.querySelector('b').textContent = n++; document.querySelector('.slides').scrollLeft = n % 2 * 50; fetch('/poll/' + n); setTimeout(next, 170); }; next();
 setInterval(() => document.body.append(document.createElement('hr')), 700);
 const spin = () => { document.querySelector('em').style.marginLeft = n + performance.now() % 50 + 'px'; requestAnimationFrame(spin); }; spin();</script>`, dead: [['Like', 1, NO_RECORD]] },
+  ...Object.fromEntries(['timer', 'transition'].flatMap((end) => ['inside', 'beside'].map((placement, i) => [`entrance_${end}_${placement}`, {
+    page: entrance(placement, i ? 1450 : 850, end), dead: [[`Read details (${placement}, ${end})`, 1, NO_RECORD]],
+  }]))),
+  reveal_with_entrance: { page: entrance('reveal', 850, 'transition'), dead: [] },
   // The arrow of a slideshow that also runs by itself does its work.
   slideshow_arrow: { page: `<p>0</p><button>Next</button><script>let n = 0; const next = () => { document.querySelector('p').textContent = ++n; }; setInterval(next, 250); document.querySelector('button').onclick = next;</script>`, dead: [] },
   // "Previous" does nothing on the first slide.

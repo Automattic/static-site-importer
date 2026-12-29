@@ -15,8 +15,10 @@ import { NAVIGATION_TIMEOUT_MS } from './navigation.mjs';
 
 const CHECK = 'control_does_nothing';
 const LOAD_SETTLE_MS = 500;
-// Before a press: hover effects end, then what moves by itself is learned.
-const QUIET_MS = 300;
+// Let scroll and hover reactions settle, but bound the learning period on
+// pages that keep moving.
+const QUIET_MS = 250;
+const SETTLE_LIMIT_MS = 1_200;
 // How long a press may take to show an effect, first and on the fresh page.
 const PATIENCE_MS = [1_000, 2_000];
 // Copies of one control pressed on a page. The second tells a dead component
@@ -29,9 +31,11 @@ const PRESSES_PER_PAGE = 20;
 // Runs in every page before its scripts and defines `loopWatch`. While a press
 // is judged, timers the page set before it wait, so a slideshow or a poll
 // cannot pass for the press's effect. Animation frames, videos and events are
-// not held; what they change is learned just before the press and ignored.
+// not held: learn what they change and discount pending viewport entrances.
 function watchPage() {
-  let holding = false, press = 0, log = [], calls = [], restless = new Map(), moving = [], resting = null, active = null;
+  let holding = false, learning = false, activity = 0, press = 0, log = [], calls = [], restless = new Map(), moving = [], resting = null, active = null;
+  const entrance = '[data-blocks-engine-capture-viewport-entrance]';
+  let pendingEntrances = new Map();
   const later = window.setTimeout.bind(window);
   for (const name of ['setTimeout', 'setInterval']) {
     const native = window[name].bind(window);
@@ -39,7 +43,15 @@ function watchPage() {
       if (typeof callback !== 'function') return native(callback, ...rest);
       const born = press;
       return native(function tick(...args) {
-        if (!holding || born === press) return callback.apply(this, args);
+        if (!holding || born === press) {
+          if (!learning) return callback.apply(this, args);
+          drain();
+          try { return callback.apply(this, args); } finally {
+            // These callbacks will be held during the press. Their mutations
+            // delay settling but must not mask an effect on e.g. a slideshow.
+            if (observer.takeRecords().length) activity = performance.now();
+          }
+        }
         if (name === 'setTimeout') later(tick, 50, ...args);
       }, ...rest);
     };
@@ -49,10 +61,33 @@ function watchPage() {
   window.print = records(null, 'print');
   // Headless Chromium has no share sheet; phones and most desktops do.
   Navigator.prototype.share = records(async () => {}, 'share');
-  const observer = new MutationObserver((list) => log.push(...list));
-  const quiet = () => { log.push(...observer.takeRecords()); };
+  const recordChanges = (list) => { if (list.length) { activity = performance.now(); log.push(...list); } };
+  const observer = new MutationObserver(recordChanges);
+  const drain = () => recordChanges(observer.takeRecords());
   for (const type of ['toggle', 'play', 'pause', 'volumechange', 'fullscreenchange', 'input', 'change', 'copy', 'scroll'])
-    window.addEventListener(type, ({ target }) => { if (holding) log.push({ type, target }); }, true);
+    window.addEventListener(type, ({ target }) => { if (learning || holding) recordChanges([{ type, target }]); }, true);
+
+  const inView = (el) => {
+    const { top, bottom, left, right, width, height } = el.getBoundingClientRect();
+    return width > 0 && height > 0 && bottom > 0 && top < innerHeight && right > 0 && left < innerWidth && getComputedStyle(el).visibility === 'visible';
+  };
+  const runningEntrances = () => new Set(document.getAnimations().flatMap(({ playState, pending, effect }) => {
+    if (!(pending || playState === 'running') || !Number.isFinite(effect?.getComputedTiming().endTime)) return [];
+    const host = effect?.target?.closest?.(entrance);
+    return host ? [host] : [];
+  }));
+  const entrancePose = (el) => {
+    try { return JSON.parse(el.getAttribute('data-blocks-engine-capture-viewport-entrance'))?.attributes; } catch { return null; }
+  };
+  const entranceChange = ({ target, type, attributeName, oldValue }) => {
+    if (type !== 'attributes' || !pendingEntrances.has(target)) return false;
+    const pose = pendingEntrances.get(target)?.[attributeName];
+    const value = target.getAttribute(attributeName);
+    if (pose) return value === pose.after || value === pose.before;
+    // Older/unstructured entrance markers can still finish by stamping this
+    // attribute. Do not ignore arbitrary changes on the entrance host.
+    return attributeName === 'data-motion-enter' && value === 'done' && oldValue !== value;
+  };
 
   const find = (index) => document.querySelector(`[data-loop-control="${index}"]`);
   const keyOf = ({ type, attributeName }) => (type === 'attributes' ? `@${attributeName}` : type);
@@ -61,7 +96,7 @@ function watchPage() {
   // What a control that says it opens something shows: a menu can open by CSS
   // alone, or on hover, before the press.
   const targets = (el) => (el.getAttribute('aria-controls') ?? '').split(/\s+/).filter(Boolean).map((id) => document.getElementById(id)).filter(Boolean);
-  const openState = (el) => JSON.stringify([el.getAttribute('aria-expanded'), targets(el).map(visible)]);
+  const openState = (el) => [el.getAttribute('aria-expanded'), new Map(targets(el).map((target) => [target, visible(target)]))];
   // Whether a visitor can read all of an element's text.
   const reach = (el) => {
     const { width, height, bottom } = el.getBoundingClientRect();
@@ -89,20 +124,44 @@ function watchPage() {
       }
     },
     // Where to press a control, or why it cannot be pressed.
-    async point(index) {
+    async point(index, scroll) {
       const el = find(index);
-      el.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' });
-      await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      if (!el) return { skipped: 'not_shown' };
+      if (scroll) {
+        el.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'instant' });
+        await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+        // Do not learn the scroll we just initiated as background motion.
+        log = log.filter(({ type }) => type !== 'scroll');
+        resting = openState(el);
+      }
       const box = [...el.getClientRects()].find(({ width, height }) => width > 0 && height > 0) ?? el.getBoundingClientRect();
       const x = box.left + box.width / 2, y = box.top + box.height / 2, hit = document.elementFromPoint(x, y);
       // A control that lets the pointer through is pressed on what holds it.
       if (!hit || !(el.contains(hit) || hit.contains(el))) return { skipped: 'covered' };
-      resting = openState(el);
       return { x, y };
     },
-    hold() { log = []; press++; holding = true; observer.observe(document, { subtree: true, childList: true, attributes: true, characterData: true, attributeOldValue: true, characterDataOldValue: true }); },
+    learn() {
+      log = []; learning = true; activity = performance.now();
+      observer.observe(document, { subtree: true, childList: true, attributes: true, characterData: true, attributeOldValue: true, characterDataOldValue: true });
+    },
+    async settle(quietMs, limitMs) {
+      const until = performance.now() + limitMs;
+      while (performance.now() < until) {
+        drain();
+        if (runningEntrances().size) activity = performance.now();
+        if (performance.now() - activity >= quietMs) break;
+        await new Promise((resolve) => later(resolve, 50));
+      }
+    },
     start(index) {
-      quiet();
+      drain();
+      learning = false; holding = true; press++;
+      // Even at the settle cap, a marked host in view can be waiting for an
+      // observer callback, timer or animation completion from the scroll.
+      // A host revealed by the press is not pending. Include entrances still
+      // running after a host has already scrolled out of view.
+      const running = runningEntrances();
+      pendingEntrances = new Map([...document.querySelectorAll(entrance)].filter((el) => running.has(el) || inView(el)).map((el) => [el, entrancePose(el)]));
       restless = new Map(); moving = [];
       for (const record of log) {
         restless.set(record.target, (restless.get(record.target) ?? new Set()).add(keyOf(record)));
@@ -110,19 +169,20 @@ function watchPage() {
       }
       log = []; calls = []; active = document.activeElement;
     },
-    release() { holding = false; observer.disconnect(); },
+    release() { holding = false; learning = false; observer.disconnect(); },
     // What the press changed so far, or null. A change that was undone is none.
     changed(index) {
-      quiet();
+      drain();
       if (calls.length) return calls[0];
       const el = find(index), first = new Map();
       if (!el) return 'document';
       const now = document.activeElement;
       if (now && now !== active && now !== document.body && !now.contains(el) && !el.contains(now)) return 'focus';
-      if (resting !== openState(el)) return 'document';
+      const [expanded, visibility] = openState(el);
+      if (resting[0] !== expanded || [...visibility].some(([target, shown]) => !pendingEntrances.has(target) && resting[1].get(target) !== shown)) return 'document';
       for (const record of log) {
         const { target, type, attributeName, oldValue } = record, key = keyOf(record);
-        if (restless.get(target)?.has(key) || moving.some((box) => box !== target && box.contains(target))) continue;
+        if (entranceChange(record) || restless.get(target)?.has(key) || moving.some((box) => box !== target && box.contains(target))) continue;
         if (type === 'childList') {
           const content = (node) => !/^(script|style|link)$/i.test(node.nodeName);
           if ([...record.addedNodes].some((node) => content(node) && node.isConnected) || [...record.removedNodes].some((node) => content(node) && !node.isConnected)) return 'document';
@@ -214,13 +274,13 @@ function pairControls(imported, captured) {
 // the browser reports outside the document. Returns what happened first, null
 // for nothing, or why the control could not be pressed.
 async function pressControl(page, index, touch, events, patience) {
-  const at = await page.evaluate((i) => loopWatch.point(i), index);
-  if (at.skipped) return at;
-  if (!touch) await page.mouse.move(at.x, at.y);
-  await page.waitForTimeout(QUIET_MS);
-  await page.evaluate(() => loopWatch.hold());
   events.length = 0;
-  await page.waitForTimeout(QUIET_MS);
+  await page.evaluate(() => loopWatch.learn());
+  const initial = await page.evaluate((i) => loopWatch.point(i, true), index);
+  if (!touch && !initial.skipped) await page.mouse.move(initial.x, initial.y);
+  await page.evaluate(([quiet, limit]) => loopWatch.settle(quiet, limit), [QUIET_MS, SETTLE_LIMIT_MS]);
+  const at = await page.evaluate((i) => loopWatch.point(i, false), index);
+  if (at.skipped) { await page.evaluate(() => loopWatch.release()); return at; }
   const background = new Set(events);
   await page.evaluate((i) => loopWatch.start(i), index);
   events.length = 0;
@@ -257,7 +317,8 @@ export async function deadControlsFindings({ wpUrl, captureRoot, routes, routeFo
       .map(({ kind, states: seen, transitions = [] }) => ({ kind, selectors: [...transitions.map(({ trigger }) => trigger?.selector), ...seen.map(({ evidence }) => evidence?.trigger?.selector)].filter(Boolean) }))]));
   const browser = await chromium.launch();
   try {
-    for (const { width, context: options } of DEVICES) {
+    const devices = await Promise.all(DEVICES.map(async ({ width, context: options }) => {
+      const findings = [], coverage = { pages: 0, pressed: 0, not_pressed: [], over_limit: [] };
       const source = await browser.newContext(options), context = await browser.newContext(options);
       await serveCapture(source, website, documents);
       for (const each of [source, context]) await each.addInitScript(watchPage);
@@ -373,6 +434,15 @@ export async function deadControlsFindings({ wpUrl, captureRoot, routes, routeFo
         if (unjudged.length) finding('imported_controls', { unjudged }, { measured: false });
       }
       await source.close(); await context.close();
+      return { findings, coverage };
+    }));
+    // Merge in device order, not completion order.
+    for (const device of devices) {
+      findings.push(...device.findings);
+      coverage.pages += device.coverage.pages;
+      coverage.pressed += device.coverage.pressed;
+      coverage.not_pressed.push(...device.coverage.not_pressed);
+      coverage.over_limit.push(...device.coverage.over_limit);
     }
   } finally { await browser.close(); }
   return { findings, coverage, measured: !findings.some((f) => f.measured === false) };
