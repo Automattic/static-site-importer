@@ -189,9 +189,27 @@ try {
 					);
 				}
 			}
+			// Archives of past periods, at WordPress's and the source's routes: a post published now belongs in none of them.
+			$past_dates = array();
+			$today      = array_map( 'intval', explode( '-', current_time( 'Y-m-d' ) ) );
+			foreach ( $posts as $item ) {
+				$date  = array_pad( array_map( 'intval', explode( '-', (string) get_post_time( 'Y-m-d', false, $item['id'] ) ) ), 3, 0 );
+				$links = array( get_year_link( $date[0] ), get_month_link( $date[0], $date[1] ), get_day_link( $date[0], $date[1], $date[2] ) );
+				foreach ( $links as $depth => $link ) {
+					if ( array_slice( $today, 0, $depth + 1 ) !== array_slice( $date, 0, $depth + 1 ) ) {
+						$past_dates[] = $link;
+					}
+				}
+			}
+			foreach ( (array) get_option( 'static_site_importer_date_archive_routes', array() ) as $route => $query ) {
+				if ( array_values( $query ) !== array_slice( $today, 0, count( $query ) ) ) {
+					$past_dates[] = home_url( $route );
+				}
+			}
 			$result = array(
-				'posts'    => $posts,
-				'archives' => $archives,
+				'posts'      => $posts,
+				'archives'   => $archives,
+				'past_dates' => array_values( array_unique( $past_dates ) ),
 			);
 			break;
 		case 'create':

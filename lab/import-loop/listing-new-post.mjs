@@ -74,6 +74,7 @@ function listingTargets({ captureRoot, receipt, sourceUrl, wpUrl, importedRoutes
   const covered = new Set();
   const listing = {};
   const archiveRoutes = new Map(Object.entries(inventory.archives).flatMap(([kind, archives]) => archives.map(({ id, url }) => [routeKey(new URL(url)), { kind, id }])));
+  const pastDates = new Set(inventory.past_dates.map((url) => routeKey(new URL(url))));
   const entry = receipt.entrypoint || 'website/index.html';
   for (const row of receipt.routes || []) {
     if (!row.path || row.accessGate) continue;
@@ -83,6 +84,7 @@ function listingTargets({ captureRoot, receipt, sourceUrl, wpUrl, importedRoutes
     if (laterPage(source)) continue;
     const served = new URL(importedRoutes.get(sourceRoute) ?? sourceRoute, wpUrl);
     const key = routeKey(served);
+    if (pastDates.has(key)) continue;
     const archive = archiveRoutes.get(key) ?? archiveRoutes.get(routeKey(source));
     if (archive) {
       if (covered.has(archive.kind)) continue;
