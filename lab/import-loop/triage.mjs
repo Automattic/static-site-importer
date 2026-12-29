@@ -16,7 +16,7 @@ import { clientProofRequired, measurementPending } from './acceptance.mjs';
 import { decide, destination, pendingFix, recordedError, toolsFinding, headPlan, draftClosures, exceptionDisposition, idlePass, TOOLS_LANE } from './decide.mjs';
 import { cookOutcomes, passToolsCommit, stoppedCook, previousRefutations, readJson, scoreboards, unimprovedMerges } from './triage-history.mjs';
 import { blockerMeasures, improvedSignatures, newlyMeasuredOnly, verticalShifts } from './progress.mjs';
-import { cookGateEffects } from './triage-gate.mjs';
+import { cookGateEffects, exportEngine } from './triage-gate.mjs';
 import { agentGateText, agentSessionText, gateMinutes } from './agent-gate.mjs';
 import { replayTarget } from './performance-replay.mjs';
 import { issueEffects, evidenceText, cookChoices, designChoices, toolsChoices } from './triage-issues.mjs';
@@ -82,7 +82,7 @@ const clones = replay ? {} : { 'blocks-engine': args['blocks-engine'], 'static-s
 // transformer. Key the archive by SHA so a retried import cannot reuse stale code.
 const trunkTransformer = path.resolve(args.work, `engine-${trunk}`);
 const transformer = path.join(trunkTransformer, 'php-transformer');
-if (!replay && !fs.existsSync(transformer)) execFileSync('bash', [path.join(here, 'gates', 'merge-onto.sh'), args['blocks-engine'], trunk, trunk, trunkTransformer, ...repos['blocks-engine'].candidate.paths]);
+if (!replay && !fs.existsSync(transformer)) exportEngine(args['blocks-engine'], trunk, trunkTransformer, repos['blocks-engine'].candidate.paths);
 
 const log = (...parts) => console.error('[triage]', ...parts);
 

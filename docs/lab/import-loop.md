@@ -11,7 +11,7 @@ A source is accepted when the homepage and the captured routes that represent it
 - **no fallback or raw-HTML blocks**: no `core/html` blocks (`core_html_block_count`) and no raw-HTML companion blocks (`raw_html_companion_block_count`) standing in for content;
 - **visual parity** with the capture at each width;
 - **live post listings**: a newly published probe appears on page one at 1440 px and on a 390 px touch-enabled iPhone profile (`listing_new_post`; a list that omits the newest posts is a selection and is not probed);
-- **native, editable blocks with no validation errors**: no block Gutenberg reports invalid (`editor_invalid_block`, in post content and in the template and template parts around each page), no unexpected generated block (`non_core_block`; a Blocks Engine `authored-input` for a control no core block holds, a checkbox, radio, date, time, datetime-local, month, week, color, range or file input, is kept by the engine's policy (blocks-engine#6168) and reported as the advisory `non_core_block_no_core_equivalent` with its type counts, while a text-like field (text, email, search, tel, url, number, password or no type) left as `authored-input` still blocks; an in-page `collection-filter` and the parts inside it are the same advisory, because core has no block that filters items already on the page; an `authored-carousel` with more slides than it shows and a way to page them is the same advisory, while one that shows every slide or that nothing moves still blocks; an `authored-select` the importer wired to a product listing's sort or filter parameter is the same advisory, because WooCommerce unregisters its catalog sorting block in the page editor, while a select wired to nothing still blocks), and selection, List View, saved text and Media Library image replacement work in the editor.
+- **native, editable blocks with no validation errors**: no block Gutenberg reports invalid (`editor_invalid_block`, in post content and in the template and template parts around each page), no unexpected generated block (`non_core_block`; a Blocks Engine `authored-input` for a control no core block holds, a checkbox, radio, date, time, datetime-local, month, week, color, range or file input, is kept by the engine's policy (blocks-engine#6168) and reported as the advisory `non_core_block_no_core_equivalent` with its type counts, while a text-like field (text, email, search, tel, url, number, password or no type) left as `authored-input` still blocks; an in-page `collection-filter` and the parts inside it are the same advisory, because core has no block that filters items already on the page; an `authored-carousel` with more slides than it shows and a way to page them is the same advisory, while one that shows every slide or that nothing moves still blocks; an `authored-select` the importer wired to a product listing's sort or filter parameter is the same advisory, because WooCommerce unregisters its catalog sorting block in the page editor, while a select wired to nothing still blocks; a generated `description-list` is the same advisory until a WordPress release ships the core block, which is still experimental (blocks-engine#8432)), and selection, List View, saved text and Media Library image replacement work in the editor.
 
 `evaluate.mjs` reports `verdict: "accepted"` only when no finding has severity `blocker`. Derived, budget-omitted or template-sampling-omitted (`route_omitted_by_template_sampling`) members of a represented template cluster produce one `capture_routes_uncompared` advisory, with counts, URLs and group IDs from the capture's template-group report. They are not treated as independently measured. A route the source itself answers with HTTP 404 (`route_not_found`, a dead sitemap or link entry) is a source limit: it produces one `capture_routes_absent` advisory listing those URLs and is not counted as an unexported route. A popup or choice group the capture could not record whole (`interaction_unreplayable`) produces one `capture_interactions_incomplete` advisory naming each control. A members-only page, which the capture holds as the site's shell with an owner note (`accessGate` in the receipt), has no source to compare with: its visual cells are left out and one `capture_route_gated` advisory names it. A failed render, a route the capture lost, an otherwise unexplained omission or a template group with no successfully captured representative still blocks acceptance.
 
@@ -1519,9 +1519,11 @@ candidate and its published head match although their commits differ:
 - A passing verdict is kept in the pass's evaluation directory (`tools-gate/`).
   Confirm returns it for a head with the same tools files and inputs, and
   measures any other head.
-- The base tools' evaluations of a corpus site are kept in
+- The base tools' first evaluation of a corpus site is kept in
   `<corpus>/.tools-base/`, shared by Cook gates, confirm and `corpus-pr.mjs`,
-  and removed after a week.
+  and removed after a week. If the first comparison finds a difference, both
+  sides run again on the current gate's import so differences between imports
+  can be classified as flaky. The second base evaluation is not cached.
 
 The site evaluation of an unmeasured target runs only what its verdict reads:
 the target's check, on the cells where the pass could not measure that check
@@ -1556,8 +1558,9 @@ not the import. Existing measured corpus findings must stay identical; new findi
 where the base could not measure. A candidate cannot replace a base measurement
 with not-applicable coverage; it may replace a base not-applicable entry whose
 reason is not structural (a legacy string) with a structural one for the same
-check. Each side is evaluated twice (`classifyToolsDifferences`): a difference
-counts only when it holds for both candidate runs against both base runs. One
+check. If the first comparison finds a difference, each side is evaluated again
+(`classifyToolsDifferences`): a difference counts only when it holds for both
+candidate runs against both base runs. One
 that every self-comparison on both sides reports (each side against its own
 second run) is pre-existing on trunk; one that flips between runs is flaky.
 Neither fails a head, and corpus-pr lists both in the status. The site check

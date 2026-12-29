@@ -114,6 +114,12 @@ const keptSelect = (b, slug) => slug === LISTING_SELECT && typeof b.listingParam
 // part outside a `collection-filter` controls nothing and still blocks.
 const COLLECTION_FILTER = 'collection-filter';
 const COLLECTION_FILTER_PARTS = new Set(['field', 'choice', 'choices', 'empty', 'status'].map((part) => `${COLLECTION_FILTER}-${part}`));
+
+// Core's Description List block is merged but experimental and in no WordPress
+// release (WordPress/gutenberg#81728, stabilization in #88912), so the generated
+// editable `description-list` is advisory (blocks-engine#8432). Make it a
+// blocker again when a WordPress release ships the core block.
+const DESCRIPTION_LIST = 'description-list';
 const generatedSlug = (b) => (/^(ssi-[a-z0-9-]+|custom)\//.test(b.name) ? slugStem(b.name.split('/').pop()) : null);
 const keptFilter = (b, slug, blocks) => {
   if (slug === COLLECTION_FILTER) return true;
@@ -131,6 +137,7 @@ export function nonCoreBlockFindings(blocks, rawSlugs = new Set()) {
   const kept = new Map();
   const filter = new Map();
   let carousels = 0;
+  let descriptionLists = 0;
   const selects = new Map();
   for (const { b, slug } of generated) {
     if (keptInput(b, slug)) {
@@ -140,6 +147,10 @@ export function nonCoreBlockFindings(blocks, rawSlugs = new Set()) {
     }
     if (keptCarousel(b, slug)) {
       carousels++;
+      continue;
+    }
+    if (slug === DESCRIPTION_LIST) {
+      descriptionLists++;
       continue;
     }
     if (keptSelect(b, slug)) {
@@ -156,6 +167,7 @@ export function nonCoreBlockFindings(blocks, rawSlugs = new Set()) {
   for (const [subject, count] of blocking) findings.push({ stage: 'editability', check: 'non_core_block', measurement: 'editor', owner_repo: 'blocks-engine', subject, evidence: { count, of: blocks.length } });
   if (kept.size) findings.push({ stage: 'editability', check: 'non_core_block_no_core_equivalent', measurement: 'editor', owner_repo: 'blocks-engine', subject: 'authored-input', evidence: { count: [...kept.values()].reduce((n, c) => n + c, 0), of: blocks.length, types: Object.fromEntries(kept) } });
   if (carousels) findings.push({ stage: 'editability', check: 'non_core_block_no_core_equivalent', measurement: 'editor', owner_repo: 'blocks-engine', subject: CAROUSEL, evidence: { count: carousels, of: blocks.length } });
+  if (descriptionLists) findings.push({ stage: 'editability', check: 'non_core_block_no_core_equivalent', measurement: 'editor', owner_repo: 'blocks-engine', subject: DESCRIPTION_LIST, evidence: { count: descriptionLists, of: blocks.length } });
   if (selects.size) findings.push({ stage: 'editability', check: 'non_core_block_no_core_equivalent', measurement: 'editor', owner_repo: 'blocks-engine', subject: LISTING_SELECT, evidence: { count: [...selects.values()].reduce((n, c) => n + c, 0), of: blocks.length, params: Object.fromEntries(selects) } });
   if (filter.size) findings.push({ stage: 'editability', check: 'non_core_block_no_core_equivalent', measurement: 'editor', owner_repo: 'blocks-engine', subject: COLLECTION_FILTER, evidence: { count: [...filter.values()].reduce((n, c) => n + c, 0), of: blocks.length, parts: Object.fromEntries(filter) } });
   return findings;
