@@ -308,9 +308,13 @@ echo ${served.url}
     const git = (...args) => spawnSync('git', ['-C', path.join(dir, 'trunk'), '-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { encoding: 'utf8' });
     for (const args of [['init', '-q'], ['add', '.'], ['commit', '-qm', 'base']]) assert.equal(git(...args).status, 0);
     // Stand in for npm/Vitest, but execute the same test input against each tree.
-    file('bin/npm', `#!/bin/sh
-[ "$1" = ci ] && exit 0
+    const vitest = file('fixtures/vitest', `#!/bin/sh
+side=\${PWD##*/}
+side=\${side#regression-}
 echo client-test >> ${log}
+${client.failure === 'timeout' ? `[ "$side" = ${client.side} ] && exec ${process.execPath} -e 'setInterval(() => {}, 1000)'` : ':'}
+${client.failure === 'signal' ? `[ "$side" = ${client.side} ] && kill -KILL "$$"` : ':'}
+${client.proof === 'unloadable' ? '[ "$side" = base ] && exit 1' : ':'}
 while [ "$1" != --outputFile ]; do shift; done
 ${process.execPath} -e '
   const fs = require("node:fs");
@@ -319,6 +323,12 @@ ${process.execPath} -e '
   fs.writeFileSync(process.argv[1], JSON.stringify({ numFailedTests: Number(red), testResults: [{ name: require("node:path").resolve(test), assertionResults: [{ fullName: "captures the expected evidence", status: red ? "failed" : "passed" }] }] }));
   process.exitCode = Number(red);
 ' "$2" "$3"
+`, 0o755);
+    file('bin/npm', `#!/bin/sh
+[ "$1" = ci ] || exit 2
+${client.failure === 'install' ? `[ "\${PWD##*/}" = regression-${client.side} ] && exit 1` : ':'}
+mkdir -p node_modules/.bin
+cp "${vitest}" node_modules/.bin/vitest
 `, 0o755);
   }
   const checks = file('checks.mjs', `import fs from 'node:fs';
@@ -353,7 +363,14 @@ export const checkImport = (args, { serve = true } = {}) => whileServed(args, as
   fs.writeFileSync(join(args.out, 'scope.json'), JSON.stringify(selected));
   return { measuredResult: measured, result: measured };
 }, serve);`);
-  const stub = file('stub.mjs', `import { registerHooks } from 'node:module';
+  const stub = file('stub.mjs', `import { registerHooks, syncBuiltinESMExports } from 'node:module';
+${client?.failure === 'timeout' ? `
+import child from 'node:child_process';
+const spawn = child.spawn;
+child.spawn = (command, args, options) => spawn(command, args,
+  command.endsWith('/regression-${client.side}/node_modules/.bin/vitest') ? { ...options, timeout: 100 } : options);
+syncBuiltinESMExports();
+` : ''}
 registerHooks({ resolve: (specifier, context, next) => ((specifier === '../checks.mjs' && context.parentURL?.endsWith('/gates/accept.mjs')) || (specifier.startsWith('file:') && specifier.endsWith('/lab/import-loop/checks.mjs'))
   ? { url: ${JSON.stringify(`file://${checks}`)}, shortCircuit: true } : next(specifier, context)) });`);
   const out = path.join(dir, 'out');
@@ -506,6 +523,28 @@ test('client acceptance attributes differences to the candidate only against the
   });
 });
 
+test('client regression infrastructure failures stop acceptance without a verdict', async (t) => {
+  const cells = [{ route: '/contact/', width: 390 }];
+  const routes = ['/', '/contact/'];
+  const red = evaluation([cell('/', 390), cell('/contact/', 390, [textFailure])], { routes });
+  const green = evaluation(routes.map((route) => cell(route, 390)), { routes });
+  for (const { side, failure, detail, shared } of [
+    { side: 'base', failure: 'install', detail: 'npm ci exited 1' },
+    { side: 'candidate', failure: 'install', detail: 'npm ci exited 1' },
+    { side: 'base', failure: 'timeout', detail: 'vitest timed out' },
+    { side: 'candidate', failure: 'timeout', detail: 'vitest timed out', shared: true },
+    { side: 'base', failure: 'signal', detail: 'vitest killed by SIGKILL' },
+  ]) await t.test(`${failure} on ${side}`, async (t) => {
+    const after = shared ? green : red;
+    const { run, result } = await runAccept(t, { before: { ...red, host: os.hostname() }, cells,
+      client: { proof: 'red', failure, side }, measurements: { after, 'confirm-after': after, 'confirm-before': after } });
+    assert.equal(run.status, 1, run.stdout + run.stderr);
+    assert.equal(result, null, run.stdout + run.stderr);
+    assert.match(run.stderr, new RegExp(`^Error: gate transport failed: client_regression_test: ${side} ${detail}$`, 'm'));
+    assert.match(run.stdout, new RegExp(`phase=acceptance_stopped reason=client_regression_test side=${side}\\n`));
+  });
+});
+
 test('client acceptance uses a red/green test when re-export cannot prove the fix', async (t) => {
   const routes = ['/', '/contact/', '/about/'];
   const green = evaluation(routes.map((route) => cell(route, 390)), { routes });
@@ -518,6 +557,7 @@ test('client acceptance uses a red/green test when re-export cannot prove the fi
     { label: 'a source cell was already unready on the pass', check: 'capture_source_unready', proof: 'red', prior: blind, extra: blind, release: blind, pass: true },
     { label: 'there is no changed test' },
     { label: 'the changed test also passes on base', proof: 'green' },
+    { label: 'the changed test cannot load on base', proof: 'unloadable' },
     { label: 'both exports clear without a test to distinguish them', repeat: true, persists: false },
     { label: 'a visual regression still refuses', check: 'capture_reference_unscoped', proof: 'red', extra: worse },
     { label: 'a regression visible only against the release still refuses', proof: 'red', extra: worse, prior: worse },
@@ -552,7 +592,8 @@ test('client acceptance uses a red/green test when re-export cannot prove the fi
       assert.deepEqual(trunkCells, ['null@*']);
       assert.equal(result.client_regression, 'release_reexport');
     }
-    if (!proof || proof === 'green') assert.match(result.own_reason, /test.*fails on the base.*passes on the candidate/);
+    if (!proof || proof === 'green' || proof === 'unloadable') assert.match(result.own_reason, /test.*fails on the base.*passes on the candidate/);
+    if (proof === 'unloadable') assert.deepEqual(result.own_repro, { before: null, after: null });
     if (repeat) {
       assert.match(result.own_reason, /unchanged client also clears/);
       assert.deepEqual(reused, { status: 1, calls });
