@@ -20,7 +20,7 @@ export function sourceCss(capture, route) {
   try {
     const base = new URL(route, 'https://capture.invalid');
     const file = routeDocument(root, base.pathname);
-    if (!file) return unmeasured;
+    if (!file) return { ...unmeasured, source_status: 'no_source_page' };
     const sheets = [];
     const visit = (node) => {
       const attrs = Object.fromEntries((node.attrs || []).map(({ name, value }) => [name, value]));
@@ -39,6 +39,19 @@ export function sourceCss(capture, route) {
     // A partial capture is not a trustworthy allowance for extra CSS.
     return unmeasured;
   }
+}
+
+// A page the import adds (cart, checkout, account, a shop) has no source page
+// to compare with. Its allowance is the lightest measured page of `alike`, the
+// source pages of its kind, or of every source page when none of those is.
+export function sourceCssOrLightest(capture, route, routes, alike = []) {
+  const own = sourceCss(capture, route);
+  if (own.source_status !== 'no_source_page') return own;
+  for (const candidates of [alike, routes]) {
+    const measured = candidates.map((r) => ({ ...sourceCss(capture, r), source_page: r })).filter((s) => s.source_status === 'measured');
+    if (measured.length) return measured.reduce((a, b) => (b.source_kb < a.source_kb ? b : a));
+  }
+  return own;
 }
 
 // Resolve only URLs served by the active theme, not equally named files
