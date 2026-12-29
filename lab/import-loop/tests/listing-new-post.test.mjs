@@ -18,6 +18,14 @@ after(async () => { await browser?.close(); });
 const title = 'Listing probe fixture';
 const links = '<main><a href="/entry-a/">First</a><a href="/entry-b/">Second</a></main>';
 
+// The older entry's text box lies over the new title in each of these. A
+// collapsed box paints none of it, unless the text is positioned outside it.
+const older = {
+  piled: '<h2 style="position:absolute;top:20px;margin:0">Older entry</h2>',
+  collapsed: '<div style="position:absolute;top:0;height:10px;overflow:hidden"><h2 style="margin:20px 0 0">Older entry</h2></div>',
+  escaped: '<div style="height:10px;overflow:hidden"><h2 style="position:absolute;top:20px;margin:0">Older entry</h2></div>',
+};
+
 async function fixture(t, mode, run) {
   const captureRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'listing-probe-'));
   t.after(() => fs.rmSync(captureRoot, { recursive: true, force: true }));
@@ -56,10 +64,10 @@ async function fixture(t, mode, run) {
       return res.end(JSON.stringify({ id: 4, title }));
     }
     if (req.url === '/journal/' && mode === 'unreachable') res.statusCode = 503;
-    const show = published && ['live', 'archives', 'phone-fixed', 'piled', 'error'].includes(mode);
+    const show = published && ['live', 'archives', 'phone-fixed', 'error'].includes(mode) || mode in older;
     const hide = mode === 'phone-fixed' && /iPhone/.test(req.headers['user-agent']);
     res.setHeader('Content-Type', 'text/html');
-    res.end(`<!doctype html><meta name="viewport" content="width=device-width"><style>@media (hover: none) and (pointer: coarse) { .phone-copy { display: none; } }</style>${show ? `<main class="${hide ? 'phone-copy' : ''}"><h2>${title}</h2>${mode === 'piled' ? '<h2 style="position:absolute;top:20px;margin:0">Older entry</h2>' : '<h2>Older entry</h2>'}</main>` : links}`);
+    res.end(`<!doctype html><meta name="viewport" content="width=device-width"><style>@media (hover: none) and (pointer: coarse) { .phone-copy { display: none; } }</style>${show ? `<main class="${hide ? 'phone-copy' : ''}"><h2>${title}</h2>${older[mode] ?? '<h2>Older entry</h2>'}</main>` : links}`);
   });
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   t.after(() => new Promise(resolve => server.close(resolve)));
@@ -84,7 +92,7 @@ async function fixture(t, mode, run) {
   assert.equal(published, false);
 }
 
-for (const [mode, widths] of [['fixed', [1440, 390]], ['live', []], ['phone-fixed', [390]], ['piled', [1440, 390]], ['archives', []]]) {
+for (const [mode, widths] of [['fixed', [1440, 390]], ['live', []], ['phone-fixed', [390]], ['piled', [1440, 390]], ['collapsed', []], ['escaped', [1440, 390]], ['archives', []]]) {
   test(`${mode} listing reports only missing visible titles`, async (t) => fixture(t, mode, async (measure) => {
     const { result } = await measure();
     assert.equal(result.measured, true);
