@@ -1535,16 +1535,22 @@ tools. An unmeasured target must become measured or structurally inapplicable.
 A measured target (a Cook rerouted it to the tools because the check
 measures it wrongly) must change or disappear on the re-evaluation of the pass:
 fewer occurrences, less excess, or gone. Every other finding and coverage entry
-on the pass must stay as the corpus comparison below reads it, so the target's
-signature is the one allowed difference. The corpus replay applies the same
+on the pass must stay as the corpus comparison below reads it, so only the
+target's signature can change among existing measured findings. The corpus replay applies the same
 rule on every corpus site (`measuredTargetDifferences`, shared by both): when
 the site check ran a measured target, a finding with its signature that is
 removed, or has fewer occurrences or less excess than the base evaluation's, is
 not a difference (a corpus-only gate given a target applies it the same way, below). The target growing, or turning unmeasured, still is. Gates
 without a measured target compare the corpus as below. The tools Cook prompt for a measured
 target states that contract: show the check is wrong and fix the measurement,
-not the import. Existing measured corpus findings must stay identical; new findings are allowed only
-where the base could not measure. A candidate cannot replace a base measurement
+not the import. Existing measured corpus findings must stay identical apart
+from the target exception. A new finding is allowed where the base had a
+measurement gap, or when its measurement (`measurement` or, if absent,
+`check`) appears in neither base findings nor base coverage of any status.
+The tools gate lists findings from previously unknown measurements as
+`newly_measured` in its verdict. New measurement gaps still fail, including
+for previously unknown measurements, and measured coverage cannot be lost.
+A candidate cannot replace a base measurement
 with not-applicable coverage; it may replace a base not-applicable entry whose
 reason is not structural (a legacy string) with a structural one for the same
 check. Each side is evaluated twice (`classifyToolsDifferences`): a difference

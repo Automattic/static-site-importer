@@ -61,7 +61,7 @@ for (const [name, target, base, candidate, pass] of [
   ['measured target with more excess', over, evaluation([over]), evaluation([{ ...over, occurrences: [{ route: '/', evidence: { measure: { value: 130, limit: 90 } } }] }]), false],
   ['measured target removed but another finding changed', wrong, evaluation([wrong, other]), evaluation([{ ...other, occurrences: [] }]), false],
   ['measured target removed but another finding removed', wrong, evaluation([wrong, other]), evaluation(), false],
-  ['measured target removed with a new finding', wrong, evaluation([wrong]), evaluation([other]), false],
+  ['measured target removed with a new finding from a known measurement', wrong, evaluation([wrong], [{ check: other.check, status: 'measured' }]), evaluation([other], [{ check: other.check, status: 'measured' }]), false],
   ['measured target removed with measured coverage lost', wrong, evaluation([wrong], [measuredCoverage]), evaluation(), false],
   ['measured target turned unmeasured', wrong, evaluation([wrong]), evaluation([{ ...wrong, measured: false }]), false],
   ['measured target replaced by not-applicable coverage', wrong, evaluation([wrong]), evaluation([], [na]), false],
@@ -170,7 +170,7 @@ async function gateFixture(t) {
   process.env.PATH = `${bin}:${PATH}`;
   process.env.CALLS = path.join(root, 'calls.log');
   t.after(() => { process.env.PATH = PATH; if (CALLS === undefined) delete process.env.CALLS; else process.env.CALLS = CALLS; });
-  const tree = (dir, name, findings) => {
+  const tree = (dir, name, findings, coverage = []) => {
     const loop = path.join(root, dir, 'lab', 'import-loop');
     fs.mkdirSync(loop, { recursive: true });
     fs.writeFileSync(path.join(loop, 'checks.mjs'), `import fs from 'node:fs'; import path from 'node:path';
@@ -178,7 +178,7 @@ export async function checkImport(inputs) {
   fs.appendFileSync(process.env.CALLS, '${name}\\n');
   if (${JSON.stringify(name)} === 'slow') await new Promise((resolve) => setTimeout(resolve, 5000));
   fs.mkdirSync(inputs.out, { recursive: true });
-  fs.writeFileSync(path.join(inputs.out, 'findings.json'), JSON.stringify({ findings: ${JSON.stringify(findings)}, coverage: [] }));
+  fs.writeFileSync(path.join(inputs.out, 'findings.json'), JSON.stringify(${JSON.stringify({ findings, coverage })}));
 }\n`);
     return path.join(root, dir);
   };
@@ -203,20 +203,46 @@ export async function checkImport(inputs) {
   return { root, tree, corpus, capture, recapture, transformer, passFindings, replay, calls, toolsGate, evaluate, path, fs };
 }
 
+// A new measurement can report findings, but it cannot mask other differences.
+const fresh = { check: 'example_new_check', signature: 'new', occurrences: [{ route: '/' }] };
+const grouped = { ...fresh, check: failure.check, measurement: fresh.check };
+const knownNew = `${fresh.check}: new finding new without a base measurement gap`;
+const failedProbe = { ...fresh, check: 'example_failed_probe', signature: 'failed', measured: false };
+for (const [name, before, after, differences, newlyMeasured, signature] of [
+  ['an unknown measurement is reported, even under a known finding check', evaluation([failure]), evaluation([failure, grouped]), [], [grouped]],
+  ['measured coverage makes a measurement known', evaluation([], [{ check: fresh.check, status: 'measured' }]), evaluation([fresh], [{ check: fresh.check, status: 'measured' }]), [knownNew], []],
+  ['not-applicable coverage makes a measurement known', evaluation([], [{ ...na, check: fresh.check }]), evaluation([fresh]), [knownNew], []],
+  ['a measured finding makes its measurement known', evaluation([{ ...grouped, signature: 'existing' }]), evaluation([{ ...grouped, signature: 'existing' }, fresh]), [knownNew], []],
+  ['an unmeasured finding makes its measurement known outside its cells', evaluation([{ ...gap, measurement: fresh.check, occurrences: [{ route: '/other' }] }]), evaluation([fresh]), [knownNew], []],
+  ['new measurements do not excuse lost coverage', evaluation([], [{ check: failure.check, status: 'measured' }]), evaluation([fresh]), [`${failure.check}: lost measured coverage`], [fresh]],
+  ['new measurements do not excuse an unrelated removal', evaluation([failure]), evaluation([fresh]), [`${failure.check}: changed or removed measured finding ${failure.signature}`], [fresh]],
+  ['a new measurement gap still fails, even alongside a measured finding', evaluation(), evaluation([fresh, failedProbe]), [`${failedProbe.check}: new measurement gap`], [fresh]],
+  ['a new measurement can replace the declared target', evaluation([wrong]), evaluation([grouped]), [], [grouped], wrong.signature],
+]) test(`tools gate, newly measured: ${name}`, async (t) => {
+  const { tree, corpus, capture, transformer, passFindings, replay, toolsGate } = await gateFixture(t);
+  const base = tree('base', 'base', before.findings, before.coverage);
+  const candidate = tree('candidate', 'candidate', after.findings, after.coverage);
+  const target = signature ? { findings: passFindings(before.findings), capture, signature } : {};
+  const result = await toolsGate({ base, candidate, corpus, transformer, replay, ...target });
+  if (signature) assert.deepEqual([result.site.pass, result.site.newly_measured], [true, newlyMeasured]);
+  assert.deepEqual([result.pass, result.corpus[0].differences, result.corpus[0].newly_measured], [!differences.length, differences, newlyMeasured]);
+});
+
 // SSI#3557: every gate shares the base tree's two evaluations of each site.
 test('tools gate: gates share one pair of base evaluations per site and capture', async (t) => {
   const { tree, corpus, recapture, transformer, replay, calls, toolsGate } = await gateFixture(t);
-  const candidate = tree('candidate', 'candidate', [{ check: 'x', signature: 'new', occurrences: [{ route: '/' }] }]);
+  const measured = [{ check: 'x', status: 'measured' }];
+  const candidate = tree('candidate', 'candidate', [{ check: 'x', signature: 'new', occurrences: [{ route: '/' }] }], measured);
   const gate = (base) => toolsGate({ base, candidate, corpus, transformer, replay });
   const count = (log) => ['base', 'candidate'].map((name) => log.filter((line) => line === name).length);
   // The second gate runs from another checkout of the same tools.
-  for (const base of [tree('base', 'base', []), tree('base-again', 'base', [])]) {
+  for (const base of [tree('base', 'base', [], measured), tree('base-again', 'base', [], measured)]) {
     const result = await gate(base);
     assert.deepEqual(result.corpus[0].differences, ['x: new finding new without a base measurement gap']);
   }
   assert.deepEqual(count(calls()), [2, 4]);
   recapture(2);
-  await gate(tree('base', 'base', []));
+  await gate(tree('base', 'base', [], measured));
   assert.deepEqual(count(calls()), [2, 2], 'a recaptured site is measured again');
 });
 
@@ -590,7 +616,8 @@ export async function checkImport(inputs) {
   };
   try {
     const result = await toolsGate({ base, candidate, corpus: root, transformer: root, replay });
-    assert.deepEqual(result.corpus[0].differences, ['lib_check: new finding from-lib without a base measurement gap']);
+    assert.equal(result.pass, true);
+    assert.deepEqual(result.corpus[0].newly_measured.map((f) => f.signature), ['from-lib']);
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
 
@@ -637,7 +664,7 @@ for (const [name, corpusAfter, pass, gate = 'measured'] of [
     fs.writeFileSync(path.join(dir, 'checks.mjs'), `import fs from 'node:fs'; import path from 'node:path';
 export async function checkImport(inputs) {
   fs.mkdirSync(inputs.out, { recursive: true });
-  fs.writeFileSync(path.join(inputs.out, 'findings.json'), JSON.stringify({ findings: ${JSON.stringify(byUrl)}[inputs.url], coverage: [] }));
+  fs.writeFileSync(path.join(inputs.out, 'findings.json'), JSON.stringify({ findings: ${JSON.stringify(byUrl)}[inputs.url], coverage: [{ check: '${over.check}', status: 'measured' }] }));
 }\n`);
     return path.join(root, name);
   };
@@ -647,7 +674,7 @@ export async function checkImport(inputs) {
   fs.mkdirSync(path.join(root, 'capture'));
   fs.writeFileSync(path.join(root, 'capture', 'capture-receipt.json'), '{}');
   const findings = path.join(root, 'findings.json');
-  fs.writeFileSync(findings, JSON.stringify({ site: path.join(root, 'pass-site'), url: passUrl, wp_url: 'http://localhost', findings: [wrong, other], coverage: [] }));
+  fs.writeFileSync(findings, JSON.stringify({ site: path.join(root, 'pass-site'), url: passUrl, wp_url: 'http://localhost', findings: [wrong, other], coverage: [{ check: over.check, status: 'measured' }] }));
   const replay = async (mode, args, evaluate) => {
     const dir = fs.mkdtempSync(path.join(root, 'site-'));
     return { sites: [{ site: 'example', unmeasured: [], evaluation: await evaluate({ site: 'example', capture: path.join(root, 'capture'), wp: path.join(dir, 'wp'), url: 'http://localhost', sourceUrl: corpusUrl, dir, env: process.env }) }] };
