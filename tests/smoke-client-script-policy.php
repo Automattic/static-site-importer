@@ -388,6 +388,31 @@ $large_script = Static_Site_Importer_Client_Script_Policy::apply(
 $large_html   = (string) ( $large_script['artifact']['files'][0]['content'] ?? '' );
 $assert( '<main><h1>Bakery</h1><p>Fresh bread.</p></main>' === $large_html, 'large-inline-script-is-dropped-without-erasing-the-page' );
 
+// The class a dropped script gave the root at startup stays, so rules that need it still apply (blocks-engine#10443).
+foreach (
+	array(
+		'added at startup'      => array( '<html lang="en">', "document.documentElement.classList.add('js'); const b=1;", '<html class="js" lang="en">' ),
+		'beside its own class'  => array( '<html class="wide" lang="en">', 'const f=()=>{go()};document.documentElement.classList.add("js","ready")', '<html class="wide js ready" lang="en">' ),
+		'already there'         => array( '<html class="js">', "document.documentElement.classList.add('js')", '<html class="js">' ),
+		'added later'           => array( '<html lang="en">', "b.onclick=()=>{\ndocument.documentElement.classList.add('menu-open')}", '<html lang="en">' ),
+		'added on a condition'  => array( '<html lang="en">', "if(dark)document.documentElement.classList.add('dark')", '<html lang="en">' ),
+	) as $case_label => list( $root_tag, $script_body, $expected_tag )
+) {
+	$root_result = Static_Site_Importer_Client_Script_Policy::apply(
+		array(
+			'files' => array(
+				array(
+					'path'      => 'website/index.html',
+					'mime_type' => 'text/html',
+					'content'   => $root_tag . '<head></head><body><p>Hi</p><script>' . $script_body . '</script></body></html>',
+				),
+			),
+		),
+		array()
+	);
+	$assert( $expected_tag . '<head></head><body><p>Hi</p></body></html>' === ( $root_result['artifact']['files'][0]['content'] ?? '' ), 'startup-root-class: ' . $case_label );
+}
+
 if ( $failures ) {
 	fwrite( STDERR, implode( PHP_EOL, $failures ) . PHP_EOL );
 	exit( 1 );
