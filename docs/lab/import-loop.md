@@ -452,8 +452,11 @@ failed before are listed last. The Cook item carries the first key as `target`
 
 The tools lane always uses Static Site Importer. For a measured finding, a
 measured owner wins. Otherwise the
-existing issue owns the default route and a site-scoped Cook decision can
-redirect it; with no issue, the finding's declared owner is the fallback. A
+existing issue owns the default route; with no issue, the finding's declared
+owner is the fallback. Triage reads the finding's records for this site and
+uses the newest surviving reroute decision, regardless of which issue or
+linked pull request carries it. Guidance and tools fixes still reset the
+history of the issue they apply to. A
 trusted guidance comment can redirect a site by naming its URL and including
 `Decision: reroute <repo>`. The design prompt asks for that exact line;
 `Decision: reroute static-site-importer/lab/import-loop` (or `lab/import-loop`)
@@ -469,8 +472,11 @@ words as a design round (`cookChoices` and `designChoices` in
 note names, under the same tools-fix and guidance rules, and it isn't a failed
 Cook. It does not move a finding back to a repository the finding was already
 rerouted from on that site: that, like a decision the record cannot follow,
-opens a design round, which replaces the ordinary decision and may still send
-the finding back.
+opens a design round on the issue that reported the return. The design Cook
+sees the filtered reports from both records, and can still send the finding
+back. The round replaces the ordinary decision; if it does not reroute, triage
+keeps cooking on the issue that ran the round rather than reviving an older
+reroute from the other record.
 
 A product Cook that finds the import's output correct and the check wrong
 reports `Decision: check-wrong`, followed by why the output is correct, what
@@ -572,7 +578,8 @@ hand-written.
 | Record is `awaiting_release` | `wait` (`awaiting release`) |
 | The finding's own check could not measure one of its cells | `wait` |
 | Linked PR already refuted at the same head and measured bases (and, in the tools lane, the same tools commit) | `wait`; neither triage nor confirm remeasures it |
-| Product finding accepted by design, or design rounds exhausted | `except`; keep near misses, close refuted fixes not shared by active findings |
+| Product finding accepted by design, or design rounds exhausted without a reroute in every round | `except`; keep near misses, close refuted fixes not shared by active findings |
+| Another design round is needed after all allotted rounds ended in reroutes | `wait`; the finding still counts as a blocker |
 | Linked PR not refuted | `confirm_existing` |
 | Issue already scheduled | `wait` |
 | Another finding with the same recorded error or route and vertical shift has a Cook this pass or an open fix | `wait` (`shared_with` names its issue; no Cook attempt is counted) |
