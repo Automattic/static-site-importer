@@ -33,7 +33,7 @@ function resolveAsset(value, base, origin) {
 
 // A srcset URL runs to the first whitespace, not the first comma (notably
 // for data URLs). Trailing commas or commas after descriptors end candidates.
-function* srcsetUrls(value = '') {
+export function* srcsetUrls(value = '') {
   while ((value = value.replace(/^[\t\n\f\r ,]+/, ''))) {
     const url = value.match(/^[^\t\n\f\r ]+/)[0];
     yield url.replace(/,+$/, '');
@@ -72,7 +72,8 @@ function pageInputs(html, pageUrl, origin) {
   return { html: normalizeServed(html, origin), assets };
 }
 
-function cssAssets(css, base, origin) {
+// The URLs a style sheet names in url(), as written.
+export function cssUrls(css) {
   const found = [];
   // Skip comments and standalone strings; URL arguments may be quoted.
   const tokens = /\/\*[\s\S]*?\*\/|"(?:\\[\s\S]|[^"\\])*"|'(?:\\[\s\S]|[^'\\])*'|\burl\(\s*(?:"((?:\\[\s\S]|[^"\\])*)"|'((?:\\[\s\S]|[^'\\])*)'|((?:\\[\s\S]|[^)\\])*?))\s*\)/gi;
@@ -82,11 +83,11 @@ function cssAssets(css, base, origin) {
       const code = parseInt(hex, 16);
       return code && code <= 0x10ffff ? String.fromCodePoint(code) : '\ufffd';
     });
-    const href = resolveAsset(value, base, origin);
-    if (href) found.push(href);
+    if (value) found.push(value);
   }
   return found;
 }
+const cssAssets = (css, base, origin) => cssUrls(css).map((value) => resolveAsset(value, base, origin)).filter(Boolean);
 
 async function fetchServed(url) {
   const response = await fetch(url, { redirect: 'follow', headers: { 'cache-control': 'no-cache' }, signal: AbortSignal.timeout(30_000) });
