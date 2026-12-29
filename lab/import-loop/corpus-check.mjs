@@ -21,9 +21,9 @@ import { useStudio, wordpressVersion } from './studio.mjs';
 import { pooled, running } from './lib.mjs';
 import { splitFlaky } from './flake.mjs';
 import { withLock } from './lock.mjs';
+import { corpusSites, publicReport } from './corpus-sites.mjs';
 import { publicId } from './public-text.mjs';
 
-const KNOWN_SITES = JSON.parse(fs.readFileSync(new URL('./sites.json', import.meta.url), 'utf8'));
 export const CORPUS_NOTE = '<!-- import-loop:corpus-refuted ';
 const NAMES_NOTE = '<!-- import-loop:names-site ';
 
@@ -54,8 +54,9 @@ const refutationNote = (comments, marker, head) => {
 export function corpusRefutation(comments, head, corpus) {
   const regressed = refutationNote(comments, CORPUS_NOTE, head)?.regressed ?? null;
   if (!corpus || !regressed) return regressed;
+  const known = corpusSites(corpus);
   const current = regressed.filter(({ site, capture }) => {
-    try { return !capture || capture === captureIdentity(path.join(corpus, site, 'capture')); }
+    try { return !capture || capture === captureIdentity(path.join(corpus, site, 'capture'), known[site]?.routes); }
     catch { return true; } // An unreadable capture is not evidence of a recapture.
   });
   return current.length ? current : null;
@@ -158,8 +159,13 @@ export function recheckedCells(headAgain, baseAgain) {
   ];
 }
 
-const parsed = (run) => {
-  try { return JSON.parse(String(run.stdout || '').trim().split('\n').at(-1)); } catch { return { sites: [], unmeasured: [`corpus.mjs exit ${run.status}: ${String(run.stderr || run.stdout || '').trim().slice(-300)}`] }; }
+const parsed = (run, known) => {
+  try { return JSON.parse(String(run.stdout || '').trim().split('\n').at(-1)); }
+  catch {
+    // Redact before clipping so a truncated URL cannot leave a host fragment.
+    const { unmeasured: [detail] } = publicReport(known, { unmeasured: [String(run.stderr || run.stdout || '').trim()] });
+    return { sites: [], unmeasured: [`corpus.mjs exit ${run.status}: ${detail.slice(-300)}`] };
+  }
 };
 
 // Failures of the recording's own setup (playwright.mjs, or the whole run),
@@ -179,18 +185,15 @@ const baselinedSites = (baseline, sites) => fs.readdirSync(baseline).filter((f) 
 // The selected corpus sites with no baseline: of `sites`, or of every site the
 // corpus holds or a recording listed (`unmeasured`, each `<site>: <reason>`).
 function unbaselinedSites(root, baseline, sites, unmeasured = []) {
-  const selected = sites ? sites.split(',') : [...fs.readdirSync(root).filter((s) => KNOWN_SITES[s]), ...unmeasured.map((u) => u.split(': ')[0])];
+  const known = corpusSites(root);
+  const selected = sites ? sites.split(',') : [...fs.readdirSync(root).filter((s) => known[s]), ...unmeasured.map((u) => u.split(': ')[0])];
   const have = baselinedSites(baseline);
   return [...new Set(selected)].filter((s) => !have.includes(s)).sort();
 }
 
-// A site recaptured since this baseline was recorded (corpus.mjs recapture)
-// has a baseline from its previous capture, and one measured on another
-// WordPress version than the loop's (studio.mjs wordpressVersion), or with
-// another PHP build than `php` or no instruction count, needs a rebaseline. Each
-// is recorded again, with the sites in `retry` (lost to a setup failure); one
-// that cannot be is dropped from the baseline and listed with the reason among
-// its unmeasured sites, never replayed against the old cells nor left out silently.
+// Re-record baselines with a different capture, route selection, WordPress
+// version or PHP build, along with sites newly added or lost to a setup failure
+// (`retry`). Drop stale baselines that could not be replaced and report why.
 function rerecordStale({ root, baseline, recorded, sites, recordRun, triage, log, wordpress, php, retry = [] }) {
   const stale = staleBaselines(root, baseline, baselinedSites(baseline, sites), wordpress, php);
   const again = [...stale, ...retry];
@@ -200,7 +203,7 @@ function rerecordStale({ root, baseline, recorded, sites, recordRun, triage, log
     return [site, !wordpressMatches(expected, wordpress) ? `measured on another WordPress version than ${wordpress} (rebaseline)` : !phpMatches(expected, php) ? `not counted with PHP ${php} (rebaseline)` : 'recaptured'];
   }));
   const why = (site) => reasons.get(site), rebaselined = stale.filter((site) => why(site) !== 'recaptured');
-  log(`corpus baseline ${path.basename(baseline)}: ${again.map((site) => `${site} ${why(site) || 'lost to a setup failure'}`).join(', ')}; recording again`);
+  log(`corpus baseline ${path.basename(baseline)}: ${again.map((site) => `${site} ${why(site) || 'without a baseline'}`).join(', ')}; recording again`);
   const result = recordRun('record', ['--blocks-engine', triage.transformer, '--baseline', baseline, '--sites', again.join(',')]);
   const lostStale = staleBaselines(root, baseline, stale, wordpress, php);
   for (const site of lostStale) fs.rmSync(path.join(baseline, `${site}.json`), { force: true });
@@ -226,12 +229,13 @@ export async function corpusCheck({ corpus, sites, triage, here, log, heads, run
   const wordpress = triage.reimport.wordpress || wordpressVersion();
   const env = { ...process.env, SSI_ZIP: triage.reimport.ssi_zip, IMPORT_LOOP_STUDIO: useStudio(triage.reimport.studio), IMPORT_LOOP_WP_VERSION: wordpress };
   const argv = (mode, extra) => [path.join(here, 'corpus.mjs'), mode, '--corpus', root, ...extra, ...(replayOut ? ['--out', replayOut, '--keep-failures'] : [])];
+  const known = corpusSites(root);
   const kept = (result) => {
     if (result.kept_path) onKept(result.kept_path);
     return result;
   };
-  const recordRun = (mode, extra) => kept(runCorpus ? runCorpus(mode, extra) : parsed(spawnSync('node', argv(mode, extra), { env, encoding: 'utf8', maxBuffer: 256 << 20 })));
-  const corpusRun = async (mode, extra) => kept(runCorpus ? await runCorpus(mode, extra) : parsed(await running('node', argv(mode, extra), { env })));
+  const recordRun = (mode, extra) => kept(runCorpus ? runCorpus(mode, extra) : parsed(spawnSync('node', argv(mode, extra), { env, encoding: 'utf8', maxBuffer: 256 << 20 }), known));
+  const corpusRun = async (mode, extra) => kept(runCorpus ? await runCorpus(mode, extra) : parsed(await running('node', argv(mode, extra), { env }), known));
   const measured = heads.filter((h) => !h.skip);
   const summary = { status: 'checked', heads: heads.filter((h) => h.skip).map((h) => ({ pr: h.key, skipped: h.skip })) };
   if (!measured.length) return { summary };
@@ -242,7 +246,11 @@ export async function corpusCheck({ corpus, sites, triage, here, log, heads, run
   withLock(`${baseline}.lock`, () => {
     if (fs.existsSync(recorded)) {
       const prior = JSON.parse(fs.readFileSync(recorded, 'utf8')).unmeasured || [];
-      const retry = unbaselinedSites(root, baseline, sites, prior).filter((site) => prior.some((u) => u.startsWith(`${site}: `) && SETUP_FAILURE.test(u)));
+      const retry = unbaselinedSites(root, baseline, sites, prior).filter((site) => {
+        // A site added since the recording is in neither list.
+        const reason = prior.find((u) => u.startsWith(`${site}: `));
+        return known[site] && (!reason || SETUP_FAILURE.test(reason));
+      });
       rerecordStale({ root, baseline, recorded, sites, recordRun, triage, log, wordpress, retry });
       return;
     }

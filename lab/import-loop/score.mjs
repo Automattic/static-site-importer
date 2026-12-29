@@ -9,7 +9,7 @@
 // are pruned, and run entries and shared source observations unused for
 // --max-age-days are removed.
 //
-// Usage: score.mjs --instance <id> --runs <dir> --slug <slug> --iteration <n> [--max-age-days <n>]
+// Usage: score.mjs --instance <id> --runs <dir> --slug <slug> --iteration <n> [--max-age-days <n>] [--corpus <dir>]
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -197,6 +197,16 @@ const line = {
   ...(importFailed ? { import_failed: { signature: importFailed.signature, owner_repo: importFailed.owner_repo, issue_url: importFailed.issue_url, subject: importFailed.subject, culprit: importFailed.bisect?.culprit ?? null, inputs: Object.fromEntries(Object.entries(importFailed.inputs).map(([axis, input]) => [axis, input.id])) } } : {}),
 };
 fs.appendFileSync(board, JSON.stringify(line) + '\n');
+
+// A solved site joins the regression corpus, once, before retention drops what
+// it joins from. The log names it by its public id.
+if (line.solved && args.corpus) {
+  try {
+    const { addCorpusSite } = await import('./corpus-sites.mjs');
+    const joined = addCorpusSite({ corpus: args.corpus, pass, ifMissing: true });
+    if (joined.site) console.error(`[score] corpus: ${JSON.stringify(joined)}`);
+  } catch (error) { console.error(`[score] corpus: did not join: ${error.message}`); }
+}
 
 // The site's current state in one page, rewritten every pass: what still
 // blocks, where each blocker is tracked, and what its last Cook did.

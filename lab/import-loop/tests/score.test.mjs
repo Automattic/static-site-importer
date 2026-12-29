@@ -7,6 +7,8 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { siteId } from '../public-text.mjs';
+import { fileDigest } from '../evaluation-cache.mjs';
 
 const score = new URL('../score.mjs', import.meta.url).pathname;
 
@@ -117,4 +119,37 @@ echo '${JSON.stringify({ data: run })}'
   assert.equal(line.pass_wall_ms, 10_000);
   assert.deepEqual(line.step_times, { tools: { start_ms: 0, end_ms: 2000 }, capture: { start_ms: 2000, end_ms: null }, score: { start_ms: 9000, end_ms: null } });
   assert.deepEqual(line.critical_path, [{ step: 'tools', ms: 2000, share: 0.2 }, { step: 'capture', ms: 7000, share: 0.7 }, { step: 'score', ms: 1000, share: 0.1 }]);
+});
+
+test('a solved site joins the corpus from the capture its pass measured, once', (t) => {
+  const runs = fs.mkdtempSync(path.join(os.tmpdir(), 'score-solved-'));
+  t.after(() => fs.rmSync(runs, { recursive: true, force: true }));
+  const url = 'https://quillmere-bakery.test/', corpus = path.join(runs, 'corpus'), bin = path.join(runs, 'bin');
+  const capture = path.join(runs, 'captures', 'site', 'capture');
+  const write = (file, text, mode) => { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, text, { mode }); };
+  for (const name of ['homeboy', 'studio']) write(path.join(bin, name), '#!/usr/bin/env bash\nexit 1\n', 0o755);
+  const receipt = path.join(capture, 'capture-receipt.json');
+  write(receipt, JSON.stringify({ title: 'Quillmere Bakery', producer: { name: 'data-liberation', version: '1.0.0' }, routes: [{ url, path: 'website/index.html' }] }));
+  write(path.join(capture, 'fidelity-reference.json'), '{}');
+  write(path.join(capture, 'website', 'index.html'), '<title>Quillmere Bakery</title>');
+  const pass = (n, findings) => {
+    fs.mkdirSync(path.join(runs, `site-p${n}`, 'source'), { recursive: true });
+    fs.symlinkSync(capture, path.join(runs, `site-p${n}`, 'source', 'quillmere-bakery.test'));
+    write(path.join(runs, `site-p${n}-eval`, 'findings.json'), JSON.stringify({ url, findings, capture_digest: fileDigest(receipt), visual: [390, 768, 1440].map((width) => ({ route: '/', width, verified: true })) }));
+    const result = spawnSync('node', [score, '--instance', 'wf-test', '--runs', runs, '--slug', 'site', '--iteration', String(n), '--corpus', corpus], {
+      cwd: path.dirname(score), encoding: 'utf8',
+      env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, IMPORT_LOOP_STUDIO: path.join(bin, 'studio'), IMPORT_LOOP_STUDIO_HOME: path.join(runs, 'home'), HOMEBOY_STEP_OUTPUT: path.join(runs, 'step.json') },
+    });
+    assert.equal(result.status, 0, result.stderr);
+    assert.doesNotMatch(result.stderr, /quillmere/i);
+    return result.stderr;
+  };
+  pass(1, [{ signature: 'aaaaaaaaaaaa', severity: 'blocker', check: 'visual_parity', occurrences: [{ route: '/', width: 390 }] }]);
+  assert.equal(fs.existsSync(corpus), false, 'an unsolved site does not join by itself');
+  assert.match(pass(2, []), /"status":"added"/);
+  const id = siteId(url, fs.readFileSync(path.join(runs, 'site-id-secret'), 'utf8').trim());
+  assert.deepEqual(fs.readdirSync(corpus), [id]);
+  assert.deepEqual(fs.readdirSync(path.join(corpus, id)).sort(), ['capture', 'site.json']);
+  assert.equal(fs.lstatSync(path.join(corpus, id, 'capture')).isSymbolicLink(), false);
+  assert.match(pass(3, []), /"status":"present"/);
 });
