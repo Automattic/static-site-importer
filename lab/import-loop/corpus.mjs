@@ -18,6 +18,8 @@ import { captureProvenance } from './provenance.mjs';
 import { STUDIO_WP, deleteSite, stopSite, useWordPress, wordpressVersion } from './studio.mjs';
 import { privateGateEnv } from './gate-env.mjs';
 import { isEntry } from './entry.mjs';
+import { UPLOAD_FILES } from './upload.mjs';
+import { uploadId } from './public-text.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const json = file => JSON.parse(fs.readFileSync(file, 'utf8'));
@@ -203,7 +205,7 @@ export async function replayCorpus(mode, args, evaluate) {
       // no-box-tree withholds box-tree evidence from the import only: the
       // compare still proves the frozen reference from the full capture.
       let input = capture;
-      if (args.variant) {
+      if (args.variant && !uploadId(known[site].url)) {
         input = path.join(dir, 'import-capture');
         fs.cpSync(capture, input, { recursive: true });
         removeTrees(input);
@@ -316,7 +318,7 @@ const CAPTURE_TIMEOUT_MS = 3 * 60 * 60_000;
 // The loop's capture (capture.sh): the latest released client with compare-client.json's arguments.
 export const loopCapture = {
   package: () => checked('bash', [path.join(here, 'capture.sh'), 'package']),
-  run: (pkg, url, scratch) => checked('bash', [path.join(here, 'capture.sh'), 'run', pkg, url, scratch, path.dirname(scratch)], process.env, CAPTURE_TIMEOUT_MS).then(out => out.split('\n').at(-1)),
+  run: (pkg, url, scratch, upload) => checked('bash', [path.join(here, 'capture.sh'), 'run', pkg, url, scratch, path.dirname(scratch), ...(upload ? [upload] : [])], process.env, CAPTURE_TIMEOUT_MS).then(out => out.split('\n').at(-1)),
 };
 
 // The current trunk's baseline directory: the --blocks-engine checkout and the
@@ -382,7 +384,8 @@ async function recaptureSites(args, { corpus, known, sites, client, pkg, capture
     let moved = false, created = false;
     try {
       if (fs.existsSync(siteDir) && fs.existsSync(previous)) throw new Error(`${previous} already exists`);
-      const kept = await capture.run(pkg, known[site].url, path.join(scratch, 'capture'));
+      const upload = uploadId(known[site].url) ? path.join(old, UPLOAD_FILES) : undefined;
+      const kept = await capture.run(pkg, known[site].url, path.join(scratch, 'capture'), upload);
       if (!fs.existsSync(path.join(kept, 'capture-receipt.json'))) throw new Error(`the capture client kept no capture for ${known[site].url}`);
       result.new_client = clientVersion(kept);
       // The new site directory: the new capture, and the previous directory's other files.

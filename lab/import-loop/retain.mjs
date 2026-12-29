@@ -137,11 +137,12 @@ export function retain(runs, slug, keep) {
 // Roots the loop keeps across passes: the loop checkouts, the corpus and the
 // repository clones. The age backstop never removes them.
 // `captures` expires per site instead: by its kept capture's last use.
+// `uploads` holds staged inputs that an active or resumed workflow still names.
 // `corpus-pr` expires per child instead (expireCorpusWork), and `findings` per
 // record once its issues are closed (finding-record.mjs expireRecords).
 export const CORPUS_WORK = 'corpus-pr';
 // The secret behind the sites' public ids stays: a new one would rename every site.
-export const PROTECTED = new Set(['loops', 'corpus', 'clones', 'captures', CORPUS_WORK, RECORDS, SITE_SECRET]);
+export const PROTECTED = new Set(['loops', 'corpus', 'clones', 'captures', 'uploads', CORPUS_WORK, RECORDS, SITE_SECRET]);
 const RECORD = /-(scoreboard\.jsonl|status\.md|imports\.jsonl|loop\.json)$/;
 export const DEFAULT_MAX_AGE_DAYS = 7;
 // Replay output is failure evidence to read soon after its run, and one run can

@@ -41,11 +41,18 @@ bash "$here/stage-importer.sh" "$transformer" "$work/zip"
 (cd "$work/zip" && zip -qr "$work/static-site-importer.zip" static-site-importer)
 
 # A gate input is a read-only snapshot: Studio imports a writable copy.
-cp -R "$capture" "$work/capture"; chmod -R u+w "$work/capture"
+input=$capture; name=
+if [ -f "$capture/.loop-upload-input" ]; then
+  input="$capture/.loop-upload"
+  [ -d "$input" ] || { echo 'reimport: upload snapshot missing' >&2; exit 1; }
+elif [ -f "$capture/capture-receipt.json" ]; then
+  name=$(jq -r 'if (.title | type) == "string" and .title != "" then .title else "Imported Site" end' "$capture/capture-receipt.json")
+fi
+cp -R "$input" "$work/capture"; chmod -R u+w "$work/capture"
 
-# Keep the request beside its capture, outside the web root.
-name=$(jq -r 'if (.title | type) == "string" and .title != "" then .title else "Imported Site" end' "$work/capture/capture-receipt.json")
-jq -n --arg name "$name" '{operation:"apply", name:$name, activate:true, overwrite:true, materialize_dependencies:true, client_script_policy:"inert", retain_replay:true, source:{type:"files", ref:"request-bundle:capture"}}' > "$work/request.json"
+# Keep the request beside its files. For uploads the importer chooses the
+# name as it normally does, without receiving any of the capture's metadata.
+jq -n --arg name "$name" '{operation:"apply", activate:true, overwrite:true, materialize_dependencies:true, client_script_policy:"inert", retain_replay:true, source:{type:"files", ref:"request-bundle:capture"}} + (if $name == "" then {} else {name:$name} end)' > "$work/request.json"
 
 # A site registered at this path before (an earlier run) is dropped first:
 # Studio creates a site only in a new directory.
