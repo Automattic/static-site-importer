@@ -27,7 +27,7 @@ updater() {
 }
 case $cmd in
   'site create') mkdir -p "$path"; echo "site create \${args[*]}" >> "$FAKE_STUDIO_LOG" ;;
-  'wp --path='*) echo "wp \${args[0]} \${args[1]} updater=$(updater)" >> "$FAKE_STUDIO_LOG"; echo '{"status":"imported"}' ;;
+  'wp --path='*) echo "wp \${args[0]} \${args[1]} updater=$(updater)" >> "$FAKE_STUDIO_LOG"; if [ "\${args[0]}" = config ]; then echo '""'; else echo '{"status":"imported"}'; fi ;;
   'site start') echo "site start updater=$(updater)" >> "$FAKE_STUDIO_LOG" ;;
   'site status') echo '{"siteUrl": "http://127.0.0.1:9/"}' ;;
   'site stop' | 'site delete') ;;

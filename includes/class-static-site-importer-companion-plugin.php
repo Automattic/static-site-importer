@@ -1684,12 +1684,14 @@ if ( preg_match_all( '/\s+(aria-[a-z][a-z0-9-]*)\s*=\s*(?:"[^"]*"|\'[^\']*\'|[^\
 $svg_paint = array_merge(
 	$svg_global,
 	array(
-		'clip-path' => true, 'mask' => true,
+		'clip-path' => true, 'mask' => true, 'marker-end' => true, 'marker-mid' => true, 'marker-start' => true,
 		'fill' => true, 'fill-opacity' => true, 'fill-rule' => true, 'opacity' => true, 'stroke' => true,
 		'stroke-dasharray' => true, 'stroke-dashoffset' => true, 'stroke-linecap' => true, 'stroke-linejoin' => true,
 		'stroke-miterlimit' => true, 'stroke-opacity' => true, 'stroke-width' => true, 'transform' => true, 'vector-effect' => true,
 	)
 );
+// A gradient's href only ever holds a local fragment by now.
+$svg_gradient = array_merge( $svg_global, array( 'gradienttransform' => true, 'gradientunits' => true, 'href' => true, 'spreadmethod' => true ) );
 // Match Blocks Engine's passive filter vocabulary, excluding feImage: it can
 // fetch external resources. No URL-bearing attributes are added here.
 $svg_filter_attributes = array_merge( $svg_global, array_fill_keys( array(
@@ -1738,7 +1740,9 @@ $output = wp_kses(
 		'video' => array_merge( $global, array( 'autoplay' => true, 'controls' => true, 'height' => true, 'loop' => true, 'muted' => true, 'playsinline' => true, 'poster' => true, 'preload' => true, 'src' => true, 'width' => true ) ),
 		'audio' => array_merge( $global, array( 'autoplay' => true, 'controls' => true, 'loop' => true, 'muted' => true, 'preload' => true, 'src' => true ) ),
 		'svg' => array_merge( $svg_global, array( 'fill' => true, 'focusable' => true, 'height' => true, 'preserveaspectratio' => true, 'stroke' => true, 'viewbox' => true, 'width' => true, 'xmlns' => true, 'xmlns:xlink' => true ) ),
-		'defs' => $svg_global, 'symbol' => array_merge( $svg_global, array( 'viewbox' => true ) ), 'lineargradient' => array_merge( $svg_global, array( 'gradientunits' => true, 'x1' => true, 'x2' => true, 'y1' => true, 'y2' => true ) ), 'radialgradient' => array_merge( $svg_global, array( 'cx' => true, 'cy' => true, 'r' => true ) ), 'stop' => array_merge( $svg_global, array( 'offset' => true, 'stop-color' => true, 'stop-opacity' => true ) ), 'clippath' => array_merge( $svg_global, array( 'clippathunits' => true, 'transform' => true ) ), 'mask' => array_merge( $svg_global, array( 'height' => true, 'maskcontentunits' => true, 'maskunits' => true, 'width' => true, 'x' => true, 'y' => true ) ), 'use' => array_merge( $svg_global, array( 'href' => true, 'xlink:href' => true ) ),
+		'defs' => $svg_global, 'symbol' => array_merge( $svg_global, array( 'viewbox' => true ) ), 'lineargradient' => array_merge( $svg_gradient, array( 'x1' => true, 'x2' => true, 'y1' => true, 'y2' => true ) ), 'radialgradient' => array_merge( $svg_gradient, array( 'cx' => true, 'cy' => true, 'fr' => true, 'fx' => true, 'fy' => true, 'r' => true ) ), 'stop' => array_merge( $svg_global, array( 'offset' => true, 'stop-color' => true, 'stop-opacity' => true ) ), 'clippath' => array_merge( $svg_global, array( 'clippathunits' => true, 'transform' => true ) ), 'mask' => array_merge( $svg_global, array( 'height' => true, 'maskcontentunits' => true, 'maskunits' => true, 'width' => true, 'x' => true, 'y' => true ) ), 'use' => array_merge( $svg_global, array( 'href' => true, 'xlink:href' => true ) ),
+		'pattern' => array_merge( $svg_global, array( 'height' => true, 'href' => true, 'patterncontentunits' => true, 'patterntransform' => true, 'patternunits' => true, 'preserveaspectratio' => true, 'viewbox' => true, 'width' => true, 'x' => true, 'y' => true ) ),
+		'marker' => array_merge( $svg_global, array( 'markerheight' => true, 'markerunits' => true, 'markerwidth' => true, 'orient' => true, 'preserveaspectratio' => true, 'refx' => true, 'refy' => true, 'viewbox' => true ) ),
 		'filter' => array_merge( $svg_global, array( 'color-interpolation-filters' => true, 'filterunits' => true, 'height' => true, 'primitiveunits' => true, 'width' => true, 'x' => true, 'y' => true ) ),
 		'g' => $svg_paint,
 		'path' => array_merge( $svg_paint, array( 'd' => true ) ),

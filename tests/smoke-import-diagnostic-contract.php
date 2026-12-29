@@ -666,8 +666,8 @@ $providerless_form_report['diagnostics'] = array( $normalized_form_fallback );
 Static_Site_Importer_Quality_Gates::reconcile_provider_materialized_fallbacks( $providerless_form_report, array( $providerless_receipt ) );
 $assert( 1 === ( $providerless_form_report['quality']['fallback_count'] ?? 0 ) && 'unresolved' === ( $providerless_form_report['quality_resolutions']['resolutions'][0]['state'] ?? '' ), 'form-fallback-requires-provider-resolved-persisted-receipt' );
 
-// BusyBears' captured contract has four source fallbacks without a producer
-// identity. Two have persisted provider receipts; the two declined forms must
+// A captured site with contact and quote forms has four source fallbacks
+// without a producer identity. Two have persisted provider receipts; the two declined forms must
 // remain unresolved rather than receiving a synthetic receipt.
 $captured_form_fallbacks = array();
 $captured_form_receipts  = array();

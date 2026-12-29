@@ -15,6 +15,9 @@ if ( ! class_exists( 'Static_Site_Importer_Receipt_Projection' ) ) {
 	require_once __DIR__ . '/class-static-site-importer-receipt-projection.php';
 }
 
+if ( ! class_exists( 'Static_Site_Importer_Materialize_Timings' ) ) {
+	require_once __DIR__ . '/class-static-site-importer-materialize-timings.php';
+}
 if ( ! class_exists( 'Static_Site_Importer_Journaled_Report_Writer' ) ) {
 	require_once __DIR__ . '/class-static-site-importer-journaled-report-writer.php';
 }
@@ -130,6 +133,7 @@ class Static_Site_Importer_Theme_Generator {
 		$gutenberg_gaps        = $compiled_import['gutenberg_gaps'];
 		$companion_payload     = $compiled_import['companion_payload'];
 		$theme_materialization = $compiled_import['theme_materialization'];
+		Static_Site_Importer_Materialize_Timings::enter( 'materialize.plan_preparation' );
 		$lifecycle = Static_Site_Importer_Entity_Materializer_Registry::plan_runtime_lifecycle( $plan, $args );
 		if ( is_wp_error( $lifecycle ) ) {
 			return $lifecycle;
@@ -344,6 +348,7 @@ class Static_Site_Importer_Theme_Generator {
 
 	/** Project one completed canonical lifecycle into the compatibility result envelope. */
 	private static function project_materialization_result( array $result, array $args ) {
+		Static_Site_Importer_Materialize_Timings::enter( 'materialize.report' );
 		try {
 			return self::public_result_from_wordpress_site_plan_receipt( $result['receipt'], $args, $result['lifecycle'], $result['dependencies'], $result['entities'] );
 		} catch ( Throwable $error ) {

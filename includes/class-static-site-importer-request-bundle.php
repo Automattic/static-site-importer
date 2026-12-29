@@ -8,7 +8,9 @@
 use Automattic\BlocksEngine\PhpTransformer\Support\HtmlTagScanner;
 use Automattic\BlocksEngine\PhpTransformer\Support\StyleTagScanner;
 
+require_once __DIR__ . '/class-static-site-importer-box-tree-binding.php';
 require_once __DIR__ . '/class-static-site-importer-deferred-media-stage.php';
+require_once __DIR__ . '/class-static-site-importer-site-identity.php';
 
 /**
  * Resolves `request-bundle:` source references beside an import request and
@@ -335,6 +337,7 @@ final class Static_Site_Importer_Request_Bundle {
 		}
 		$files           = array();
 		$paths           = array();
+		$rewrites        = array();
 		$total_bytes     = 0;
 		$media_bytes     = 0;
 		$report_bytes    = 0;
@@ -441,10 +444,14 @@ final class Static_Site_Importer_Request_Bundle {
 					),
 				);
 				if ( $deferred && preg_match( '/\.html?$/i', $relative ) ) {
+					$content = Static_Site_Importer_Deferred_Media_Stage::source_references( (string) file_get_contents( $absolute ), $deferred ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Bounded document only; never media bytes.
+
 					$files[ array_key_last( $files ) ] = array(
 						'path'    => $relative,
-						'content' => Static_Site_Importer_Deferred_Media_Stage::source_references( (string) file_get_contents( $absolute ), $deferred ), // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Bounded document only; never media bytes.
+						'content' => $content,
 					);
+					// Sidecars name documents by artifact path, under `website/`.
+					$rewrites[ str_starts_with( $relative, 'website/' ) ? $relative : 'website/' . $relative ] = array( $digest, hash( 'sha256', $content ) );
 				}
 				if ( $report ) {
 					$report_bytes += $bytes;
@@ -467,7 +474,7 @@ final class Static_Site_Importer_Request_Bundle {
 			return self::report_total_error( $report_bytes, $limits['max_report_total_bytes'] );
 		}
 		usort( $files, static fn( array $left, array $right ): int => strcmp( $left['path'], $right['path'] ) );
-		return array(
+		$bundle = array(
 			'files'           => $files,
 			'compiler_limits' => array(
 				'max_files'              => count( $files ) - $media_files + count( $generated_files ),
@@ -495,6 +502,9 @@ final class Static_Site_Importer_Request_Bundle {
 				}
 			},
 		);
+		// Capture box-tree evidence follows the documents whose media links changed.
+		$bundle['files'] = Static_Site_Importer_Box_Tree_Binding::carry( $files, $rewrites, $bundle['payload_reader'] );
+		return $bundle;
 	}
 
 	/**
@@ -542,6 +552,23 @@ final class Static_Site_Importer_Request_Bundle {
 		$json = is_array( $stat ) && (int) $stat['size'] <= self::CAPTURE_RECEIPT_MAX_BYTES ? $zip->getFromName( 'capture-receipt.json' ) : false;
 		$zip->close();
 		return is_string( $json ) ? static_site_importer_cli_decode_capture_receipt( $json ) : null;
+	}
+
+	/**
+	 * The entry document HTML of a capture directory.
+	 *
+	 * @param string              $directory Capture directory.
+	 * @param array<string,mixed> $receipt   Its capture receipt.
+	 * @return string Empty when the entry document cannot be read.
+	 */
+	private static function capture_entry_html( string $directory, array $receipt ): string {
+		$root  = is_string( $receipt['websiteRoot'] ?? null ) ? trim( $receipt['websiteRoot'], '/' ) : 'website';
+		$entry = Static_Site_Importer_Site_Identity::normalize_route_path( is_string( $receipt['entrypoint'] ?? null ) ? $receipt['entrypoint'] : $root . '/index.html' );
+		if ( '' === $entry ) {
+			return '';
+		}
+		$path = $directory . DIRECTORY_SEPARATOR . $entry;
+		return is_file( $path ) && ! is_link( $path ) && filesize( $path ) <= self::CAPTURE_RECEIPT_MAX_BYTES ? (string) file_get_contents( $path ) : ''; // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Reads a bounded operator-staged capture document.
 	}
 
 	/**
@@ -631,14 +658,14 @@ final class Static_Site_Importer_Request_Bundle {
 	/**
 	 * The capture-root-relative report paths a capture receipt declares.
 	 *
-	 * Returns null when the directory is not a capture or its receipt declares
+	 * Returns null when the source is not a capture or its receipt declares
 	 * no `reports`; otherwise the safe-relative paths, normalized by the same
 	 * rules as a caller's `metadata.reports`.
 	 *
+	 * @param array<string,mixed>|null $receipt Capture receipt of a directory or ZIP.
 	 * @return array<int,string>|null
 	 */
-	private static function capture_receipt_reports( string $directory ): ?array {
-		$receipt = static_site_importer_cli_capture_receipt( $directory );
+	public static function capture_receipt_reports( ?array $receipt ): ?array {
 		if ( ! is_array( $receipt['reports'] ?? null ) ) {
 			return null;
 		}
@@ -700,7 +727,7 @@ final class Static_Site_Importer_Request_Bundle {
 			}
 			// A raw capture directory names its evidence sidecars in the receipt;
 			// a caller-declared `metadata.reports` always wins over it.
-			$capture_reports = ! isset( $metadata['reports'] ) ? self::capture_receipt_reports( $capture_root ) : null;
+			$capture_reports = ! isset( $metadata['reports'] ) ? self::capture_receipt_reports( static_site_importer_cli_capture_receipt( $capture_root ) ) : null;
 			if ( null !== $capture_reports ) {
 				$metadata['reports'] = $capture_reports;
 				$report_root         = $capture_root;
@@ -710,6 +737,15 @@ final class Static_Site_Importer_Request_Bundle {
 			$capture_source_url = self::capture_receipt_source_url( $capture_root );
 			if ( '' !== $capture_source_url && ! isset( $metadata['provenance']['source_url'] ) ) {
 				$metadata['provenance'] = array( 'source_url' => $capture_source_url ) + ( isset( $metadata['provenance'] ) && is_array( $metadata['provenance'] ) ? $metadata['provenance'] : array() );
+			}
+		}
+		// The title the capture recorded names the site; a caller-declared one
+		// always wins over it.
+		if ( isset( $capture_root ) && empty( $input['site_title'] ) ) {
+			$receipt    = static_site_importer_cli_capture_receipt( $capture_root );
+			$site_title = is_string( $receipt['title'] ?? null ) ? Static_Site_Importer_Site_Identity::site_title_from_capture_title( trim( $receipt['title'] ), self::capture_entry_html( $capture_root, $receipt ) ) : '';
+			if ( '' !== $site_title ) {
+				$input['site_title'] = $site_title;
 			}
 		}
 		$queue_root = isset( $capture_root ) ? $capture_root : dirname( $resolved_path );

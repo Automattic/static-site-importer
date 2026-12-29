@@ -104,12 +104,13 @@ foreach ( array( false, true ) as $multiple ) {
 		? ! str_contains( $overlay['css'], ':checked' )
 		: 'background:#111!important;border:2px solid #111!important;color:#fff!important' === $rule( $overlay['css'], $option_class . ':has(> input:checked)' ) && str_contains( $rule( $overlay['editor_css'], $option_class ), 'background:#111!important;border:2px solid #111!important;color:#fff!important' ) && ! str_contains( $rule( $overlay['editor_css'], $other_class ), '#111' );
 }
-// Suppression removes the child and its null slot, not its source ancestors.
+// Suppression removes the child and its null slot, not its source ancestors: the
+// emptied wrapper is still an item of its row, as it is in the source.
 $hidden = $validated['forms'][0];
 $hidden['controls'][3]['type'] = 'hidden';
 $hidden_row = Static_Site_Importer_Form_Seeder::seed( array( 'forms' => array( $hidden ) ) )['forms'][0];
 $hidden_tree = parse_blocks( $hidden_row['block_markup'] )[0]['innerBlocks'][0];
-$checks['hidden bookkeeping dropped without dropping row'] = 'mapped' === $hidden_row['status'] && 2 === count( $hidden_tree['innerBlocks'][2]['innerBlocks'] );
+$checks['hidden bookkeeping dropped without dropping row'] = 'mapped' === $hidden_row['status'] && 3 === count( $hidden_tree['innerBlocks'][2]['innerBlocks'] ) && array() === $hidden_tree['innerBlocks'][2]['innerBlocks'][0]['innerBlocks'];
 // Incomplete producer trees are explicitly declined through the public seeder.
 $partial = $validated['forms'][0];
 unset( $partial['readable_blocks'][0]['innerBlocks'][2]['innerBlocks'][0]['innerBlocks'][0]['form_control_index'] );

@@ -1,15 +1,22 @@
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
+import { gzipSync } from 'node:zlib';
 import { isEntry } from './entry.mjs';
 
 const sha = /^[a-f0-9]{64}$/;
 const emptyDigest = createHash('sha256').digest('hex');
+// What may be left of a finding after a fix that does not clear it: at most this
+// share of its occurrences or excess, or of a replayed measurement. A smaller
+// change is within what two runs of the same code differ by.
+export const IMPROVED_RATIO = 0.8;
+// The most of `before` (to three decimals) that still counts as improved.
+export const mostLeft = (before) => Math.floor(Math.round(before * 1000) * IMPROVED_RATIO) / 1000;
 const positive = (n) => Number.isFinite(n) && n > 0;
 
 export function replayTarget(check, evidence) {
   const limit = evidence?.measure?.limit;
-  const ratio = evidence?.replay_ratio ?? 0.8;
+  const ratio = evidence?.replay_ratio ?? IMPROVED_RATIO;
   if (!positive(limit) || !positive(ratio) || ratio >= 1) return null;
   const outputChange = evidence.replay_output_change;
   const criteria = { limit, ratio, ...(outputChange ? { outputChange } : {}) };
@@ -45,8 +52,9 @@ export function replayVerdict(target, base, candidate, unchanged = false) {
 // Upstream currently prepares an artifact unconditionally. Replace only its
 // input setup and pass the retained payload reader into the existing benchmark
 // call. Keep timing, compilation and hashing in the same pinned driver for
-// BOTH arms; fail closed if upstream changes the adapter points.
-export function preparedBenchmark(source) {
+// BOTH arms; fail closed if upstream changes the adapter points. `after` is PHP
+// to run once the driver has printed its measurements (gates/compile-routes.sh).
+export function preparedBenchmark(source, after = '') {
   const begin = source.indexOf('$transformerRoot = ');
   const end = source.indexOf('$profiler = null;');
   const call = '$compiler->compilePreparedPages($shared, array_values($pages))';
@@ -56,7 +64,7 @@ require getenv('IMPORT_LOOP_PREPARED_PAGE');
 $compiler = new \\Automattic\\BlocksEngine\\PhpTransformer\\ArtifactCompiler\\ArtifactCompiler();
 [$shared, $pages, $reader] = import_loop_prepared_page($argv[1], $argv[2]);
 
-` + source.slice(end).replace(call, `${call.slice(0, -1)}, $reader)`);
+` + source.slice(end).replace(call, `${call.slice(0, -1)}, $reader)`) + after;
 }
 
 export function stageReplayRun(source, dest, target) {
@@ -76,10 +84,49 @@ export function stageReplayRun(source, dest, target) {
   }
 }
 
+// Opaque media by its captured name. Anything else, all text included, is kept.
+const media = /\.(?:avif|bmp|gif|ico|jpe?g|png|tiff?|webp|m4v|mov|mp4|ogv|webm|m4a|mp3|ogg|wav|eot|otf|ttf|woff2?|pdf)$/i;
+
+/**
+ * Remove the largest media payloads from a staged run until its archive is
+ * about `excess` bytes smaller, and name them in payloads/left-out.json for
+ * gates/prepared-page.php. Returns how many files it removed.
+ */
+export function leaveOutMedia(run, excess) {
+  const shards = path.join(run, 'artifact-files');
+  // Equal payloads are one copy in the archive: only removing them all saves anything.
+  const contents = new Map();
+  for (const name of fs.existsSync(shards) ? fs.readdirSync(shards) : []) {
+    const { file } = JSON.parse(fs.readFileSync(path.join(shards, name), 'utf8'));
+    const reference = file.payload_reference ?? file.payload?.reference;
+    if (!reference) continue;
+    const relative = `payloads/${createHash('sha256').update(reference.id).digest('hex')}.bin`;
+    if (!fs.existsSync(path.join(run, relative))) continue;
+    if (!contents.has(reference.sha256)) contents.set(reference.sha256, { bytes: reference.bytes, files: new Map(), opaque: true });
+    const content = contents.get(reference.sha256);
+    content.files.set(relative, file.path);
+    content.opaque &&= media.test(file.path);
+  }
+  const list = path.join(run, 'payloads/left-out.json');
+  const leftOut = fs.existsSync(list) ? JSON.parse(fs.readFileSync(list, 'utf8')) : {};
+  let removed = 0;
+  for (const { files } of [...contents.values()].filter(({ opaque }) => opaque).sort((a, b) => b.bytes - a.bytes)) {
+    if (excess <= 0) break;
+    excess -= gzipSync(fs.readFileSync(path.join(run, files.keys().next().value))).length;
+    for (const [relative, source] of files) {
+      fs.rmSync(path.join(run, relative));
+      leftOut[relative] = source;
+      removed++;
+    }
+  }
+  if (removed) fs.writeFileSync(list, JSON.stringify(leftOut));
+  return removed;
+}
+
 if (isEntry(import.meta.url)) {
   const [command, ...args] = process.argv.slice(2);
   const read = (file) => JSON.parse(fs.readFileSync(file, 'utf8'));
-  if (command === 'benchmark') fs.writeFileSync(args[1], preparedBenchmark(fs.readFileSync(args[0], 'utf8')));
+  if (command === 'benchmark') fs.writeFileSync(args[1], preparedBenchmark(fs.readFileSync(args[0], 'utf8'), args[2]));
   else if (command === 'compare') {
     const verdict = replayVerdict(...args.map(read), process.env.IMPORT_LOOP_UNCHANGED === '1');
     console.log(JSON.stringify(verdict));

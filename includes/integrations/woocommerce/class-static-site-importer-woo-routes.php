@@ -77,6 +77,60 @@ final class Static_Site_Importer_Woo_Routes {
 	}
 
 	/**
+	 * Give the store's own pages their titles in the site language.
+	 *
+	 * WooCommerce creates these pages when it is activated, before the import
+	 * sets the language. A title that is no longer WooCommerce's English one is
+	 * the owner's or the source's and stays; so does every page address.
+	 *
+	 * @param array<mixed> $state  Prepared materialization state.
+	 * @param string       $locale Applied site locale.
+	 * @return array<string,string> New titles by WooCommerce page name.
+	 */
+	public static function translate_page_titles( array &$state, string $locale ): array {
+		$titles = array();
+		if ( ! function_exists( 'wc_get_page_id' ) ) {
+			return $titles;
+		}
+		$file = WP_LANG_DIR . '/plugins/woocommerce-' . $locale . '.mo';
+		if ( ! is_readable( $file ) ) {
+			return $titles;
+		}
+		// The running request cannot switch to a language installed within it.
+		require_once ABSPATH . 'wp-includes/pomo/mo.php';
+		$translations = new MO();
+		$translations->import_from_file( $file );
+		$defaults = array(
+			'shop'      => 'Shop',
+			'cart'      => 'Cart',
+			'checkout'  => 'Checkout',
+			'myaccount' => 'My account',
+		);
+		foreach ( $defaults as $page => $default ) {
+			$id    = (int) wc_get_page_id( $page );
+			$title = (string) $translations->translate( $default, 'Page title' );
+			if ( $id <= 0 || $title === $default || get_post_field( 'post_title', $id, 'raw' ) !== $default ) {
+				continue;
+			}
+			$state['rollback']['post_titles'][ $id ] = $default;
+
+			$updated = wp_update_post(
+				wp_slash(
+					array(
+						'ID'         => $id,
+						'post_title' => $title,
+					)
+				),
+				true
+			);
+			if ( ! is_wp_error( $updated ) ) {
+				$titles[ $page ] = $title;
+			}
+		}
+		return $titles;
+	}
+
+	/**
 	 * Store listings declared with the `shop` role (a listing of the whole
 	 * catalog, or one the catalog names no category or tag for) mapped to the
 	 * store's shop page.

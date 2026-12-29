@@ -8,6 +8,10 @@ Jetpack form materialization prepares normalized controls, topology, provider la
 
 The existing `static_site_importer_form_receipt_loss_accepted` waiver filter receives the complete proposed emission row, including markup and overlays. When that filter is installed and a loss needs its decision, the plan lazily serializes the proposal and reuses those exact bytes for the final report. Declined proposals remain report evidence and do not become runtime bindings.
 
+A file upload maps to Jetpack's file field only when the site can accept uploads. That field takes its own fixed file types, so an optional upload the source limits with `accept` is left out and reported by name (`jetpack_file_field_accepts_fixed_types`), and the other fields stay editable. A required upload limited the same way keeps the whole form as source HTML.
+
+A form whose producer declares `steps` (`generic/form-steps/v1`) maps to Jetpack's own form steps: one step per declared panel, with Jetpack's progress indicator and navigation. A completion panel becomes the form's confirmation message. When the fields cannot be divided among the declared steps, or the installed Jetpack has no step blocks, the form keeps its flat mapping and records `provider_form_steps_unrepresentable`. Confirmation or navigation content that plain text cannot carry is recorded as `provider_form_step_content_omitted`.
+
 Submitted choice forms can stay editable while still needing a working way to save answers. Those imports complete successfully with a `form_submission_setup_required` finding; their reports explain the setup needed. Forms without a submit control keep their existing handling.
 
 Run `php tests/smoke-form-mapping-plan.php` for the phase-ordering, waiver, and loss-overflow contract, and the form-materializer smoke/topology and rendered-layout suites for output and presentation coverage. Form test runtime requirements are in [CONTRIBUTING.md](../../CONTRIBUTING.md#form-tests).
@@ -70,6 +74,16 @@ selector/path/hash provenance, parent/order relation, a per-property base
 value, and property-scoped media patches. Then the existing graph and target
 map can project it without site-specific CSS.
 
+## Item sizing of a replaced wrapper
+
+A form with copy beside its controls stays a page group, and the provider form
+replaces only the wrapper around the controls. When that wrapper is an item of
+a flex or grid row, the provider container takes the wrapper's item sizing, and
+the wrapper's own copy inside the provider form is released so a percentage
+applies once. The same rule holds one level down: a flex item text control's
+percentage width is its share of the source row, so the provider field wrapper
+takes it and the control fills that wrapper.
+
 ## Provider presentation destinations
 
 The source presentation graph describes controls and labels independently of the
@@ -78,11 +92,15 @@ rendered destinations. The shared overlay compiler validates and projects that
 map; provider markup knowledge stays in the adapter.
 
 Jetpack form scopes use the source form ID as a slug when available, or
-`contact` otherwise. A per-slug ordinal keeps different presentations
-separate across the import, while identical markup and styles share a scope
-across routes. Node hooks include the same slug and ordinal, then the role
+`contact` otherwise. The slug is at most 20 characters, cut between words where
+possible, because every overlay selector repeats it and the overlay has a byte
+budget. A per-slug ordinal keeps different presentations
+separate across the import. Forms whose generated CSS is the same share one
+scope, named after the first of them, and so one stylesheet. This holds on one
+page and across routes, even when their wording, source IDs or engine classes
+differ. Node hooks include the same slug and ordinal, then the role
 and source control position, such as `ssi-form__contact_1__field-0` and
-`ssi-form__contact_1__submit-2`. Two different forms do not share a node
+`ssi-form__contact_1__submit-2`. Two forms with different CSS do not share a node
 hook merely because their controls have the same role and position.
 
 Each `presentation_targets` entry has a control `index` and `destinations`:
@@ -128,6 +146,19 @@ Auxiliary ownership and source containment are distinct: a country-selector
 branch belongs to a phone field, but its source wrappers belong around the
 provider prefix, not around the telephone value. Wrapper reconstruction preserves
 those separate branches and retains provider interactivity attributes.
+
+A source button counts as the country selector when its accessible name names
+both the phone field and a country or calling code. The provider's picker then
+replaces it, and a painted box that held only the button and the number input is
+drawn around the provider control, below the caption. A box that also holds the
+caption, other copy or another control keeps its place.
+
+A trigger that draws one single-colour icon and then its arrow, with no caption,
+has no country selected. The front-end overlay draws that icon where Jetpack
+paints the flag, at the source size and colour, and gives Jetpack's arrow the
+space the source arrow held. The rules apply only while Jetpack's dial code is
+empty, so a chosen country's flag shows alone. A lone drawing (icon or arrow) or
+a multi-colour one (possibly a flag) names no icon, and the field is unchanged.
 
 The generated companion carries this runtime projection, so the imported site
 does not need Static Site Importer to remain installed.

@@ -6,6 +6,10 @@
  */
 defined( 'ABSPATH' ) || exit;
 require_once __DIR__ . '/class-static-site-importer-product-presentation.php';
+require_once __DIR__ . '/class-static-site-importer-product-grid-runtime.php';
+if ( ! class_exists( 'Static_Site_Importer_Product_Finding_Materializer' ) ) {
+	require_once dirname( __DIR__, 2 ) . '/class-static-site-importer-product-finding-materializer.php';
+}
 
 final class Static_Site_Importer_Product_Field_Blocks {
 	/** Carry only presentation supports to a replacement block. */
@@ -36,7 +40,11 @@ final class Static_Site_Importer_Product_Field_Blocks {
 				$own  = array( 'level' => (int) ( $node['attrs']['level'] ?? 2 ) );
 				break;
 			case 'price':
-				$name = 'woocommerce/product-price';
+				$name   = 'woocommerce/product-price';
+				$marked = $loop ? null : self::marked_price( $node );
+				if ( null !== $marked ) {
+					return $marked;
+				}
 				// WooCommerce saves no markup in either context; without one it
 				// expects an `is-loading` wrapper and rejects the dynamic block.
 				$own = ( $loop ? array( 'isDescendentOfQueryLoop' => true ) : array( 'isDescendentOfSingleProductTemplate' => true ) ) + self::inline_price_class( $node );
@@ -88,16 +96,134 @@ final class Static_Site_Importer_Product_Field_Blocks {
 	}
 
 	/**
+	 * Keep a price's own type when the source styles it inside a styled paragraph.
+	 *
+	 * The engine addresses such an inline element by its rich-text marker. On
+	 * one shared wrapper the paragraph's type would compete with the price's,
+	 * so the paragraph stays a box around the live price, and the price block
+	 * carries the marker for the runtime to print. The engine writes `1` in
+	 * place of a name no rule uses: the price then keeps its type through its
+	 * classes alone, and there is no marker to print.
+	 *
+	 * @param array $node Parsed price block.
+	 * @return array|null The paragraph's box holding the live price, or null when the price is not marked.
+	 */
+	private static function marked_price( array $node ): ?array {
+		$attrs = $node['attrs'] ?? array();
+		$price = self::inline_price_class( array( 'attrs' => array() ) + $node );
+		// A group cannot save a paragraph's own text settings.
+		if ( 'core/paragraph' !== $node['blockName'] || ! $price || isset( $attrs['align'] ) || isset( $attrs['dropCap'] ) || isset( $attrs['style']['typography']['textAlign'] ) ) {
+			return null;
+		}
+		$tags = new WP_HTML_Tag_Processor( trim( (string) $node['innerHTML'] ) );
+		$tags->next_tag();
+		$style = $tags->get_attribute( 'style' );
+		$box   = new WP_HTML_Tag_Processor( is_string( $style ) ? '<div class="wp-block-group" style=""></div>' : '<div class="wp-block-group"></div>' );
+		$box->next_tag();
+		foreach ( $tags->class_list() as $class ) {
+			if ( 'wp-block-paragraph' !== $class ) {
+				$box->add_class( $class );
+			}
+		}
+		if ( is_string( $style ) ) {
+			$box->set_attribute( 'style', $style );
+		}
+		$tags->next_tag();
+		if ( ! preg_match( '/--blocks-engine-richtext-marker:\s*(' . Static_Site_Importer_Product_Grid_Runtime::TEXT_MARKER_PATTERN . '|1)\s*(?:;|$)/', (string) $tags->get_attribute( 'style' ), $marker ) ) {
+			return null;
+		}
+		$open = substr( $box->get_updated_html(), 0, -strlen( '</div>' ) );
+		return array(
+			'blockName'    => 'core/group',
+			'attrs'        => self::presentation_attrs( $attrs, array() ),
+			'innerBlocks'  => array(
+				self::dynamic_block(
+					'woocommerce/product-price',
+					array( 'isDescendentOfSingleProductTemplate' => true )
+					+ ( '1' === $marker[1] ? array() : array( 'metadata' => array( Static_Site_Importer_Product_Grid_Runtime::TEXT_MARKER_KEY => $marker[1] ) ) )
+					+ $price
+				),
+			),
+			'innerHTML'    => $open . '</div>',
+			'innerContent' => array( $open, null, '</div>' ),
+		);
+	}
+
+	/** Move only the grid or flex child settings, leaving container styles in place. */
+	private static function take_placement( array &$style ): array {
+		$layout = $style['layout'] ?? null;
+		if ( ! is_array( $layout ) || ! function_exists( 'wp_get_layout_child_values' ) || ! function_exists( 'wp_get_layout_container_values' ) ) {
+			return array();
+		}
+		$placement = wp_get_layout_child_values( $layout );
+		if ( ! $placement ) {
+			return array();
+		}
+		$style['layout'] = wp_get_layout_container_values( $layout );
+		if ( ! $style['layout'] ) {
+			unset( $style['layout'] );
+		}
+		return array( 'layout' => $placement );
+	}
+
+	/** The frame takes the photo's place in the parent layout at every breakpoint. */
+	private static function gallery_frame_attrs( string $class_name, array &$gallery_attrs ): array {
+		$frame = array( 'className' => $class_name );
+		if ( ! is_array( $gallery_attrs['style'] ?? null ) ) {
+			return $frame;
+		}
+		$style     = &$gallery_attrs['style'];
+		$placement = self::take_placement( $style );
+		foreach ( $style as $key => $value ) {
+			if ( is_array( $value ) && str_starts_with( (string) $key, '@' ) ) {
+				$override = self::take_placement( $style[ $key ] );
+				if ( $override ) {
+					$placement[ $key ] = $override;
+					if ( ! $style[ $key ] ) {
+						unset( $style[ $key ] );
+					}
+				}
+			}
+		}
+		if ( $placement ) {
+			$frame['style'] = $placement;
+			if ( ! $style ) {
+				unset( $gallery_attrs['style'] );
+			}
+		}
+		return $frame;
+	}
+
+	/**
 	 * Save the plan's gallery classes on the provider's live gallery.
 	 *
 	 * Identity `data-*` attributes are not saved: no editor-valid block can carry
 	 * them without a render-time rewrite.
 	 */
 	private static function gallery_block( array $node, array $gallery, ?array &$presentations ): array {
-		$geometry = Static_Site_Importer_Product_Presentation::gallery_attrs( $node );
-		$capture  = Static_Site_Importer_Product_Presentation::capture( array( 'gallery' => $gallery + $geometry ) );
-		$block    = self::field( $node, 'image' );
-		$attrs    = $block['attrs'];
+		$gallery += Static_Site_Importer_Product_Presentation::gallery_attrs( $node );
+		if ( $gallery ) {
+			// The source's own box sets the space around its photos.
+			$gallery['reset_outer_margin'] = true;
+		}
+		$block = self::field( $node, 'image' );
+		$attrs = $block['attrs'];
+		$frame = trim( (string) ( $attrs['className'] ?? '' ) );
+		if ( ! $gallery && '' !== $frame ) {
+			// Keep authored max-width rules on the frame, outside the Woo reset.
+			$reset                       = Static_Site_Importer_Product_Presentation::gallery_width_reset();
+			$presentations[]             = $reset;
+			$block['attrs']['className'] = $reset['className'];
+			$open                        = '<div class="wp-block-group ' . htmlspecialchars( $frame, ENT_QUOTES, 'UTF-8' ) . '">';
+			return array(
+				'blockName'    => 'core/group',
+				'attrs'        => self::gallery_frame_attrs( $frame, $block['attrs'] ),
+				'innerBlocks'  => array( $block ),
+				'innerHTML'    => $open . '</div>',
+				'innerContent' => array( $open, null, '</div>' ),
+			);
+		}
+		$capture = Static_Site_Importer_Product_Presentation::capture( array( 'gallery' => $gallery ) );
 		if ( $capture ) {
 			$presentations[] = $capture;
 		}
@@ -200,6 +326,124 @@ final class Static_Site_Importer_Product_Field_Blocks {
 		$value = preg_replace( '/<([a-z][a-z0-9-]*)\b[^>]*\bstyle=(["\x27])(?:(?!\2).)*\bdisplay\s*:\s*none\b(?:(?!\2).)*\2[^>]*>.*?<\/\1>/isu', '', $value );
 		// phpcs:ignore WordPress.WP.AlternativeFunctions.strip_tags_strip_tags -- Compare text in standalone producer consumers too.
 		return trim( preg_replace( '/\s+/u', ' ', html_entity_decode( strip_tags( $value ), ENT_QUOTES | ENT_HTML5, 'UTF-8' ) ) );
+	}
+
+	/**
+	 * Whether a text is the product's price: the amount, its currency and at
+	 * most a short label ("from $3.50"). A sentence that happens to hold the
+	 * same number ("over 150 rhinestones" on a 150.00 product) is prose.
+	 * Either separator may mark the decimals ("5,00", "5.00"); a lone group of
+	 * three digits ("1.234") is thousands, as catalog prices have two decimals.
+	 */
+	private static function shows_price( string $text, string $price ): bool {
+		return null !== self::price_parts( $text, $price );
+	}
+
+	/**
+	 * The text before, the figure, its digit-group separator and the text after,
+	 * when a text is the product's price.
+	 *
+	 * @return array<int|string,string>|null
+	 */
+	private static function price_parts( string $text, string $price ): ?array {
+		if ( '' === $price || ! preg_match( '/^(?<before>[^\d]*?)(?<figure>' . Static_Site_Importer_Product_Finding_Materializer::PRICE_FIGURE . ')(?<after>[^\d]*)$/u', $text, $match ) || (float) Static_Site_Importer_Product_Finding_Materializer::normalize_product_price( $match['figure'] ) !== (float) $price ) {
+			return null;
+		}
+		$currency = '(?:\p{Sc}|\b[A-Z]{3}\b)';
+		$marked   = preg_match( '/' . $currency . '\s*$/u', $match['before'] ) || preg_match( '/^\s*' . $currency . '/u', $match['after'] );
+		return preg_match_all( '/\p{L}+/u', $match['before'] . ' ' . $match['after'] ) <= ( $marked ? 6 : 2 ) ? $match : null;
+	}
+
+	/**
+	 * How a page writes the product's price in the store's currency.
+	 *
+	 * `decimal` and `thousands` are '' where the figure shows none.
+	 *
+	 * @param string $markup   Source page markup.
+	 * @param array  $product  Product row.
+	 * @param string $currency Currency code.
+	 * @param string $symbol   Currency symbol.
+	 * @return array<int,array{position:string,decimal:string,thousands:string}>
+	 */
+	public static function price_formats( string $markup, array $product, string $currency, string $symbol ): array {
+		$formats = array();
+		$mark    = '(?:' . implode( '|', array_map( static fn( string $text ): string => preg_quote( $text, '/' ), array_filter( array( $symbol, $currency ) ) ) ) . ')';
+		$walk    = static function ( array $nodes ) use ( &$walk, &$formats, $product, $mark ): void {
+			foreach ( $nodes as $node ) {
+				$walk( $node['innerBlocks'] ?? array() );
+				if ( ! in_array( $node['blockName'], array( 'core/paragraph', 'core/heading' ), true ) ) {
+					continue;
+				}
+				foreach ( array( 'regular_price', 'sale_price' ) as $key ) {
+					$parts = self::price_parts( self::text( (string) $node['innerHTML'] ), (string) ( $product[ $key ] ?? '' ) );
+					if ( null === $parts ) {
+						continue;
+					}
+					if ( preg_match( '/' . $mark . '(\s*)$/u', $parts['before'], $space ) ) {
+						$position = 'left';
+					} elseif ( preg_match( '/^(\s*)' . $mark . '/u', $parts['after'], $space ) ) {
+						$position = 'right';
+					} else {
+						continue;
+					}
+					$formats[] = array(
+						'position'  => $position . ( '' === $space[1] ? '' : '_space' ),
+						'decimal'   => preg_match( '/([.,])\d{1,2}$/', $parts['figure'], $tail ) ? $tail[1] : '',
+						'thousands' => (string) preg_replace( '/\s/u', ' ', $parts['sep'] ),
+					);
+				}
+			}
+		};
+		$walk( parse_blocks( $markup ) );
+		return $formats;
+	}
+
+	/** The text of a paragraph that holds nothing but unformatted text, or ''. */
+	private static function plain_paragraph( array $node ): string {
+		if ( 'core/paragraph' !== $node['blockName'] || isset( $node['attrs']['dropCap'] ) || ! preg_match( '/^\s*<p\b[^>]*>([^<]+)<\/p>\s*$/i', (string) ( $node['innerHTML'] ?? '' ), $match ) ) {
+			return '';
+		}
+		return self::text( $match[1] );
+	}
+
+	/**
+	 * Path of the block with the last text in a tree, or ''.
+	 *
+	 * @param array  $nodes       Parsed blocks.
+	 * @param string $parent_path Path of the blocks' parent.
+	 */
+	private static function last_text_path( array $nodes, string $parent_path ): string {
+		foreach ( array_reverse( $nodes, true ) as $index => $node ) {
+			$path = $parent_path . '/' . $index;
+			$last = self::last_text_path( $node['innerBlocks'] ?? array(), $path );
+			if ( '' !== $last || '' !== self::block_text( $node ) ) {
+				return '' !== $last ? $last : $path;
+			}
+		}
+		return '';
+	}
+
+	/**
+	 * The live SKU for a line such as "SKU: 0012", keeping its label.
+	 *
+	 * The block prints the label, a space and the SKU. A line it would draw
+	 * differently (no space, no label, text alignment) stays as it is. A short
+	 * SKU is not proof enough: "Stock 12" may be another number.
+	 *
+	 * @param array  $node Parsed block.
+	 * @param string $sku  Product SKU.
+	 */
+	private static function sku_line( array $node, string $sku ): ?array {
+		$text  = self::plain_paragraph( $node );
+		$attrs = $node['attrs'] ?? array();
+		if ( strlen( $sku ) < 4 || ! str_ends_with( $text, ' ' . $sku ) || isset( $attrs['align'] ) || isset( $attrs['style']['typography']['textAlign'] ) || array_diff( array_keys( $attrs['style'] ?? array() ), array( 'color', 'typography', 'spacing' ) ) ) {
+			return null;
+		}
+		$label = substr( $text, 0, -strlen( ' ' . $sku ) );
+		if ( ! preg_match( '/^\D*\p{L}\D*$/u', $label ) || preg_match_all( '/\p{L}+/u', $label ) > 3 ) {
+			return null;
+		}
+		return self::dynamic_block( 'woocommerce/product-sku', self::presentation_attrs( $attrs, array( 'prefix' => htmlspecialchars( $label, ENT_NOQUOTES, 'UTF-8' ) ) ) );
 	}
 
 	/** Exact resource aliases from the producer plan and its attachment projection. */
@@ -356,6 +600,84 @@ final class Static_Site_Importer_Product_Field_Blocks {
 		return false;
 	}
 
+	/** The id a block renders, as the captured dialog that it opens names it. */
+	private static function block_id( array $node ): string {
+		return (string) ( $node['attrs']['metadata']['blocksEngineControlBox']['id'] ?? $node['attrs']['anchor'] ?? '' );
+	}
+
+	/**
+	 * Block paths of the captured image viewers that only enlarge the product's
+	 * own photos, and of the icons that open them. The live gallery enlarges
+	 * its images itself, so beside it they are a second, frozen copy. A viewer
+	 * with other content, or opened by a control that shows text or a photo,
+	 * is left as captured.
+	 *
+	 * @return array<string,true>
+	 */
+	private static function photo_viewer_paths( array $blocks, array $images, array $labels, callable $identity ): array {
+		$viewers  = array();
+		$controls = array();
+		$walk     = static function ( array $nodes, string $parent_path = '' ) use ( &$walk, &$viewers, &$controls, $images, $labels, $identity ): void {
+			foreach ( $nodes as $index => $node ) {
+				$path   = $parent_path . '/' . $index;
+				$dialog = $node['attrs']['metadata']['blocksEngineDialog']['attributes'] ?? null;
+				if ( is_array( $dialog ) ) {
+					if ( self::shows_only_photos( serialize_block( $node ), $images, $labels, $identity ) ) {
+						$triggers         = preg_split( '/\s+/', (string) ( $dialog['data-blocks-engine-triggers'] ?? '' ), -1, PREG_SPLIT_NO_EMPTY );
+						$viewers[ $path ] = false === $triggers ? array() : $triggers;
+					}
+					continue;
+				}
+				$id = self::block_id( $node );
+				if ( '' !== $id ) {
+					$html                     = serialize_block( $node );
+					$controls[ $id ][ $path ] = '' === self::text( $html ) && ! str_contains( $html, 'wp:woocommerce/' ) && ! in_array( true, self::product_photos( $html, $images, $labels, $identity ), true );
+				}
+				$walk( $node['innerBlocks'] ?? array(), $path );
+			}
+		};
+		$walk( $blocks );
+		$paths = array();
+		foreach ( $viewers as $path => $triggers ) {
+			$icons = array();
+			foreach ( $triggers as $id ) {
+				$icons += $controls[ $id ] ?? array( '' => false );
+			}
+			if ( $icons && ! in_array( false, $icons, true ) ) {
+				$paths += array( $path => true ) + $icons;
+			}
+		}
+		return $paths;
+	}
+
+	/** Whether a viewer's only content, apart from its buttons, is photos of the product. */
+	private static function shows_only_photos( string $html, array $images, array $labels, callable $identity ): bool {
+		$html = (string) preg_replace( '/<button\b.*?<\/button>/is', '', $html );
+		if ( preg_match( '/<(?:form|input|select|textarea|video|audio|iframe|canvas)\b/i', $html ) || ! in_array( self::text( $html ), array_merge( array( '' ), $labels ), true ) ) {
+			return false;
+		}
+		$photos = self::product_photos( $html, $images, $labels, $identity );
+		// More photos than the gallery holds are not a copy of it.
+		return $photos && ! in_array( false, $photos, true ) && count( $photos ) <= max( 1, count( $images ) );
+	}
+
+	/**
+	 * The images in markup, and whether each is the product's own photo: a
+	 * catalog image, or one labelled with the product.
+	 *
+	 * @return array<string,bool>
+	 */
+	private static function product_photos( string $html, array $images, array $labels, callable $identity ): array {
+		$tags   = new WP_HTML_Tag_Processor( $html );
+		$photos = array();
+		while ( $tags->next_tag( array( 'tag_name' => 'img' ) ) ) {
+			$source            = $identity( (string) $tags->get_attribute( 'src' ) );
+			$alt               = self::text( (string) $tags->get_attribute( 'alt' ) );
+			$photos[ $source ] = in_array( $source, $images, true ) || (bool) array_filter( $labels, static fn( string $label ): bool => str_contains( $alt, $label ) );
+		}
+		return $photos;
+	}
+
 	/**
 	 * Text of a block tree with block boundaries as word breaks, so copy split
 	 * across sibling blocks reads as one passage.
@@ -499,6 +821,19 @@ final class Static_Site_Importer_Product_Field_Blocks {
 			};
 			$photos( $blocks );
 		}
+		$viewer_paths = $has_gallery || null !== $gallery_path || $photo_paths ? self::photo_viewer_paths( $blocks, $images, $labels, $identity ) : array();
+		// A breadcrumb trail ends in the current page's own, unlinked name.
+		$trail_ends = array();
+		$trails     = static function ( array $nodes, string $parent_path = '' ) use ( &$trails, &$trail_ends ): void {
+			foreach ( $nodes as $index => $node ) {
+				$path = $parent_path . '/' . $index;
+				if ( 'core/group' === $node['blockName'] && 'nav' === ( $node['attrs']['tagName'] ?? '' ) ) {
+					$trail_ends[ self::last_text_path( $node['innerBlocks'] ?? array(), $path ) ] = true;
+				}
+				$trails( $node['innerBlocks'] ?? array(), $path );
+			}
+		};
+		$trails( $blocks );
 		$references = array();
 		foreach ( array( (string) ( $product['url'] ?? '' ), (string) ( $product['source_route'] ?? '' ) ) as $reference ) {
 			if ( 1 < strlen( trim( $reference, '/' ) ) ) {
@@ -507,7 +842,10 @@ final class Static_Site_Importer_Product_Field_Blocks {
 			}
 		}
 		$references = array_values( array_filter( array_unique( $references ) ) );
-		$visit      = static function ( array $node, string $path ) use ( &$visit, $product, $gallery_path, $photo_paths, $labels, $references, $has_gallery, &$presentations, $images, $identity ): ?array {
+		$visit      = static function ( array $node, string $path ) use ( &$visit, $product, $gallery_path, $photo_paths, $viewer_paths, $trail_ends, $labels, $references, $has_gallery, &$presentations, $images, $identity ): ?array {
+			if ( isset( $viewer_paths[ $path ] ) ) {
+				return null;
+			}
 			if ( ( $has_gallery || null !== $gallery_path || $photo_paths ) && ( self::hidden_root( $node ) || self::lightbox_root( $node ) ) ) {
 				$html = serialize_block( $node );
 				preg_match_all( '/<img\b[^>]*\bsrc=["\x27]([^"\x27]+)["\x27]/i', $html, $sources );
@@ -525,10 +863,18 @@ final class Static_Site_Importer_Product_Field_Blocks {
 			if ( '' !== $name && $text === $name && 'core/heading' === $node['blockName'] ) {
 				$role = 'name';
 			}
+			if ( '' !== $name && isset( $trail_ends[ $path ] ) && self::plain_paragraph( $node ) === $name ) {
+				// Level 0 is the title as a paragraph.
+				return self::dynamic_block( 'core/post-title', self::presentation_attrs( $node['attrs'] ?? array(), array( 'level' => 0 ) ) );
+			}
+			$sku_line = self::sku_line( $node, self::text( (string) ( $product['sku'] ?? '' ) ) );
+			if ( null !== $sku_line ) {
+				return $sku_line;
+			}
 			if ( in_array( $node['blockName'], array( 'core/paragraph', 'core/heading' ), true ) ) {
 				foreach ( array( 'price', 'regular_price', 'sale_price' ) as $key ) {
 					$price = (string) ( $product[ $key ] ?? '' );
-					if ( '' !== $price && preg_match( '/^[^\d]*?([\d]+(?:[,.][\d]+)*)[^\d]*$/u', $text, $match ) && (float) str_replace( ',', '', $match[1] ) === (float) $price ) {
+					if ( self::shows_price( $text, $price ) ) {
 						$role = 'price';
 					}
 				}

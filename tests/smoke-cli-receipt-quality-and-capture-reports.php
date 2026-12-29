@@ -354,6 +354,29 @@ list( $capture_input, $capture ) = $resolve( $zip_of( 'capture', $capture_entrie
 $assert( ! is_wp_error( $capture_input ), 'capture-zip-resolves: ' . ( is_wp_error( $capture_input ) ? $capture_input->get_error_code() : '' ) );
 $assert( 'files' === ( $capture_input['source']['type'] ?? null ), 'capture-zip-is-classified-as-a-capture-root: ' . wp_json_encode( $capture_input['source'] ?? null ) );
 $assert( 'Captured Shop' === ( $capture_input['site_title'] ?? null ), 'capture-zip-site-title-comes-from-the-receipt' );
+
+// A receipt title that only repeats the entry document title is left to the
+// artifact evidence, for a capture directory and its zip; the operator still wins.
+$same_title_capture = __DIR__ . '/fixtures/cli-import-path/same-title-capture';
+$same_title_zip     = $zip_of(
+	'same-title-capture',
+	array(
+		'capture-receipt.json'    => (string) file_get_contents( $same_title_capture . '/capture-receipt.json' ),
+		'interaction-states.json' => (string) file_get_contents( $same_title_capture . '/interaction-states.json' ),
+		'website/index.html'      => (string) file_get_contents( $same_title_capture . '/website/index.html' ),
+	)
+);
+foreach ( array( 'directory' => $same_title_capture, 'zip' => $same_title_zip ) as $label => $source ) {
+	foreach ( array(
+		array( array(), null ),
+		array( array( 'name' => 'Operator Name' ), 'Operator Name' ),
+		array( array( 'name' => 'Operator Name', 'site-title' => 'Operator Title' ), 'Operator Title' ),
+	) as list( $flags, $expected ) ) {
+		$same_title_input = Static_Site_Importer_Import_Command::resolve_input( array( $source ), $flags );
+		$actual           = is_wp_error( $same_title_input ) ? $same_title_input->get_error_code() : ( $same_title_input['site_title'] ?? null );
+		$assert( $expected === $actual, "same-title-capture-$label-" . wp_json_encode( $flags ) . ': ' . wp_json_encode( $actual ) );
+	}
+}
 $assert( array( 'capture-receipt.json', 'commerce-catalog.json', 'diagnostics.json' ) === ( $capture['source']['metadata']['reports'] ?? null ), 'capture-zip-receipt-reports-are-declared' );
 $runtime = $runtime_of( $capture );
 $paths   = is_array( $runtime ) ? array_column( $runtime['artifact']['files'] ?? array(), 'path' ) : array();

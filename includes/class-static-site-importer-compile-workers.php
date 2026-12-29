@@ -11,18 +11,184 @@
  */
 final class Static_Site_Importer_Compile_Workers {
 
-	/** Size compile concurrency from byte budgets, without reading runtime state. */
-	public static function count( ?int $available, int $budget, int $reserve ): int {
-		return null === $available ? 4 : min( 4, max( 1, (int) floor( ( $available - $reserve ) / max( 1, $budget ) ) ) );
+	/** CPUs assumed where the host's count cannot be read, and the most workers started where its free memory cannot. */
+	private const ASSUMED_CPUS = 4;
+
+	/**
+	 * Size compile concurrency for this host. This is the only owner of the
+	 * worker count; run policy carries the result without another bound.
+	 *
+	 * @return array{compile_workers:int,compile_cpus:int|null,compile_memory:array{available_bytes:int|null,budget_bytes:int,reserve_bytes:int}}
+	 */
+	public static function size(): array {
+		$limit  = ini_parse_quantity( (string) ini_get( 'memory_limit' ) );
+		$memory = array(
+			'available_bytes' => self::available_bytes(),
+			'budget_bytes'    => 0 < $limit ? $limit : 768 * 1024 * 1024,
+			'reserve_bytes'   => memory_get_usage( true ) + 64 * 1024 * 1024,
+		);
+		$cpus   = self::available_cpus();
+		return array(
+			'compile_workers' => self::count( $memory['available_bytes'], $memory['budget_bytes'], $memory['reserve_bytes'], $cpus ),
+			'compile_cpus'    => $cpus,
+			'compile_memory'  => $memory,
+		);
+	}
+
+	/**
+	 * Workers that both the CPUs and the free memory allow, without reading runtime state.
+	 *
+	 * @param int|null $available Free memory in bytes; null when unreadable.
+	 * @param int      $budget    Memory budget of one worker in bytes.
+	 * @param int      $reserve   Memory the coordinator keeps in bytes.
+	 * @param int|null $cpus      CPUs this process may use; null when unreadable.
+	 */
+	public static function count( ?int $available, int $budget, int $reserve, ?int $cpus ): int {
+		$cpus = max( 1, $cpus ?? self::ASSUMED_CPUS );
+		if ( null === $available ) {
+			// Without a memory bound, more CPUs are no reason to start more workers.
+			return min( self::ASSUMED_CPUS, $cpus );
+		}
+		return min( $cpus, max( 1, (int) floor( ( $available - $reserve ) / max( 1, $budget ) ) ) );
+	}
+
+	/**
+	 * CPUs this process may use: its affinity mask, bounded by any cgroup CPU
+	 * quota on its group or a parent. Null when the CPU count is unreadable.
+	 *
+	 * @param string $root Filesystem root holding /proc and the cgroup mounts.
+	 */
+	public static function available_cpus( string $root = '' ): ?int {
+		$cpus = null;
+		if ( preg_match( '/^Cpus_allowed_list:\s*([\d,-]+)\s*$/m', self::probe( $root . '/proc/self/status' ), $match ) ) {
+			$cpus = 0;
+			foreach ( explode( ',', $match[1] ) as $range ) {
+				$ends  = array_map( 'intval', explode( '-', $range ) );
+				$cpus += max( 0, end( $ends ) - $ends[0] + 1 );
+			}
+		} elseif ( '' === $root && 'Darwin' === PHP_OS_FAMILY ) {
+			$cpus = (int) self::darwin_probe( array( '/usr/sbin/sysctl', '-n', 'hw.logicalcpu' ) );
+		}
+		if ( null === $cpus || $cpus < 1 ) {
+			return null;
+		}
+		$quotas = array();
+		foreach ( self::cgroups( $root ) as $cgroup ) {
+			// A parent's quota binds its children, which do not repeat it.
+			for ( $group = $cgroup['group']; true; $group = dirname( $group ) ) {
+				$directory = $root . rtrim( $cgroup['mount'] . $group, '/' );
+				if ( $cgroup['v2'] ) {
+					$quotas[] = explode( ' ', trim( self::probe( $directory . '/cpu.max' ) ) );
+				} else {
+					$quotas[] = array( trim( self::probe( $directory . '/cpu.cfs_quota_us' ) ), trim( self::probe( $directory . '/cpu.cfs_period_us' ) ) );
+				}
+				if ( '/' === $group ) {
+					break;
+				}
+			}
+		}
+		foreach ( $quotas as $quota ) {
+			// "max" (v2) and -1 (v1) mean unlimited.
+			if ( ctype_digit( $quota[0] ) && 0 < (int) ( $quota[1] ?? 0 ) ) {
+				$cpus = min( $cpus, max( 1, (int) ceil( (int) $quota[0] / (int) $quota[1] ) ) );
+			}
+		}
+		return $cpus;
+	}
+
+	/** Free memory of this host or its cgroup v2 limit, whichever is tighter; null when unreadable. */
+	private static function available_bytes(): ?int {
+		$available = array();
+		if ( preg_match( '/^MemAvailable:\s+(\d+)\s+kB$/m', self::probe( '/proc/meminfo' ), $match ) ) {
+			$available[] = (int) $match[1] * 1024;
+		} elseif ( 'Darwin' === PHP_OS_FAMILY ) {
+			$statistics = self::darwin_probe( array( '/usr/bin/vm_stat' ) );
+			if ( preg_match( '/page size of (\d+) bytes/', $statistics, $page ) && preg_match_all( '/^Pages (?:free|inactive|speculative):\s+(\d+)\./m', $statistics, $pages ) ) {
+				$available[] = (int) $page[1] * (int) array_sum( $pages[1] );
+			}
+		}
+		foreach ( self::cgroups( '' ) as $cgroup ) {
+			if ( ! $cgroup['v2'] ) {
+				continue;
+			}
+			$directory = rtrim( $cgroup['mount'] . $cgroup['group'], '/' );
+			$limit     = trim( self::probe( $directory . '/memory.max' ) );
+			$used      = trim( self::probe( $directory . '/memory.current' ) );
+			if ( ctype_digit( $limit ) && ctype_digit( $used ) ) {
+				$available[] = max( 0, (int) $limit - (int) $used );
+				break;
+			}
+		}
+		return empty( $available ) ? null : min( $available );
+	}
+
+	/**
+	 * This process's cgroup v2 group and v1 cpu group under their actual mounts.
+	 *
+	 * @param string $root Filesystem root holding /proc.
+	 * @return array<int,array{v2:bool,mount:string,group:string}>
+	 */
+	private static function cgroups( string $root ): array {
+		$cgroups = array();
+		$groups  = self::probe( $root . '/proc/self/cgroup' );
+		foreach ( explode( "\n", self::probe( $root . '/proc/self/mountinfo' ) ) as $mount ) {
+			$v2 = str_contains( $mount, ' - cgroup2 ' );
+			if ( ! $v2 && ! preg_match( '/ - cgroup \S+ (?:\S+,)?cpu(?:,|$)/', $mount ) ) {
+				continue;
+			}
+			if ( ! preg_match( $v2 ? '/^0::(.*)$/m' : '/^\d+:(?:[^:]+,)?cpu(?:,[^:]+)?:(.*)$/m', $groups, $match ) ) {
+				continue;
+			}
+			$fields = explode( ' ', $mount );
+			$inside = stripcslashes( $fields[3] );
+			$group  = trim( $match[1] );
+			if ( '/' !== $inside && str_starts_with( $group, $inside . '/' ) ) {
+				$group = substr( $group, strlen( $inside ) );
+			} elseif ( $group === $inside ) {
+				$group = '/';
+			}
+			$cgroups[] = array(
+				'v2'    => $v2,
+				'mount' => rtrim( stripcslashes( $fields[4] ), '/' ),
+				'group' => '/' . ltrim( $group, '/' ),
+			);
+		}
+		return $cgroups;
+	}
+
+	/** Read an optional runtime file; '' when it is missing or unreadable. */
+	private static function probe( string $path ): string {
+		return (string) @file_get_contents( $path ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged, WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Optional local runtime probe, not an HTTP request.
+	}
+
+	/**
+	 * Output of a macOS system tool, started without a shell; '' when it cannot run.
+	 *
+	 * @param list<string> $command Absolute program path and arguments.
+	 */
+	private static function darwin_probe( array $command ): string {
+		if ( ! function_exists( 'proc_open' ) || ! is_executable( $command[0] ) ) {
+			return '';
+		}
+		$process = proc_open( $command, array( 1 => array( 'pipe', 'w' ) ), $pipes ); // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.system_calls_proc_open -- Fixed system tool, argument vector, no shell.
+		if ( ! is_resource( $process ) ) {
+			return '';
+		}
+		$output = (string) stream_get_contents( $pipes[1] );
+		fclose( $pipes[1] ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fclose -- Child pipe cleanup.
+		proc_close( $process );
+		return $output;
 	}
 
 	/**
 	 * Run bounded receipt workers concurrently; return null when process spawning is unavailable.
 	 *
-	 * Success is true, or an array with the worker memory peak and any stalled_workers
-	 * whose unpublished pages must be omitted after adopting receipts. Bounds carry the absolute run
-	 * deadline and the entrypoint page id. The deadline applies only to shards
-	 * that do not contain the entrypoint.
+	 * Success is true, or an array with the worker memory peak, any stalled_workers
+	 * whose unpublished pages must be omitted after adopting receipts, and any
+	 * deferred_pages left for the next invocation. Bounds carry the absolute run
+	 * deadline and the entrypoint page id; the deadline applies only to shards
+	 * that do not contain the entrypoint. They may also carry yield_at, the
+	 * absolute invocation deadline, and on_finish, called as workers finish.
 	 *
 	 * At most $workers shards run at once, dispatched in the given order as
 	 * workers free up; null runs every shard at once.
@@ -30,7 +196,8 @@ final class Static_Site_Importer_Compile_Workers {
 	 * A worker killed by SIGKILL most likely met the out-of-memory killer while
 	 * its siblings held memory too, so its shard is retried on its own, one shard
 	 * at a time. Workers skip receipts they already published, so a retry only
-	 * compiles the pages the killed worker did not finish.
+	 * compiles the pages the killed worker did not finish. Past yield_at only the
+	 * first retry runs, so every invocation advances and still yields.
 	 */
 	public static function fanout( string $import_id, array $shards, ?int $workers = null, array $bounds = array() ) {
 		if ( ! function_exists( 'proc_open' ) || empty( $_SERVER['argv'][0] ) ) {
@@ -42,11 +209,19 @@ final class Static_Site_Importer_Compile_Workers {
 		}
 		$results         = $run['results'];
 		$stalled_workers = $run['stalled_workers'];
+		$deferred_pages  = $run['deferred_pages'];
 		if ( 1 < count( $results ) ) {
+			$retried = false;
 			foreach ( array_keys( $results ) as $index ) {
 				if ( 9 !== $results[ $index ]['signal'] ) {
 					continue;
 				}
+				if ( $retried && microtime( true ) >= ( $bounds['yield_at'] ?? INF ) ) {
+					$deferred_pages = array_merge( $deferred_pages, $shards[ $index ] );
+					unset( $results[ $index ] );
+					continue;
+				}
+				$retried = true;
 				WP_CLI::warning( sprintf( 'Compile worker %d was killed by signal 9 (likely out of memory); retrying its shard on its own.', (int) $index + 1 ) );
 				$retry           = self::run( $import_id, array( $index => $shards[ $index ] ), null, $bounds );
 				$stalled_workers = array_merge( $stalled_workers, $retry['stalled_workers'] );
@@ -101,11 +276,12 @@ final class Static_Site_Importer_Compile_Workers {
 				)
 			);
 		}
-		if ( empty( $stalled_workers ) && 0 === $peak ) {
+		if ( empty( $stalled_workers ) && empty( $deferred_pages ) && 0 === $peak ) {
 			return true;
 		}
 		return array(
 			'stalled_workers'   => $stalled_workers,
+			'deferred_pages'    => $deferred_pages,
 			'peak_memory_bytes' => $peak,
 		);
 	}
@@ -116,11 +292,16 @@ final class Static_Site_Importer_Compile_Workers {
 	 * Shards start in order, at most $concurrency at a time; each finished worker
 	 * frees its slot for the next pending shard.
 	 *
+	 * Past yield_at a freed slot takes another shard only while a worker started
+	 * before it is still running: the invocation waits for that worker anyway.
+	 * Shards not started by then are deferred. The first shard always starts, so
+	 * every invocation advances.
+	 *
 	 * @param string                 $import_id   Retained run id.
 	 * @param array<int|string,array> $shards      Page id shards keyed by worker index, in dispatch order.
 	 * @param int|null               $concurrency Maximum concurrent workers; null runs every shard at once.
-	 * @param array                  $bounds      Optional absolute run deadline and exempt entry_id.
-	 * @return array{spawn_error:bool,results:array<int|string,array{signal:int,exitcode:int,error:string,output:string}>,stalled_workers:array}
+	 * @param array                  $bounds      Optional absolute run deadline, exempt entry_id, absolute yield_at and on_finish callback.
+	 * @return array{spawn_error:bool,results:array<int|string,array{signal:int,exitcode:int,error:string,output:string}>,stalled_workers:array,deferred_pages:string[]}
 	 */
 	public static function run( string $import_id, array $shards, ?int $concurrency = null, array $bounds = array() ): array {
 		// Bundled WP-CLI PHARs are readable PHP entrypoints, not necessarily executables.
@@ -137,9 +318,18 @@ final class Static_Site_Importer_Compile_Workers {
 		$results         = array();
 		$spawn_error     = false;
 		$stalled_workers = array();
+		$deferred_pages  = array();
+		$yield_at        = $bounds['yield_at'] ?? INF;
+		$started         = false;
+		$finished        = false;
 		while ( ! empty( $processes ) || ( ! $spawn_error && ! empty( $queue ) ) ) {
 			while ( ! $spawn_error && ! empty( $queue ) ) {
 				if ( count( $processes ) >= $concurrency ) {
+					break;
+				}
+				if ( $started && microtime( true ) >= $yield_at && ( empty( $processes ) || min( array_column( $processes, 'started_at' ) ) >= $yield_at ) ) {
+					$deferred_pages = array_merge( ...array_values( $queue ) );
+					$queue          = array();
 					break;
 				}
 				$index    = array_key_first( $queue );
@@ -167,7 +357,13 @@ final class Static_Site_Importer_Compile_Workers {
 				$spawned['started_at'] = microtime( true );
 				$spawned['deadline']   = $worker_deadline;
 				$processes[ $index ]   = $spawned;
+				$started               = true;
 			}
+			// Report after refilling, so publishing progress never holds a free slot.
+			if ( $finished && isset( $bounds['on_finish'] ) ) {
+				call_user_func( $bounds['on_finish'] );
+			}
+			$finished = false;
 			foreach ( $processes as $index => &$worker ) {
 				$stdout           = (string) stream_get_contents( $worker['pipes'][1] );
 				$stderr           = (string) stream_get_contents( $worker['pipes'][2] );
@@ -221,6 +417,7 @@ final class Static_Site_Importer_Compile_Workers {
 					'output'   => $worker['output'],
 				);
 				unset( $processes[ $index ] );
+				$finished = true;
 			}
 			unset( $worker );
 			if ( ! empty( $processes ) ) {
@@ -232,6 +429,7 @@ final class Static_Site_Importer_Compile_Workers {
 			'spawn_error'     => $spawn_error,
 			'results'         => $results,
 			'stalled_workers' => $stalled_workers,
+			'deferred_pages'  => $deferred_pages,
 		);
 	}
 

@@ -1,9 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { parityCellReports } from '../checks.mjs';
-import { parityFailureClass } from '../progress.mjs';
-import { occurrences, compareImports } from '../progress.mjs';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import * as checks from '../checks.mjs';
+import { findingSignature } from '../lib.mjs';
+import { parityFailureClass, occurrences, compareImports } from '../progress.mjs';
+
+const { parityCellReports } = checks;
 
 // Failure strings exactly as the pinned scorer emitted them on sdnunca `/`
 // (Automattic/static-site-importer#2955).
@@ -61,6 +66,109 @@ test('a failing cell splits into one report per class with deduplicated counts',
   assert.deepEqual(reports.find((r) => r.subject === 'motion').evidence.failures, [failures.motion]);
 });
 
+test('capture parity attributes each failure in its own view', (t) => {
+  const image = `${failures.pixelRegion} in img`;
+  const tiles = 'pixel region 0,48 336x48 (7 tiles) in div';
+  const larger = 'pixel region 144,768 144x96 (6 tiles) in img';
+  const heading = (copy) => `text typography differs for 1 matched text run(s): "Demo heading" source 24px, copy ${copy}px`;
+  const shift = [failures.pageHeight, failures.textPosition];
+  const geometry = (details) => `image geometry differs for ${details.length} matched image(s): ${details.join('; ')}`;
+  const bareImage = geometry(['demo-image source 170x113 at (519,2454), copy 170x113 at (519,2469)']);
+  const exportedImages = geometry([
+    'another-image source 80x64 at (0,100), copy 80x64 at (0,70)',
+    'demo-image source 170x113 at (519,2678), copy 170x113 at (519,2454)',
+  ]);
+  const cases = [
+    ['image', 768, 'mobile', [image], [image], [image], []],
+    ...[768, 1440].map((width) => ['late widget', width, 'tablet', [heading(18), ...shift, tiles], [heading(20), ...shift], [heading(18), ...shift, tiles], []]),
+    ['disjoint', 1440, 'tablet', [tiles], [image], [], [tiles]],
+    ['mixed', 768, 'mobile', [image, tiles], [image], [image], [tiles]],
+    ['contained', 768, 'mobile', [image], [larger], [image], []],
+    ['larger', 768, 'mobile', [larger], [image], [], [larger]],
+    ['other view', 768, 'mobile', [image], [image, ...shift], [], [image], true],
+    ['text count', 768, 'mobile', [image, failures.textContent], [failures.textContent], [], [image, failures.textContent]],
+    ['named defects', 768, 'mobile', [failures.motion, 'image geometry differs for 1 matched image(s): img:/demo.svg source 80x64 at (0,100), copy 120x50 at (20,70)'], [failures.motion, 'image geometry differs for 1 matched image(s): img:/demo.svg source 80x64 at (0,100), copy 60x50 at (0,70)'], null, []],
+    ['bare image key', 768, 'mobile', [bareImage], [exportedImages], [bareImage], []],
+    ['different image key', 768, 'mobile', [bareImage], [exportedImages.replace('demo-image', 'different-image')], [], [bareImage]],
+    ['unavailable', 768, 'mobile', [image], null, [], [image]],
+    ['passing', 1440, 'tablet', [], [], [], []],
+  ];
+  const [firstName, firstWidth, firstProfile, firstImport, firstExport] = cases[0];
+  const first = cell([{ ...score(firstImport), profile: firstProfile, capture_failures: firstExport }], { width: firstWidth });
+  assert.equal(parityCellReports(first)[0].owner_repo, 'data-liberation-agent', firstName);
+
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'capture-parity-'));
+  const home = process.env.IMPORT_LOOP_STUDIO_HOME;
+  process.env.IMPORT_LOOP_STUDIO_HOME = path.join(dir, 'home');
+  t.after(() => {
+    if (home === undefined) delete process.env.IMPORT_LOOP_STUDIO_HOME;
+    else process.env.IMPORT_LOOP_STUDIO_HOME = home;
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+  const routeOf = (i) => `/demo-${i}/`;
+  const clientEntry = path.join(dir, 'cli.mjs');
+  const calls = path.join(dir, 'calls.jsonl');
+  fs.writeFileSync(clientEntry, '');
+  fs.writeFileSync(path.join(dir, 'capture-receipt.json'), '{}');
+  fs.writeFileSync(path.join(dir, 'capture-engine.bundle.mjs'), `
+    import fs from 'node:fs';
+    const fixture = ${JSON.stringify(Object.fromEntries(cases.map(([, viewport, profile, , exported, , , otherView], i) => [routeOf(i), exported && { route: routeOf(i), viewport, profile, state: otherView ? 'open' : 'baseline', pass: !exported.length, failures: exported }])))};
+    export function checkFidelity({ stage, routes, widths }) {
+      if (stage !== 'capture') throw new Error('Expected capture stage');
+      fs.appendFileSync(${JSON.stringify(calls)}, JSON.stringify({ routes, widths }) + '\\n');
+      return { scores: routes.flatMap((route) => {
+        const view = fixture[route];
+        if (!view || !widths.includes(view.viewport)) return [];
+        return view.state === 'open' ? [view, { ...view, state: 'baseline', pass: true, failures: [] }] : [view];
+      }) };
+    }
+  `);
+  const evaluate = (indices) => {
+    const cells = indices.map((i) => {
+      const [, width, profile, imported, , , , otherView] = cases[i];
+      const scores = [{ ...score(imported), profile }, ...(otherView ? [{ ...score([]), profile, state: 'open' }] : [])];
+      return cell(scores, { route: routeOf(i), width });
+    });
+    checks.observeCaptureParity(cells, { capture: dir, clientEntry, out: dir, timeoutMs: 10_000 });
+    return cells;
+  };
+  const all = cases.map((_, i) => i);
+  evaluate([cases.length - 1]);
+  assert.equal(fs.existsSync(calls), false);
+  const measured = evaluate(all);
+  for (const [i, [name, , , imported, , capture, product]] of cases.entries()) {
+    const reports = parityCellReports(measured[i]);
+    const owned = (repo) => reports.filter((r) => r.owner_repo === repo).flatMap((r) => r.evidence.failures).sort();
+    assert.deepEqual(owned('data-liberation-agent'), [...(capture ?? imported)].sort(), name);
+    assert.deepEqual(owned('blocks-engine'), [...product].sort(), name);
+    assert.ok(reports.filter((r) => r.owner_repo === 'data-liberation-agent').every((r) => r.stage === 'capture' && r.measurement === 'visual_parity'), name);
+    assert.equal(measured[i].verified, true, name);
+  }
+  const unavailable = cases.length - 2;
+  assert.ok(measured[unavailable].capture_attribution_error);
+  const requested = () => fs.readFileSync(calls, 'utf8').trim().split('\n').flatMap((line) => {
+    const { routes, widths } = JSON.parse(line);
+    return routes.flatMap((route) => widths.map((width) => `${route}@${width}`));
+  }).sort();
+  const expected = all.slice(0, -1).map((i) => `${routeOf(i)}@${cases[i][1]}`).sort();
+  assert.deepEqual(requested(), expected);
+  // Unavailable results can be retried; successful observations are reused.
+  assert.deepEqual(evaluate(all), measured);
+  assert.deepEqual(requested(), [...expected, `${routeOf(unavailable)}@${cases[unavailable][1]}`].sort());
+
+  const evaluation = (view) => ({ visual: [view], findings: parityCellReports(view).map(({ stage = 'materialization', check = 'visual_parity', owner_repo, subject, evidence }) => ({
+    stage, check, owner_repo, subject, signature: findingSignature(stage, check, owner_repo, subject), severity: 'blocker',
+    occurrences: [{ route: view.route, width: view.width, evidence }],
+  })) });
+  const view = measured[0];
+  const legacy = evaluation({ ...view, scores: view.scores.map(({ capture_failures, ...score }) => score) });
+  const current = evaluation(view);
+  assert.deepEqual(compareImports(legacy, current).blockers.regressed, []);
+  assert.deepEqual(compareImports(current, legacy).blockers.regressed, []);
+  const worse = evaluation({ ...view, scores: [{ ...view.scores[0], failures: [image, tiles] }] });
+  assert.deepEqual(compareImports(current, worse).visual_regressions, [`${view.route}@${view.width}`]);
+});
+
 test('a passing verified cell reports nothing; a failed state without strings stays unverified', () => {
   assert.deepEqual(parityCellReports(cell([score([])])), []);
   const blind = parityCellReports(cell([], { verified: false }));
@@ -114,7 +222,7 @@ test('a scored profile beside a source-unready profile measures the cell (sdnunc
   assert.deepEqual(mixed[1].evidence, [other]);
 });
 
-test('a cell\'s pixel-level failures are one finding at the first divergence; element failures stay separate (asicontaexpert.ro /@1440, #3607)', () => {
+test('a cell\'s pixel-level failures are one finding at the first divergence; element failures stay separate (a home page at 1440, #3607)', () => {
   const header = 'pixel region 0,96 1440x48 (30 tiles) in header';
   const regions = [failures.pageHeight, 'pixel region 0,2400 1440x96 (60 tiles) in footer', header, 'pixel region 0,1200 96x48 (2 tiles) in div'];
   const reports = parityCellReports(cell([score([failures.textContent, ...regions, failures.imageGeometry]), { ...score([failures.textPosition]), profile: 'mobile' }]));
@@ -124,6 +232,39 @@ test('a cell\'s pixel-level failures are one finding at the first divergence; el
   assert.deepEqual(Object.keys(grouped.evidence.regions), ['page_height', 'pixel_region:footer', 'pixel_region:header', 'pixel_region:div', 'text_position']);
   // Without the text run, the earliest region keys the finding.
   assert.equal(parityCellReports(cell([score(regions)]))[0].subject, 'first_divergence:header');
+});
+
+test('a distant unchanged pixel band is not counted against the first divergence or reported as a regression after it clears', () => {
+  const caption = 'pixel region 48,960 480x48 (10 tiles) in p';
+  const carousel = [
+    'pixel region 0,2880 720x240 (72 tiles) in section',
+    'pixel region 96,3168 480x96 (16 tiles) in div',
+    'pixel region 48,3312 48x48 (1 tiles) in div',
+  ];
+  const evaluation = (failures) => {
+    const view = cell([score(failures)], { width: 720 });
+    const findings = parityCellReports(view).map(({ subject, evidence }) => ({
+      check: 'visual_parity', severity: 'blocker', signature: subject, subject,
+      occurrences: [{ route: view.route, width: view.width, evidence }],
+    }));
+    return { findings, visual: [view] };
+  };
+  const before = evaluation([caption, ...carousel]);
+  const fixed = evaluation(carousel);
+  const own = 'first_divergence:p';
+  assert.equal(occurrences(before.findings[0]), 1);
+  assert.deepEqual(before.findings[0].occurrences[0].evidence.failures, [caption, ...carousel]);
+  assert.equal(occurrences(fixed.findings[0]), 3);
+  const progress = compareImports(before, fixed, own);
+  assert.equal(progress.pass, true);
+  assert.deepEqual(progress.blockers.regressed, []);
+  // A new view showing the same rectangle is not a measured baseline match.
+  const mobile = { ...fixed, visual: [{ ...fixed.visual[0], scores: [score([]), { ...score(carousel), profile: 'mobile' }] }] };
+  assert.equal(compareImports(before, mobile, own).pass, false);
+  // Even if total tile area drops, genuinely new failures must not be treated
+  // as evidence that was already present below the fixed caption.
+  const worse = evaluation([...carousel, 'pixel region 0,3408 48x48 (1 tiles) in section']);
+  assert.equal(compareImports(before, worse, own).pass, false);
 });
 
 test('per-class signatures are distinct, so each class is measured on its own', () => {

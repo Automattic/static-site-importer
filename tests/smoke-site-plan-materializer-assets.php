@@ -7,6 +7,7 @@
 
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler;
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\RuntimeDeclarations;
+use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\ClassPublisher;
 use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\WordPressSitePlan;
 
 require __DIR__ . '/support/site-plan-materializer-harness.inc';
@@ -513,6 +514,28 @@ $assert( 'partial' === $font_failed['status'] && in_array( 'injected_font_verifi
 foreach ( $font_before as $path => $bytes ) {
 	$assert( $bytes === ( is_file( $path ) ? file_get_contents( $path ) : false ), 'font verification rollback restores theme bytes exactly: ' . $path );
 }
+
+// A theme whose PHP does not parse fails every request, so it is rejected and rolled back, never activated.
+$broken_plan = $font_plan;
+foreach ( $broken_plan['writes'] as &$broken_write ) {
+	if ( 'functions.php' === $broken_write['target_path'] ) {
+		$broken_write['payload']['data'] .= "\nadd_filter( 'x', array( 'it's broken' ) );\n";
+		$broken_write['payload_hash']     = hash( 'sha256', $broken_write['payload']['data'] );
+	}
+}
+unset( $broken_write );
+// The transformer re-derives an unpublished plan's bootstrap; a published plan's reaches the importer as written.
+$broken_plan[ ClassPublisher::MAP_KEY ] = array();
+$broken_plan['plan_identity']            = WordPressSitePlan::planIdentity( $broken_plan );
+$broken_receipt = Static_Site_Importer_Site_Plan_Persistence::materialize(
+	$broken_plan,
+	array(
+		'slug'      => 'font-site-plan',
+		'overwrite' => true,
+	)
+);
+$assert( 'partial' === $broken_receipt['status'] && 'generated_php_parse_error' === ( $broken_receipt['errors'][0]['code'] ?? '' ), 'theme PHP that does not parse fails the import: ' . wp_json_encode( $broken_receipt['errors'] ?? array() ) );
+$assert( $font_before[ $font_root . '/functions.php' ] === file_get_contents( $font_root . '/functions.php' ), 'rejected theme PHP is rolled back' );
 
 $root_media_result = ( new ArtifactCompiler() )->compile(
 	array(

@@ -82,4 +82,39 @@ foreach ( array( $filter, $lowercase_filter ) as $filter_input ) {
 		exit( 1 );
 	}
 }
-echo 'PASS smoke-companion-renderer-real-kses.php (' . ( count( $cases ) + 2 ) . " cases)\n";
+// Paint servers and markers keep the element and the attributes that place
+// them: a lost <pattern> leaves its fill unresolved and the artwork blank.
+$paint_servers = array(
+	'<pattern id="stars" width="440" height="600" patternUnits="userSpaceOnUse" patternTransform="rotate(9)" patternContentUnits="userSpaceOnUse" viewBox="0 0 4 6" x="1" y="2"><circle cx="19" cy="31" r="1.15" opacity="0.3"></circle></pattern>',
+	'<linearGradient id="base" gradientUnits="userSpaceOnUse" gradientTransform="rotate(45)" spreadMethod="reflect" x1="0" x2="1" y1="0" y2="1"><stop offset="0" stop-color="#fff"></stop></linearGradient>',
+	'<radialGradient id="glow" href="#base" gradientUnits="userSpaceOnUse" gradientTransform="scale(2)" spreadMethod="pad" cx="5" cy="5" r="5" fx="4" fy="4" fr="1"></radialGradient>',
+	'<marker id="tip" markerWidth="4" markerHeight="4" markerUnits="strokeWidth" orient="auto" refX="2" refY="2" viewBox="0 0 4 4" preserveAspectRatio="none"><path d="M0,0"></path></marker>',
+);
+$attributes    = array( 'svg' => '<svg viewBox="0 0 10 10"><defs>' . implode( '', $paint_servers ) . '<pattern id="remote" href="https://example.com/external.svg#p" onclick="alert(1)"></pattern></defs><rect width="100%" height="100%" fill="url(#stars)"></rect><path d="M0,0" marker-start="url(#tip)" marker-mid="url(#tip)" marker-end="url(#tip)"></path></svg>' );
+$block         = null;
+ob_start();
+eval( '?>' . $renderer );
+$output = (string) ob_get_clean();
+// Attribute order differs between core versions, and an HTML parser restores
+// SVG's mixed-case names itself: compare parsed, lowercased attributes.
+$facts = static function ( string $markup ): array {
+	$document = new DOMDocument();
+	$document->loadHTML( '<?xml encoding="utf-8"?>' . $markup, LIBXML_NOERROR );
+	$found = array();
+	foreach ( $document->getElementsByTagName( '*' ) as $element ) {
+		$row = array();
+		foreach ( $element->attributes as $attribute ) {
+			$row[ strtolower( $attribute->name ) ] = $attribute->value;
+		}
+		ksort( $row );
+		$found[] = strtolower( $element->tagName ) . ' ' . json_encode( $row );
+	}
+	return $found;
+};
+$expected = $facts( implode( '', $paint_servers ) . '<rect width="100%" height="100%" fill="url(#stars)"></rect><path d="M0,0" marker-start="url(#tip)" marker-mid="url(#tip)" marker-end="url(#tip)"></path>' );
+$missing  = array_diff( $expected, $facts( $output ) );
+if ( $missing || preg_match( '/onclick|external\.svg/i', $output ) ) {
+	fwrite( STDERR, 'FAIL [svg-artwork-paint-servers]: missing ' . json_encode( array_values( $missing ) ) . ' in ' . $output . "\n" );
+	exit( 1 );
+}
+echo 'PASS smoke-companion-renderer-real-kses.php (' . ( count( $cases ) + 3 ) . " cases)\n";

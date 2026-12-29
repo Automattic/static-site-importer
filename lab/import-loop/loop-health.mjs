@@ -28,7 +28,7 @@ const prKey = (ref) => { const m = String(ref).match(/([\w.-]+)\/([\w.-]+)(?:\/p
 const repoOf = (ref) => prKey(ref).split('#')[0].split('/')[1] ?? 'unknown';
 const prUrl = (ref) => { const [owner, name, n] = prKey(ref).split(/[#/]/); return `https://github.com/${owner}/${name}/pull/${n}`; };
 // A chain slug is `<site>-s<N>`; its site is the slug without the chain number.
-const siteOf = (chain) => String(chain).replace(/-s\d+$/, '');
+export const siteOf = (chain) => String(chain).replace(/-s\d+$/, '');
 
 const mergedFixes = (rows) => [...new Set(rows.flatMap((row) => row.merged ?? []).map(prKey))];
 const cookHoursOf = (row) => {
@@ -89,11 +89,13 @@ export function loopHealth(rows, confirms) {
   };
 }
 
+// Every scoreboard line under a runs directory, with the chain it belongs to.
+export const readBoards = (runs) => fs.readdirSync(runs).filter((f) => f.endsWith('-scoreboard.jsonl'))
+  .flatMap((f) => fs.readFileSync(path.join(runs, f), 'utf8').split('\n').filter(Boolean).map((line) => ({ chain: f.replace(/-scoreboard\.jsonl$/, ''), ...JSON.parse(line) })));
+
 export function readRuns(runs, since = null) {
   const inWindow = (at) => !since || (at && at >= since);
-  const rows = fs.readdirSync(runs).filter((f) => f.endsWith('-scoreboard.jsonl'))
-    .flatMap((f) => fs.readFileSync(path.join(runs, f), 'utf8').split('\n').filter(Boolean).map((line) => ({ chain: f.replace(/-scoreboard\.jsonl$/, ''), ...JSON.parse(line) })))
-    .filter((row) => inWindow(row.at));
+  const rows = readBoards(runs).filter((row) => inWindow(row.at));
   const confirms = [];
   for (const dir of fs.readdirSync(runs).filter((d) => d.endsWith('-confirm'))) {
     const chain = dir.match(/^(.*)-p\d+-confirm$/)?.[1] ?? null;

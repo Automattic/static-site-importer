@@ -122,6 +122,11 @@ node tools/run-fig-fixture-e2e.mjs \
   --run
 ```
 
+Without `--run`, the tool transforms the fixtures and writes the replayable
+recipe (`artifacts.matrix_recipe`) but imports nothing. The run passes when the
+transforms and the plan succeed, and `import_matrix.execution_status` is
+`not_requested`. A plan that errors or misses a fixture still fails.
+
 The summary keeps the two architecture links separate. Blocks Engine transform
 metrics are under `transform` and `metrics.transform_*`; SSI import/materialization
 metrics are under `import_matrix` and `metrics.import_matrix_*`. Use these fields
@@ -481,6 +486,13 @@ A solved fixture that regresses in a later matrix run is surfaced as
 `solved_regression` in the registry decision groups and counts. This is a hard
 failure: solved fixtures must stay solved, and a regression requires either a fix
 or a reviewed demotion back to `fixtures/websites/`.
+
+When the gate fails a fixture, its `summary.gate_failure_reasons[]` row names the
+acceptance inputs that failed. `failed_inputs[]` gives each `input` with its
+`observed` and `expected` values, and `reason` repeats the first five. A stylesheet
+coverage gap also carries `missing_identity_count` and up to five
+`missing_identities`. The row's `raw_status` and `status` separate a demotion after
+conversion (`passed`, then `failed`) from a conversion failure.
 
 ## Generic Invocation
 
@@ -856,12 +868,12 @@ shape: Chromium/version, viewport/DPR, source path and stable selector, normaliz
 asset hash, intrinsic/rendered dimensions, transform matrix/origin, and nearest
 clipping bounds. Default static intake does not add this step or alter artifacts.
 
-Replay for mrfoxtalbot:
+Replay for one fixture:
 
 ```sh
 SSI_FIXTURE_MATRIX_RUNTIME_PRESENTATION_EVIDENCE=1 \
 node lab/bench/static-site-fixture-matrix.bench.mjs --run \
-  --fixture-ids mrfoxtalbot --fixture-root <fixtures> \
+  --fixture-ids <id> --fixture-root <fixtures> \
   --static-site-importer-path /Users/chubes/Developer/static-site-importer@feat-796-runtime-media-evidence
 ```
 

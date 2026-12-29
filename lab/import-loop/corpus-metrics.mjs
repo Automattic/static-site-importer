@@ -6,12 +6,13 @@
 // each captured route loads (quality.mjs themeSheets), its largest route and
 // the sum over routes, and the heaviest route's page bytes and requests
 // (performance.mjs routeWeight). Import time is the import receipt's wall time
-// per page (performance.mjs importTime).
+// per page (performance.mjs importTime); import speed is gated on the user-space
+// instructions its PHP ran per page (studio.sh count), which load does not change.
 import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { themeSheets } from './quality.mjs';
+import { inlinedSource, themeSheets } from './quality.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 export const STRUCTURE_PHP = path.join(here, 'structure.php');
@@ -41,7 +42,7 @@ export function pageSheets(html, base) {
     const href = attr(tag, 'href');
     if (rel.includes('stylesheet') && href) sheets.push({ href: new URL(href, base).href });
   }
-  for (const [, open, body] of html.matchAll(/<style\b([^>]*)>([\s\S]*?)<\/style>/gi)) sheets.push({ id: attr(open, 'id') || '', bytes: Buffer.byteLength(body) });
+  for (const [, open, body] of html.matchAll(/<style\b([^>]*)>([\s\S]*?)<\/style>/gi)) sheets.push({ id: attr(open, 'id') || '', ...inlinedSource(body, base), bytes: Buffer.byteLength(body) });
   return sheets;
 }
 
@@ -90,13 +91,17 @@ export function mergeRuns(runs) {
     return { ...cell, verified, pass: verified && passes.every(Boolean), ...(disagree ? { flaky: true } : {}) };
   });
   // Structure is read from the import, not the screenshots: any replay that
-  // measured it. Import time varies between replays: their median.
+  // measured it. Import time and instructions vary between replays: the median
+  // of each, and of CPU and instructions only when every replay has them.
   const measured = runs.find((r) => r.metrics);
   const times = runs.map((r) => r.metrics?.import).filter(Boolean).sort((a, b) => a.ms_per_page - b.ms_per_page);
   const wall = times[Math.floor((times.length - 1) / 2)];
-  const cpuTimes = times.filter(hasImportCpu).sort((a, b) => a.cpu_ms_per_page - b.cpu_ms_per_page);
-  const cpu = cpuTimes.length === runs.length ? cpuTimes[Math.floor((cpuTimes.length - 1) / 2)] : null;
-  const importTime = wall && { ...wall, cpu_ms: cpu?.cpu_ms, cpu_ms_per_page: cpu?.cpu_ms_per_page };
+  const medianOf = (perPage, ...fields) => {
+    const all = times.filter((t) => t[perPage] > 0).sort((a, b) => a[perPage] - b[perPage]);
+    const median = all.length === runs.length ? all[Math.floor((all.length - 1) / 2)] : null;
+    return Object.fromEntries([perPage, ...fields].map((field) => [field, median?.[field]]));
+  };
+  const importTime = wall && { ...wall, ...medianOf('cpu_ms_per_page', 'cpu_ms'), ...medianOf('instructions_per_page', 'instructions', 'php'), instructions_unmeasured: times.find((t) => t.instructions_unmeasured)?.instructions_unmeasured };
   return {
     ...first,
     cells,
@@ -116,22 +121,34 @@ export const METRIC_KEYS = [
   ['css_max_route_bytes', (m) => m?.css?.max_route_bytes], ['css_total_bytes', (m) => m?.css?.total_bytes],
   ['page_bytes_max_route', (m) => m?.page?.max_route_bytes], ['page_requests_max_route', (m) => m?.page?.max_route_requests],
   ['import_ms_per_page', (m) => m?.import?.ms_per_page],
-  ['import_cpu_ms_per_page', (m) => hasImportCpu(m?.import) ? m.import.cpu_ms_per_page : null],
+  ['import_cpu_ms_per_page', (m) => m?.import?.cpu_ms_per_page], ['import_instructions_per_page', (m) => m?.import?.instructions_per_page],
 ];
+export const INSTRUCTIONS_CELL = 'import_instructions_per_page';
 // The performance metrics a head may not worsen, each with its noise floor:
 // the share of growth replays of one import show without any change (page
-// bytes vary with nonces; a request is a request; CPU time is less sensitive
-// to shared-runner load than wall time, which is reported but not gated).
-export const METRIC_NOISE = { page_bytes_max_route: 0.02, page_requests_max_route: 0, import_cpu_ms_per_page: 0.1 };
-const hasImportCpu = (time) => Number.isFinite(time?.cpu_ms_per_page) && time.cpu_ms_per_page > 0;
-export function metricUnmeasured(before, after) {
-  const missing = [!hasImportCpu(before?.import) && 'baseline', !hasImportCpu(after?.import) && 'head'].filter(Boolean);
-  return missing.length ? [`import_cpu_ms_per_page: missing ${missing.join(' and ')} measurement`] : [];
+// bytes vary with nonces; a request is a request; identical imports of seven sites
+// differed by at most 1.7% in instructions, a one-off cost some runs have).
+// Wall and CPU time depend on the machine's load: reported, not gated.
+export const METRIC_NOISE = { page_bytes_max_route: 0.02, page_requests_max_route: 0, [INSTRUCTIONS_CELL]: 0.02 };
+const worsened = (key, before, after) => after > before * (1 + METRIC_NOISE[key]);
+// Whether a baseline's instruction count was made by `php`, the build a replay
+// just counted with: another build runs other instructions for the same code.
+// A replay that counted nothing names no build and matches any baseline.
+export const phpMatches = (expected, php) => !php || expected?.metrics?.import?.php === php;
+// Whether two imports' instruction counts (performance.mjs siteImportTime) show
+// that the later one did no more work: both counted, with one PHP build, and the
+// later within the noise floor. Whatever time it took longer is the host's load.
+export const didNoMoreWork = (before, after) => Boolean(before?.instructions > 0 && after?.instructions > 0 && after.php
+  && phpMatches({ metrics: { import: before } }, after.php) && !worsened(INSTRUCTIONS_CELL, before.instructions, after.instructions));
+// Why each given side ({ baseline?, head? }) has no import speed to compare.
+export function metricUnmeasured(sides) {
+  return Object.entries(sides).filter(([, metrics]) => !(metrics?.import?.instructions_per_page > 0))
+    .map(([side, metrics]) => `${INSTRUCTIONS_CELL}: no ${side} measurement: ${metrics?.import?.instructions_unmeasured || 'the import recorded no instruction count'}`);
 }
 // The gated metrics a head worsened beyond their noise floor, as regression
 // keys a replay lists beside its regressed cells (corpus-check.mjs rechecks both).
 export function metricRegressions(before, after) {
-  return METRIC_KEYS.filter(([key, get]) => key in METRIC_NOISE && get(before) != null && get(after) != null && get(after) > get(before) * (1 + METRIC_NOISE[key])).map(([key]) => key);
+  return METRIC_KEYS.filter(([key, get]) => key in METRIC_NOISE && get(before) != null && get(after) != null && worsened(key, get(before), get(after))).map(([key]) => key);
 }
 export function metricChanges(sites) {
   const out = [];
@@ -144,5 +161,5 @@ export function metricChanges(sites) {
   }
   return out;
 }
-const SHORT = { groups: 'groups', single_child_groups: '1-child', max_depth: 'depth', css_max_route_bytes: 'css max', css_total_bytes: 'css', page_bytes_max_route: 'page max', page_requests_max_route: 'requests max', import_ms_per_page: 'ms/page', import_cpu_ms_per_page: 'CPU ms/page' };
+const SHORT = { groups: 'groups', single_child_groups: '1-child', max_depth: 'depth', css_max_route_bytes: 'css max', css_total_bytes: 'css', page_bytes_max_route: 'page max', page_requests_max_route: 'requests max', import_ms_per_page: 'ms/page', import_cpu_ms_per_page: 'CPU ms/page', import_instructions_per_page: 'instructions/page' };
 export const metricSummary = (changes) => changes.map(({ site, changes: c }) => `${site} ${Object.entries(c).map(([k, [a, b]]) => `${SHORT[k]} ${a}→${b}`).join(' ')}`).join('; ');

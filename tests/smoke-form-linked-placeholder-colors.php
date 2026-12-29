@@ -39,7 +39,7 @@ foreach ( $plan['writes'] as $write ) {
 		continue;
 	}
 	$checks[ $target . ' preserves authored placeholders' ] = str_contains( $assets[ $target ], 'input' . $scope . '::placeholder' );
-	$checks[ $target . ' does not duplicate provider overlay' ] = ! str_contains( $assets[ $target ], '::placeholder{color:revert}' );
+	$checks[ $target . ' does not duplicate provider overlay' ] = ! str_contains( $assets[ $target ], '::placeholder{color:revert-layer}' );
 }
 $checks['one linked stylesheet serves the frontend and the editor'] = isset( $assets['assets/assets/form.css'] ) && array() === array_filter( array_keys( $assets ), static fn( string $path ): bool => str_ends_with( $path, '.editor.css' ) );
 $repeat_state = $state;
@@ -57,7 +57,7 @@ $editor = $writes[ $state['theme_dir'] . '/assets/css/editor-style.css' ] ?? '';
 $checks['style.css carries one theme header'] = 1 === substr_count( $style, 'Theme Name:' ) && str_contains( $style, 'Theme Name: linked-placeholder' );
 $checks['editor-style.css carries no theme header'] = ! str_contains( $editor, 'Theme Name:' );
 $checks['style.css carries no form overlay selector'] = 0 === preg_match( '/\.ssi-(?:form|node)-[a-f0-9]{12}/', $style );
-$checks['the form stylesheet carries the frontend overlay'] = str_contains( $writes[ $form_path ] ?? '', '::placeholder{color:revert}' );
+$checks['the form stylesheet carries the frontend overlay'] = str_contains( $writes[ $form_path ] ?? '', '::placeholder{color:revert-layer}' );
 $functions = $writes[ $state['theme_dir'] . '/functions.php' ] ?? '';
 $checks['the plan references the external overlay without injecting it during render'] = str_contains( $functions, $form_target ) && ! str_contains( $functions, 'render_block_jetpack/contact-form' ) && ! str_contains( $functions, "wp_add_inline_style( 'static-site-importer-form-overlays" );
 $resolved_state = $state;

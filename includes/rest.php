@@ -675,9 +675,13 @@ function static_site_importer_source_runtime( array $source, ?object $payload_re
 	}
 
 	if ( isset( $source['archive'] ) && is_array( $source['archive'] ) ) {
-		$archive_files = static_site_importer_rest_archive_files( $source['archive'], $archive_skipped );
+		$archive_reports = isset( $metadata['reports'] ) ? $report_paths : null;
+		$archive_files   = static_site_importer_rest_archive_files( $source['archive'], $archive_skipped, $archive_reports );
 		if ( is_wp_error( $archive_files ) ) {
 			return $archive_files;
+		}
+		if ( null !== $archive_reports && ! isset( $metadata['reports'] ) ) {
+			$metadata['reports'] = $archive_reports;
 		}
 
 		$files = array_merge( $files, $archive_files );
@@ -745,9 +749,11 @@ function static_site_importer_rest_is_url_only_source( array $source ): bool {
  * Extract a ZIP archive payload into normalized website artifact files.
  *
  * @param array<string,mixed> $archive Archive payload.
+ * @param array|null          $skipped Receives one finding per entry skipped at a per-entry limit.
+ * @param array<mixed>|null   $reports See static_site_importer_archive_files_from_path().
  * @return array<int,array<string,mixed>>|WP_Error
  */
-function static_site_importer_rest_archive_files( array $archive, ?array &$skipped = null ) {
+function static_site_importer_rest_archive_files( array $archive, ?array &$skipped = null, ?array &$reports = null ) {
 	$name = isset( $archive['name'] ) ? (string) $archive['name'] : ( isset( $archive['path'] ) ? (string) $archive['path'] : '' );
 	if ( ! preg_match( '/\.zip$/i', $name ) ) {
 		return new WP_Error( 'static_site_importer_invalid_archive_type', __( 'ZIP uploads must use a .zip file.', 'static-site-importer' ), array( 'status' => 400 ) );
@@ -780,7 +786,7 @@ function static_site_importer_rest_archive_files( array $archive, ?array &$skipp
 		return new WP_Error( 'static_site_importer_archive_tempfile_failed', __( 'Uploaded ZIP archive could not be staged for extraction.', 'static-site-importer' ), array( 'status' => 500 ) );
 	}
 
-	return static_site_importer_archive_files_from_path( $tmp, $limits, true, false, $skipped );
+	return static_site_importer_archive_files_from_path( $tmp, $limits, true, false, $skipped, $reports );
 }
 
 /**
@@ -789,16 +795,19 @@ function static_site_importer_rest_archive_files( array $archive, ?array &$skipp
  * The canonical ability calls this only after an opaque reference resolver has
  * supplied the path. Direct ability and REST inputs never route staged paths here.
  *
- * @param array<string,mixed> $archive Resolved archive payload.
+ * @param array<string,mixed> $archive                   Resolved archive payload.
+ * @param bool                $return_payload_references Whether binary entries are returned as payload references.
+ * @param array|null          $skipped                   Receives one finding per entry skipped at a per-entry limit.
+ * @param array<mixed>|null   $reports                   See static_site_importer_archive_files_from_path().
  * @return array<int,array<string,mixed>>|WP_Error
  */
-function static_site_importer_staged_archive_files( array $archive, bool $return_payload_references = false, ?array &$skipped = null ) {
+function static_site_importer_staged_archive_files( array $archive, bool $return_payload_references = false, ?array &$skipped = null, ?array &$reports = null ) {
 	$path = static_site_importer_staged_archive_path( $archive );
 	if ( is_wp_error( $path ) ) {
 		return $path;
 	}
 
-	return static_site_importer_archive_files_from_path( $path, static_site_importer_staged_archive_limits(), false, $return_payload_references, $skipped );
+	return static_site_importer_archive_files_from_path( $path, static_site_importer_staged_archive_limits(), false, $return_payload_references, $skipped, $reports );
 }
 
 /** Resolve a server-owned staged archive without transferring ownership to SSI. */
@@ -886,14 +895,19 @@ function static_site_importer_staged_archive_payload_reader( array $archive ) {
 /**
  * Validate and extract a ZIP from a local path.
  *
+ * A ZIP of a capture root keeps its declared reports at their declared paths,
+ * like the capture directory does. Any other ZIP is one website tree.
+ *
  * @param string            $archive_path Local ZIP path.
  * @param array<string,int> $limits       Bounded archive policy.
  * @param bool              $delete_path  Whether this importer owns the path.
  * @param bool              $return_payload_references Whether binary entries are returned as payload references.
  * @param array|null        $skipped      Receives one finding per entry skipped at a per-entry limit.
+ * @param array<mixed>|null $reports      Caller-declared report paths, which win over the capture receipt's. When null,
+ *                                        receives the receipt-declared reports the archive holds.
  * @return array<int,array<string,mixed>>|WP_Error
  */
-function static_site_importer_archive_files_from_path( string $archive_path, array $limits, bool $delete_path, bool $return_payload_references = false, ?array &$skipped = null ) {
+function static_site_importer_archive_files_from_path( string $archive_path, array $limits, bool $delete_path, bool $return_payload_references = false, ?array &$skipped = null, ?array &$reports = null ) {
 	if ( ! class_exists( 'ZipArchive' ) ) {
 		return new WP_Error( 'static_site_importer_zip_unavailable', __( 'ZIP archive extraction is unavailable on this server.', 'static-site-importer' ), array( 'status' => 500 ) );
 	}
@@ -918,6 +932,12 @@ function static_site_importer_archive_files_from_path( string $archive_path, arr
 		return static_site_importer_rest_archive_limit_error( 'entry_count_exceeded' );
 	}
 
+	// The receipt is read under the same per-entry limits as every other entry.
+	$receipt_stat    = $zip->statName( 'capture-receipt.json' );
+	$receipt         = is_array( $receipt_stat ) && '' === static_site_importer_rest_archive_entry_limit( $receipt_stat, $limits ) ? Static_Site_Importer_Request_Bundle::capture_archive_receipt( $archive_path ) : null;
+	$receipt_reports = null !== $receipt && null === $reports ? Static_Site_Importer_Request_Bundle::capture_receipt_reports( $receipt ) : null;
+	$report_paths    = null === $receipt ? array() : ( $reports ?? $receipt_reports ?? array() );
+
 	// Entry count and total size bound the whole archive and fail closed. A
 	// per-entry limit bounds one entry: an oversize entry is skipped unread and
 	// reported, unless the site cannot be imported without it.
@@ -932,14 +952,9 @@ function static_site_importer_archive_files_from_path( string $archive_path, arr
 
 		$entry_uncompressed_bytes = (int) $stat['size'];
 		$entry_compressed_bytes   = (int) $stat['comp_size'];
-		$entry_limit              = '';
-		if ( $entry_uncompressed_bytes > $limits['max_entry_uncompressed_bytes'] ) {
-			$entry_limit = 'entry_uncompressed_bytes_exceeded';
-		} elseif ( 0 === $entry_compressed_bytes ? $entry_uncompressed_bytes > 0 : $entry_uncompressed_bytes / $entry_compressed_bytes > $limits['max_compression_ratio'] ) {
-			$entry_limit = 'compression_ratio_exceeded';
-		}
+		$entry_limit              = static_site_importer_rest_archive_entry_limit( $stat, $limits );
 		if ( '' !== $entry_limit ) {
-			$entry_path = static_site_importer_rest_archive_entry_path( $stat['name'] );
+			$entry_path = static_site_importer_rest_archive_entry_path( $stat['name'], $report_paths );
 			if ( '' !== $entry_path && Static_Site_Importer_Content_Policy::fails_closed( $entry_path ) ) {
 				$cleanup( $zip );
 				return static_site_importer_rest_archive_limit_error( $entry_limit );
@@ -983,7 +998,7 @@ function static_site_importer_archive_files_from_path( string $archive_path, arr
 		if ( false === $entry ) {
 			continue;
 		}
-		$path = static_site_importer_rest_archive_entry_path( $entry );
+		$path = static_site_importer_rest_archive_entry_path( $entry, $report_paths );
 		if ( '' === $path ) {
 			continue;
 		}
@@ -1015,8 +1030,29 @@ function static_site_importer_archive_files_from_path( string $archive_path, arr
 	}
 
 	$cleanup( $zip );
+	if ( null !== $receipt_reports ) {
+		// Declare only the reports the capture actually holds.
+		$reports = array_values( array_intersect( $receipt_reports, array_column( $files, 'path' ) ) );
+	}
 
 	return $files;
+}
+
+/**
+ * The per-entry limit a ZIP entry exceeds, or ''.
+ *
+ * @param array<string,mixed> $stat   ZIP entry stat.
+ * @param array<string,int>   $limits Bounded archive policy.
+ * @return string
+ */
+function static_site_importer_rest_archive_entry_limit( array $stat, array $limits ): string {
+	$uncompressed = (int) $stat['size'];
+	$compressed   = (int) $stat['comp_size'];
+	if ( $uncompressed > $limits['max_entry_uncompressed_bytes'] ) {
+		return 'entry_uncompressed_bytes_exceeded';
+	}
+
+	return ( 0 === $compressed ? $uncompressed > 0 : $uncompressed / $compressed > $limits['max_compression_ratio'] ) ? 'compression_ratio_exceeded' : '';
 }
 
 /**
@@ -1024,14 +1060,15 @@ function static_site_importer_archive_files_from_path( string $archive_path, arr
  *
  * Directories, macOS resource forks and excluded files contribute nothing.
  *
- * @param string $entry ZIP entry name.
+ * @param string       $entry        ZIP entry name.
+ * @param array<mixed> $report_paths Capture report paths kept outside the website tree.
  * @return string
  */
-function static_site_importer_rest_archive_entry_path( string $entry ): string {
+function static_site_importer_rest_archive_entry_path( string $entry, array $report_paths ): string {
 	if ( '' === $entry || str_ends_with( $entry, '/' ) || str_starts_with( $entry, '__MACOSX/' ) ) {
 		return '';
 	}
-	$path = static_site_importer_rest_artifact_path( $entry );
+	$path = static_site_importer_rest_source_file_path( $entry, $report_paths );
 
 	return '' !== $path && static_site_importer_rest_should_include_artifact_file( $path ) ? $path : '';
 }

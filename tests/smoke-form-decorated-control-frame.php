@@ -38,6 +38,11 @@ $checks['a telephone frame holds the icon and the tel control alone'] = str_cont
 list( $markup ) = $seed( '<form><div class="field"><div class="wrap">' . $icon . '<label for="n">Name</label><input id="n" name="n"></div></div><button type="submit">Send</button></form>' );
 $checks['a frame holding authored copy is not marked'] = '' !== $markup && ! str_contains( $markup, Static_Site_Importer_Provider_Form_Runtime_V1::CONTROL_FRAME_CLASS );
 
+// The frame is a group of its own here, not one of a chain.
+list( $markup, $front ) = $seed( '<form><div class="field"><p>Tell us who you are</p><div class="wrap">' . $icon . '<label for="n">Name</label><input id="n" name="n"></div></div><button type="submit">Send</button></form>' );
+$checks['a group holding the caption beside its icon keeps both inside'] = ! str_contains( $markup, Static_Site_Importer_Provider_Form_Runtime_V1::CONTROL_FRAME_CLASS )
+	&& 1 === preg_match( '/<div class="wp-block-group wrap\b[^>]*><figure\b.*?<\/figure>\s*<div\b[^>]*grunion-field-wrap.*?<label\b[^>]*>Name<\/label>/s', $front );
+
 list( $markup ) = $seed( '<form><div class="field"><label for="n">Name</label><div class="wrap"><input id="n" name="n"></div></div><button type="submit">Send</button></form>' );
 $checks['a frame without decoration is not marked'] = '' !== $markup && ! str_contains( $markup, Static_Site_Importer_Provider_Form_Runtime_V1::CONTROL_FRAME_CLASS );
 

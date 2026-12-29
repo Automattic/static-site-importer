@@ -331,6 +331,29 @@ $assert( 'completed' === $synthetic_parent_receipt['status'] && ! isset( $synthe
 $assert( 'publish' === ( $GLOBALS['ssi_plan_posts'][ $synthetic_child_id ]['post_status'] ?? null ) && 0 === ( $GLOBALS['ssi_plan_posts'][ $synthetic_child_id ]['post_parent'] ?? null ), 'the published child is a top-level page' );
 $assert( '/parent/child' === ( get_option( 'static_site_importer_post_routes' )[ $synthetic_child_id ] ?? null ), 'the flattened child keeps its exact source route' );
 
+// Core suffixes a page slug pagination rewrites would capture (`1031`,
+// `page480698109`) to `1031-2`; such a page is served at its exact source route.
+$GLOBALS['ssi_plan_posts'] = array();
+$GLOBALS['ssi_plan_meta']  = array();
+$reserved_slug_plan        = ( new ArtifactCompiler() )->compile(
+	array(
+		'entrypoint' => 'website/index.html',
+		'files'      => array(
+			'website/index.html'         => '<main><h1>Home</h1><a href="/1031/">Numeric</a> <a href="page480698109.html">Prices</a> <a href="about.html">About</a></main>',
+			'website/1031/index.html'    => '<main><h1>Numeric</h1></main>',
+			'website/page480698109.html' => '<main><h1>Prices</h1></main>',
+			'website/about.html'         => '<main><h1>About</h1></main>',
+		),
+	)
+)->toArray()['source_reports']['wordpress_site_plan'];
+$reserved_slug_receipt     = Static_Site_Importer_Site_Plan_Persistence::materialize( $reserved_slug_plan, array( 'slug' => 'reserved-slug-plan' ) );
+$reserved_slug_ids         = $reserved_slug_receipt['completed']['pages'] ?? array();
+$reserved_slug_routes      = (array) get_option( 'static_site_importer_post_routes' );
+$assert( 'completed' === $reserved_slug_receipt['status'], 'a plan with core-reserved page slugs completes: ' . wp_json_encode( $reserved_slug_receipt['errors'] ?? array() ) );
+$assert( '/1031' === ( $reserved_slug_routes[ (int) ( $reserved_slug_ids['website/1031/index.html'] ?? 0 ) ] ?? null ), 'an all-numeric page slug is served at its source route: ' . wp_json_encode( $reserved_slug_routes ) );
+$assert( '/page480698109.html' === ( $reserved_slug_routes[ (int) ( $reserved_slug_ids['website/page480698109.html'] ?? 0 ) ] ?? null ), 'a pagination-base page slug is served at its exact file source route: ' . wp_json_encode( $reserved_slug_routes ) );
+$assert( ! isset( $reserved_slug_routes[ (int) ( $reserved_slug_ids['website/about.html'] ?? 0 ) ] ) && ! isset( $reserved_slug_routes[ (int) ( $reserved_slug_ids['website/index.html'] ?? 0 ) ] ), 'pages whose slugs core keeps use their native permalinks: ' . wp_json_encode( $reserved_slug_routes ) );
+
 $GLOBALS['ssi_plan_posts']      = array();
 $GLOBALS['ssi_plan_meta']       = array();
 $GLOBALS['ssi_plan_fail_after'] = 0;

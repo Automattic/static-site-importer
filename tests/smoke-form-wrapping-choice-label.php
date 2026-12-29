@@ -61,6 +61,24 @@ preg_match( '/<label\b[^>]*class=["\']grunion-field-label checkbox[^>]*>(.*?)<\/
 
 $rule = static fn( string $sheet, string $selector ): string => implode( ';', preg_match_all( '/(?:(?<=\})|^)[^{}]*' . preg_quote( $selector, '/' ) . '(?=[,{])[^{}]*\{([^}]*)\}/', $sheet, $found ) ? $found[1] : array() );
 
+// The producer reports the opacity a wrapping label's text element states; an
+// engine that predates that fact gets it stated here.
+$muted = $validated;
+foreach ( $muted['forms'][0]['presentation_graph']['controls'] as &$control ) {
+	if ( 1 === $control['index'] ) {
+		$control['label']['styles']['opacity'] = '.8';
+		$control['label']['provenance'][]      = array(
+			'source_path'   => 'inline-style',
+			'source_sha256' => str_repeat( 'a', 64 ),
+			'selector'      => '.text',
+			'condition'     => null,
+			'properties'    => array( 'opacity' ),
+		);
+	}
+}
+unset( $control );
+$muted_css = (string) ( Static_Site_Importer_Form_Seeder::seed( $muted )['forms'][0]['provider_layout_overlay_css']['css'] ?? '' );
+
 $checks = array(
 	'form maps'                                => 'mapped' === $row['status'] && empty( $validated['errors'] ),
 	'wrapping label is the choice box'         => '' !== $label_class,
@@ -72,6 +90,8 @@ $checks = array(
 	'provider renders the source marker'       => isset( $label[1] ) && str_contains( $label[1], '<span class="grunion-label-required" aria-hidden="true">*</span>' ) && ! str_contains( $front, '(required)' ),
 	'marker inherits the label type'           => str_contains( $rule( $css, '.' . $label_class . ' > label > .grunion-label-required' ), 'font-weight:inherit!important' ),
 	'editor marker inherits the label type'    => str_contains( $rule( $editor_css, '.ssi-source-choice-label--' . $label_class . ' > .jetpack-field-option__label-wrapper > .required' ), 'font-weight:inherit!important' ),
+	'muted choice text keeps its opacity'      => str_contains( $rule( $muted_css, '.' . $label_class . ' > label' ), 'opacity:.8' ),
+	'muted text does not dim the checkbox'     => 1 === substr_count( $muted_css, 'opacity:.8' ),
 	'overlay is admitted'                      => null !== Static_Site_Importer_Form_Presentation_Overlay::validate_overlay( $overlay ),
 );
 foreach ( $checks as $name => $ok ) {

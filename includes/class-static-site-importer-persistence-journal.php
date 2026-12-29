@@ -275,6 +275,22 @@ final class Static_Site_Importer_Persistence_Journal {
 				self::record_rollback_failure( $state, 'taxonomy_term', (string) $term['term_id'], $error );
 			}
 		}
+		// Provider pages the import retitled in the site language.
+		foreach ( $state['rollback']['post_titles'] ?? array() as $id => $title ) {
+			$restored = wp_update_post(
+				wp_slash(
+					array(
+						'ID'         => $id,
+						'post_title' => $title,
+					)
+				),
+				true
+			);
+			if ( is_wp_error( $restored ) ) {
+				// ssi-error-class: operational
+				self::record_rollback_failure( $state, 'post_title', (string) $id, new RuntimeException( 'materialization_rollback_post_title_failed' ) );
+			}
+		}
 		foreach ( array_reverse( $state['applied']['posts'] ?? array() ) as $applied ) {
 			$id     = (int) ( $applied['id'] ?? 0 );
 			$before = $state['rollback']['posts'][ $id ] ?? $state['rollback']['posts'][ 'new:' . (string) ( $applied['source_path'] ?? '' ) ] ?? null;

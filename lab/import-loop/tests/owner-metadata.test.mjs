@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { expectedSiteTitle, mediaLibraryFindings, pageIdentityFindings, siteIdentityFindings } from '../site-metadata.mjs';
+import { expectedSiteTitle, expectedTagline, mediaLibraryFindings, pageIdentityFindings, siteIdentityFindings } from '../site-metadata.mjs';
 
 // A real import, reduced: the lovable-apex capture's entrypoint and four of its
 // routes, the import report's desired pages and the site plan's pages for
@@ -12,12 +12,13 @@ import { expectedSiteTitle, mediaLibraryFindings, pageIdentityFindings, siteIden
 const fixture = new URL('./fixtures/owner-metadata/', import.meta.url).pathname;
 const read = (file) => JSON.parse(fs.readFileSync(path.join(fixture, file), 'utf8'));
 
-const evaluate = (change = () => {}) => {
+const evaluate = (change = () => {}, catalog = null) => {
   const state = { receipt: read('capture/capture-receipt.json'), import: read('import.json'), wordpress: read('wordpress.json') };
   change(state);
   const capture = fs.mkdtempSync(path.join(os.tmpdir(), 'owner-metadata-'));
   fs.cpSync(path.join(fixture, 'capture'), capture, { recursive: true });
   fs.writeFileSync(path.join(capture, 'capture-receipt.json'), JSON.stringify(state.receipt));
+  if (catalog) fs.writeFileSync(path.join(capture, 'commerce-catalog.json'), JSON.stringify(catalog));
   const { site_identity: identity, desired_pages: desired, plan_pages: plan, site_url: url } = state.import;
   return [
     ...siteIdentityFindings(capture, state.wordpress, identity),
@@ -60,6 +61,11 @@ for (const [name, change, expected] of [
   ['a top-level nested page suffixed beside the imported page holding its slug', (s) => nestedPage(s), []],
   ['a suffixed nested page not served at its source route', (s) => nestedPage(s, { permalink: 'http://127.0.0.1:42685/cart-2/' }), [{ check: 'page_slug', owner_repo: ssi, subject: 'post_name', route: '/account/cart/' }]],
   ['a suffixed nested page whose slug no imported page holds', (s) => nestedPage(s, { slug: 'checkout', postName: 'checkout-2', permalink: 'http://127.0.0.1:42685/account/checkout/' }), [{ check: 'page_slug', owner_repo: ssi, subject: 'post_name', route: '/account/cart/' }]],
+  // Core suffixes a page slug its pagination rewrites would capture; SSI serves the source route (#3990).
+  ['a pagination-base page slug suffixed by core and served at its source route', (s) => { planSlug(s, 'page480698109'); post(s, 31).post_name = 'page480698109-2'; post(s, 31).permalink = 'http://127.0.0.1:42685/cart/'; }, []],
+  ['a numeric page slug suffixed by core and served at its source route', (s) => { planSlug(s, '1031'); post(s, 31).post_name = '1031-2'; post(s, 31).permalink = 'http://127.0.0.1:42685/cart/'; }, []],
+  ['a numeric page slug suffixed by core and redirected', (s) => { planSlug(s, '1031'); post(s, 31).post_name = '1031-2'; post(s, 31).permalink = 'http://127.0.0.1:42685/1031-2/'; }, [{ check: 'page_slug', owner_repo: ssi, subject: 'post_name', route: '/cart/' }]],
+  ['a page slug core keeps, suffixed and served at its source route', (s) => { post(s, 31).post_name = 'cart-2'; post(s, 31).permalink = 'http://127.0.0.1:42685/cart/'; }, [{ check: 'page_slug', owner_repo: ssi, subject: 'post_name', route: '/cart/' }]],
   ['a plan page without a slug', (s) => { s.import.desired_pages[2].slug = ''; s.import.plan_pages[2].slug = ''; }, [{ check: 'page_slug', owner_repo: 'blocks-engine', subject: 'plan_slug', route: '/cart/' }]],
   ['a plan page without a title', (s) => { s.import.plan_pages[1].title = ''; }, [{ check: 'page_title', owner_repo: 'blocks-engine', subject: 'plan_title', route: '/about/' }]],
   ['no kept plan and an untitled page', (s) => { s.import.plan_pages = null; post(s, 31).post_title = ''; }, [{ check: 'page_title', owner_repo: ssi, subject: 'post_title', route: '/cart/' }]],
@@ -92,4 +98,68 @@ test('owner metadata: a nested JSON-LD publisher does not name the site', () => 
   assert.deepEqual(expectedSiteTitle(capture, { entrypoint: 'index.html' }), { title: 'TrendKatha', source: 'front_page_title' });
   fs.writeFileSync(path.join(capture, 'index.html'), `<title>Post</title>${ld({ '@graph': [{ '@type': 'WebSite', name: 'TrendKatha' }] })}`);
   assert.equal(expectedSiteTitle(capture, { entrypoint: 'index.html' }).title, 'TrendKatha');
+});
+
+// Two routes repeating one title are one piece of evidence, as SSI counts
+// them (#3579): the brand edge stays the only majority segment.
+test('owner metadata: routes repeating one title add no title evidence', () => {
+  const capture = fs.mkdtempSync(path.join(os.tmpdir(), 'owner-metadata-'));
+  fs.mkdirSync(path.join(capture, 'website/login'), { recursive: true });
+  fs.mkdirSync(path.join(capture, 'website/admin/login'), { recursive: true });
+  fs.writeFileSync(path.join(capture, 'website/index.html'), '<title>Acme — Read. Write. Share. | Example Co</title>');
+  fs.writeFileSync(path.join(capture, 'website/login/index.html'), '<title>Acme — Sign In</title>');
+  fs.writeFileSync(path.join(capture, 'website/admin/login/index.html'), '<title>Acme — Sign In</title>');
+  const receipt = { entrypoint: 'website/index.html', websiteRoot: 'website' };
+  assert.deepEqual(expectedSiteTitle(capture, receipt), { title: 'Acme', source: 'majority_title_segment' });
+  assert.deepEqual(expectedTagline(fs.readFileSync(path.join(capture, 'website/index.html'), 'utf8'), 'Acme'), { tagline: 'Read. Write. Share. | Example Co', source: 'front_page_title' });
+});
+
+// SSI takes the title the capture recorded before the documents' og:site_name,
+// which can be an account slug rather than the brand.
+test('owner metadata: the capture receipt title comes before og:site_name', () => {
+  const findings = (title, blogname) => {
+    const capture = fs.mkdtempSync(path.join(os.tmpdir(), 'owner-metadata-'));
+    fs.writeFileSync(path.join(capture, 'index.html'), '<meta property="og:site_name" content="harbourbks"><title>Harbour Books | Rare maps</title>');
+    fs.writeFileSync(path.join(capture, 'capture-receipt.json'), JSON.stringify({ entrypoint: 'index.html', title }));
+    return siteIdentityFindings(capture, { blogname, blogdescription: 'Rare maps' }).filter(({ check }) => check === 'site_title').map(({ evidence }) => evidence);
+  };
+  assert.deepEqual(findings("Harbour's Books", "Harbour's Books"), []);
+  assert.deepEqual(findings('Harbour Books · Quayside', 'Harbour Books'), []);
+  // A receipt title that only repeats the entry title is no evidence.
+  assert.deepEqual(findings('Harbour Books | Rare maps', 'harbourbks'), []);
+  // Any other name is still wrong, the slug the receipt outranks included.
+  for (const actual of ['Another Shop', 'harbourbks']) assert.deepEqual(findings("Harbour's Books", actual), [{ expected: "Harbour's Books", actual, source: 'capture_receipt_title' }]);
+});
+
+// A slash in a product's name splits its URL; the catalog still declares one slug.
+test('a product whose name splits its URL is compared with its catalog slug', () => {
+  const catalog = { products: [{ name: 'Ribbon 5000/Roll', slug: 'ribbon-5000-roll', source_url: 'https://apex-auto-crafted.lovable.app/shop/ribbon-5000/roll' }] };
+  const product = (postName, postType = 'product') => (state) => {
+    const source = 'website/shop/ribbon-5000/roll/index.html';
+    state.receipt.routes.push({ url: 'https://apex-auto-crafted.lovable.app/shop/ribbon-5000/roll', path: source });
+    state.import.desired_pages.push({ source_path: source, materialized_post_id: 71, slug: 'roll', post_type: 'page' });
+    state.import.plan_pages.push({ ...state.import.plan_pages[2], source_path: source, slug: 'roll' });
+    state.wordpress.posts[71] = { ...post(state, 31), post_type: postType, post_name: postName, permalink: `http://127.0.0.1:42685/product/${postName}/` };
+  };
+  const finding = [{ check: 'page_slug', owner_repo: ssi, subject: 'post_name', route: '/shop/ribbon-5000/roll/' }];
+  assert.deepEqual(evaluate(product('ribbon-5000-roll'), catalog), []);
+  assert.deepEqual(evaluate(product('ribbon-5000-roll-2'), catalog), finding);
+  assert.deepEqual(evaluate(product('roll'), catalog), finding);
+  assert.deepEqual(evaluate(product('ribbon-5000-roll')), finding);
+  assert.deepEqual(evaluate(product('ribbon-5000-roll', 'page'), catalog), finding);
+});
+
+// WordPress writes a slug without accents, as the plan does; the catalog keeps them.
+test('a product with an accented catalog slug is compared with its planned slug', () => {
+  const route = '/shop/cr%C3%A8me/';
+  const catalog = { products: [{ name: 'Crème', slug: 'crème', source_url: 'https://apex-auto-crafted.lovable.app/shop/crème' }] };
+  const product = (postName) => (state) => {
+    const source = 'website/shop/cr%C3%A8me/index.html';
+    state.receipt.routes.push({ url: `https://apex-auto-crafted.lovable.app${route}`, path: source });
+    state.import.desired_pages.push({ source_path: source, materialized_post_id: 71, slug: 'creme', post_type: 'page' });
+    state.import.plan_pages.push({ ...state.import.plan_pages[2], source_path: source, slug: 'creme' });
+    state.wordpress.posts[71] = { ...post(state, 31), post_type: 'product', post_name: postName, permalink: `http://127.0.0.1:42685/product/${postName}/` };
+  };
+  assert.deepEqual(evaluate(product('creme'), catalog), []);
+  assert.deepEqual(evaluate(product('creme-2'), catalog), [{ check: 'page_slug', owner_repo: ssi, subject: 'post_name', route }]);
 });

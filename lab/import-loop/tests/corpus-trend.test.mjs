@@ -21,12 +21,14 @@ test('structure.php counts groups, single-child groups and depth through WordPre
   assert.deepEqual(out, { groups: 6, single_child_groups: 4, max_depth: 5, documents: 4 });
 });
 
-test('theme CSS per route counts theme files and non-core inline styles only', async () => {
+test('theme CSS per route counts theme files and the inline styles no plugin or core file explains', async () => {
   const url = 'http://127.0.0.1:9/';
   const html = (extra) => `<link rel='stylesheet' id='theme-css' href='http://127.0.0.1:9/wp-content/themes/t/style.css?ver=1' media='all' />
 <link rel="stylesheet" href="/wp-includes/css/dist/block-library/style.min.css" />
-<style id="global-styles-inline-css">body{color:red}</style><style id="t-inline-css">${extra}</style>`;
-  assert.equal(pageSheets(html(''), url).length, 4);
+<style id="global-styles-inline-css">body{color:red}</style><style id="shop-inline-css">.shop{}
+/*# sourceURL=http://127.0.0.1:9/wp-content/plugins/shop/shop.css */
+</style><style id="t-inline-css">${extra}</style>`;
+  assert.equal(pageSheets(html(''), url).length, 5);
   const pages = { '/': html('.a{}'), '/about/': html('.about{color:blue}') };
   const files = { '/wp-content/themes/t/style.css': 'x'.repeat(100), '/wp-includes/css/dist/block-library/style.min.css': 'y'.repeat(5000) };
   const get = async (href) => { const p = new URL(href).pathname; return pages[p] ?? files[p] ?? null; };
@@ -63,30 +65,33 @@ test('a pull request head reports its structure against the trunk baseline next 
   assert.equal(corpusStatus({ failing: [{ corpus: [{ site: 'agency', cells: ['/@390'] }] }], reasons: [], structure: outcome.structure }, []).description, 'worse on agency (1); squarespace-bedford 1-child 576→540');
 });
 
-test('the speed ratchet compares CPU, not wall time', () => {
-  const perf = (cpu, wall) => ({ import: { cpu_ms_per_page: cpu, ms_per_page: wall } });
-  const key = 'import_cpu_ms_per_page';
+test('the speed ratchet compares instructions, not CPU or wall time', () => {
+  const perf = (instructions, cpu = 100, wall = 200) => ({ import: { instructions_per_page: instructions, cpu_ms_per_page: cpu, ms_per_page: wall } });
+  const refused = { import: { cpu_ms_per_page: 100, instructions_unmeasured: 'needs kernel.perf_event_paranoid at 2 or lower (here: 4)' } };
+  const key = 'import_instructions_per_page';
   for (const [label, before, after, regressions, unmeasured] of [
-    ['15% more CPU', perf(100, 200), perf(115, 200), [key], []],
-    ['5% more CPU', perf(100, 200), perf(105, 200), [], []],
-    ['wall swing alone', perf(100, 200), perf(100, 400), [], []],
-    ['missing baseline CPU', perf(undefined, 200), perf(100, 200), [], [`${key}: missing baseline measurement`]],
-    ['missing head CPU', perf(100, 200), perf(undefined, 200), [], [`${key}: missing head measurement`]],
+    ['5% more instructions', perf(1000), perf(1050), [key], []],
+    ['movement within the noise', perf(1000), perf(1005), [], []],
+    ['CPU and wall swing alone', perf(1000), perf(1000, 300, 900), [], []],
+    ['baseline without a count', perf(undefined), perf(1000), [], [`${key}: no baseline measurement: the import recorded no instruction count`]],
+    ['a kernel that refuses', perf(1000), refused, [], [`${key}: no head measurement: needs kernel.perf_event_paranoid at 2 or lower (here: 4)`]],
   ]) {
     assert.deepEqual(metricRegressions(before, after), regressions, label);
-    assert.deepEqual(metricUnmeasured(before, after), unmeasured, label);
+    assert.deepEqual(metricUnmeasured({ baseline: before, head: after }), unmeasured, label);
   }
 });
 
 test('page weight and import time are corpus metrics: the median of repeat recordings, and a regression past the noise floor', () => {
-  for (const key of ['page_bytes_max_route', 'page_requests_max_route', 'import_ms_per_page', 'import_cpu_ms_per_page']) assert.ok(METRIC_KEYS.some(([k]) => k === key), key);
+  for (const key of ['page_bytes_max_route', 'page_requests_max_route', 'import_ms_per_page', 'import_cpu_ms_per_page', 'import_instructions_per_page']) assert.ok(METRIC_KEYS.some(([k]) => k === key), key);
   const perf = (bytes, requests, ms) => ({ groups: 3, page: { max_route_bytes: bytes, max_route_requests: requests }, import: { pages: 4, ms_per_page: ms } });
   // Import time is the median over replays; page weight is read once.
-  const runs = [[900, 850], [3000, 900], [1000, 800]].map(([wall, cpu]) => ({
-    site: 's', cells: [], unmeasured: [], metrics: { ...perf(9000, 12, wall), import: { pages: 4, ms_per_page: wall, cpu_ms_per_page: cpu } }, seconds: 1,
+  const runs = [[900, 850, 72], [3000, 900, 70], [1000, 800, 71]].map(([wall, cpu, instructions]) => ({
+    site: 's', cells: [], unmeasured: [], metrics: { ...perf(9000, 12, wall), import: { pages: 4, ms_per_page: wall, cpu_ms_per_page: cpu, instructions_per_page: instructions, php: '8.4' } }, seconds: 1,
   }));
   assert.equal(mergeRuns(runs).metrics.import.ms_per_page, 1000);
   assert.equal(mergeRuns(runs).metrics.import.cpu_ms_per_page, 850);
+  assert.equal(mergeRuns(runs).metrics.import.instructions_per_page, 71);
+  assert.equal(mergeRuns(runs).metrics.import.php, '8.4');
   assert.deepEqual(mergeRuns(runs).metrics.page, { max_route_bytes: 9000, max_route_requests: 12 });
 
   const baseline = perf(10000, 12, 1000);
@@ -100,11 +105,11 @@ test('page weight and import time are corpus metrics: the median of repeat recor
   // the head's recheck repeats them and trunk's does not. One trunk's own
   // replay also reports is pre-existing on trunk (SSI#3641); one the head's
   // recheck drops flipped and is flaky.
-  const first = [{ site: 'agency', cells: ['/@390', 'import_cpu_ms_per_page', 'page_bytes_max_route'] }];
-  assert.deepEqual(recheckRegressions(first, [{ site: 'agency', cells: ['import_cpu_ms_per_page', 'page_bytes_max_route'] }], [{ site: 'agency', cells: ['import_cpu_ms_per_page'] }]), {
+  const first = [{ site: 'agency', cells: ['/@390', 'commerce_scorecard', 'page_bytes_max_route'] }];
+  assert.deepEqual(recheckRegressions(first, [{ site: 'agency', cells: ['commerce_scorecard', 'page_bytes_max_route'] }], [{ site: 'agency', cells: ['commerce_scorecard'] }]), {
     regressed: [{ site: 'agency', cells: ['page_bytes_max_route'] }],
     flaky: [{ site: 'agency', cells: ['/@390'] }],
-    preexisting: [{ site: 'agency', cells: ['import_cpu_ms_per_page'] }],
+    preexisting: [{ site: 'agency', cells: ['commerce_scorecard'] }],
   });
   // A reason constant on both sides on every site is pre-existing, never flaky.
   const constant = ['agency', 'bizcasual'].map((site) => ({ site, cells: ['commerce_scorecard_purchase_flow'] }));

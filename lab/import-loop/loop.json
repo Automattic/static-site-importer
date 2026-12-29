@@ -35,6 +35,9 @@
     "tools_ref": {
       "default": "origin/main"
     },
+    "definition": {
+      "default": ""
+    },
     "runs_max_age_days": {
       "default": "7"
     },
@@ -44,6 +47,7 @@
     "corpus_sites": {
       "default": ""
     },
+    "capture_max_age_days": { "default": "7" },
     "capture_budget": { "default": "60m" },
     "import_budget": { "default": "60m" },
     "gate_timeout_seconds": { "default": "10800" },
@@ -85,7 +89,8 @@
           "tools.sh",
           "{{inputs.tools_repo}}",
           "{{inputs.tools_ref}}",
-          "{{inputs.runs_dir}}"
+          "{{inputs.runs_dir}}",
+          "{{inputs.definition}}"
         ]
       }
     },
@@ -99,12 +104,13 @@
         "args": [
           "step-budget.mjs", "capture",
           "{{inputs.runs_dir}}/{{inputs.slug}}-p{{inputs.iteration}}",
-          "{{inputs.runs_dir}}/{{inputs.slug}}-capture",
+          "{{inputs.url}}",
           "{{inputs.capture_budget}}", "{{inputs.capture_seconds_per_route}}", "{{inputs.capture_route_hint}}",
           "bash", "capture-step.sh",
           "{{inputs.url}}",
           "{{inputs.runs_dir}}/{{inputs.slug}}-p{{inputs.iteration}}",
-          "{{inputs.runs_dir}}/{{inputs.slug}}-capture"
+          "",
+          "{{inputs.capture_max_age_days}}"
         ]
       }
     },
@@ -162,7 +168,7 @@
     {
       "id": "cook_import_failed",
       "needs": ["import_failed"],
-      "timeout": "8h",
+      "timeout": "16h",
       "when": {
         "step": "import_failed",
         "output": "/cook_count",
@@ -183,7 +189,6 @@
         "model": "{{inputs.cook_model}}",
         "acknowledge-model-override": true,
         "max-attempts": 2,
-        "baseline-policy": "new-failures-only",
         "provider-evidence": "{{item.provider_evidence}}",
         "gate-input": "{{item.gate_inputs}}",
         "gate-env": "{{item.gate_env}}",
@@ -193,7 +198,9 @@
         ],
         "publish-incomplete-draft": true,
         "timeout-ms": 2400000,
-        "gate-timeout-seconds": "{{inputs.gate_timeout_seconds}}"
+        "gate-timeout-seconds": "{{inputs.gate_timeout_seconds}}",
+        "withhold-gate-output": true,
+        "moved-target": "pr-checks"
       }
     },
     {
@@ -285,27 +292,6 @@
       }
     },
     {
-      "id": "bisect",
-      "needs": ["evaluate"],
-      "timeout": "3h",
-      "exec": {
-        "program": "node",
-        "cwd": "{{steps.tools.output/dir}}",
-        "args": [
-          "bisect.mjs",
-          "--findings", "{{steps.evaluate.output/findings_path}}",
-          "--iteration", "{{inputs.iteration}}",
-          "--slug", "{{inputs.slug}}",
-          "--cur", "{{steps.import.output/blocks_engine}}",
-          "--source", "{{steps.import.output/source}}",
-          "--ssi-zip", "{{steps.import.output/ssi_zip}}",
-          "--blocks-engine", "{{inputs.blocks_engine}}",
-          "--work", "{{inputs.runs_dir}}/{{inputs.slug}}-p{{inputs.iteration}}-bisect",
-          "--wp-version", "{{inputs.wp_version}}"
-        ]
-      }
-    },
-    {
       "id": "triage",
       "needs": [
         "evaluate"
@@ -321,8 +307,6 @@
         "cwd": "{{steps.tools.output/dir}}",
         "args": [
           "triage.mjs",
-          "--bisect",
-          "{{inputs.runs_dir}}/{{inputs.slug}}-p{{inputs.iteration}}-bisect/bisect.json",
           "--findings",
           "{{steps.evaluate.output/findings_path}}",
           "--source",
@@ -365,7 +349,7 @@
       "needs": [
         "triage"
       ],
-      "timeout": "8h",
+      "timeout": "16h",
       "when": {
         "step": "triage",
         "output": "/cook_count",
@@ -381,13 +365,11 @@
         "prompt": "{{item.prompt}}",
         "repro": "{{item.repro}}",
         "verify": "{{item.verify}}",
-        "verify-require-pass": "{{item.verify_require_pass}}",
         "placement": "{{item.placement}}",
         "priority": "{{inputs.cook_priority}}",
         "model": "{{inputs.cook_model}}",
         "acknowledge-model-override": true,
         "max-attempts": 2,
-        "baseline-policy": "new-failures-only",
         "provider-evidence": "{{item.provider_evidence}}",
         "gate-input": "{{item.gate_inputs}}",
         "gate-env": "{{item.gate_env}}",
@@ -398,7 +380,9 @@
         ],
         "publish-incomplete-draft": true,
         "timeout-ms": 2400000,
-        "gate-timeout-seconds": "{{inputs.gate_timeout_seconds}}"
+        "gate-timeout-seconds": "{{inputs.gate_timeout_seconds}}",
+        "withhold-gate-output": true,
+        "moved-target": "pr-checks"
       }
     },
     {

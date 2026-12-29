@@ -202,6 +202,27 @@ final class Static_Site_Importer_Classic_Theme_Projection {
 		$resolved['writes'] = self::resolved_writes( $resolved, self::writes( $projection, $resolved, $theme_uri, $name, $artifact_provenance ) );
 		return $resolved; }
 
+	/**
+	 * Rebuild the classic writes that reference an uploaded asset. Content the
+	 * importer appended to a prepared write stays after its rebuilt payload.
+	 *
+	 * @param array<string,mixed> $bound    Resolved projection with attachments bound.
+	 * @param array<string,mixed> $prepared Resolved projection before media was uploaded.
+	 */
+	public static function with_attachment_writes( array $bound, array $prepared, array $projection, string $theme_uri, string $name, array $artifact_provenance = array() ): array {
+		$before = array_column( self::writes( $projection, $prepared, $theme_uri, $name, $artifact_provenance ), null, 'target_path' );
+		$after  = array_column( self::writes( $projection, $bound, $theme_uri, $name, $artifact_provenance ), null, 'target_path' );
+		foreach ( $bound['writes'] as $index => $write ) {
+			$target = (string) $write['target_path'];
+			if ( isset( $after[ $target ] ) && $after[ $target ] !== $before[ $target ] ) {
+				$data = $after[ $target ]['payload']['data'] . substr( (string) $write['payload']['data'], strlen( $before[ $target ]['payload']['data'] ) );
+				$bound['writes'][ $index ]['payload']['data'] = $data;
+				$bound['writes'][ $index ]['payload_hash']    = hash( 'sha256', $data );
+			}
+		}
+		return $bound;
+	}
+
 	/** Apply provider output through exact source selectors before classic data writes. */
 	public static function apply_runtime_bindings( array $projection, array $bindings ) {
 		$result = self::transaction( $projection, $bindings, true );

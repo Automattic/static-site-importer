@@ -25,6 +25,14 @@ ssi_test_require_core_block_parser( dirname( $wp_includes ) );
 require_once __DIR__ . '/fixtures/core-charset.php';
 /** Core diagnostic stub. */
 function _doing_it_wrong(): void {}
+/** Core filter callback. */
+function __return_true(): bool {
+	return true;
+}
+/** The shop's imported products. */
+function get_posts( array $args ): array {
+	return '_static_site_importer_source_route' === $args['meta_key'] ? $GLOBALS['ssi_test_imported_products'] : array();
+}
 /** Core charset stub. */
 function is_utf8_charset(): bool {
 	return true;
@@ -253,6 +261,72 @@ $mixed_card              = parse_blocks( Static_Site_Importer_Woo_Product_Grid_M
 $assert( Static_Site_Importer_Product_Grid_Runtime::render_slot( $dynamic_alpha, $mixed_card ) === $dynamic_beta, 'styled card pooled from a listing whose template card differs' );
 $price_method = method_exists( Static_Site_Importer_Product_Grid_Runtime::class, 'replace_price_figure' ) ? new ReflectionMethod( Static_Site_Importer_Product_Grid_Runtime::class, 'replace_price_figure' ) : null;
 $assert( null !== $price_method && '2.345,75 €' === $price_method->invoke( null, '1.234,50 €', '1234.50', '2345.75' ), 'decimal comma and trailing currency preserved' );
+// An owner's design edit to a template slot shows for every product, on markup
+// captured per product and on slots the live product fills by itself.
+$plan_text  = static fn( string $text, string $own = '' ): string => '<!-- wp:paragraph {"className":"note' . $own . '"} --><p class="note' . $own . '" style="line-height:1">' . $text . '</p><!-- /wp:paragraph -->';
+$edit_cases = array(
+	'captured text' => array( $plan_text( 'First' ), $plan_text( 'Second', ' wide' ), 'Second', true ),
+	'live price'    => array( $plan_text( '1234.50 each' ), $plan_text( '2345.75 each' ), '2345.75 each', false ),
+);
+foreach ( $edit_cases as $case => list( $first, $second, $expected_text, $keeps_copies ) ) {
+	$edit_node = parse_blocks( $first )[0];
+	$edit_args = array(
+		&$edit_node,
+		array(),
+		array( 'id' => 'note', 'role' => 'field' ),
+		array( 11 => array( 'note' => array( 'markup' => $first ) ), 12 => array( 'note' => array( 'markup' => $second ) ) ),
+		'<div>Alpha &amp; Item 1234.50</div>',
+		'Alpha & Item',
+		11,
+	);
+	$method->invokeArgs( null, $edit_args );
+	$edit_slot = $edit_node['attrs']['metadata'][ Static_Site_Importer_Product_Grid_Runtime::SLOT_KEY ];
+	$GLOBALS['ssi_current_product'] = 12;
+	$unedited = Static_Site_Importer_Product_Grid_Runtime::render_slot( $edit_node['innerHTML'], $edit_node );
+	$assert( parse_blocks( $second )[0]['innerHTML'] === $unedited, $case . ': unedited slot prints the source markup: ' . $unedited );
+	$edited                        = $edit_node;
+	$edited['attrs']['className'] .= ' owner-class';
+	$edited['attrs']['textColor']  = 'accent';
+	$edited['innerContent']        = array( str_replace( array( 'class="note', 'line-height:1' ), array( 'class="has-accent-color owner-class note', 'line-height:1;font-size:31px;margin-top:13px' ), $edit_node['innerHTML'] ) );
+	$edited['innerHTML']           = $edited['innerContent'][0];
+	foreach ( array( 11 => wp_strip_all_tags( $first ), 12 => $expected_text ) as $product_id => $text ) {
+		$GLOBALS['ssi_current_product'] = $product_id;
+		$printed = Static_Site_Importer_Product_Grid_Runtime::render_slot( $edited['innerHTML'], $edited );
+		$tags    = new WP_HTML_Tag_Processor( $printed );
+		$tags->next_tag();
+		$assert( $tags->has_class( 'owner-class' ) && $tags->has_class( 'has-accent-color' ) && $tags->has_class( 'note' ) && str_contains( (string) $tags->get_attribute( 'style' ), 'font-size:31px' ) && str_contains( (string) $tags->get_attribute( 'style' ), 'margin-top:13px' ), $case . ': owner edit shows for product ' . $product_id . ': ' . $printed );
+		$assert( wp_strip_all_tags( $printed ) === $text, $case . ': product ' . $product_id . ' keeps its own text: ' . $printed );
+		$assert( ! $keeps_copies || 11 === $product_id || $tags->has_class( 'wide' ), $case . ': captured block keeps its own class: ' . $printed );
+	}
+	$assert( $keeps_copies === ( array() !== $edit_slot['values'] ), $case . ': only text the live product cannot supply is stored' );
+}
+// A picture the owner replaces in a template slot shows for every product that
+// showed the same one (a card's icon), and leaves a product's own picture alone.
+$plan_photo = static fn( string $src, string $text ): string => '<!-- wp:group --><div class="wp-block-group"><!-- wp:image {"className":"icon"} --><figure class="wp-block-image icon"><img src="' . $src . '" alt=""/></figure><!-- /wp:image --><!-- wp:paragraph --><p>' . $text . '</p><!-- /wp:paragraph --></div><!-- /wp:group -->';
+$photo_node = parse_blocks( $plan_photo( '/images/icon.svg', 'First' ) )[0];
+$photo_args = array(
+	&$photo_node,
+	array(),
+	array( 'id' => 'badge', 'role' => 'field' ),
+	array(
+		11 => array( 'badge' => array( 'markup' => $plan_photo( '/images/icon.svg', 'First' ) ) ),
+		12 => array( 'badge' => array( 'markup' => $plan_photo( '/images/icon.svg', 'Second' ) ) ),
+		13 => array( 'badge' => array( 'markup' => $plan_photo( '/images/own.jpg', 'Third' ) ) ),
+	),
+);
+$method->invokeArgs( null, $photo_args );
+$photo_edit = $photo_node;
+$replaced   = parse_blocks( '<!-- wp:image {"id":77,"sizeSlug":"full","className":"icon"} --><figure class="wp-block-image size-full icon"><img src="/images/new.png" alt="New icon" class="wp-image-77"/></figure><!-- /wp:image -->' )[0];
+$photo_edit['innerBlocks'][0] = $replaced;
+foreach ( array( 11 => array( 'First', true ), 12 => array( 'Second', true ), 13 => array( 'Third', false ) ) as $product_id => list( $text, $follows ) ) {
+	$GLOBALS['ssi_current_product'] = $product_id;
+	$unedited                       = Static_Site_Importer_Product_Grid_Runtime::render_slot( '', $photo_node );
+	$assert( str_contains( $unedited, $follows ? 'src="/images/icon.svg"' : 'src="/images/own.jpg"' ), 'unedited picture stays for product ' . $product_id . ': ' . $unedited );
+	$printed = Static_Site_Importer_Product_Grid_Runtime::render_slot( '', $photo_edit );
+	$assert( str_contains( $printed, '<p>' . $text . '</p>' ), 'product ' . $product_id . ' keeps its text beside a replaced picture: ' . $printed );
+	$assert( $follows === ( str_contains( $printed, 'src="/images/new.png"' ) && str_contains( $printed, 'alt="New icon"' ) && ! str_contains( $printed, 'icon.svg' ) ), 'replaced picture for product ' . $product_id . ': ' . $printed );
+	$assert( $follows || ( str_contains( $printed, 'src="/images/own.jpg" alt=""' ) && ! str_contains( $printed, 'wp-image-77' ) ), 'own picture stays for product ' . $product_id . ': ' . $printed );
+}
 // Exercise the public collection binding, not just the field mapper.
 require_once dirname( __DIR__ ) . '/includes/integrations/woocommerce/class-static-site-importer-woo-product-seeder.php';
 foreach ( array( 'wrapper', 'image', 'native' ) as $crop_source ) {
@@ -285,6 +359,44 @@ foreach ( array( 'wrapper', 'image', 'native' ) as $crop_source ) {
 	$single = Static_Site_Importer_Product_Field_Blocks::field( parse_blocks( $image )[0], 'image' );
 	$assert( 'woocommerce/product-image-gallery' === $single['blockName'], 'single-product gallery mapping unchanged' );
 }
+// Card images padded to one canvas keep that shape when WooCommerce draws the
+// product's own, differently shaped image. Images of different shapes, a single
+// card, and an image with its own height state no shared shape.
+foreach ( array(
+	'one canvas'           => array( array( array( 500, 500 ), array( 500, 500 ), array( 300, 300 ) ), 'auto', '1/1' ),
+	'one landscape canvas' => array( array( array( 800, 600 ), array( 400, 300 ), array( 301, 226 ) ), 'auto', '4/3' ),
+	'mixed shapes'         => array( array( array( 500, 500 ), array( 600, 500 ) ), 'auto', null ),
+	'single card'          => array( array( array( 500, 500 ) ), 'auto', null ),
+	'authored height'      => array( array( array( 500, 500 ), array( 500, 500 ) ), '200px', null ),
+) as $case => list( $sizes, $css_height, $expected_ratio ) ) {
+	$captured = array();
+	foreach ( $sizes as $position => list( $image_width, $image_height ) ) {
+		$captured[] = '<!-- wp:image {"width":"100%","metadata":{"blocksEngineIntrinsicSize":{"width":' . $image_width . ',"height":' . $image_height . '}}} --><figure class="wp-block-image"><img src="/card-' . $position . '.jpg" style="width:100%;height:' . $css_height . '"></figure><!-- /wp:image -->';
+	}
+	$canvas_card = '<!-- wp:group --><article>' . $captured[0] . '<!-- wp:heading {"level":3} --><h3>Alpha</h3><!-- /wp:heading --></article><!-- /wp:group -->';
+	$canvas_grid = array(
+		'source_path'   => 'index.html',
+		'selector'      => '.cards',
+		'bindings'      => array( array( 'search_block_markup' => '<!-- wp:group --><div class="cards">' . $canvas_card . '</div><!-- /wp:group -->' ) ),
+		'items'         => array_map(
+			static fn( string $slug, string $markup ): array => array(
+				'product' => $slug,
+				'slots'   => array( 'image' => array( 'markup' => $markup ) ),
+			),
+			array_slice( array( 'alpha', 'beta', 'gamma' ), 0, count( $captured ) ),
+			$captured
+		),
+		'item_template' => array(
+			'block_markup' => $canvas_card,
+			'slots'        => array(
+				array( 'id' => 'image', 'role' => 'image', 'path' => array( 0 ) ),
+				array( 'id' => 'name', 'role' => 'name', 'path' => array( 1 ) ),
+			),
+		),
+	);
+	$canvas_attrs = parse_blocks( Static_Site_Importer_Woo_Product_Grid_Materializer::binding_block_markup( $canvas_grid, array( 'status' => 'mapped' ) ) )[0]['innerBlocks'][0]['innerBlocks'][0]['innerBlocks'][0]['innerBlocks'][0]['attrs'] ?? array();
+	$assert( true === ( $canvas_attrs['isDescendentOfQueryLoop'] ?? null ) && ( $canvas_attrs['aspectRatio'] ?? null ) === $expected_ratio && ( $canvas_attrs['scale'] ?? null ) === ( null === $expected_ratio ? null : 'contain' ), 'card image shape, ' . $case );
+}
 // A card whose root already links to the product keeps one anchor: its loop
 // image must not render a second, nested link.
 $linked_card = '<!-- wp:group {"tagName":"a"} --><a class="item" href="/products/alpha/"><!-- wp:group --><div class="img"><!-- wp:image --><figure><img src="/a.jpg"></figure><!-- /wp:image --></div><!-- /wp:group --><!-- wp:heading {"level":3} --><h3>Alpha</h3><!-- /wp:heading --></a><!-- /wp:group -->';
@@ -305,7 +417,30 @@ $linked_item = parse_blocks( Static_Site_Importer_Woo_Product_Grid_Materializer:
 $linked_img  = $linked_item['innerBlocks'][0]['innerBlocks'][0] ?? array();
 $assert( str_starts_with( (string) ( $linked_item['innerContent'][0] ?? '' ), '<a class="item"' ), 'linked card keeps its source anchor' );
 $assert( 'woocommerce/product-image' === ( $linked_img['blockName'] ?? '' ) && false === ( $linked_img['attrs']['isLink'] ?? null ), 'loop image inside a linked card does not link again' );
-// A locale-formatted card price (ponte-bonita018.rdi.store) lives in a styled
+// A price styled inside a styled paragraph keeps its own type: the paragraph stays its box, and the live block prints the engine marker the stylesheet addresses.
+$marker       = 'blocks-engine-richtext-0a1b2c3d4e5f-0';
+$marked_price = '<!-- wp:paragraph {"className":"cost large-type","style":{"spacing":{"margin":{"top":"0"}}}} --><p class="cost large-type" style="margin-top:0"><mark class="now" style="font-weight:700;--blocks-engine-richtext-marker:' . $marker . '">$36.00</mark></p><!-- /wp:paragraph -->';
+$marked_bound = Static_Site_Importer_Product_Field_Blocks::bind_document( $marked_price, array( 'price' => '36.00' ) );
+$marked_block = parse_blocks( $marked_bound )[0];
+$live_price   = $marked_block['innerBlocks'][0] ?? array();
+$assert( 'core/group' === $marked_block['blockName'] && 'cost large-type' === $marked_block['attrs']['className'] && str_contains( $marked_block['innerHTML'], '<div class="wp-block-group cost large-type" style="margin-top:0"></div>' ), 'The paragraph stays the price box: ' . $marked_bound );
+$assert( 'woocommerce/product-price' === ( $live_price['blockName'] ?? '' ) && 'now' === ( $live_price['attrs']['className'] ?? '' ) && true === ( $live_price['attrs']['isDescendentOfSingleProductTemplate'] ?? false ), 'The live price holds only the inline element classes: ' . $marked_bound );
+$assert( $marked_bound === Static_Site_Importer_Product_Field_Blocks::bind_document( $marked_bound, array( 'price' => '36.00' ) ), 'A boxed price binding is idempotent' );
+$printed = Static_Site_Importer_Product_Grid_Runtime::render_slot( '<div class="now wp-block-woocommerce-product-price">$36.00</div>', $live_price );
+$assert( str_contains( $printed, 'data-blocks-engine-richtext-marker="' . $marker . '"' ), 'The live price prints the marker: ' . $printed );
+$live_price['attrs']['metadata']['staticSiteImporterTextMarker'] = 'x" onclick="y';
+$assert( ! str_contains( Static_Site_Importer_Product_Grid_Runtime::render_slot( '<div>$36.00</div>', $live_price ), 'data-' ), 'Only an engine marker is printed' );
+// The engine writes `1` for a marker no rule names; the price's own classes then carry its type, so it must not share the paragraph's element.
+$idle_bound = Static_Site_Importer_Product_Field_Blocks::bind_document( str_replace( $marker, '1', $marked_price ), array( 'price' => '36.00' ) );
+$idle_block = parse_blocks( $idle_bound )[0];
+$idle_price = $idle_block['innerBlocks'][0] ?? array();
+$assert( 'core/group' === $idle_block['blockName'] && 'cost large-type' === $idle_block['attrs']['className'] && 'now' === ( $idle_price['attrs']['className'] ?? '' ), 'A price with an idle marker keeps its own element: ' . $idle_bound );
+$assert( ! isset( $idle_price['attrs']['metadata'] ) && ! str_contains( Static_Site_Importer_Product_Grid_Runtime::render_slot( '<div class="now">$36.00</div>', $idle_price ), 'data-' ), 'An idle marker is not printed: ' . $idle_bound );
+$assert( $idle_bound === Static_Site_Importer_Product_Field_Blocks::bind_document( $idle_bound, array( 'price' => '36.00' ) ), 'An idle boxed price binding is idempotent' );
+$aligned = Static_Site_Importer_Product_Field_Blocks::bind_document( str_replace( '{"className"', '{"align":"center","className"', $marked_price ), array( 'price' => '36.00' ) );
+$assert( 'woocommerce/product-price' === parse_blocks( $aligned )[0]['blockName'], 'Paragraph-only text settings stay on the price block' );
+
+// A locale-formatted card price (euro sign first, decimal comma) lives in a styled
 // inline element inside an unstyled carrier paragraph. The live price keeps
 // that element's typography; a non-price number in the card stays literal.
 $price_span   = '<span data-v-96b9e5e1="" class="text-lg font-bold leading-[27px] sm:text-[22px] text-pickled-bluewood">€ 15,00</span>';
@@ -340,4 +475,18 @@ if ( $failures ) {
 	fwrite( STDERR, implode( "\n", $failures ) . "\n" );
 	exit( 1 );
 }
+
+// Zoom would cover the product photo and take its click from the larger view.
+// A shop with no imported product keeps WooCommerce's own setting.
+Static_Site_Importer_Product_Grid_Runtime::register();
+// WooCommerce's gallery block does this when it renders.
+add_filter( 'woocommerce_single_product_zoom_enabled', '__return_true' );
+foreach ( array( array( array( 7 ), false ), array( array(), true ) ) as list( $imported, $zoom ) ) {
+	$GLOBALS['ssi_test_imported_products'] = $imported;
+	if ( apply_filters( 'woocommerce_single_product_zoom_enabled', true ) !== $zoom ) {
+		fwrite( STDERR, 'FAIL: hover zoom with imported products ' . wp_json_encode( $imported ) . ".\n" );
+		exit( 1 );
+	}
+}
+
 echo "OK: product grid runtime uncaptured smoke passed.\n";

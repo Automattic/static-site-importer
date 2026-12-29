@@ -94,6 +94,10 @@ final class Static_Site_Importer_Compilation_Preparation {
 			}
 			$args = Static_Site_Importer_Content_Policy::with_intake_findings( $args, is_array( $catalog['findings'] ?? null ) ? $catalog['findings'] : array() );
 		}
+		// A second address of a product's page redirects to the product.
+		$product_twins        = Static_Site_Importer_Redirects_Manifest::product_twins( $artifact, is_object( $args['_static_site_importer_payload_reader'] ?? null ) ? $args['_static_site_importer_payload_reader'] : null );
+		$artifact             = $product_twins['artifact'];
+		$redirects['aliases'] = array_merge( $redirects['aliases'], $product_twins['aliases'] );
 		// site_title (blogname) intentionally stays restricted to an explicit arg
 		// or a real extracted document title; it never falls back to the host or
 		// generic constant the way the theme name/slug do.
@@ -245,7 +249,7 @@ final class Static_Site_Importer_Compilation_Preparation {
 		$args['unsafe_layout_constraint_diagnostics']  = Static_Site_Importer_Stylesheet_Diagnostics::unsafe_layout_constraint_diagnostics( $plan, $artifact );
 		$inventory_plan                                = $plan;
 		$inventory_plan['compiler_diagnostics']        = is_array( $compiled['diagnostics'] ?? null ) ? $compiled['diagnostics'] : array();
-		$interaction_inventory                         = Static_Site_Importer_Interaction_Inventory::captured_interaction_inventory( $artifact, $inventory_plan );
+		$interaction_inventory                         = Static_Site_Importer_Interaction_Inventory::captured_interaction_inventory( $artifact, $inventory_plan, $payload_reader, is_array( $args['client_script_policy_report']['dropped'] ?? null ) ? $args['client_script_policy_report']['dropped'] : array() );
 		$args['captured_interaction_diagnostics']      = $interaction_inventory['diagnostics'];
 		$args['captured_interaction_state_count']      = $interaction_inventory['unrepresented_member_count'];
 		$args['unrendered_landmarks']                  = Static_Site_Importer_Unrendered_Landmarks::from_artifact( $artifact, $payload_reader );

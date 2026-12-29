@@ -36,16 +36,18 @@ assert.equal(routeLanguage(before, 'Contact the garden'), 'fr', 'A nested differ
 assert.equal(routeLanguage(after, 'Garden home'), 'nl', 'Route language records follow the effective site language');
 assert.equal(routeLanguage(after, 'About the garden'), 'en', 'Route language records survive the theme switch');
 assert.equal(routeLanguage(after, 'Contact the garden'), 'fr', 'Route language records survive the theme switch');
-const expectedCoreLanguage = { before: 'nl-NL', after: 'fr-FR' };
+// The imported theme keeps the lang of pages in another language than the
+// imported one; after the switch only core's site language is left.
+const expectedLanguage = (phase, title) => 'after' === phase ? 'fr-FR' : { 'About the garden': 'en', 'Contact the garden': 'fr' }[title] ?? 'nl-NL';
 for (const phase of ['before', 'after']) {
   for (const page of before.pages) {
     const name = createHash('sha256').update(page.url).digest('hex').slice(0, 12);
     const html = read(`${phase}-${name}.html`);
     const doc = new JSDOM(html).window.document;
     assert.ok(doc.body.textContent.includes('Persistent garden content.'), `${phase}: content renders logged out`);
-    // Core owns <html lang>: exactly one language attribute, in the site
-    // locale's core form, never a replayed source tag.
-    assert.equal(doc.documentElement.getAttribute('lang'), expectedCoreLanguage[phase], `${phase}: core language_attributes() owns <html lang>`);
+    // Exactly one language attribute: core's for pages in the site language,
+    // the source tag for pages in another language.
+    assert.equal(doc.documentElement.getAttribute('lang'), expectedLanguage(phase, page.title), `${phase}: <html lang> states the language of ${page.title}`);
     assert.equal([...doc.querySelectorAll('[lang]')].length, 1, `${phase}: exactly one lang owner on the page`);
     assert.equal(html.match(/\slang=/g)?.length, 1, `${phase}: no second lang emitter in the markup`);
     assert.equal(doc.querySelectorAll('meta[charset]').length, 1);

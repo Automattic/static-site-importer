@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { liveRestyleFailures } from '../theme.mjs';
+import { liveRestyleFailures, restyledStyles } from '../theme.mjs';
 
 // Each observation is [background, color, font], body first, then main text.
 const restyled = ['rgb(19, 36, 53)', 'rgb(225, 210, 195)', 'monospace'];
@@ -42,4 +42,37 @@ test('without a body most routes share, every route has to take the restyle', ()
   const before = [[siteBody, heading], [ownBody, heading]];
   const after = [[restyled, restyledHeading], [ownBody, restyledHeading]];
   assert.deepEqual(liveRestyleFailures(routes, before, after).map((f) => f.route), ['/landing/']);
+});
+
+// Issue #4050: WordPress prints h1-h6 rules after the shared heading rule, so
+// a level whose font Global Styles sets kept it when only heading was restyled.
+test('the restyle reaches every heading level and keeps its other settings', () => {
+  const levels = ['h1', 'h2', 'h3', 'h4', 'h5', 'h6'];
+  const original = {
+    spacing: { blockGap: '1rem' },
+    elements: {
+      heading: { typography: { fontFamily: 'inherit', lineHeight: '1.3' } },
+      ...Object.fromEntries(levels.map((level, i) => [level, { typography: { lineHeight: `1.${i}` } }])),
+    },
+  };
+  original.elements.h1.typography.fontFamily = 'var:preset|font-family|heading';
+  const untouched = structuredClone(original);
+  const styles = restyledStyles(original);
+  for (const name of ['heading', ...levels]) {
+    assert.deepEqual(styles.elements[name], {
+      color: { text: '#f0c419' },
+      typography: { fontFamily: 'monospace', lineHeight: untouched.elements[name].typography.lineHeight },
+    }, name);
+  }
+  assert.deepEqual(styles.spacing, untouched.spacing);
+  assert.deepEqual(original, untouched, 'the original is restored after the check, so it must not change');
+});
+
+test('the restyle sets every heading level when Global Styles has no user styles', () => {
+  for (const original of [undefined, {}]) {
+    const { elements } = restyledStyles(original);
+    for (const level of ['h1', 'h2', 'h3', 'h4', 'h5', 'h6']) {
+      assert.deepEqual(elements[level], { color: { text: '#f0c419' }, typography: { fontFamily: 'monospace' } }, level);
+    }
+  }
 });

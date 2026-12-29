@@ -94,8 +94,9 @@ export async function editorPages(url, site, cli, report) {
   }
   return [{ route: '/', blocks: [{ name: 'core/paragraph', valid: false }] }];
 }`,
-      'authoring-parity.mjs': 'export async function authoringParity() { log("authoring"); return [{ cluster: "page", pass: true }]; } export function frontPageOnly() {}',
+      'authoring-parity.mjs': 'export async function authoringParity() { log("authoring"); return [{ cluster: "page", pass: true }]; } export function frontPageOnly() {} export async function authoringListing() { return { findings: [], measured: true, listings: 0 }; }',
       'commerce.mjs': 'export async function purchaseFlow() { log("purchase"); return { status: "pass" }; } export function purchaseFlowFinding() {}',
+      'rendered-digests.mjs': 'export const renderedDigests = async () => ({});',
       'playwright.mjs': 'export function installChromium() {} export function assertClientBrowser() {} export function installClient() { return null; } export function clientCommand() { return ["false"]; } export function rethrowMissingBrowser() {}',
     };
     const log = `import { appendFileSync } from 'node:fs'; const log = (name) => appendFileSync(${JSON.stringify(calls)}, name + '\\n');`;
@@ -165,5 +166,57 @@ test('checkImport serves a stopped Studio site while it measures it', async (t) 
   });
   await t.test('a site that answers is left running', async () => {
     assert.deepEqual((await measure(true)).calls, []);
+  });
+  await t.test('a caller that requires a served site is refused before measuring', async () => {
+    const { dir, bin, site } = fakeStudio();
+    await assert.rejects(checkImport({ url: 'https://example.test/', 'wp-url': 'http://127.0.0.1:1', site, source: path.join(dir, 'source'), out: path.join(dir, 'checks'), 'wp-cli': `env STUDIO_FAIL_START=1 ${bin} wp` }, { serve: 'required' }), /^Error: site_not_serving: /);
+  });
+});
+
+// Studio writes the auto_prepend_file every request runs first under the
+// TMPDIR of the command that started the server, and Homeboy removes a step's
+// TMPDIR when the step ends. The server kept answering, every page with PHP's
+// "Failed opening required" at HTTP 200, so the editor found no login form.
+test('a Studio server outlives the temp directory of the step that started it', async (t) => {
+  await t.test('studio.sh keeps server files out of the step\'s TMPDIR', () => {
+    const { dir, bin, site } = fakeStudio();
+    fs.appendFileSync(bin, 'case "$1" in site | wp) echo "$TMPDIR|$TMP|$TEMP" > "$TMPDIR/prepend.php"; echo "$TMPDIR" > "$TMPDIR_LOG" ;; esac\n');
+    const step = path.join(dir, 'step-tmp'), home = path.join(dir, 'home'), log = path.join(dir, 'tmpdir');
+    const studio = (...argv) => {
+      fs.mkdirSync(step, { recursive: true });
+      const run = spawnSync('bash', [new URL('../studio.sh', import.meta.url).pathname, ...argv], { encoding: 'utf8', env: { ...process.env, IMPORT_LOOP_STUDIO: bin, IMPORT_LOOP_STUDIO_HOME: home, TMPDIR: step, TMP: step, TEMP: step, TMPDIR_LOG: log } });
+      assert.equal(run.status, 0, run.stderr);
+      fs.rmSync(step, { recursive: true, force: true });
+      return fs.readFileSync(log, 'utf8').trim();
+    };
+    const used = studio('site', 'start', '--path', site);
+    assert.ok(fs.existsSync(path.join(used, 'prepend.php')), `the server's files were removed with ${used}`);
+    assert.equal(fs.readFileSync(path.join(used, 'prepend.php'), 'utf8').trim(), [used, used, used].join('|'));
+    // WP-CLI ends with its command and keeps the step's TMPDIR.
+    assert.equal(studio('wp', `--path=${site}`, 'option', 'get', 'home'), step);
+  });
+
+  // A server already in that state is restarted: `site start` alone does nothing while it runs.
+  const http = await import('node:http');
+  const { checkImport } = await import('../checks.mjs');
+  const broken = async (measure) => {
+    const { dir, bin, site, calls } = fakeStudio();
+    const fatal = "<br />\n<b>Fatal error</b>:  Failed opening required '/tmp/step/studio-siteurl-prepend-1/prepend.php' (include_path='.:') in <b>Unknown</b> on line <b>0</b><br />";
+    const restarted = () => { const all = calls().map((c) => c.split(' ')[2]); const stop = all.indexOf('stop'); return stop >= 0 && all.indexOf('start', stop) >= 0; };
+    const server = http.createServer((req, res) => res.end(restarted() ? 'ok' : fatal));
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+    try {
+      await measure({ dir, bin, site, url: `http://127.0.0.1:${server.address().port}` });
+      return calls().map((c) => c.split(' ')[2]);
+    } finally { server.closeAllConnections(); await new Promise((resolve) => server.close(resolve)); }
+  };
+  await t.test('checkImport restarts it, then stops it', async () => {
+    assert.deepEqual(await broken(({ dir, bin, site, url }) => assert.rejects(checkImport({ url: 'https://example.test/', 'wp-url': url, site, source: path.join(dir, 'source'), out: path.join(dir, 'checks'), 'wp-cli': `${bin} wp` }))), ['stop', 'start', 'stop']);
+  });
+  await t.test('evaluate restarts it', async () => {
+    const { spawn } = await import('node:child_process');
+    assert.deepEqual(await broken(({ dir, bin, site, url }) => new Promise((resolve) => {
+      spawn(process.execPath, [evaluate, '--wp-url', url, '--site', site, '--wp-cli', `${bin} wp`, '--out', path.join(dir, 'eval')], { stdio: 'ignore' }).on('exit', resolve);
+    })), ['start', 'stop', 'start', 'stop']);
   });
 });

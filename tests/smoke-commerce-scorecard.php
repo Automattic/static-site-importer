@@ -288,6 +288,29 @@ foreach ( $product_shaped as $case => [ $markup, $ui_kinds, $owned_fields ] ) {
 	$assert( $owned_fields === $checks['content_ownership']['measured']['by_field'], $case . ': content_ownership ' . json_encode( $checks['content_ownership']['measured'] ) );
 }
 
+// A services page that prices its own offers is editorial, even where an offer
+// shares a product's name. A price the store holds, a price in a template or
+// beside bound commerce, and a price in a product card stay reported.
+$offer       = static fn( string $price, string $heading = 'Aretes colgantes de mariposa dorados' ): string => '<!-- wp:group --><div class="wp-block-group">' . $paragraph( $heading ) . $paragraph( 'Workshop, 2 hours' ) . $paragraph( $price ) . '</div><!-- /wp:group -->';
+$services    = $offer( 'fee € 48' ) . $offer( 'fee 30 to € 50', 'Garden workshop' );
+$both        = array( array( 'price_text' => 1 ), array( 'name' => 1, 'price' => 1 ) );
+$unsold      = array( array( 'price_text' => 1 ), array( 'name' => 1 ) );
+$offer_cases = array(
+	'offers the store does not sell'      => array( 'pages/services.html', $services, array(), array() ),
+	'the hardcoded product price'         => array( 'pages/services.html', $offer( '€ 15,00' ), ...$both ),
+	'a product name with another price'   => array( 'pages/services.html', $paragraph( 'Aretes colgantes de mariposa dorados: € 48' ), ...$unsold ),
+	'a product name without a price'      => array( 'pages/services.html', $paragraph( 'Aretes colgantes de mariposa dorados' ), array(), array( 'name' => 1 ) ),
+	'a name among several prices'         => array( 'pages/services.html', '<!-- wp:group --><div class="wp-block-group">' . $paragraph( 'Aretes colgantes de mariposa dorados' ) . $paragraph( '€ 48' ) . $paragraph( '€ 50' ) . '</div><!-- /wp:group -->', array(), array( 'name' => 1 ) ),
+	'an unknown price in a template'      => array( 'templates/page.html', $offer( '€ 48' ), ...$unsold ),
+	'an unknown price beside a bound buy' => array( 'pages/product.html', $offer( '€ 48' ) . '<!-- wp:woocommerce/single-product {"productId":11} --><div></div><!-- /wp:woocommerce/single-product -->', ...$unsold ),
+	'an unknown price in a product card'  => array( 'pages/services.html', '<!-- wp:group --><div class="wp-block-group"><!-- wp:image --><figure class="wp-block-image"><img src="a.webp" alt=""/></figure><!-- /wp:image -->' . $offer( '€ 48' ) . '</div><!-- /wp:group -->', ...$unsold ),
+);
+foreach ( $offer_cases as $case => [ $document, $markup, $ui_kinds, $owned_fields ] ) {
+	$checks = $scan( '', array( 'documents' => array( $document => $markup ) ) );
+	$assert( $ui_kinds === ( $checks['bound_commerce_ui']['measured']['static_by_kind'] ?? array() ), $case . ': bound_commerce_ui ' . json_encode( $checks['bound_commerce_ui'] ) );
+	$assert( $owned_fields === $checks['content_ownership']['measured']['by_field'], $case . ': content_ownership ' . json_encode( $checks['content_ownership']['measured'] ) );
+}
+
 $routes = array(
 	array( 'source' => '/products/' . $slug, 'kind' => 'product', 'label' => $slug, 'expected' => '/product/' . $slug . '/' ),
 	array( 'source' => '/collections/aretes', 'kind' => 'collection', 'label' => '/collections/aretes', 'expected' => '/product-category/aretes/' ),
@@ -301,6 +324,10 @@ $assert( 'source_catalog_absent_and_no_routes' === Static_Site_Importer_Commerce
 $listing                              = $catalog;
 $listing['products'][0]['source_url'] = 'https://shop.example/products';
 $assert( 'no_source_commerce_urls' === Static_Site_Importer_Commerce_Scorecard::url_continuity( $listing, $woo, array(), array() )['reason'], 'a catalog URL naming the listing a product was read from is not a product URL' );
+$split                                = $catalog;
+$split['products']                    = array( array_merge( $catalog['products'][0], array( 'name' => 'Ribbon 5000/Roll', 'slug' => 'ribbon-5000-roll', 'source_url' => 'https://shop.example/ribbons/ribbon-5000/roll' ) ) );
+$split_urls                           = Static_Site_Importer_Commerce_Scorecard::url_continuity( $split, $woo, array(), array() );
+$assert( '/ribbons/ribbon-5000/roll' === ( $split_urls['measured']['unresolved'][0]['source'] ?? '' ) && 0 === $split_urls['measured']['skipped_catalog_listing_urls'], 'a product URL split by a slash in the name is measured, not skipped as a listing: ' . json_encode( $split_urls ) );
 
 $assert( 'pass' === Static_Site_Importer_Commerce_Scorecard::structured_data( $catalog, $woo )['status'], 'JSON-LD matching the catalog passes' );
 $off                                       = $woo;

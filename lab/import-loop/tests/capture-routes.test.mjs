@@ -175,6 +175,37 @@ test('reduceAndFile reduces findings concurrently and files the same results in 
   assert.ok(pooled.results.every(({ reduction }) => reduction.signature.check === 'delayed'));
 });
 
+test('a page saved in an issue is the acceptance repro only while it reproduces', async (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'triage-acceptance-repro-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const capture = path.join(root, 'capture');
+  fs.mkdirSync(path.join(root, 'predicates'));
+  // Reproduces only on the defect, with the issue's own target and the pass's capture.
+  fs.writeFileSync(path.join(root, 'predicates', 'saved.mjs'), `
+    import fs from 'node:fs';
+    const { subject } = JSON.parse(process.env.PREDICATE_TARGET);
+    process.exit(subject === "it's saved" && process.env.PREDICATE_CAPTURE === ${JSON.stringify(capture)} && fs.readFileSync(process.argv[3], 'utf8').includes('<b>') ? 0 : 1);
+  `);
+  const logs = [];
+  const { acceptanceRepro } = issueEffects({ here: root, args: { work: root }, result: { site: root }, repos: { engine: { predicate_root: true } }, transformer: root, reimport: { capture }, log: (...parts) => logs.push(parts.join(' ')) });
+  const page = '<b>Defect</b>\n<pre>\n```\ncode\n```\n</pre>';
+  for (const [signature, info, html, eol, reproduces] of [
+    ['info-string', 'html', page, '\n', true],
+    ['bare-fence', '', page, '\r\n', true],
+    ['no-longer-reproduces', 'html', '<p>Fixed</p>', '\n', false],
+  ]) {
+    const body = ['## Reduced page (40 bytes)', '', 'Reduced from 900 bytes.', '', `\`\`\`\`${info}`, html, '````', '', '## Reproduce', '', 'Prose, not <b>the page</b>.', '', '```',
+      `PREDICATE_TARGET='{"subject":"it'\\''s saved"}' \\`, '  PREDICATE_CAPTURE=<the site capture> \\', '  node predicate.mjs', '```'].join('\n').replaceAll('\n', eol);
+    logs.length = 0;
+    const repro = await acceptanceRepro({ signature, check: 'saved', subject: 'current', owner_repo: 'engine', occurrences: [{ route: '/' }] }, body);
+    const dir = path.join(root, signature, 'acceptance-repro');
+    assert.equal(repro, reproduces ? path.join(dir, 'repro.json') : null, signature);
+    assert.equal(fs.existsSync(dir), reproduces, signature);
+    if (reproduces) assert.equal(fs.readFileSync(path.join(dir, 'source.html'), 'utf8'), html, signature);
+    else assert.match(logs.join('\n'), /no-longer-reproduces.*does not reproduce/);
+  }
+});
+
 test('template sampling advises only for members with a captured representative', () => {
   const receipt = JSON.parse(fs.readFileSync(new URL('./fixtures/template-sampled-receipt.json', import.meta.url), 'utf8'));
   const [home, first, second, third] = ['/', '/post/first/', '/post/second/', '/post/third/'].map((route) => `https://example.com${route}`);
@@ -204,7 +235,7 @@ test('template sampling advises only for members with a captured representative'
   const dangling = { ...aliased, routes: aliased.routes.filter(({ url }) => url !== alias) };
 
   // A derived member the capture holds as a redirect alias of its representative
-  // is held, not omitted (olhonaescolha.blogspot.com, #3979).
+  // is held, not omitted (a blog post reached by two URLs, #3979).
   const derivedAlias = { ...receipt,
     routes: receipt.routes.filter(({ url }) => url !== second),
     duplicateRoutes: [{ url: second, canonicalUrl: first, path: 'website/post/first/index.html' }] };
@@ -229,6 +260,11 @@ test('template sampling advises only for members with a captured representative'
   // A route the source answers 404 is a source limit, not a lost page.
   const absent = failedFindings.find(({ check }) => check === 'capture_routes_absent');
   assert.equal(severityOf(absent.check), 'advisory');
+  // A popup the capture lacks is named; other findings stay as they are.
+  const popup = { url: first, reason: 'popup trigger "Join" has no recorded popup' };
+  const lost = captureCoverageFindings({ ...failed, discoveryDiagnostics: [...failed.discoveryDiagnostics, { code: 'interaction_unreplayable', ...popup }] }, groups);
+  assert.deepEqual(lost.slice(0, -1), failedFindings);
+  assert.deepEqual([lost.at(-1).check, severityOf(lost.at(-1).check), lost.at(-1).evidence.interactions], ['capture_interactions_incomplete', 'advisory', [popup]]);
   assert.deepEqual(absent.evidence.routes.map(({ url }) => url), ['https://example.com/gone']);
 });
 
@@ -336,7 +372,24 @@ test('a route the compare declares but the portable site lost is unexported', ()
   const parity = { scores: [{ route: '/' }, { route: '/about/' }], pending: [{ route: 'https://site.example/menu', reason: 'Declared source route has no portable capture or frozen boundary' }, { route: 'https://site.example/about' }] };
   assert.deepEqual(unexportedRoutes(['/', '/about/'], parity, url), ['https://site.example/menu']);
   assert.deepEqual(unexportedRoutes(['/', '/about/', '/menu/'], parity, url), []);
-  assert.deepEqual(unexportedRoutes(['/', '/about/'], parity, url, ['https://site.example/menu/']), []);
+  assert.deepEqual(unexportedRoutes(['/', '/about/'], parity, url, captureCoverageFindings({ discoveryDiagnostics: [{ code: 'route_not_found', url: 'https://site.example/menu/' }] })), []);
+});
+
+test('a declared route the capture sampled out of a captured template is not unexported', () => {
+  const url = 'https://site.example/';
+  const [kept, sampled, variant, lost, orphan] = ['tags/a', 'tags/b', 'shop?page=2', 'shop', 'team/x'].map((route) => url + route);
+  const receipt = {
+    captureOptions: { routeLimit: 'templates', templateClusters: true },
+    routes: [{ url, path: 'website/index.html' }, { url: kept, path: 'website/tags/a/index.html' }],
+    discoveryDiagnostics: [sampled, variant, orphan].map((omitted) => ({ code: 'route_omitted_by_template_sampling', url: omitted })),
+  };
+  const groups = { groups: [{ id: 't1', members: [url] }, { id: 't2', members: [kept, sampled, variant] }, { id: 't3', members: [orphan] }] };
+  const declared = (...routes) => ({ scores: [{ route: '/' }, { route: '/tags/a/' }], pending: routes.map((route) => ({ route })) });
+  const unexported = (parity) => unexportedRoutes(['/', '/tags/a/'], parity, url, captureCoverageFindings(receipt, groups));
+  assert.deepEqual(unexported(declared(`${sampled}/`, variant)), []);
+  // A page with no diagnostic is lost even when its query variant was sampled
+  // out; so is an omitted member of a template with no captured page.
+  assert.deepEqual(unexported(declared(sampled, variant, lost, orphan)), [lost, orphan]);
 });
 
 test('a reference whose form controls differ from the exported page is drift; renumbered ids, capture dialog and listbox panels and closed dialogs are not', () => {
@@ -398,6 +451,11 @@ test('an export with one document per device counts only the document the refere
     ['shown copy has a select the reference lacks', visibility + copy('desktop') + copy('mobile', '<select></select>'), phone, form(), { missing: {}, extra: { select: 1 } }],
     ['responsive assembly at phone and desktop widths', assembly('desktop') + assembly('mobile'), [...phone, [1440, 'desktop']], search, null],
     ['responsive assembly without a mobile document at phone and desktop widths', assembly('desktop'), [...phone, [1440, 'desktop']], search, null],
+    ['reconciled document hides the desktop search on phones', `<div data-blocks-engine-capture-device-hide="tablet mobile">${search}</div>` + contact, phone, contact, null],
+    ['reconciled document keeps the desktop search on desktops', `<div data-blocks-engine-capture-device-hide="tablet mobile">${search}</div>` + contact, [[1440, 'desktop']], search + contact, null],
+    ['reconciled document shows a phone-only field on phones alone', `<div data-blocks-engine-capture-device-only="mobile">${search}</div>` + contact, phone, search + contact, null],
+    ['reconciled document hides a phone-only field elsewhere', `<div data-blocks-engine-capture-device-only="mobile">${search}</div>` + contact, [[1440, 'desktop'], [768, 'tablet']], contact, null],
+    ['a field hidden only on tablets still counts on phones', `<div data-blocks-engine-capture-device-hide="tablet">${search}</div>` + contact, phone, contact, { missing: {}, extra: { 'input[type=search]': 1 } }],
     ['shared header contains the search control', '<!--#include virtual="/parts/header.html" -->' + contact, phone, search + contact, null, { 'parts/header.html': search }],
   ]) {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'capture-device-drift-'));
@@ -408,6 +466,32 @@ test('an export with one document per device counts only the document the refere
     write('fidelity-reference.json', JSON.stringify({ entries: profiles.map(([viewport, profile]) => ({ route: '/contact/', viewport, profile, document: { path: 'reference/contact.html' } })) }));
     write('capture-receipt.json', JSON.stringify({ routes: [{ path: 'website/contact/index.html' }] }));
     assert.deepEqual(referenceDrift(root, 'https://spa.example/'), drift ? [{ route: '/contact/', width: 390, subject: 'form_controls', evidence: { reference: 'reference/contact.html', ...drift } }] : [], name);
+  }
+});
+
+test('reference drift counts active controls and skips closed dialogs and hidden tab panels', (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'capture-panel-drift-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  fs.mkdirSync(path.join(root, 'website'));
+  fs.writeFileSync(path.join(root, 'capture-receipt.json'), JSON.stringify({ routes: [{ path: 'website/index.html' }] }));
+  fs.writeFileSync(path.join(root, 'fidelity-reference.json'), JSON.stringify({
+    entries: [{ route: '/', viewport: 390, document: { path: 'reference.html' } }],
+  }));
+
+  const dialog = '<section role="dialog" aria-hidden="true"><div><input type="search"></div></section>';
+  const hiddenTab = '<section role="tabpanel" hidden><input type="text"><textarea></textarea></section>';
+  const active = '<section role="dialog" aria-hidden="false"><input type="email"></section><section role="tabpanel"><select></select></section><div aria-hidden="true"><input type="tel"></div>';
+  const missing = { 'input[type=email]': 1, select: 1, 'input[type=tel]': 1 };
+  for (const [reference, exported, expectedMissing] of [
+    [dialog + active, hiddenTab + active, {}],
+    [hiddenTab + active, dialog, missing],
+  ]) {
+    fs.writeFileSync(path.join(root, 'reference.html'), reference);
+    fs.writeFileSync(path.join(root, 'website/index.html'), exported);
+    assert.deepEqual(referenceDrift(root, 'https://spa.example/'), Object.keys(expectedMissing).length ? [{
+      route: '/', width: 390, subject: 'form_controls',
+      evidence: { reference: 'reference.html', missing: expectedMissing, extra: {} },
+    }] : []);
   }
 });
 

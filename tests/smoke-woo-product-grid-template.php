@@ -61,14 +61,27 @@ function wp_json_encode( mixed $value ): string|false {
 
 // Seeded products resolve by slug.
 class WP_Post {
-	public function __construct( public int $ID ) {}
+	public function __construct( public int $ID, public int $menu_order = 0 ) {}
 }
+$GLOBALS['ssi_test_order'] = array();
 $GLOBALS['ssi_test_products'] = array(
 	'alpha-item' => 11,
 	'beta-item'  => 12,
 );
 function get_page_by_path( string $slug ): ?WP_Post {
-	return isset( $GLOBALS['ssi_test_products'][ $slug ] ) ? new WP_Post( $GLOBALS['ssi_test_products'][ $slug ] ) : null;
+	return isset( $GLOBALS['ssi_test_products'][ $slug ] ) ? get_post( $GLOBALS['ssi_test_products'][ $slug ] ) : null;
+}
+function get_post( int $id ): WP_Post {
+	return new WP_Post( $id, $GLOBALS['ssi_test_order'][ $id ] ?? 0 );
+}
+function wp_update_post( array $post ): int {
+	$GLOBALS['ssi_test_order'][ $post['ID'] ] = $post['menu_order'];
+	return $post['ID'];
+}
+if ( ! function_exists( 'get_post_meta' ) ) {
+	function get_post_meta(): string {
+		return '1';
+	}
 }
 
 require_once dirname( __DIR__ ) . '/includes/integrations/woocommerce/class-static-site-importer-woo-product-seeder.php';
@@ -238,6 +251,10 @@ $mapped = Static_Site_Importer_Entity_Materializer_Registry::materialize( $adapt
 $assert( 'mapped' === ( $mapped['product_grids'][0]['status'] ?? '' ), 'retirable-grid-maps', (string) wp_json_encode( $mapped ) );
 $bindings = Static_Site_Importer_Entity_Materializer_Registry::block_bindings( array( 'entities' => array( $grid_id => $adopted['entities'][ $grid_id ] ) ), array( $grid_id => $mapped ) );
 $record   = is_array( $bindings ) ? ( $bindings[0] ?? array() ) : array();
+$assert( 2 === ( $record['archive_product_count'] ?? null ), 'grid-binding-counts-its-products', (string) wp_json_encode( $record['archive_product_count'] ?? null ) );
+$assert( array( 11 => 1, 12 => 2 ) === $GLOBALS['ssi_test_order'], 'grid-sets-the-shop-archive-order', (string) wp_json_encode( $GLOBALS['ssi_test_order'] ) );
+Static_Site_Importer_Woo_Product_Grid_Materializer::rollback( $mapped );
+$assert( array( 11 => 0, 12 => 0 ) === $GLOBALS['ssi_test_order'], 'rollback-restores-the-order', (string) wp_json_encode( $GLOBALS['ssi_test_order'] ) );
 $markup   = (string) ( $record['replacement_block_markup'] ?? '' );
 $assert( 1 === count( (array) $bindings ) && $grid_raw === ( $record['search_block_markup'] ?? '' ) && 'commerce_product_grid' === ( $record['role'] ?? '' ), 'grid-binding-replaces-the-whole-grid-region', (string) wp_json_encode( $bindings ) );
 $assert( array( '[data-shop-grid]' ) === ( $record['superseded_runtime_selectors'] ?? null ) && '' !== ( $record['fallback_reconciliation_identity'] ?? '' ), 'grid-binding-retires-the-script-hook-and-resolves-the-grid-fallback' );
@@ -266,6 +283,10 @@ class WC_Product {
 		return 11 === $this->id ? 'Alpha Item' : 'Beta Item'; }
 	public function get_id(): int {
 		return $this->id; }
+	public function get_image_id(): int {
+		return 0; }
+	public function get_gallery_image_ids(): array {
+		return array(); }
 	public function is_purchasable(): bool {
 		return true; }
 	public function is_in_stock(): bool {
@@ -288,6 +309,14 @@ $button     = Static_Site_Importer_Product_Grid_Runtime::render_slot( '<button c
 $tags       = new WP_HTML_Tag_Processor( $button );
 $tags->next_tag();
 $assert( null === $tags->get_attribute( 'data-add' ) && '12' === $tags->get_attribute( 'data-product_id' ) && true === $tags->has_class( 'add_to_cart_button' ) && true === $tags->has_class( 'ajax_add_to_cart' ) && true === $tags->has_class( 'btn-add' ), 'add-control-becomes-a-woocommerce-ajax-add-to-cart-for-the-current-product', $button );
+// The card's control names its product: in each card, that card's own.
+$icon   = '<img src="https://example.com/plus.svg" alt=""/>';
+$named  = Static_Site_Importer_Product_Grid_Runtime::render_slot( '<button class="btn-add" aria-label="Add Alpha Item to bag">' . $icon . '</button>', $template['innerBlocks'][4] );
+$worded = Static_Site_Importer_Product_Grid_Runtime::render_slot( '<button class="btn-add">Add Alpha Item</button>', $template['innerBlocks'][4] );
+$tags   = new WP_HTML_Tag_Processor( $named );
+$tags->next_tag();
+$assert( 'Add Beta Item to bag' === $tags->get_attribute( 'aria-label' ) && '12' === $tags->get_attribute( 'data-product_id' ) && str_contains( $worded, '>Add Beta Item</button>' ), 'add-control-names-the-product-it-adds', $named . $worded );
+$assert( str_contains( $named, $icon . '</button>' ), 'add-control-keeps-its-own-icon', $named );
 $blurb = Static_Site_Importer_Product_Grid_Runtime::render_slot( '<p class="blurb">Alpha blurb</p>', $slot_block( 'description' ) );
 $assert( '<p class="blurb">Live blurb</p>' === $blurb, 'description-slot-shows-the-live-product-description', $blurb );
 $assert( '' === Static_Site_Importer_Product_Grid_Runtime::render_slot( '<p class="chip">Sunny</p>', $slot_block( 'field', array( 'optional' => true, 'values' => array() ) ) ), 'optional-field-without-a-value-stays-empty' );
@@ -321,6 +350,39 @@ $image = $template['innerBlocks'][5] ?? array();
 $assert( 'card-img ssi-item-template-card' === ( $image['attrs']['className'] ?? '' ) && true === ( $image['attrs']['isLink'] ?? false ), 'imported-image-keeps-source-box-and-native-link' );
 $css = Static_Site_Importer_Product_Grid_Runtime::layout_css();
 $assert( str_contains( $css, '.ssi-item-template-card.ssi-item-template-card.wc-block-components-product-image > a{display:block;width:100%;height:100%;}' ), 'image-link-fills-box-only-in-imported-cards' );
+
+// --- 8. WooCommerce prints each product in its own `li`, so a source card that is a
+// list item becomes that item's content: an `li` directly inside an `li` closes it
+// in the browser, and the card then takes WooCommerce's own item width and margin.
+$list_card = static fn( string $name ): string => '<!-- wp:group {"className":"plan blocks-engine-source-li-abc123-0","tagName":"li","style":{"spacing":{"padding":{"top":"4px"}}}} --><li class="wp-block-group plan blocks-engine-source-li-abc123-0" style="padding-top:4px">'
+	. '<!-- wp:heading {"level":3} --><h3 class="wp-block-heading">' . $name . '</h3><!-- /wp:heading -->'
+	. '<!-- wp:list --><ul class="wp-block-list"><!-- wp:list-item --><li>Feature</li><!-- /wp:list-item --></ul><!-- /wp:list -->'
+	. '</li><!-- /wp:group -->';
+$list_grid                                       = $grid;
+$list_grid['item_template']['block_markup']      = $list_card( 'Alpha Item' );
+$list_grid['item_template']['slots']             = array(
+	array(
+		'id'   => 'slot-0',
+		'role' => 'name',
+		'path' => array( 0 ),
+	),
+);
+$list_grid['items']                              = array( array( 'product' => 'alpha-item' ), array( 'product' => 'beta-item' ) );
+$list_grid['bindings'][0]['search_block_markup'] = '<!-- wp:group {"className":"plans","tagName":"ul"} --><ul class="wp-block-group plans">' . $list_card( 'Alpha Item' ) . $list_card( 'Beta Item' ) . '</ul><!-- /wp:group -->';
+foreach ( array(
+	'page'    => Static_Site_Importer_Woo_Product_Grid_Materializer::grid_block_markup( $list_grid ),
+	'archive' => Static_Site_Importer_Woo_Product_Grid_Materializer::inherited_grid_block_markup( $list_grid ),
+) as $surface => $list_markup ) {
+	$node = parse_blocks( $list_markup )[0] ?? array();
+	while ( ! empty( $node ) && 'woocommerce/product-template' !== $node['blockName'] ) {
+		$node = $node['innerBlocks'][0] ?? array();
+	}
+	$item = $node['innerBlocks'][0] ?? array();
+	$html = trim( implode( '', array_filter( $item['innerContent'] ?? array(), 'is_string' ) ) );
+	$assert( '<div class="wp-block-group plan blocks-engine-source-li-abc123-0" style="padding-top:4px"></div>' === $html, $surface . '-list-item-card-is-not-a-second-list-item', $html );
+	$assert( ! isset( $item['attrs']['tagName'] ) && 'plan blocks-engine-source-li-abc123-0' === ( $item['attrs']['className'] ?? '' ) && '4px' === ( $item['attrs']['style']['spacing']['padding']['top'] ?? '' ), $surface . '-card-block-matches-its-saved-element', (string) wp_json_encode( $item['attrs'] ?? null ) );
+	$assert( str_contains( $list_markup, '<ul class="wp-block-list"><!-- wp:list-item --><li>Feature</li><!-- /wp:list-item --></ul>' ), $surface . '-card-keeps-its-own-lists', $list_markup );
+}
 
 // The browser regression consumes this real materialized grid and runtime CSS.
 if ( in_array( '--image-browser-fixture', $argv, true ) && empty( $failures ) ) {

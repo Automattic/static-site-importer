@@ -56,7 +56,14 @@ add_filter(
 			'parse_form_block'           => static fn ( array $parsed, array $block ): array => Static_Site_Importer_Form_Field_Markup::parsed_block( $block ),
 			'build_form_field'           => array( Static_Site_Importer_Form_Field_Markup::class, 'field_block_from_control' ),
 			'form_choice_token'          => static fn ( string $token, array $options ): string => Static_Site_Importer_Provider_Form_Runtime_V1::choice_token( $options ),
-			'accept_form_mapping_loss'   => static fn ( bool $accepted, array $loss ): bool => $accepted || ( 'jetpack_upload_endpoint_requires_connected_site_and_supported_plan' === ( $loss['reason_code'] ?? '' ) && 'file_upload' === ( $loss['capability'] ?? '' ) ),
+			'accept_form_mapping_loss'   => static fn ( bool $accepted, array $loss ): bool => $accepted || in_array(
+				array( $loss['reason_code'] ?? '', $loss['capability'] ?? '' ),
+				array(
+					array( 'jetpack_upload_endpoint_requires_connected_site_and_supported_plan', 'file_upload' ),
+					array( 'jetpack_file_field_accepts_fixed_types', 'file_type_restriction' ),
+				),
+				true
+			),
 			'consent_banner_markup'      => static fn ( string $markup, array $fact ): string => Static_Site_Importer_Jetpack_Consent_Banner::markup( $fact ),
 			'consent_banner_stylesheet'  => static fn ( string $css, array $fact ): string => Static_Site_Importer_Jetpack_Consent_Banner::stylesheet( $fact ),
 			'materialize_consent_banner' => array( Static_Site_Importer_Jetpack_Consent_Banner::class, 'materialize' ),

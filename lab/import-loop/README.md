@@ -12,4 +12,4 @@ A confirmed draft is marked ready and its exact confirmed head SHA goes to Homeb
 
 Gate imports use the default inert script policy and do not inherit GitHub CLI credentials. Studio uses its own registry home; keep `IMPORT_LOOP_STUDIO_HOME`, if set, separate from your login home. Browser checks visit imported front-end routes without the editor session.
 
-The full documentation is at [docs/lab/import-loop.md](../../docs/lab/import-loop.md). It covers the manual cycle, `findings.json`, predicates, `loop.json` inputs, `run.sh`, the supervisor, the frozen-capture corpus, regression attribution and the shared import checks.
+The full documentation is at [docs/lab/import-loop.md](../../docs/lab/import-loop.md). It covers the manual cycle, `findings.json`, predicates, `loop.json` inputs, `run.sh`, the supervisor, the frozen-capture corpus and the shared import checks.

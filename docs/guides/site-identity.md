@@ -11,6 +11,18 @@ add_filter( 'static_site_importer_theme_name', static fn ( string $name ): strin
 add_filter( 'static_site_importer_theme_slug', static fn ( string $slug ): string => 'custom-' . $slug );
 ```
 
+## Site title
+
+Without an explicit title (see [the CLI's order](cli.md#import-path-the-host-contract)), the site title comes from the source documents, in this order:
+
+1. the entry document's `og:site_name`;
+2. its `Organization` or `WebSite` JSON-LD `name`;
+3. the one leading or trailing title segment that most routes share;
+4. the entry title's leading segment, when only one distinct route title has a separator;
+5. the whole entry title.
+
+A capture receipt's `title` that only repeats the entry document title is not an explicit title. A one-page capture titled `Brand | Tagline words` gets the site title `Brand` and the tagline `Tagline words`.
+
 ## Branding evidence
 
 SSI reads branding only from the ordinary artifact entrypoint. Supported source

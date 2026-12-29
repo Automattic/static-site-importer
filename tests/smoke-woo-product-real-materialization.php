@@ -34,7 +34,7 @@ $product['source_path'] = $source;
 $product['source_route'] = '/item/real/abc123';
 $product['whole_page_candidate'] = 'blocks-engine/whole-page-candidate/v1';
 $other_source = 'item/other/def456/index.html';
-$files = array( 'index.html' => '<main><h1>Home</h1></main>', $source => '<main><h1>Real product</h1></main>', $other_source => '<main><h1>Other product</h1></main>' );
+$files = array( 'index.html' => '<main><h1>Home</h1></main>', $source => '<main><h1>Real product</h1></main>', $other_source => '<html><head><title>Other product | Home &amp; Garden</title></head><body></body></html>' );
 foreach ( $fixture['plan_assets'] as $asset ) {
 	$files[ preg_replace( '~^website/~', '', $asset['source_path'] ) ] = 'captured photo bytes';
 }
@@ -140,7 +140,7 @@ foreach ( array_merge( $plan['pages'], $plan['templates'], $plan['template_parts
 	$register( $runtime->parseBlocks( $document['canonical_block_markup'] ?? '' ) );
 }
 $register( $runtime->parseBlocks( $markup . '<!-- wp:woocommerce/product-image-gallery /-->' ) );
-$other_id = wp_insert_post( array( 'post_type' => 'product', 'post_name' => 'other', 'post_status' => 'publish', 'post_content' => 'Other description' ), true );
+$other_id = wp_insert_post( array( 'post_type' => 'product', 'post_name' => 'other', 'post_title' => 'Other product', 'post_status' => 'publish', 'post_content' => 'Other description' ), true );
 $other_product = array_replace( $product, array( 'id' => 'other-product', 'slug' => 'other', 'name' => 'Other product sharing lifestyle photos' ) );
 $other_claim = array_replace( $claim, $other_candidate, array( 'schema' => Static_Site_Importer_Whole_Page_Handoff::SCHEMA, 'destination_post_id' => $other_id, 'product_data' => $other_product ) );
 // Persistence can reuse one attachment for multiple captured asset paths.
@@ -170,8 +170,10 @@ unset( $plan['assets'][ $shared_index ] );
 $plan['assets'] = array_values( $plan['assets'] );
 $plan['assets'][] = $duplicate;
 $plan['plan_identity'] = WordPressSitePlan::planIdentity( $plan );
-$prepared = Static_Site_Importer_Site_Plan_Preparation::prepare( $plan, array( 'slug' => 'real-gallery', 'whole_page_provider_results' => array( $claim, $other_claim ) ), $resolutions );
+$prepared = Static_Site_Importer_Site_Plan_Preparation::prepare( $plan, array( 'slug' => 'real-gallery', 'whole_page_provider_results' => array( $claim, $other_claim ) ) );
 $assert( 'prepared' === $prepared['status'], 'Preparation: ' . json_encode( $prepared ) );
+$prepared = Static_Site_Importer_Site_Plan_Preparation::bind_attachments( $prepared, $resolutions );
+$assert( 'prepared' === $prepared['status'], 'Attachment binding: ' . json_encode( $prepared ) );
 $identities = Static_Site_Importer_Product_Field_Blocks::image_identities( $prepared );
 $assert( $identities[ '/' . $responsive_paths[100] ] === $identities[ '/' . $responsive_paths[750] ], 'Plan srcset co-membership joins independently captured responsive renditions.' );
 // Browser-root references map through the entry directory, not basenames.
@@ -225,6 +227,13 @@ $assert( $entity_images === $claim['product_data']['images'], 'The handoff prese
 $prepared = Static_Site_Importer_Site_Plan_Preparation::admit_prepared( $prepared );
 $receipt = Static_Site_Importer_Site_Plan_Persistence::materialize_prepared( $prepared );
 $assert( 'completed' === $receipt['status'], 'Real materialization completes: ' . json_encode( $receipt['errors'] ?? $receipt ) );
+
+require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-post-source-route-runtime.php';
+function is_404(): bool { return false; }
+function get_queried_object(): WP_Post { return get_post( $GLOBALS['other_id'] ); }
+$assert( 'Other product | Home &amp; Garden' === Static_Site_Importer_Post_Source_Route_Runtime::source_document_title( '' ), 'The product route renders the captured document title.' );
+$assert( 'Other product' === get_post( $other_id )->post_title, 'The document title leaves the product name intact.' );
+
 $written = file_get_contents( $GLOBALS['ssi_plan_root'] . '/real-gallery/' . $target );
 $assert( 1 === substr_count( $written, 'wp:woocommerce/product-image-gallery' ) && ! preg_match( '~<!-- wp:[^\s]+/authored-carousel\b~', $written ), 'Written real product template replaces the authored carousel exactly once.' );
 foreach ( $resolutions as $token => $resolution ) {

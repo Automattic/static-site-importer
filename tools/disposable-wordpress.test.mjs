@@ -33,14 +33,15 @@ test('release gate uses shared pinned inputs and partial provisioning is destroy
   assert.equal(fs.readFileSync(archive, 'utf8'), 'corrupted');
 });
 
-test('pinned downloads retry transport failures without bypassing integrity checks', async t => {
+test('pinned downloads retry brief outages without bypassing integrity checks', async t => {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'ssi-provision-retry-'));
   isolateDownloadCache(t, directory);
   const originalFetch = globalThis.fetch;
   let attempts = 0;
   try {
     globalThis.fetch = async () => {
-      if (++attempts < 5) throw new TypeError('fetch failed');
+      if (++attempts < 4) throw new TypeError('fetch failed');
+      if (attempts < 5) return new Response(null, { status: 502 });
       return new Response('not the pinned archive');
     };
     await assert.rejects(provisionWordPress({ workDir: directory }), /sha256 mismatch/);
@@ -50,6 +51,10 @@ test('pinned downloads retry transport failures without bypassing integrity chec
     globalThis.fetch = async () => { attempts++; throw new TypeError('fetch failed'); };
     await assert.rejects(provisionWordPress({ workDir: directory }), /fetch failed/);
     assert.equal(attempts, 5, 'persistent failures stop after five attempts');
+    attempts = 0;
+    globalThis.fetch = async () => { attempts++; return new Response(null, { status: 404 }); };
+    await assert.rejects(provisionWordPress({ workDir: directory }), /HTTP 404/);
+    assert.equal(attempts, 1, 'a missing file is not an outage');
     assert.equal(fs.existsSync(path.join(directory, 'runtime')), false);
   } finally {
     globalThis.fetch = originalFetch;

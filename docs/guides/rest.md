@@ -54,6 +54,7 @@ Current-site REST imports always use the `inert` [client script policy](../archi
 - A root-level `index.html` wins when present.
 - If there is no root-level `index.html`, the ZIP may contain exactly one nested `index.html`, such as `site-export/index.html`.
 - If there are multiple nested `index.html` files and no root `index.html`, the import fails so the entry point is not guessed.
+- A ZIP of a capture root (`capture-receipt.json` with schema `blocks-engine-capture/capture-receipt/v1` at the ZIP root) keeps the `reports` its receipt declares at their declared paths instead of moving them under `website/`, and declares them as `source.metadata.reports` unless the request already does. Any other ZIP is one website tree.
 - Archive entries with absolute paths or `../` traversal segments are normalized before extraction. Entries that are not static content follow the [content-only decision](../architecture/content-only-security.md).
 - The entry-count and total-uncompressed-size limits reject the archive. An entry over a per-entry limit (uncompressed size or compression ratio) is skipped unread with a `static_site_importer_archive_entry_skipped` finding, unless it is the entrypoint or the redirects manifest, which fail closed.
 - `.md` and `.markdown` files under the selected source tree are imported as pages. `.mdx` files are not executed or parsed as Markdown; they are skipped and listed in `import-report.json` diagnostics.

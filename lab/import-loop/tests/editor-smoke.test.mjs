@@ -63,17 +63,28 @@ function png(file, [r, g, b], size = 64) {
 // Its grouped paragraph holds a link the site's global link colour paints, as
 // an import's `a{color:…}` projects to theme.json: the blocks around it own
 // that link through their native link colour control, not their text colour.
+// The heading in the twin's details summary is the same case: the global level
+// 3 heading colour paints it, and the group's heading colour control owns it.
+// It sits in the twin because the style probe takes only the first three groups.
 // The page opens as many imports do, with content its owner cannot see: a
 // "top of page" anchor paragraph and a mobile-only image inside a group the
 // site's CSS hides (display:none, as an import reproduces the source), and a
 // stacked slideshow whose inactive slide is transparent (opacity:0) under the
 // active one, and an off-screen measuring copy of the navigation
 // (left:-9999px; the editor drops a source's inert) whose text Playwright
-// calls visible. The checks probe what the owner sees, so these must not fail them.
-// Its first visible paragraph holds only an inline logo image, as an import
+// calls visible, and a text box drawn twice as a source can draw it (Canva):
+// a transparent, unselectable layer holding a blank spacer and a copy of the
+// text, under the visible copy, which takes the click. Its text fill is
+// transparent (its colour stays the group's, so the group's own text colour
+// control still reaches every run).
+// The checks probe what the owner sees, so these must not fail them.
+// After the twin, its first paragraph holds only an inline logo image, as an import
 // keeps an inline SVG logo: the site's CSS makes the paragraph inline and the
 // image a block. The block editor (WordPress 7.2) then loses text typed by
 // script into the heading after it; the saved-text probe edits as a person does.
+// It ends with a template part placed in its content, as an import places a
+// shared header or footer: the part's heading and button belong to the part,
+// which saving the page does not save, so the style probe must not pick them.
 const goodPage = (image, hidden) => `<!-- wp:group {"className":"smoke-hidden","layout":{"type":"constrained"}} -->
 <div class="wp-block-group smoke-hidden"><!-- wp:paragraph -->
 <p>Hidden top of page anchor text.</p>
@@ -82,6 +93,30 @@ const goodPage = (image, hidden) => `<!-- wp:group {"className":"smoke-hidden","
 <!-- wp:image {"id":${hidden.id},"sizeSlug":"full","linkDestination":"none"} -->
 <figure class="wp-block-image size-full"><img src="${hidden.url}" alt="Hidden image" class="wp-image-${hidden.id}"/></figure>
 <!-- /wp:image --></div>
+<!-- /wp:group -->
+
+<!-- wp:group {"className":"smoke-twin","layout":{"type":"default"}} -->
+<div class="wp-block-group smoke-twin"><!-- wp:group {"className":"smoke-twin-under","layout":{"type":"default"}} -->
+<div class="wp-block-group smoke-twin-under"><!-- wp:paragraph -->
+<p>&nbsp;</p>
+<!-- /wp:paragraph -->
+
+<!-- wp:paragraph -->
+<p>Experience drawn twice by the source</p>
+<!-- /wp:paragraph --></div>
+<!-- /wp:group -->
+
+<!-- wp:group {"className":"smoke-twin-over","layout":{"type":"default"}} -->
+<div class="wp-block-group smoke-twin-over"><!-- wp:paragraph -->
+<p>Experience drawn twice by the source</p>
+<!-- /wp:paragraph --></div>
+<!-- /wp:group -->
+
+<!-- wp:details -->
+<details class="wp-block-details"><summary><h3>Summary heading with <a href="#smoke">a link</a></h3></summary><!-- wp:paragraph -->
+<p>Answer text.</p>
+<!-- /wp:paragraph --></details>
+<!-- /wp:details --></div>
 <!-- /wp:group -->
 
 <!-- wp:paragraph {"className":"smoke-logo"} -->
@@ -131,6 +166,8 @@ const goodPage = (image, hidden) => `<!-- wp:group {"className":"smoke-hidden","
 <!-- /wp:image --></div>
 <!-- /wp:group --></div>
 <!-- /wp:group -->
+
+<!-- wp:template-part {"slug":"smoke-panel","tagName":"div"} /-->
 `;
 
 // Two defects an import can carry: the page's only text is raw HTML (a
@@ -196,12 +233,16 @@ foreach ( wp_get_themes() as $slug => $candidate ) { if ( $fit( $candidate ) ) {
     return `/${slug}/`;
   };
   // Site CSS that hides the good page's leading group, stacks its slides and
-  // lays out its logo paragraph, in the editor canvas and on the front end,
-  // and a global link colour. Saved
+  // its text twins, and lays out its logo paragraph, in the editor canvas and on the front end,
+  // and global link and level 3 heading colours. Saved
   // as the administrator: global styles keep custom CSS only for a user who can edit CSS.
   wp('eval', `$theme = wp_get_theme();
 $post = WP_Theme_JSON_Resolver::get_user_data_from_wp_global_styles( $theme, true );
-wp_update_post( array( 'ID' => $post['ID'], 'post_content' => wp_json_encode( array( 'version' => WP_Theme_JSON::LATEST_SCHEMA, 'isGlobalStylesUserThemeJSON' => true, 'styles' => array( 'css' => '.smoke-hidden{display:none}.smoke-offscreen{position:absolute;top:0;left:-9999px}.smoke-stack{position:relative;height:200px}.smoke-stack>.wp-block-group.smoke-slide{position:absolute;inset:0;margin:0}.smoke-slide img{width:100%;height:200px}.smoke-slide-inactive{opacity:0}.smoke-logo{display:inline;line-height:0}.smoke-logo img{display:block;width:44px;height:48px}', 'elements' => array( 'link' => array( 'color' => array( 'text' => '#165525' ) ) ) ) ) ) ) );`, `--user=${admin}`);
+wp_update_post( array( 'ID' => $post['ID'], 'post_content' => wp_json_encode( array( 'version' => WP_Theme_JSON::LATEST_SCHEMA, 'isGlobalStylesUserThemeJSON' => true, 'styles' => array( 'css' => '.smoke-hidden{display:none}.smoke-offscreen{position:absolute;top:0;left:-9999px}.smoke-stack{position:relative;height:200px}.smoke-stack>.wp-block-group.smoke-slide{position:absolute;inset:0;margin:0}.smoke-slide img{width:100%;height:200px}.smoke-slide-inactive{opacity:0}.smoke-twin{position:relative;height:120px}.smoke-twin>.wp-block-group{position:absolute;inset:0;margin:0}.smoke-twin-under p{-webkit-text-fill-color:rgba(0,0,0,0);user-select:none}.smoke-logo{display:inline;line-height:0}.smoke-logo img{display:block;width:44px;height:48px}', 'elements' => array( 'link' => array( 'color' => array( 'text' => '#165525' ) ), 'h3' => array( 'color' => array( 'text' => '#102a43' ) ) ) ) ) ) ) );`, `--user=${admin}`);
+  // The template part the good page places in its content (wp_template_part, as an import saves one).
+  wp('eval', `$id = wp_insert_post( array( 'post_type' => 'wp_template_part', 'post_status' => 'publish', 'post_name' => 'smoke-panel', 'post_title' => 'Smoke panel', 'post_content' => '<!-- wp:group {"layout":{"type":"constrained"}} --><div class="wp-block-group"><!-- wp:heading --><h2 class="wp-block-heading">Part heading</h2><!-- /wp:heading --><!-- wp:paragraph --><p>Part paragraph.</p><!-- /wp:paragraph --><!-- wp:buttons --><div class="wp-block-buttons"><!-- wp:button --><div class="wp-block-button"><a class="wp-block-button__link wp-element-button" href="#part">Part button</a></div><!-- /wp:button --></div><!-- /wp:buttons --></div><!-- /wp:group -->' ) );
+wp_set_object_terms( $id, get_stylesheet(), 'wp_theme' );
+wp_set_object_terms( $id, 'uncategorized', 'wp_template_part_area' );`, `--user=${admin}`);
   const good = create('editor-smoke-good', goodPage(images[0], images[1]));
   t.diagnostic(`WordPress ${wp('core', 'version')} at ${url}, theme ${theme}`);
 
@@ -224,6 +265,9 @@ wp_update_post( array( 'ID' => $post['ID'], 'post_content' => wp_json_encode( ar
     assert.ok(pages[0].templateBlocks.some((b) => b.document === 'parts/header.html'), 'the header part is walked');
     assert.deepEqual(templateInvalidBlockFindings(pages), [], 'every template and template part block is valid');
     assert.deepEqual(editor, [], 'no editor_* findings on a known-good page');
+    // No settings sidebar or List View left open narrows the canvas the
+    // editing probes act on below the 1440 their findings report (blocks-engine #8828).
+    assert.equal(pages[0].canvas_width, 1440, 'the editing probes act on the full 1440px canvas');
   });
 
   await t.test('a broken page reports the matching editor findings', async () => {

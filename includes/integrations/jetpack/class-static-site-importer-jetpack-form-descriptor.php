@@ -10,18 +10,18 @@ defined( 'ABSPATH' ) || exit;
 final class Static_Site_Importer_Jetpack_Form_Descriptor {
 
 	/** A wrapped control's placement in its source container, which its field wrapper takes. */
-	private const FIELD_WRAPPER_ITEM_PROPERTIES = array( 'align_self', 'justify_self', 'order', 'flex', 'flex_basis', 'flex_grow' );
+	private const FIELD_WRAPPER_ITEM_PROPERTIES = array( 'align_self', 'justify_self', 'order', 'flex', 'flex_basis', 'flex_grow', 'grid_column', 'grid_row', 'grid_area' );
 
 	/**
 	 * Editor `::placeholder` resets: Jetpack's editor placeholder styles yield to
 	 * the browser default under the authored control chrome.
 	 */
 	/** Paint-visibility facts the producer reports on a label or required-marker role. */
-	private const LABEL_PAINT_PROPERTIES = array( 'visibility' );
+	private const LABEL_PAINT_PROPERTIES = array( 'opacity', 'visibility' );
 
 	private const EDITOR_PLACEHOLDER_RESETS = array(
-		'color'   => 'revert',
-		'opacity' => 'revert',
+		'color'   => 'revert-layer',
+		'opacity' => 'revert-layer',
 	);
 
 	/**
@@ -33,7 +33,7 @@ final class Static_Site_Importer_Jetpack_Form_Descriptor {
 	 * Each part declares its own editor realisation (see
 	 * `editor_surface_table()`). The editor renders the composite as one
 	 * control node, the primary box, so the structural shell, carrier, and
-	 * prefix are front-end-only: their `height:100%` would otherwise collapse
+	 * prefix are front-end-only: their resets would otherwise collapse
 	 * that box.
 	 */
 	private static function phone_presentation_destinations( string $scope, int $index ): array {
@@ -70,6 +70,8 @@ final class Static_Site_Importer_Jetpack_Form_Descriptor {
 				'resets'     => array(
 					'font-family' => 'revert',
 					'line-height' => 'revert',
+					'padding'     => 'revert',
+					'border'      => 'revert',
 					// Without a stated colour the number takes the shell's, which
 					// is where Jetpack renders the phone input's colour setting.
 					'color'       => 'inherit',
@@ -99,7 +101,10 @@ final class Static_Site_Importer_Jetpack_Form_Descriptor {
 				'resets'     => array(
 					'display'     => 'flex',
 					'align-items' => 'center',
-					'height'      => '100%',
+					// Fill the shell whether or not it states a height: a percentage
+					// of an auto height resolves to auto and also stops stretching.
+					'align-self'  => 'stretch',
+					'height'      => 'auto',
 					// The trigger states the field's text paint (the shell's), not
 					// a prefix colour the source element's class rule names.
 					'color'       => 'inherit',
@@ -107,6 +112,22 @@ final class Static_Site_Importer_Jetpack_Form_Descriptor {
 				'priority'   => 'important',
 				'editor'     => array( 'drop' => true ),
 			),
+		);
+	}
+
+	/**
+	 * The provider field wrapper, the item of the source container.
+	 *
+	 * @return array<string,mixed>
+	 */
+	private static function field_wrapper_item_destination( string $scope, int $index ): array {
+		return array(
+			'part'       => 'field_wrapper_item',
+			'role'       => 'control',
+			// The provider renders the field block's class on the wrapper with a `-wrap` suffix.
+			'selector'   => '.' . $scope . ' .' . Static_Site_Importer_Form_Presentation::layout_node_class( $scope, 'control-' . $index ) . '-wrap',
+			'properties' => self::FIELD_WRAPPER_ITEM_PROPERTIES,
+			'resets'     => array( 'width' => 'auto' ),
 		);
 	}
 
@@ -122,8 +143,12 @@ final class Static_Site_Importer_Jetpack_Form_Descriptor {
 
 	/**
 	 * @param array<int,string> $row_carried_label_margins Label margin properties the rebuilt source row already supplies.
+	 * @param string            $caption_display           How a wrapping source label's text sits beside its control: `inline`, `inline-block` or `block`.
+	 * @param string            $source_tag                Tag of the source control: a link that submits has no browser button look to restore.
+	 * @param string            $link_margin_block         Block margins of the rendered submit link: negative where the source link's padding added no height.
+	 * @param bool              $inline_label_line         Whether the source label is inline text on a line of its own.
 	 */
-	public static function presentation_descriptor( string $scope, int $index, string $type, array $roles, bool $has_caption = false, bool $choice_box = false, bool $wrapping_label = false, array $row_carried_label_margins = array() ): array {
+	public static function presentation_descriptor( string $scope, int $index, string $type, array $roles, bool $has_caption = false, bool $choice_box = false, bool $wrapping_label = false, array $row_carried_label_margins = array(), string $caption_display = 'inline', string $source_tag = '', string $link_margin_block = '0', bool $inline_label_line = false ): array {
 		$control_class      = isset( $roles['control'] ) ? Static_Site_Importer_Form_Presentation_Descriptor::presentation_node_class( $scope, $index, 'control' ) : '';
 		$label_class        = isset( $roles['label'] ) || isset( $roles['required_marker'] ) ? Static_Site_Importer_Form_Presentation_Descriptor::presentation_node_class( $scope, $index, 'label' ) : '';
 		$phone_destinations = array();
@@ -135,7 +160,7 @@ final class Static_Site_Importer_Jetpack_Form_Descriptor {
 		if ( '' !== $control_class ) {
 			if ( in_array( $type, array( 'phone', 'tel' ), true ) ) {
 				$phone_destinations = self::phone_presentation_destinations( $scope, $index );
-				$destinations       = $phone_destinations;
+				$destinations       = array_merge( $phone_destinations, array( self::field_wrapper_item_destination( $scope, $index ) ) );
 			} else {
 				$properties   = array_keys( $core_button ? Static_Site_Importer_Form_Presentation_Overlay::positioned_control_presentation_property_keys() : Static_Site_Importer_Form_Presentation_Overlay::presentation_property_keys() );
 				$inner_suffix = $core_button ? ' > .wp-block-button__link' : ( 'select' === $type ? ' select' : '' );
@@ -165,10 +190,12 @@ final class Static_Site_Importer_Jetpack_Form_Descriptor {
 					if ( 'select' === $type ) {
 						// Jetpack parks input className on the select wrapper and paints
 						// that wrapper as a second box. Neutralize it so only the inner
-						// control carries the authored padding, border, and background.
+						// control carries the authored margin, padding, border, and
+						// background.
 						// The editor's single dropdown toggle is both boxes, so these
 						// resets are front-end-only there.
 						$wrapper['resets']   = array(
+							'margin'     => '0',
 							'padding'    => '0',
 							'border'     => '0',
 							'background' => 'transparent',
@@ -238,12 +265,25 @@ final class Static_Site_Importer_Jetpack_Form_Descriptor {
 						'select' === $type ? array( 'appearance' => 'auto' ) : array()
 					),
 				);
+				if ( $core_button && ! in_array( $source_tag, array( '', 'button', 'input' ), true ) ) {
+					// A link (or other element) that submits is drawn by its author's
+					// rules alone: no browser button font, padding, border or corners.
+					// Both surfaces state that, so the editor needs no stand-in.
+					$destination['part']   = 'submit_element';
+					$destination['resets'] = array_merge(
+						$destination['resets'],
+						array_fill_keys( array( 'font-family', 'line-height', 'font-size', 'font-weight', 'letter-spacing', 'text-transform' ), 'inherit' ),
+						array_fill_keys( array( 'padding', 'border', 'border-radius' ), '0' )
+					);
+				}
 				if ( 'select' === $type ) {
 					// Jetpack forces `border:0!important` on the nested `<select>`.
 					$destination['priority'] = 'important';
+					$destination['dropdown'] = true;
 					// The editor's dropdown chrome is its toggle, the select wrapper
-					// itself, which keeps its own chevron: the nested-select suffix
-					// and the `appearance` reset are front-end-only. A `<select>`
+					// itself, which keeps its own chevron unless the source paints
+					// an arrow: the nested-select suffix and the `appearance` reset
+					// are front-end-only. A `<select>`
 					// keeps a normal line height whatever the author states
 					// (`font: inherit` included); the toggle is not a select, so it
 					// is told so after the source facts.
@@ -261,20 +301,13 @@ final class Static_Site_Importer_Jetpack_Form_Descriptor {
 				// `flex: 1 1 100%` and `width: 100%`, and pushes its siblings to
 				// the row's end. An auto width fills a block or grid line as that
 				// percentage did, and sizes a flex item to its control.
-				$field_wrapper = 'control' === $destination['part'] && '' === $inner_suffix;
+				$field_wrapper = in_array( $destination['part'], array( 'control', 'select_control' ), true );
 				if ( $field_wrapper ) {
 					$destination['properties'] = array_values( array_diff( $properties, self::FIELD_WRAPPER_ITEM_PROPERTIES ) );
 				}
 				$destinations[] = $destination;
 				if ( $field_wrapper ) {
-					$destinations[] = array(
-						'part'       => 'field_wrapper_item',
-						'role'       => 'control',
-						// The provider renders the field block's class on the wrapper with a `-wrap` suffix.
-						'selector'   => '.' . $scope . ' .' . Static_Site_Importer_Form_Presentation::layout_node_class( $scope, 'control-' . $index ) . '-wrap',
-						'properties' => self::FIELD_WRAPPER_ITEM_PROPERTIES,
-						'resets'     => array( 'width' => 'auto' ),
-					);
+					$destinations[] = self::field_wrapper_item_destination( $scope, $index );
 				}
 				if ( $core_button && $has_caption ) {
 					// The caption span keeps its source classes, so a source rule
@@ -307,13 +340,15 @@ final class Static_Site_Importer_Jetpack_Form_Descriptor {
 					// the block axis only: an authored inline margin (a newsletter
 					// row's `margin-left: 10px` between the email field and its
 					// submit) is the row's own spacing, which nothing else carries.
+					// An inline source link's vertical padding added no height to its
+					// line; the margin then takes that padding back out of the row.
 					$destinations[] = array(
 						'part'       => 'submit_link_margin_reset',
 						'role'       => 'control',
 						'selector'   => '.' . $scope . ' .' . $control_class . ' > .wp-block-button__link',
 						'properties' => array(),
 						'resets'     => array(
-							'margin-block' => '0',
+							'margin-block' => $link_margin_block,
 						),
 						'priority'   => 'important',
 					);
@@ -348,7 +383,12 @@ final class Static_Site_Importer_Jetpack_Form_Descriptor {
 		}
 		if ( isset( $roles['label'] ) ) {
 			$text_properties = array( 'color', 'font', 'font_family', 'font_size', 'font_style', 'font_variant', 'font_weight', 'letter_spacing', 'line_height', 'text_align', 'text_decoration', 'text_transform' );
-			$destinations[]  = array(
+			if ( $choice_box && $wrapping_label ) {
+				// The source label aligns its checkbox and text as one line, so the
+				// alignment belongs on the choice box; the text inherits it.
+				$text_properties = array_values( array_diff( $text_properties, array( 'text_align' ) ) );
+			}
+			$destinations[] = array(
 				'part'       => $choice_box ? 'choice_label' : 'label',
 				'role'       => 'label',
 				'selector'   => '.' . $scope . ' .' . $label_class . ( $choice_box ? ' > label' : '' ),
@@ -359,8 +399,9 @@ final class Static_Site_Importer_Jetpack_Form_Descriptor {
 				),
 			);
 			// A source label hidden by its paint (`visibility:hidden`) stays
-			// unpainted on the front end, with the marker inside it. The editor
-			// keeps the label visible so its text stays editable.
+			// unpainted on the front end, with the marker inside it, and one it
+			// mutes (`opacity`) stays muted. The editor keeps the label visible
+			// so its text stays editable.
 			$destinations[] = array(
 				'part'       => $choice_box ? 'choice_label_visibility' : 'label_visibility',
 				'role'       => 'label',
@@ -395,6 +436,32 @@ final class Static_Site_Importer_Jetpack_Form_Descriptor {
 					'properties' => array(),
 					'resets'     => array_fill_keys( $row_carried_label_margins, '0' ),
 					'priority'   => 'important',
+				);
+			}
+			if ( $inline_label_line && ! $choice_box ) {
+				// Jetpack makes every label a block, whose height is its own text's.
+				// The source label sits in its parent's line. The editor's label
+				// block has no such line, so the rule stays off that surface.
+				$destinations[] = array(
+					'part'       => 'inline_label_line',
+					'role'       => 'label',
+					'selector'   => '.' . $scope . ' .' . $label_class,
+					'properties' => array(),
+					'resets'     => array( 'display' => 'inline' ),
+					'editor'     => array( 'drop' => true ),
+				);
+			}
+			if ( $choice_box && $wrapping_label && 'block' !== $caption_display ) {
+				// The source text shares the line of the checkbox its label wraps.
+				// The provider puts that text in a block `<label>` of its own, which
+				// a choice box that is not a flex or grid container breaks onto the
+				// next line. A flex or grid box blockifies its items either way.
+				$destinations[] = array(
+					'part'       => 'choice_label_flow',
+					'role'       => 'label',
+					'selector'   => '.' . $scope . ' .' . $label_class . ' > label',
+					'properties' => array(),
+					'resets'     => array( 'display' => $caption_display ),
 				);
 			}
 			if ( $choice_box ) {
@@ -576,12 +643,18 @@ final class Static_Site_Importer_Jetpack_Form_Descriptor {
 			'checkbox_control'          => array(
 				'replace'       => array( ' input.', ' .' ),
 				'retarget'      => array( '', ' > input.jetpack-field-option__checkbox' ),
-				'add_resets'    => array( 'transform' => 'none' ),
+				'add_resets'    => array(
+					// The editor draws the checkbox as a flex box, which would break
+					// the line it shares with its text in a block choice box.
+					'display'   => 'inline-block',
+					'transform' => 'none',
+				),
 				'checked_state' => true,
 			),
 			// The submit button.
 			'submit_wrapper'            => array( 'placeholder' => $placeholder ),
 			'submit_link'               => $button_font,
+			'submit_element'            => array(),
 			'submit_link_margin_reset'  => array(),
 			'submit_caption'            => array(),
 			'submit_input_height_reset' => array( 'placeholder' => $placeholder ),
@@ -593,8 +666,15 @@ final class Static_Site_Importer_Jetpack_Form_Descriptor {
 			// the label class only as a choice-label marker, around the native
 			// checkbox and the label RichText.
 			'choice_label'              => array(
+				'replace'    => array( ' .', ' .ssi-source-choice-label--' ),
+				'retarget'   => array( ' > label', ' > .jetpack-field-option__label-wrapper > .rich-text' ),
+				// Inline in an inline wrapper (`choice_label_flow`); the
+				// provider's own grid wrapper blockifies it as before.
+				'add_resets' => array( 'display' => 'inline' ),
+			),
+			'choice_label_flow'         => array(
 				'replace'  => array( ' .', ' .ssi-source-choice-label--' ),
-				'retarget' => array( ' > label', ' > .jetpack-field-option__label-wrapper > .rich-text' ),
+				'retarget' => array( ' > label', ' > .jetpack-field-option__label-wrapper' ),
 			),
 			'choice_label_box'          => array( 'replace' => array( ' .', ' .ssi-source-choice-label--' ) ),
 			'required_marker'           => array(),

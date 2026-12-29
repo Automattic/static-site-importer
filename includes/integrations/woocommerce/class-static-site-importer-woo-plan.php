@@ -7,6 +7,8 @@
 
 defined( 'ABSPATH' ) || exit;
 
+require_once __DIR__ . '/class-static-site-importer-product-layout.php';
+
 final class Static_Site_Importer_Woo_Plan {
 	/** Capture supported gallery geometry using the same identities as persistence. */
 	public static function capture_product_presentations( array &$state ): void {
@@ -81,11 +83,20 @@ final class Static_Site_Importer_Woo_Plan {
 		// resolved through the plan's portable template projection. The page's
 		// resolved markup holds build-host Media Library and theme URLs, which
 		// only the database search-replace rewrites on export.
-		$content = self::archive_title_markup( Static_Site_Importer_Site_Plan_Preparation::splice_canonical_markup( $plan, (string) ( $page['resolved_block_markup'] ?? '' ), (string) ( $page['canonical_block_markup'] ?? '' ), $patches ), $term );
-		$count   = 0;
-		$markup  = (string) preg_replace_callback( '/<!-- wp:post-content(?:\s+\{.*?\})?\s*\/-->/s', static fn(): string => $content, $template, 1, $count );
+		$canonical = Static_Site_Importer_Site_Plan_Preparation::splice_canonical_markup( $plan, (string) ( $page['resolved_block_markup'] ?? '' ), (string) ( $page['canonical_block_markup'] ?? '' ), $patches );
+		$content   = self::archive_title_markup( $canonical, $term );
+		$count     = 0;
+		$markup    = (string) preg_replace_callback( '/<!-- wp:post-content(?:\s+\{.*?\})?\s*\/-->/s', static fn(): string => $content, $template, 1, $count );
 		if ( 1 !== $count || '' === $content ) {
 			return;
+		}
+		// The archive title shows the page's own title where no category is
+		// open, so the page takes its visible heading, not its document title.
+		// A homepage that lists the products is not the shop page: its heading
+		// is a headline, and it keeps its own title.
+		$heading = '' === trim( $term ) && empty( $page['entrypoint'] ) ? self::page_heading( $canonical ) : '';
+		if ( '' !== $heading ) {
+			$plan['pages'][ $index ]['title'] = $heading;
 		}
 		// The source page's portable identity travels with the template as block
 		// metadata on its first block, never a destination-specific post ID.
@@ -131,6 +142,22 @@ final class Static_Site_Importer_Woo_Plan {
 	}
 
 
+	/** The text of a page's first `h1` heading block. */
+	private static function page_heading( string $markup ): string {
+		if ( 1 !== preg_match( '/<!-- wp:heading(?:\s+\{.*?\})?\s+-->\s*(<h1\b.*?)<!-- \/wp:heading -->/is', $markup, $heading ) ) {
+			return '';
+		}
+		return self::heading_text( $heading[1] );
+	}
+
+
+	/** A heading's text on one line, with a line break read as a space. */
+	private static function heading_text( string $html ): string {
+		$text = wp_strip_all_tags( (string) preg_replace( '/<br\b[^>]*>/i', ' ', $html ) );
+		return trim( (string) preg_replace( '/\s+/u', ' ', html_entity_decode( $text, ENT_QUOTES | ENT_HTML5, 'UTF-8' ) ) );
+	}
+
+
 	/**
 	 * Title the archive with the category it shows. The source page's heading
 	 * naming its own category becomes the archive title, keeping the heading's
@@ -143,15 +170,10 @@ final class Static_Site_Importer_Woo_Plan {
 	 */
 	private static function archive_title_markup( string $markup, string $term ): string {
 		$pattern = '/<!-- wp:heading(?:\s+(\{.*?\}))?\s+-->(.*?)<!-- \/wp:heading -->/s';
-		$text    = static fn( string $heading ): string => strtolower( trim( html_entity_decode( wp_strip_all_tags( $heading ), ENT_QUOTES | ENT_HTML5, 'UTF-8' ) ) );
+		$text    = static fn( string $heading ): string => strtolower( self::heading_text( $heading ) );
 		$name    = strtolower( trim( $term ) );
-		if ( '' === $name && preg_match_all( $pattern, $markup, $headings, PREG_SET_ORDER ) ) {
-			foreach ( $headings as $heading ) {
-				if ( 1 === preg_match( '/^\s*<h1\b/i', $heading[2] ) ) {
-					$name = $text( $heading[2] );
-					break;
-				}
-			}
+		if ( '' === $name ) {
+			$name = strtolower( self::page_heading( $markup ) );
 		}
 		if ( '' === $name ) {
 			return $markup;
@@ -250,14 +272,17 @@ final class Static_Site_Importer_Woo_Plan {
 	public static function share_product_templates( array &$state ) {
 		$groups    = array();
 		$documents = array();
+		$served    = array();
 		foreach ( $state['ordered_pages'] as $index => $page ) {
 			if ( 'product' !== ( $page['post_type'] ?? '' ) || empty( $page['product_data'] ) || empty( $page['served_template'] ) ) {
 				continue;
 			}
-			$markup             = Static_Site_Importer_Site_Plan_Persistence::served_document( $state, $page );
-			$hash               = hash( 'sha256', $markup );
+			$markup = Static_Site_Importer_Site_Plan_Persistence::served_document( $state, $page );
+			// Captured trails resolve by route, so they never make a document unique.
+			$hash               = hash( 'sha256', Static_Site_Importer_Product_Layout::without_trail( $markup ) );
 			$groups[ $hash ][]  = $index;
-			$documents[ $hash ] = $markup;
+			$documents[ $hash ] = $documents[ $hash ] ?? $markup;
+			$served[]           = $markup;
 		}
 		// The most common layout is the default; ties are stable in source order.
 		uasort( $groups, static fn( $a, $b ) => count( $b ) <=> count( $a ) );
@@ -271,9 +296,29 @@ final class Static_Site_Importer_Woo_Plan {
 		if ( null !== $default ) {
 			$shown = self::shown_content( $documents[ $default ] );
 			foreach ( $groups as $hash => $members ) {
-				if ( $default !== $hash && 1 === count( $members ) && ! array_diff( self::shown_content( $documents[ $hash ] ), $shown ) && self::is_product_neutral( $state, $members, $documents[ $hash ] ) ) {
+				if ( $default === $hash || 1 !== count( $members ) ) {
+					continue;
+				}
+				$candidate = $documents[ $hash ];
+				if ( str_contains( $candidate, '"blocksEngineBreadcrumbTrail"' ) || str_contains( $documents[ $default ], '"blocksEngineBreadcrumbTrail"' ) ) {
+					// Route-specific labels may differ. Links, styles and field bindings must agree.
+					if ( Static_Site_Importer_Product_Layout::without_trail( $candidate ) !== Static_Site_Importer_Product_Layout::without_trail( $documents[ $default ] ) ) {
+						continue;
+					}
+				}
+				if ( ! array_diff( self::shown_content( $candidate ), $shown ) && self::is_product_neutral( $state, $members, $candidate ) ) {
 					$groups[ $default ] = array_merge( $groups[ $default ], $members );
 					unset( $groups[ $hash ] );
+				}
+			}
+		}
+		if ( null === $default && $groups ) {
+			$frame = Static_Site_Importer_Product_Layout::shared_default( $served, $state );
+			if ( null !== $frame ) {
+				$source = $state['ordered_pages'][ reset( $groups )[0] ]['source_path'];
+				$result = self::write_product_template( $state, 'templates/single-product.html', $source, $frame );
+				if ( is_wp_error( $result ) ) {
+					return $result;
 				}
 			}
 		}
@@ -314,13 +359,18 @@ final class Static_Site_Importer_Woo_Plan {
 	}
 
 	/**
-	 * Whether a bound document carries none of its products' own names, so it
-	 * can render any other product without showing theirs.
+	 * Check for captured breadcrumb trails and literal product names.
 	 *
 	 * @param array<mixed> $state   Materialization state.
 	 * @param int[]        $members Page indexes served by the document.
 	 */
 	private static function is_product_neutral( array $state, array $members, string $markup ): bool {
+		if ( str_contains( $markup, '"blocksEngineBreadcrumbTrail"' ) ) {
+			$markup = Static_Site_Importer_Product_Layout::without_trail( $markup );
+			if ( self::shown_content( $markup ) || preg_match( '/blocksEngineBreadcrumbTrail|productId|href=|src=/', $markup ) ) {
+				return false;
+			}
+		}
 		$text = html_entity_decode( $markup, ENT_QUOTES, 'UTF-8' );
 		foreach ( $members as $index ) {
 			$name = trim( (string) ( $state['ordered_pages'][ $index ]['product_data']['name'] ?? '' ) );
@@ -347,25 +397,10 @@ final class Static_Site_Importer_Woo_Plan {
 				return $registered;
 			}
 		}
-		Static_Site_Importer_Persistence_Journal::journal_file( $state, $state['theme_dir'] . '/' . $target );
-		$written = Static_Site_Importer_Site_Plan_Persistence::write_file(
-			$state['theme_dir'],
-			array(
-				'target_path' => $target,
-				'source_path' => $state['ordered_pages'][ $members[0] ]['source_path'],
-				'payload'     => array(
-					'encoding' => 'utf8',
-					'data'     => $markup,
-				),
-			),
-			null,
-			null,
-			$state['runtime_asset_tokens'] ?? array()
-		);
-		if ( is_wp_error( $written ) ) {
-			return $written;
+		$result = self::write_product_template( $state, $target, $state['ordered_pages'][ $members[0] ]['source_path'], $markup );
+		if ( is_wp_error( $result ) ) {
+			return $result;
 		}
-		$state['applied']['files'][] = $written;
 		foreach ( $members as $index ) {
 			$obsolete = $state['ordered_pages'][ $index ]['served_template'];
 			foreach ( $state['resolved']['writes'] ?? array() as $key => $write ) {
@@ -391,6 +426,30 @@ final class Static_Site_Importer_Woo_Plan {
 		return true;
 	}
 
+
+	/** Journal the generated file just like the per-product templates. */
+	private static function write_product_template( array &$state, string $target, string $source, string $markup ) {
+		Static_Site_Importer_Persistence_Journal::journal_file( $state, $state['theme_dir'] . '/' . $target );
+		$written = Static_Site_Importer_Site_Plan_Persistence::write_file(
+			$state['theme_dir'],
+			array(
+				'target_path' => $target,
+				'source_path' => $source,
+				'payload'     => array(
+					'encoding' => 'utf8',
+					'data'     => $markup,
+				),
+			),
+			null,
+			null,
+			$state['runtime_asset_tokens'] ?? array()
+		);
+		if ( is_wp_error( $written ) ) {
+			return $written;
+		}
+		$state['applied']['files'][] = $written;
+		return true;
+	}
 
 	/** Bind the provider-owned document and track replaced source photos. */
 	public static function bind_document( string $markup, string $post_type, array &$state, array $page ): string {

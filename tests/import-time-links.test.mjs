@@ -38,13 +38,15 @@ require_once WP_PLUGIN_DIR . '/static-site-importer/includes/class-static-site-i
 $artifact = json_decode(base64_decode('${Buffer.from(JSON.stringify(artifact)).toString('base64')}'), true);
 $compiled = Static_Site_Importer_Compilation_Preparation::compile_website_artifact($artifact, array('slug' => 'import-links', 'activate' => true, 'overwrite' => true));
 if (is_wp_error($compiled)) { throw new RuntimeException($compiled->get_error_message()); }
+Static_Site_Importer_Materialize_Timings::start('test');
 $result = Static_Site_Importer_Site_Plan_Persistence::materialize($compiled['plan'], $compiled['args']);
+$timings = Static_Site_Importer_Materialize_Timings::stop();
 if ('completed' !== ($result['status'] ?? '')) { throw new RuntimeException(wp_json_encode($result)); }
 $posts = get_posts(array('post_type' => array('page', 'post', 'wp_navigation', 'wp_template_part'), 'posts_per_page' => -1));
 $stored = array_map(static fn($p) => array('type' => $p->post_type, 'content' => $p->post_content), $posts);
 $parts = array();
 foreach (glob(get_stylesheet_directory() . '/parts/*.html') as $file) { $parts[] = file_get_contents($file); }
-echo wp_json_encode(array('stored' => $stored, 'parts' => $parts, 'about' => wp_make_link_relative(get_permalink(get_page_by_path('about')->ID)), 'contact' => wp_make_link_relative(get_permalink(get_page_by_path('contact')->ID))));
+echo wp_json_encode(array('timings' => $timings, 'stored' => $stored, 'parts' => $parts, 'about' => wp_make_link_relative(get_permalink(get_page_by_path('about')->ID)), 'contact' => wp_make_link_relative(get_permalink(get_page_by_path('contact')->ID))));
 `);
     const result = JSON.parse(runtime.wpRun(['eval-file', script]).stdout.trim().split('\n').pop());
     for (const document of [...result.stored.map(p => p.content), ...result.parts]) {
@@ -57,6 +59,11 @@ echo wp_json_encode(array('stored' => $stored, 'parts' => $parts, 'about' => wp_
     for (const page of pages) {
       assert.ok(page.content.includes(`${result.about}?ref=body#team`), page.content);
       assert.ok(page.content.includes(result.contact), page.content);
+    }
+    const calls = Object.fromEntries(result.timings.map(({ step, calls }) => [step, calls]));
+    assert.equal(calls['materialize.pages'], 3, 'each page write is one timed call');
+    for (const step of ['templates', 'global_styles', 'theme_files', 'navigation', 'route_links', 'activation']) {
+      assert.ok(calls[`materialize.${step}`] > 0, `${step} is timed: ${JSON.stringify(result.timings)}`);
     }
     const navigation = result.stored.filter(p => p.type === 'wp_navigation');
     assert.ok(navigation.length > 0, 'fixture creates navigation posts');

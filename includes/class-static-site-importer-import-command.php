@@ -400,17 +400,13 @@ final class Static_Site_Importer_Import_Command {
 				}
 			}
 			if ( null === $artifact ) {
-				$receipt = static_site_importer_cli_capture_receipt( $real );
-				if ( null !== $receipt && is_string( $receipt['title'] ?? null ) ) {
-					$title = trim( $receipt['title'] );
-				}
-				if ( null === $receipt && array() === array_diff( (array) scandir( $real ), array( '.', '..' ) ) ) {
+				if ( null === static_site_importer_cli_capture_receipt( $real ) && array() === array_diff( (array) scandir( $real ), array( '.', '..' ) ) ) {
 					return new WP_Error( 'static_site_importer_cli_source_empty', sprintf( 'Import source directory is empty: %s', $path ) );
 				}
 
 				/*
-				 * A capture root resolves to its receipt's websiteRoot and declared
-				 * reports when the request bundle is prepared; evidence trees beside
+				 * A capture root resolves to its receipt's websiteRoot, title and
+				 * declared reports when the request bundle is prepared; evidence trees beside
 				 * them are never read.
 				 */
 				$bundle = 'files';
@@ -425,11 +421,7 @@ final class Static_Site_Importer_Import_Command {
 			} elseif ( 'zip' === $extension ) {
 				// A zipped capture root resolves like the capture directory when
 				// the request bundle is prepared.
-				$bundle  = 'zip';
-				$receipt = Static_Site_Importer_Request_Bundle::capture_archive_receipt( $real );
-				if ( null !== $receipt && is_string( $receipt['title'] ?? null ) ) {
-					$title = trim( $receipt['title'] );
-				}
+				$bundle = 'zip';
 			} elseif ( 'fig' === $extension ) {
 				return new WP_Error( 'static_site_importer_cli_source_unsupported', 'Figma files are imported with --request; see the Figma guide.' );
 			} else {

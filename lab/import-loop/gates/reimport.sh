@@ -6,12 +6,19 @@
 # A site left in maintenance mode (<site>/.maintenance, or a home URL answering
 # 503 with Retry-After) is refused: exit 1 with the receipt tail and a final
 # `site_not_serving: <reason>` line on stderr.
+# The served site has WordPress development mode off (development-mode-off.sh);
+# one that cannot be switched is refused as `development_mode_not_switched`.
 #
 # Usage: reimport.sh <php-transformer dir> <capture root> <site dir>
 # Env: SSI_ZIP (Static Site Importer release zip),
 #      SSI_SOURCE (optional: a candidate importer's sources, laid over the release's),
 #      IMPORT_LOOP_BASE_PLUGINS (optional: a base import's plugins.json, below),
 #      IMPORT_LOOP_STUDIO, IMPORT_LOOP_STUDIO_HOME, IMPORT_LOOP_WP_VERSION (studio.sh)
+# The user-space instructions the import's PHP ran are recorded in
+# <site>/.studio-import/instructions.json (`studio.sh count`).
+# Pages over the compile limit are compiled again one at a time, heaviest by
+# import CPU time first, until one is still over or all clear. Their CPU times
+# are recorded in <site>/.studio-import/page-compile-alone.json.
 # The plugins the import leaves on the site, with their versions, are recorded
 # in <site>/.studio-import/plugins.json ([{name, version}]). Given a base
 # import's record as IMPORT_LOOP_BASE_PLUGINS, those exact versions are
@@ -66,8 +73,8 @@ fi
 
 # Only quality refusals can still be measured; other failures refuse the head.
 imported=0
-studio wp --path="$site" static-site-importer import --request="$work/request.json" >> "$log" 2>&1 || imported=$?
 mkdir -p "$site/.studio-import"
+studio count "$site/.studio-import/instructions.json" --path="$site" static-site-importer import --request="$work/request.json" >> "$log" 2>&1 || imported=$?
 cp "$log" "$site/.studio-import/receipt.log"
 studio wp-version > "$site/.studio-import/wordpress-version"
 studio wp --path="$site" plugin list --format=json --fields=name,version,status 2> /dev/null | sed -n '/^\[/,$p' |
@@ -88,14 +95,23 @@ refuse() {
   exit 1
 }
 [ -e "$site/.maintenance" ] && refuse "$site/.maintenance exists after import; every page would serve the Maintenance screen"
+# Re-time over-budget pages while the site still has the importer
+# (page-compile-alone.mjs). For pages not re-timed, the import's time stands.
+node "$here/../page-compile-alone.mjs" "$site" "bash $here/../studio.sh wp" >&2 ||
+  echo 'page_compile: a page over the limit was not timed on its own' >&2
 if [ "$imported" = 0 ]; then
   if ! { studio wp --path="$site" plugin deactivate static-site-importer --quiet &&
     studio wp --path="$site" plugin delete static-site-importer --quiet; } >&2; then stop; exit 1; fi
 fi
+# Every site the loop checks comes through here: from now on it serves pages as
+# a visitor's site does. The import itself ran in the mode Studio set.
+bash "$here/../development-mode-off.sh" "$site" || { stop; exit 1; }
 studio site start --path "$site" --skip-browser --skip-log-details > /dev/null 2>&1 || true
 url=$(studio site status --path "$site" --format json 2> /dev/null | sed -n '/^{/,$p' | jq -r '.siteUrl // empty' || true)
 url=${url%/}
-[ -n "$url" ] || { tail -c 2000 "$log" >&2; stop; echo "site_not_serving: Studio reports no URL for $site {\"code\":\"site_unreachable\"}" >&2; exit 1; }
+# No URL is Studio's fault, not the import's: name it as Homeboy recognises an
+# environment failure ("gate transport failed").
+[ -n "$url" ] || { tail -c 2000 "$log" >&2; stop; echo "Error: gate transport failed: Studio reports no URL for the site" >&2; echo "site_not_serving: Studio reports no URL for $site {\"code\":\"site_unreachable\"}" >&2; exit 1; }
 [ -e "$site/.maintenance" ] && refuse "$site/.maintenance appeared once the site was served"
 headers=$(curl -s -m 60 -o /dev/null -D - "$url/" 2>/dev/null | tr -d '\r' || true)
 if [[ ${headers%%$'\n'*} =~ ^HTTP/[0-9.]+\ 503 ]] && grep -qi '^retry-after:' <<< "$headers"; then

@@ -18,6 +18,7 @@ if ( ! class_exists( 'Static_Site_Importer_Diagnostic_Projection' ) ) {
  * diagnoses the members the imported representation omitted.
  */
 final class Static_Site_Importer_Interaction_Inventory {
+	private const SOURCE_INTERACTIVITY_SCHEMA = 'blocks-engine-capture/source-interactivity/v1';
 
 	/**
 	 * Count captured interaction states from the Data Liberation sidecar and
@@ -35,9 +36,84 @@ final class Static_Site_Importer_Interaction_Inventory {
 	 *
 	 * @param array<string,mixed> $artifact Source website artifact.
 	 * @param array<string,mixed> $plan     Canonical WordPress site plan.
+	 * @param object|null         $reader   Source payload reader.
+	 * @param array<int,array<string,mixed>> $dropped Dropped script rows.
 	 * @return array{recorded_state_count:int,captured_state_count:int,unrepresented_member_count:int,status_counts:array<string,int>,diagnostics:array<int,array<string,mixed>>}
 	 */
-	public static function captured_interaction_inventory( array $artifact, array $plan = array() ): array {
+	public static function captured_interaction_inventory( array $artifact, array $plan = array(), ?object $reader = null, array $dropped = array() ): array {
+		$inventory = self::interaction_states_inventory( $artifact, $plan );
+		$reports   = is_array( $artifact['reports'] ?? null ) ? $artifact['reports'] : array();
+		if ( ! in_array( 'source-interactivity.json', $reports, true ) || ! in_array( 'capture-receipt.json', $reports, true ) ) {
+			return $inventory;
+		}
+
+		$receipt = self::capture_report( $artifact, 'capture-receipt.json', $reader );
+		if ( 'blocks-engine-capture/capture-receipt/v1' !== ( $receipt['schema'] ?? null )
+			|| self::SOURCE_INTERACTIVITY_SCHEMA !== ( $receipt['sourceInteractivity']['schema'] ?? null )
+			|| 'source-interactivity.json' !== ( $receipt['sourceInteractivity']['path'] ?? null )
+			|| ! is_array( $receipt['routes'] ?? null ) ) {
+			return $inventory;
+		}
+		$report = self::capture_report( $artifact, 'source-interactivity.json', $reader );
+		if ( self::SOURCE_INTERACTIVITY_SCHEMA !== ( $report['schema'] ?? null ) || ! is_array( $report['pages'] ?? null ) ) {
+			return $inventory;
+		}
+
+		$urls = array();
+		foreach ( $report['pages'] as $page ) {
+			if ( 'unreproduced' === ( $page['status'] ?? null ) && is_string( $page['url'] ?? null ) && '' !== $page['url'] ) {
+				$urls[ $page['url'] ] = true;
+			}
+		}
+
+		// Prefer specific interaction omissions and empty script targets on the same page.
+		$covered = self::reported_interaction_candidate_paths( $plan );
+		foreach ( $inventory['diagnostics'] as $row ) {
+			$covered[ $row['source_path'] ] = true;
+		}
+		foreach ( $dropped as $row ) {
+			if ( ! empty( $row['content_targets'] ) && is_string( $row['path'] ?? null ) ) {
+				$covered[ $row['path'] ] = true;
+			}
+		}
+
+		$imported = self::interaction_route_index( $plan )['by_source'];
+		foreach ( $receipt['routes'] as $route ) {
+			$path = $route['path'] ?? null;
+			$url  = $route['url'] ?? null;
+			if ( ! is_string( $url ) || ! is_string( $path ) || ! isset( $urls[ $url ], $imported[ $path ] ) || isset( $covered[ $path ] ) ) {
+				continue;
+			}
+			$covered[ $path ]           = true;
+			$inventory['diagnostics'][] = array(
+				'type'        => 'source_interactivity_unreproduced',
+				'code'        => 'source_interactivity_unreproduced',
+				'severity'    => 'warning',
+				'source_path' => $path,
+				'message'     => 'Some interactions on this page may not work as expected. Before publishing, try the controls and compare the results with the original page.',
+			);
+		}
+		return $inventory;
+	}
+
+	/** Read optional evidence through the same bounded transport as the compiler. */
+	private static function capture_report( array $artifact, string $path, ?object $reader ): array {
+		foreach ( $artifact['files'] ?? array() as $file ) {
+			if ( ( $file['path'] ?? null ) === $path ) {
+				$bytes = Static_Site_Importer_Content_Policy::file_bytes( $file, $reader, true );
+				$data  = is_string( $bytes ) ? json_decode( $bytes, true ) : null;
+				return is_array( $data ) ? $data : array();
+			}
+		}
+		return array();
+	}
+
+	/**
+	 * Count only recorded states, independently of page-level source signals.
+	 *
+	 * @return array{recorded_state_count:int,captured_state_count:int,unrepresented_member_count:int,status_counts:array<string,int>,diagnostics:array<int,array<string,mixed>>}
+	 */
+	private static function interaction_states_inventory( array $artifact, array $plan ): array {
 		$empty = array(
 			'recorded_state_count'       => 0,
 			'captured_state_count'       => 0,

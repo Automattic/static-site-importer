@@ -79,6 +79,7 @@ if ( $capture !== Static_Site_Importer_Product_Presentation::capture( $fixture )
 	throw new RuntimeException( 'Binding receipt lost captured presentation.' );
 }
 $writes = Static_Site_Importer_Stylesheet_Materializer::stylesheet_writes( '/theme', 'Captured', '', array(), array(), array( $capture ) );
+unset( $writes['/theme/style.css'] ); // The theme header; product rules are in their own stylesheet.
 $cases  = array(
 	'variation' => array( '.variations tr:nth-child(1) select', 'width:634px', 'height:55px', 'border-radius:23.84px', 'font-size:16px', 'border-color:rgb(48,54,54)' ),
 	'quantity'  => array( 'input.qty', 'width:42px', 'height:27px', 'border:1px solid rgb(48,54,54)', 'border-radius:23.84px', 'font-size:16px' ),
@@ -198,6 +199,129 @@ $stacked = Static_Site_Importer_Product_Presentation::capture( array(
 if ( ! str_contains( $stacked['rules']['layout:purchase-row'] ?? '', 'display:block !important;' ) || str_contains( $stacked['rules']['layout:purchase-row'], 'grid-template-columns' ) || 'display:flex !important;margin:0 !important;' !== ( $stacked['rules']['layout:quantity-box'] ?? '' ) || 'margin:0 !important;' !== ( $stacked['rules']['layout:purchase-button'] ?? '' ) || $stacked !== Static_Site_Importer_Product_Presentation::validate_overlay( $stacked ) ) {
 	throw new RuntimeException( 'Stacked purchase controls must keep their own lines: ' . wp_json_encode( $stacked['rules'] ?? null ) );
 }
+// A phone bar's fixed copy of the purchase button names the action but does not style the in-flow button.
+$submit         = static fn( string $text ): array => array( 'tag' => 'button', 'type' => 'submit', 'text' => $text );
+$pinned_capture = static fn( array $positions ): array => Static_Site_Importer_Product_Presentation::capture( array(
+	'controls'           => array( $submit( 'Buy' ), $submit( 'Buy now' ) ),
+	'presentation_graph' => array(
+		'controls' => array(
+			array( 'index' => 0, 'control' => array( 'styles' => array( 'border' => '1px solid #123456', 'color' => '#ffffff' ) + $positions[0] ) ),
+			array( 'index' => 1, 'control' => array( 'styles' => array( 'border' => '3px solid #abcdef', 'color' => '#000000' ) + $positions[1] ) ),
+		),
+	),
+) );
+foreach ( array(
+	'fixed copy'  => array( array( array(), array( 'position' => 'fixed' ) ), '1px solid #123456' ),
+	'only fixed'  => array( array( array( 'position' => 'fixed' ), array( 'position' => 'fixed' ) ), '3px solid #abcdef' ),
+	'both inline' => array( array( array(), array() ), '3px solid #abcdef' ),
+) as $case => list( $positions, $border ) ) {
+	$pinned = $pinned_capture( $positions );
+	if ( ! str_contains( $pinned['rules']['submit'] ?? '', 'border:' . $border ) || 'Buy now' !== ( $pinned['purchase_wording']['submit']['label'] ?? '' ) ) {
+		throw new RuntimeException( 'Purchase button style source, ' . $case . ': ' . wp_json_encode( $pinned ) );
+	}
+}
+$wp_root = require __DIR__ . '/fixtures/wordpress-core-root.php';
+foreach ( array( 'compat-utf8.php', 'utf8.php' ) as $file ) {
+	if ( is_readable( $wp_root . '/wp-includes/' . $file ) ) {
+		require_once $wp_root . '/wp-includes/' . $file;
+	}
+}
+require_once $wp_root . '/wp-includes/kses.php';
+require_once __DIR__ . '/fixtures/core-charset.php';
+require_once __DIR__ . '/fixtures/core-html-api.php';
+/** Standalone inline script contract. */
+function wp_get_inline_script_tag( $data ) {
+	return '<script>' . $data . '</script>';
+}
+// SSI #4323: a copy of the purchase button that the source pins to the screen
+// on phones stays, as a second native button in the same WooCommerce form.
+( static function (): void {
+	$media      = static fn( string $query, array $patch ): array => array( 'index' => 2, 'role' => 'control', 'condition' => array( 'kind' => 'media', 'query' => $query ), 'style_patch' => $patch );
+	$pinned_bar = static fn( array $placement, array $variants = array() ): array => array(
+		'entity_kind'        => 'add_to_cart_form',
+		'controls'           => array(
+			array( 'tag' => 'input', 'type' => 'number', 'name' => 'quantity' ),
+			array( 'tag' => 'button', 'type' => 'submit', 'text' => 'Add to cart' ),
+			array( 'tag' => 'button', 'type' => 'submit', 'text' => 'Add to cart' ),
+		),
+		'presentation_graph' => array(
+			'controls' => array(
+				array( 'index' => 1, 'control' => array( 'styles' => array( 'border' => '1px solid #123456', 'color' => '#ffffff' ) ) ),
+				array( 'index' => 2, 'control' => array( 'styles' => array( 'color' => '#000000', 'border' => '1px solid linear-gradient(#fff,#000)' ) + $placement ) ),
+			),
+			'variants' => $variants,
+		),
+	);
+	$bar        = array( 'position' => 'fixed', 'right' => '0', 'bottom' => '0px', 'left' => '0', 'z_index' => '1030' );
+	$hidden     = $media( '(min-width:768px)', array( 'display' => 'none' ) );
+	$resting    = $media( '(max-width:767px)', array( 'bottom' => '-42px' ) );
+	$native     = '<form class="cart"><div class="quantity"><button type="button" class="step">-</button><input name="quantity" value="1"></div><button type="submit" name="add-to-cart" value="42" id="buy" class="single_add_to_cart_button button">Add to cart</button></form>';
+	$render     = static function ( array $entity ) use ( $native ): string {
+		$block = parse_blocks( Static_Site_Importer_Woo_Product_Seeder::binding_block_markup( $entity, array( 'id' => 42 ) ) )[0]['innerBlocks'][0];
+		return Static_Site_Importer_Product_Grid_Runtime::render_bound_layout( $native, $block );
+	};
+	foreach ( array(
+		'always shown'       => array( $pinned_bar( $bar, array( $hidden ) ), true, false ),
+		'shown after scroll' => array( $pinned_bar( $bar, array( $hidden, $resting ) ), true, true ),
+		'in the flow'        => array( $pinned_bar( array(), array( $hidden ) ), false, false ),
+		'fixed, not placed'  => array( $pinned_bar( array( 'position' => 'fixed' ) ), false, false ),
+	) as $case => list( $entity, $is_pinned, $after_scroll ) ) {
+		$html    = $render( $entity );
+		$capture = Static_Site_Importer_Product_Presentation::capture( $entity );
+		$rule    = $capture['rules']['pinned'] ?? '';
+		if ( ( $is_pinned ? 2 : 1 ) !== substr_count( $html, 'name="add-to-cart" value="42"' ) || 1 !== substr_count( $html, '<form' ) || 1 !== substr_count( $html, 'id="buy"' ) || $after_scroll !== str_contains( $html, 'ssi-pinned-resting' ) || ( $is_pinned && strpos( $html, 'ssi-pinned-button' ) > strpos( $html, '</form>' ) ) ) {
+			throw new RuntimeException( 'Pinned purchase button, ' . $case . ': ' . $html );
+		}
+		if ( $is_pinned !== str_contains( $rule, 'position:fixed !important;' ) || $capture !== Static_Site_Importer_Product_Presentation::validate_overlay( $capture ) ) {
+			throw new RuntimeException( 'Pinned purchase button style, ' . $case . ': ' . wp_json_encode( $capture ) );
+		}
+		if ( $is_pinned && ( ! str_contains( $rule, 'border:0 !important;' ) || ! str_contains( $rule, 'bottom:0px !important;' ) || str_contains( $capture['css'], '-42px' ) || 'display:none !important;' !== ( $capture['rules']['pinned@(min-width:768px)'] ?? '' ) || ! str_contains( $capture['rules']['submit'], 'border:1px solid #123456' ) ) ) {
+			throw new RuntimeException( 'Pinned purchase button placement, ' . $case . ': ' . wp_json_encode( $capture['rules'] ) );
+		}
+	}
+	// Removing the class in the block's settings removes the copy.
+	$plain_block = array( 'blockName' => 'woocommerce/add-to-cart-form', 'attrs' => array( 'metadata' => array( 'staticSiteImporterFieldPresentation' => array( 'bound' => true ) ) ) );
+	if ( str_contains( Static_Site_Importer_Product_Grid_Runtime::render_bound_layout( $native, $plain_block ), 'ssi-pinned-button' ) ) {
+		throw new RuntimeException( 'A form without the pinned class gained a second button.' );
+	}
+	$bad = Static_Site_Importer_Product_Presentation::capture( $pinned_bar( $bar ) );
+	$bad['rules']['pinned'] .= 'transform:none !important;';
+	if ( null !== Static_Site_Importer_Product_Presentation::validate_overlay( $bad ) ) {
+		throw new RuntimeException( 'Pinned button slot accepted an unsupported declaration.' );
+	}
+} )();
+// The space the source's wrappers put around stacked controls stays with the native controls.
+$stacked_entity = static fn( array $quantity, array $button, array $variants = array() ): array => array(
+	'controls'           => array(
+		array( 'tag' => 'input', 'type' => 'text', 'name' => 'Quantity', 'styles' => array( 'width' => '44px' ) ),
+		array( 'tag' => 'button', 'type' => 'submit', 'styles' => array( 'width' => '100%' ) ),
+	),
+	'presentation_graph' => array(
+		'schema'       => 'generic/computed-form-presentation/v3',
+		'control_rows' => array( array( 'index' => 0, 'source_selector' => 'form', 'provenance' => array(), 'styles' => array(), 'flow' => 'stacked', 'members' => array( array( 'index' => 0, 'styles' => $quantity ), array( 'index' => 1, 'styles' => $button ) ) ) ),
+		'variants'     => array_map( static fn( array $variant ): array => array( 'index' => 0, 'role' => 'control_row_item', 'member_index' => $variant[0], 'condition' => array( 'kind' => 'media', 'query' => $variant[1] ), 'style_patch' => $variant[2] ), $variants ),
+	),
+);
+$spaced = Static_Site_Importer_Product_Presentation::capture( $stacked_entity( array( 'margin_bottom' => '10px' ), array( 'margin_top' => '10px', 'margin_bottom' => '30px' ), array( array( 1, '(max-width:767.98px)', array( 'margin_bottom' => '20px' ) ), array( 1, '(min-width:768px)', array( 'flex_grow' => '1' ) ) ) ) );
+$spaced_rules = array(
+	'layout:quantity-box'                         => 'display:flex !important;margin:0 0 10px !important;',
+	'layout:purchase-button'                      => 'margin:10px 0 30px !important;',
+	'layout:purchase-button@(max-width:767.98px)' => 'margin-bottom:20px !important;',
+);
+if ( array_intersect_key( $spaced['rules'], $spaced_rules ) !== $spaced_rules || isset( $spaced['rules']['layout:purchase-button@(min-width:768px)'] ) || ! str_contains( $spaced['css'], '@media (max-width:767.98px){.' . $spaced['className'] ) || $spaced !== Static_Site_Importer_Product_Presentation::validate_overlay( $spaced ) ) {
+	throw new RuntimeException( 'Stacked purchase controls must keep the space around them: ' . wp_json_encode( $spaced['rules'] ?? null ) );
+}
+foreach ( array( '-4px', '5%', 'auto', '4px;color:red' ) as $unsafe ) {
+	$unspaced = Static_Site_Importer_Product_Presentation::capture( $stacked_entity( array( 'margin_bottom' => $unsafe ), array() ) );
+	if ( 'display:flex !important;margin:0 !important;' !== ( $unspaced['rules']['layout:quantity-box'] ?? '' ) ) {
+		throw new RuntimeException( 'Only pixel space may reach a stacked control: ' . $unsafe );
+	}
+}
+$forged = $spaced;
+$forged['rules']['layout:purchase-button'] = 'margin:10px 0 30vh !important;';
+if ( null !== Static_Site_Importer_Product_Presentation::validate_overlay( $forged ) ) {
+	throw new RuntimeException( 'A receipt with an uncaptured margin was accepted.' );
+}
 // Acceptance: native stepper and portrait gallery frame, independent of source classes.
 $frame_cases = array(
 	'quantity stepper' => array(
@@ -222,10 +346,14 @@ $frame_cases = array(
 		'blockName' => 'core/image',
 		'innerHTML' => '<figure><img width="1000" height="1000" style="aspect-ratio:3/4;object-fit:cover" src="square.jpg"></figure>',
 	) ) ),
+	'square frame' => array( 'gallery' => Static_Site_Importer_Product_Presentation::gallery_attrs( array(
+		'blockName' => 'core/image',
+		'innerHTML' => '<figure><img style="aspect-ratio:1;object-fit:cover;width:100%;height:auto" src="wide.jpg"></figure>',
+	) ) ),
 );
 foreach ( $frame_cases as $label => $entity ) {
 	$overlay = Static_Site_Importer_Product_Presentation::capture( $entity );
-	$expected = 'quantity stepper' === $label ? array( 'width:144px', 'border:1px solid rgb(48,54,54)', 'border-radius:24px' ) : array( 'aspect-ratio:3/4', 'object-fit:cover' );
+	$expected = 'quantity stepper' === $label ? array( 'width:144px', 'border:1px solid rgb(48,54,54)', 'border-radius:24px' ) : array( 'square frame' === $label ? 'aspect-ratio:1/1' : 'aspect-ratio:3/4', 'object-fit:cover' );
 	$rule = $overlay['rules'][ 'quantity stepper' === $label ? 'quantity-frame' : 'image' ] ?? '';
 	foreach ( $expected as $declaration ) {
 		if ( ! str_contains( $rule, $declaration . ' !important;' ) ) {
@@ -264,6 +392,36 @@ foreach ( $frame_cases as $label => $entity ) {
 		throw new RuntimeException( $label . ': open frame grammar.' );
 	}
 }
+// A frame that declares neither width nor background fits its three sized
+// controls and shows the page, not Woo's white box and 100% track.
+$fitted = $frame_cases['quantity stepper'];
+$fitted['controls'][2]['styles'] = array( 'width' => 'calc(.25rem * 8)' );
+$fitted['controls'][1]['styles'] = $fitted['controls'][3]['styles'] = array( 'width' => 'calc(.25rem * 9)', 'min_width' => 'calc(.25rem * 11)', 'min_height' => 'calc(.25rem * 11)' );
+$fitted['presentation_graph']['control_rows'][0]['styles'] = array( 'border' => '1px solid #333' );
+foreach ( array( 1 => 9, 2 => 8, 3 => 9 ) as $index => $steps ) {
+	$fitted['presentation_graph']['control_rows'][0]['members'][ $index - 1 ]['styles'] = array( 'width' => 'calc(.25rem * ' . $steps . ')' );
+}
+$fitted_rules = Static_Site_Importer_Product_Presentation::capture( $fitted );
+foreach ( array(
+	'quantity-frame'  => array( 'width:fit-content', 'background-color:transparent' ),
+	'quantity'        => array( 'width:calc(.25rem * 8)', 'min-width:0' ),
+	'quantity-button' => array( 'min-height:calc(.25rem * 11)', 'min-width:2.75rem' ),
+) as $slot => $declarations ) {
+	foreach ( $declarations as $declaration ) {
+		if ( ! str_contains( $fitted_rules['rules'][ $slot ] ?? '', $declaration . ' !important;' ) ) {
+			throw new RuntimeException( 'Fitted stepper: ' . $slot . ' is missing ' . $declaration . ': ' . wp_json_encode( $fitted_rules['rules'] ) );
+		}
+	}
+}
+if ( $fitted_rules !== Static_Site_Importer_Product_Presentation::validate_overlay( $fitted_rules ) ) {
+	throw new RuntimeException( 'Fitted stepper receipt rejected.' );
+}
+$fitted['presentation_graph']['control_rows'][0]['styles']['background'] = '#fafafa';
+unset( $fitted['presentation_graph']['control_rows'][0]['members'][1]['styles'] );
+$frame = Static_Site_Importer_Product_Presentation::capture( $fitted )['rules']['quantity-frame'];
+if ( str_contains( $frame, 'fit-content' ) || str_contains( $frame, 'transparent' ) || ! str_contains( $frame, 'background:#fafafa' ) ) {
+	throw new RuntimeException( 'A painted frame keeps its background, and one with an unsized control its track: ' . $frame );
+}
 // SSI #3883: a stepper frame and a gallery wrapper in one capture must keep
 // the capture's slot order through validation (the order feeds the class hash).
 $stepper_gallery            = $frame_cases['quantity stepper'];
@@ -294,6 +452,8 @@ $stepper_cases = array(
 	'right flank only submit'     => array( array( 'type' => 'number' ), 'button', 'submit', null, false ),
 	'default flank only submit'   => array( array( 'type' => 'number' ), '', 'button', null, false ),
 	'non-submit outside row'      => array( array( 'type' => 'number' ), '', '', 'button', false ),
+	'number readout'              => array( array( 'tag' => 'span', 'type' => 'number' ), 'button', 'button', 'submit', true ),
+	'plain text readout'          => array( array( 'tag' => 'span' ), 'button', 'button', 'submit', false ),
 	'explicit buttons unchanged'  => array( array( 'type' => 'number' ), 'button', 'button', null, true ),
 );
 foreach ( $stepper_cases as $label => list( $quantity, $before_type, $after_type, $submit_type, $expected ) ) {
@@ -509,6 +669,7 @@ foreach ( $gallery_cases as $label => list( $direction, $first, $has_thumbs, $po
 		throw new RuntimeException( $label . ': gallery receipt failed validation.' );
 	}
 	$writes = Static_Site_Importer_Stylesheet_Materializer::stylesheet_writes( '/theme', 'Captured', '', array(), array(), $overlays );
+	unset( $writes['/theme/style.css'] );
 	foreach ( $writes as $css ) {
 		foreach ( array( '.woocommerce-product-gallery', '.flex-viewport', 'width:600px', 'height:800px' ) as $expected ) {
 			if ( ! str_contains( $css, $expected ) ) {
@@ -609,7 +770,10 @@ foreach ( $replacement_cases as $label => list( $classes, $scope ) ) {
 	if ( 'woocommerce/product-image-gallery' !== $block['blockName'] || str_contains( $bound, '<img' ) || 1 !== count( $overlays ) ) {
 		throw new RuntimeException( $label . ': public replacement path lost the native gallery.' );
 	}
-	$overlay = Static_Site_Importer_Product_Presentation::capture( array( 'gallery' => Static_Site_Importer_Product_Presentation::gallery_attrs( $node ) ) );
+	$overlay = Static_Site_Importer_Product_Presentation::capture( array( 'gallery' => Static_Site_Importer_Product_Presentation::gallery_attrs( $node ) + array( 'reset_outer_margin' => true ) ) );
+	if ( ! str_contains( $overlay['rules']['gallery'] ?? '', 'margin:0' ) ) {
+		throw new RuntimeException( $label . ': WooCommerce space remains below the source photos.' );
+	}
 	foreach ( array_merge( array( 'existing', $overlay['className'] ), explode( ' ', $classes ) ) as $class ) {
 		if ( ! in_array( $class, explode( ' ', $block['attrs']['className'] ), true ) ) {
 			throw new RuntimeException( $label . ': missing replacement class ' . $class );
@@ -739,11 +903,14 @@ $GLOBALS['product'] = new class {
 	public function get_id() { return 43; }
 };
 ob_start();
-foreach ( $GLOBALS['ssi_filters']['woocommerce_before_add_to_cart_quantity'] ?? array() as $callback ) {
-	$callback();
+foreach ( array( 'before', 'after' ) as $side ) {
+	foreach ( $GLOBALS['ssi_filters'][ 'woocommerce_' . $side . '_add_to_cart_quantity' ] ?? array() as $callback ) {
+		$callback();
+	}
+	echo 'before' === $side ? '[native quantity]' : '';
 }
 $caption = ob_get_clean();
-if ( 'Add to Cart' !== apply_filters( 'woocommerce_product_single_add_to_cart_text', 'Add to cart', $GLOBALS['product'] ) || '<span class="ssi-purchase-quantity-label" aria-hidden="true">Quantity</span>' !== $caption ) {
+if ( 'Add to Cart' !== apply_filters( 'woocommerce_product_single_add_to_cart_text', 'Add to cart', $GLOBALS['product'] ) || '<div class="ssi-purchase-quantity"><span class="ssi-purchase-quantity-label" aria-hidden="true">Quantity</span>[native quantity]</div>' !== $caption ) {
 	throw new RuntimeException( 'Native purchase form lost the source quantity caption or button wording: ' . $caption );
 }
 $overlay = Static_Site_Importer_Product_Presentation::capture( $purchase );
@@ -752,6 +919,35 @@ $bad     = $overlay;
 $bad['purchase_wording']['submit']['label'] = '<b>Buy</b>';
 if ( $overlay !== Static_Site_Importer_Product_Presentation::validate_overlay( $overlay ) || null !== Static_Site_Importer_Product_Presentation::validate_overlay( $bad ) ) {
 	throw new RuntimeException( 'Purchase wording receipt did not round trip exactly.' );
+}
+// The source's button icon is drawn beside Woo's plain-text caption: a mask that
+// follows the text color for a currentColor icon, an image for any other paint.
+$icon_entity = static fn( string $markup, string $side = 'before', int $parts = 1 ): array => array(
+	'controls'           => array( array( 'tag' => 'button', 'type' => 'submit', 'text' => 'Add to Cart' ) ),
+	'presentation_graph' => array(
+		'controls'     => array( array( 'index' => 0, 'control' => array( 'styles' => array( 'color' => '#222', 'display' => 'inline-flex', 'gap' => 'calc(.25rem * 2)', 'justify_content' => 'center' ) ) ) ),
+		'visual_parts' => array_fill( 0, $parts, array( 'index' => 0, 'kind' => 'inline_svg', 'label_side' => $side, 'markup' => $markup, 'intrinsic_size' => array( 'width' => 24, 'height' => 24 ), 'source_css' => array( 'state' => 'known', 'styles' => array( 'width' => 'calc(.25rem * 4)' ) ) ) ),
+	),
+);
+$bag     = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor"><path d="M3 6h18"></path></svg>';
+$overlay = Static_Site_Importer_Product_Presentation::capture( $icon_entity( $bag ) );
+$icon    = $overlay['rules']['submit-before'] ?? '';
+if ( $overlay !== Static_Site_Importer_Product_Presentation::validate_overlay( $overlay ) || ! str_contains( $icon, 'width:1rem !important;height:24px !important;background:currentColor !important;' ) || ! str_contains( $icon, 'mask:url(data:image/svg+xml,' . rawurlencode( '<svg xmlns="http://www.w3.org/2000/svg" viewBox' ) ) || ! str_contains( $overlay['rules']['submit-row'] ?? '', 'justify-content:center !important;gap:0.5rem !important;' ) ) {
+	throw new RuntimeException( 'Purchase button icon was not drawn: ' . wp_json_encode( $overlay ) );
+}
+$painted = Static_Site_Importer_Product_Presentation::capture( $icon_entity( str_replace( 'currentColor', '#c00', $bag ), 'after' ) );
+if ( $painted !== Static_Site_Importer_Product_Presentation::validate_overlay( $painted ) || str_contains( $painted['rules']['submit-after'] ?? 'mask', 'mask' ) || isset( $painted['rules']['submit-before'] ) ) {
+	throw new RuntimeException( 'A painted purchase icon must keep its own colors after the caption.' );
+}
+if ( isset( Static_Site_Importer_Product_Presentation::capture( $icon_entity( $bag, 'before', 2 ) )['rules']['submit-row'] ) || isset( Static_Site_Importer_Product_Presentation::capture( $icon_entity( '<b>x</b>' ) )['rules']['submit-row'] ) ) {
+	throw new RuntimeException( 'Only one inline SVG can be drawn as the purchase icon.' );
+}
+foreach ( array( str_replace( '%3Csvg', 'https://x.test/a.svg', $icon ), $icon . 'color:red !important;', str_replace( 'flex:none', 'position:fixed', $icon ) ) as $forged ) {
+	$bad                           = $overlay;
+	$bad['rules']['submit-before'] = $forged;
+	if ( null !== Static_Site_Importer_Product_Presentation::validate_overlay( $bad ) ) {
+		throw new RuntimeException( 'A forged purchase icon rule was accepted.' );
+	}
 }
 // A sliding-door link button paints its cap on the control and its body on the
 // caption carrier. One native Woo button draws both: the carrier as a ::before
@@ -805,14 +1001,18 @@ $writes = Static_Site_Importer_Site_Plan_Persistence::provider_layout_stylesheet
 	),
 	array( $overlay )
 );
-$css   = $writes['/theme/style.css'];
+// The product rules have their own stylesheet, which only pages showing a product load.
+if ( str_contains( $writes['/theme/style.css'], 'ssi-product-' ) || ! str_contains( $writes['/theme/functions.php'], 'assets/css/product-overlays.css' ) ) {
+	throw new RuntimeException( 'Product rules must stay out of the stylesheet every page loads.' );
+}
+$css   = $writes['/theme/assets/css/product-overlays.css'];
 $scope = '.' . $overlay['className'] . '.' . $overlay['className'] . ' .single_add_to_cart_button';
 if ( ! str_contains( $writes['/theme/assets/css/editor-style.css'], 'url(../../assets/website/media/hl.png)' ) ) {
 	throw new RuntimeException( 'Editor stylesheet must resolve sprites from its own directory.' );
 }
 foreach ( array(
-	$scope . '{'         => array( 'background:url(assets/website/media/large.png) no-repeat 100% -126px', 'background-image:url(assets/website/media/hl.png)', 'color:#fff', 'padding:0px 20px 0px 20px' ),
-	$scope . '::before{' => array( 'content:""', 'inset:0px 10px 0px 0px', 'z-index:-1', 'background:url(assets/website/media/large.png) no-repeat 0 0' ),
+	$scope . '{'         => array( 'background:url(../../assets/website/media/large.png) no-repeat 100% -126px', 'background-image:url(../../assets/website/media/hl.png)', 'color:#fff', 'padding:0px 20px 0px 20px' ),
+	$scope . '::before{' => array( 'content:""', 'inset:0px 10px 0px 0px', 'z-index:-1', 'background:url(../../assets/website/media/large.png) no-repeat 0 0' ),
 	'@media (max-width:750px){' . $scope . '{' => array( 'background:linear-gradient(to bottom, #45A2E4 0%,#338FD1 100%)', 'border-radius:4px' ),
 	'@media (max-width:750px){' . $scope . '::before{' => array( 'background:none' ),
 ) as $selector => $expected ) {
@@ -825,6 +1025,39 @@ foreach ( array(
 }
 if ( str_contains( $css, 'javascript' ) ) {
 	throw new RuntimeException( 'Unsafe caption image reached the stylesheet.' );
+}
+// Icon buttons show the source's icons on Woo's stepper. Woo's glyph gives up its
+// room and paint, not its place in the markup. One icon alone is not drawn.
+$icon_part  = static fn( int $index, string $path ): array => array(
+	'index'      => $index,
+	'kind'       => 'inline_svg',
+	'markup'     => '<svg viewBox="0 0 24 24" fill="currentColor"><path d="' . $path . '"/></svg>',
+	'source_css' => array( 'styles' => array( 'width' => 'calc((24/16)*1em)', 'height' => 'calc((24/16)*1em)' ) ),
+);
+$icon_steps = $frame_cases['quantity stepper'];
+$icon_steps['presentation_graph']['visual_parts'] = array( $icon_part( 1, 'M5 12h15' ), $icon_part( 3, 'M12 5v15' ) );
+$icon_capture = Static_Site_Importer_Product_Presentation::capture( $icon_steps );
+foreach ( array(
+	'quantity-icons' => array( '__button{', 'flex:none !important;grid-template-columns:auto 0 !important;' ),
+	'minus-icon'     => array( '__button--minus::before{', 'M5%2012h15' ),
+	'plus-icon'      => array( '__button--plus::before{', 'M12%205v15' ),
+) as $slot => list( $selector, $declaration ) ) {
+	$rule = $icon_capture['rules'][ $slot ] ?? '';
+	if ( ! str_contains( $rule, $declaration ) || ! str_contains( $icon_capture['css'], $selector . $rule . '}' ) || ( 'quantity-icons' !== $slot && ! str_contains( $rule, 'width:1.5em !important;height:1.5em !important;background:currentColor !important;-webkit-mask:' ) ) ) {
+		throw new RuntimeException( 'Stepper icon not drawn: ' . $slot . ': ' . $rule );
+	}
+}
+if ( $icon_capture !== Static_Site_Importer_Product_Presentation::validate_overlay( $icon_capture ) ) {
+	throw new RuntimeException( 'Stepper icon receipt rejected.' );
+}
+$bad = $icon_capture;
+$bad['rules']['quantity-icons'] .= 'position:fixed !important;';
+if ( null !== Static_Site_Importer_Product_Presentation::validate_overlay( $bad ) ) {
+	throw new RuntimeException( 'Stepper icon slot accepted an unsupported declaration.' );
+}
+array_pop( $icon_steps['presentation_graph']['visual_parts'] );
+if ( array_intersect_key( Static_Site_Importer_Product_Presentation::capture( $icon_steps )['rules'], array_flip( array( 'quantity-icons', 'minus-icon', 'plus-icon' ) ) ) ) {
+	throw new RuntimeException( 'One icon alone replaced a glyph.' );
 }
 // SSI #3239: Cornerstone-shaped stepper (tel qty[] between two default buttons)
 // renders a padded pill with source-sized buttons and a bold number.
@@ -859,8 +1092,8 @@ $cornerstone = array(
 $stepper_capture = Static_Site_Importer_Product_Presentation::capture( $cornerstone );
 $stepper_scope   = '.' . ( $stepper_capture['className'] ?? '' ) . '.' . ( $stepper_capture['className'] ?? '' );
 foreach ( array(
-	'quantity'                         => array( ' input.qty{', array( 'width:37px', 'padding:0px', 'font-weight:700', 'text-align:center' ) ),
-	'quantity-frame'                   => array( ' form.cart .quantity{', array( 'width:109px', 'height:43px', 'box-sizing:border-box', 'padding-inline:12px', 'padding-top:9px', 'padding-bottom:9px', 'border-radius:999px' ) ),
+	'quantity'                         => array( ' input.qty{', array( 'width:37px', 'padding:0px', 'font-weight:700', 'text-align:center', 'min-width:0' ) ),
+	'quantity-frame'                   => array( ' form.cart .quantity{', array( 'width:109px', 'height:43px', 'box-sizing:border-box', 'padding-inline:12px', 'padding-top:9px', 'padding-bottom:9px', 'border-radius:999px', 'min-width:0' ) ),
 	'quantity-frame@(max-width:767px)' => array( ' form.cart .quantity{', array( 'padding:6px 10px' ) ),
 	'quantity-button'                  => array( ' form.cart .quantity .wc-block-components-quantity-selector__button{', array( 'font-size:18px', 'padding:0px', 'width:24px', 'background-color:rgba(0,0,0,0)', 'border:0px none rgb(242,101,34)', 'min-width:0' ) ),
 ) as $slot => list( $selector, $expected ) ) {
@@ -885,5 +1118,89 @@ $bad = $stepper_capture;
 $bad['rules']['quantity-button'] .= 'position:fixed !important;';
 if ( null !== Static_Site_Importer_Product_Presentation::validate_overlay( $bad ) ) {
 	throw new RuntimeException( 'Stepper button slot accepted an unsupported declaration.' );
+}
+// SSI #4324: minus and plus written as links without an address, joined to a
+// plain text quantity field, become the native stepper. Each button keeps only
+// its own borders, so the three cells share their inner lines.
+$cell       = array( 'width' => '2.75rem', 'min_width' => '2.75rem', 'height' => '2.75rem', 'border' => '1px solid #e1e1e1' );
+$link_steps = array(
+	'entity_kind'        => 'add_to_cart_form',
+	'controls'           => array(
+		array( 'tag' => 'a', 'type' => 'button' ),
+		array( 'tag' => 'input', 'type' => 'text', 'name' => 'Quantity' ),
+		array( 'tag' => 'a', 'type' => 'button' ),
+		array( 'tag' => 'button', 'type' => 'submit', 'text' => 'Add to cart' ),
+	),
+	'presentation_graph' => array(
+		'schema'       => 'generic/computed-form-presentation/v3',
+		'controls'     => array(
+			array( 'index' => 0, 'control' => array( 'styles' => $cell + array( 'border_right_width' => '0', 'border_right_style' => 'none' ) ) ),
+			array( 'index' => 1, 'control' => array( 'styles' => $cell ) ),
+			array( 'index' => 2, 'control' => array( 'styles' => $cell + array( 'border_left_width' => '0', 'border_left_style' => 'none' ) ) ),
+		),
+		'control_rows' => array( array(
+			'index'   => 0,
+			'styles'  => array( 'display' => 'flex' ),
+			'members' => array_map( static fn( int $index ): array => array( 'index' => $index, 'styles' => array( 'width' => '2.75rem' ) ), array( 0, 1, 2 ) ),
+		) ),
+	),
+);
+if ( ! str_contains( Static_Site_Importer_Woo_Product_Seeder::binding_block_markup( $link_steps, array( 'id' => 42 ) ), '"quantitySelectorStyle":"stepper"' ) ) {
+	throw new RuntimeException( 'Step links beside the quantity did not become the native stepper.' );
+}
+$link_capture = Static_Site_Importer_Product_Presentation::capture( $link_steps );
+$minus        = $link_capture['rules']['quantity-minus'] ?? '';
+$plus         = $link_capture['rules']['quantity-plus'] ?? '';
+if ( ! str_contains( $minus, 'border-right-style:none' ) || str_contains( $minus, 'border-left' ) || ! str_contains( $plus, 'border-left-style:none' ) || str_contains( $plus, 'border-right' ) || str_contains( $link_capture['rules']['quantity-button'] ?? 'border', 'border' ) ) {
+	throw new RuntimeException( 'Joined step buttons must keep their own borders: ' . wp_json_encode( $link_capture['rules'] ) );
+}
+if ( ! str_contains( $link_capture['rules']['quantity-frame'] ?? '', 'border:0 !important;' ) ) {
+	throw new RuntimeException( 'Joined step buttons draw the outline, so the native frame must not.' );
+}
+if ( ! str_contains( $link_capture['css'], ' .wc-block-components-quantity-selector__button--minus{' . $minus . '}' ) || $link_capture !== Static_Site_Importer_Product_Presentation::validate_overlay( $link_capture ) ) {
+	throw new RuntimeException( 'Joined step button receipt rejected.' );
+}
+$bad = $link_capture;
+$bad['rules']['quantity-minus'] .= 'position:fixed !important;';
+if ( null !== Static_Site_Importer_Product_Presentation::validate_overlay( $bad ) ) {
+	throw new RuntimeException( 'Step button border slot accepted an unsupported declaration.' );
+}
+foreach ( array(
+	'a link that is not typed as a button' => array( 0, array( 'tag' => 'a' ) ),
+	'a text field with another name'       => array( 1, array( 'tag' => 'input', 'type' => 'text', 'name' => 'engraving' ) ),
+) as $case => list( $index, $control ) ) {
+	$other                       = $link_steps;
+	$other['controls'][ $index ] = $control;
+	if ( Static_Site_Importer_Product_Presentation::quantity_stepper( $other ) ) {
+		throw new RuntimeException( 'Not a stepper: ' . $case );
+	}
+}
+// The caption keeps its required marker and its padding, and an icon flank that
+// inherits its font gives Woo's glyph the icon's height at the caption's size.
+$marked = $cornerstone;
+$marked['controls'][1] += array( 'label' => 'Quantity', 'required_text' => '*' );
+foreach ( array( 0, 2 ) as $flank ) {
+	$marked['presentation_graph']['controls'][ $flank ]['control']['styles'] = array( 'font' => 'inherit', 'padding' => '7px 0' );
+	$marked['presentation_graph']['visual_parts'][]                          = array( 'index' => $flank, 'kind' => 'inline_svg', 'intrinsic_size' => array( 'width' => 24, 'height' => 24 ), 'source_css' => array( 'state' => 'known', 'styles' => array( 'height' => 'calc((24/16)*1em)' ) ) );
+}
+$marked['presentation_graph']['controls'][1]['label'] = array( 'styles' => array( 'font_size' => '14px', 'padding' => '0', 'padding_bottom' => '8px' ) );
+$capture = Static_Site_Importer_Product_Presentation::capture( $marked );
+if ( 'Quantity *' !== ( $capture['purchase_wording']['quantity']['label'] ?? '' ) ) {
+	throw new RuntimeException( 'Quantity caption lost its required marker: ' . wp_json_encode( $capture['purchase_wording'] ?? null ) );
+}
+if ( ! str_contains( $capture['rules']['quantity-caption'] ?? '', 'padding-bottom:8px !important;' ) ) {
+	throw new RuntimeException( 'Quantity caption lost its padding: ' . ( $capture['rules']['quantity-caption'] ?? '' ) );
+}
+if ( ! str_contains( $capture['rules']['quantity-button'] ?? '', 'font-size:14px !important;line-height:1.5em !important;' ) ) {
+	throw new RuntimeException( 'Stepper glyph lost the source icon height: ' . ( $capture['rules']['quantity-button'] ?? '' ) );
+}
+if ( $capture !== Static_Site_Importer_Product_Presentation::validate_overlay( $capture ) ) {
+	throw new RuntimeException( 'Marked stepper receipt rejected.' );
+}
+// A label may wrap a lone input: its padding surrounds both, not the caption.
+unset( $marked['controls'][0], $marked['controls'][2], $marked['presentation_graph']['control_rows'] );
+$marked['controls'][1]['type'] = 'number';
+if ( str_contains( Static_Site_Importer_Product_Presentation::capture( $marked )['rules']['quantity-caption'] ?? 'padding', 'padding' ) ) {
+	throw new RuntimeException( 'A label around a lone input gave its padding to the caption.' );
 }
 echo "Product presentation passed.\n";

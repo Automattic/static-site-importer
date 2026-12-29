@@ -1,6 +1,7 @@
 // What an editor gets: every imported page opened in the block editor, as the
 // editor parsed it. Each page lists its blocks with name, nesting depth,
-// className and anchor (and an authored-input's control `inputType`), and
+// className and anchor (and an authored-input's control `inputType` and an
+// authored-carousel's paging facts), and
 // whether the editor validated it, plus the wrapper tags and attribute names a
 // generated block keeps (see shape.mjs). An invalid
 // block shows "This block contains unexpected or invalid content" and cannot
@@ -10,13 +11,16 @@
 // password for the session. `wpCli` runs WP-CLI against `site` by path.
 import { wordpressRunner } from './wordpress.mjs';
 import { randomBytes } from 'node:crypto';
+import { unlinkSync, writeFileSync } from 'node:fs';
 import { chromium } from 'playwright';
 import { listViewFailure } from './list-view.mjs';
+import { NAVIGATION_TIMEOUT_MS } from './navigation.mjs';
 import { themeChecks } from './theme.mjs';
 import { imageSubject } from './image-subject.mjs';
 import { frontendImagePaths } from './image-paths.mjs';
 import { duplicatedContentOnPage } from './duplicated-content.mjs';
-import { sampleCanvas, canvasParityMismatches, canvasParityEvidence, templatePartsRendered, renderingModeSettled } from './canvas-parity.mjs';
+import { measureWrappers } from './wrapper-census.mjs';
+import { sampleCanvas, canvasParityMismatches, canvasParityEvidence, templatePartsRendered, renderingModeSettled, showsEmptyCart, setCartViews, EMPTY_CART_VIEW } from './canvas-parity.mjs';
 
 // Text the user can edit: Gutenberg marks template and template-part blocks
 // shown around the post as inert, and a rich-text block is itself the
@@ -46,17 +50,93 @@ export function reachable(element) {
   return box.right > origin.left && box.bottom > origin.top;
 }
 
-// The first editable text the owner can reach; a page with visible editable
-// text and none reachable fails with that count.
-async function reachableText(frame, { withText = false } = {}) {
-  const editable = visible(frame.locator(EDITABLE_TEXT));
-  const candidates = withText ? editable.filter({ hasText: /\S/ }) : editable;
+// Whether a text block paints text the owner can see: it holds non-blank text,
+// no ancestor is fully transparent, and at least one of its text runs paints
+// with a colour and text fill that are not fully transparent. A source can
+// draw each text box twice, a transparent unselectable copy under the visible
+// one at the same box (Canva); Playwright calls both visible, and a click on
+// the transparent copy times out as the visible copy intercepts it. A blank
+// block (only `&nbsp;`) paints nothing to click on. Runs in the editor canvas.
+export function seenText(element) {
+  const view = element.ownerDocument.defaultView;
+  for (let node = element; node; node = node.parentElement) if (view.getComputedStyle(node).opacity === '0') return false;
+  // Computed colours serialize as rgb(r, g, b), rgba(r, g, b, a) or color(space r g b / a).
+  const clear = (color) => {
+    if (color === 'transparent') return true;
+    const parts = (color.match(/\(([^)]*)\)/)?.[1] ?? '').split(/[\s,/]+/).filter(Boolean);
+    const alpha = parts[color.startsWith('color(') ? 4 : 3];
+    return alpha !== undefined && parseFloat(alpha) === 0;
+  };
+  const walker = element.ownerDocument.createTreeWalker(element, view.NodeFilter.SHOW_TEXT);
+  for (let text = walker.nextNode(); text; text = walker.nextNode()) {
+    if (!/\S/.test(text.data.replace(/\u00a0/g, ' ')) || !text.parentElement) continue;
+    const style = view.getComputedStyle(text.parentElement);
+    if (!clear(style.color) && !clear(style.webkitTextFillColor || style.color)) return true;
+  }
+  return false;
+}
+
+// Whether a block receives a click at the centre of its box, where Playwright
+// clicks: no other content lies over it there. Runs in the editor canvas; the
+// block must be scrolled into view.
+export function centreHit(element) {
+  const box = element.getBoundingClientRect();
+  const hit = element.ownerDocument.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
+  return Boolean(hit && element.contains(hit));
+}
+
+// The first editable text the owner can see and click: reachable, painted
+// (seenText), and receiving a click at its centre (centreHit). Text that other
+// content covers is skipped for the next candidate; a page where every
+// candidate is covered fails, so an overlap defect stays reported, with a
+// count of why each visible candidate was skipped.
+async function reachableText(frame) {
+  const candidates = visible(frame.locator(EDITABLE_TEXT));
   await candidates.first().waitFor();
   const count = await candidates.count();
+  let unreachable = 0, unseen = 0, covered = 0, cover = null;
   for (let index = 0; index < count; index++) {
-    if (await candidates.nth(index).evaluate(reachable)) return candidates.nth(index);
+    const text = candidates.nth(index);
+    if (!await text.evaluate(reachable)) { unreachable++; continue; }
+    if (!await text.evaluate(seenText)) { unseen++; continue; }
+    await text.scrollIntoViewIfNeeded();
+    if (await text.evaluate(centreHit)) return text;
+    covered++;
+    cover ??= await text.evaluate((element) => {
+      const box = element.getBoundingClientRect();
+      const hit = element.ownerDocument.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
+      const name = hit ? `<${hit.tagName.toLowerCase()}${typeof hit.className === 'string' && hit.className.trim() ? ` class="${hit.className.trim().slice(0, 120)}"` : ''}>` : 'nothing';
+      return `"${element.textContent.trim().slice(0, 60)}" is covered by ${name}`;
+    });
   }
-  throw new Error(`No editable text the owner can reach: ${count} visible paragraph or heading block(s), all inert or laid out before the start of the canvas`);
+  throw new Error(`No editable text the owner can see and click: ${count} visible paragraph or heading block(s); ${unreachable} inert or laid out before the start of the canvas, ${unseen} blank or transparent, ${covered} covered at their centre by other content${cover ? ` (first: ${cover})` : ''}`);
+}
+
+// Opens List View (the Document Overview), runs `action`, and closes it again,
+// even when `action` throws. Left open, the panel narrows the canvas from
+// 1440 to about 810px, and every later probe edited and measured the page at
+// that width: on a site with per-device documents or breakpoints, a
+// different device copy than the 1440 the findings report (blocks-engine
+// #8828). Closing waits for the tree to leave the page so the canvas is back
+// at full width. A panel that will not close fails the check, unless the
+// check already failed on its own.
+export async function inListView(page, action) {
+  const toggle = page.getByRole('button', { name: /document overview|list view/i }).first();
+  const tree = page.locator('.block-editor-list-view-tree');
+  await toggle.click();
+  let failed = true;
+  try {
+    await tree.waitFor();
+    const result = await action();
+    failed = false;
+    return result;
+  } finally {
+    await (async () => {
+      if (!await tree.count()) return;
+      await toggle.click();
+      await tree.waitFor({ state: 'detached' });
+    })().catch((error) => { if (!failed) throw error; });
+  }
 }
 
 // Each Replace probe saves the post and loads the frontend, so the probes are
@@ -66,35 +146,166 @@ const SAVED_IMAGE_PROBES = 5;
 // A point of an image block that the block itself receives, relative to its
 // box, or null when other blocks cover all of it. A source can lay a badge or
 // caption over the middle of a picture; an owner clicks the uncovered part,
-// so the probe does too instead of always clicking the centre. Runs in the
-// editor canvas; the block must be scrolled into view.
+// so the probe does too instead of always clicking the centre. Overlapping
+// pictures (a collage) can cover every one of the usual spots and still leave
+// a wide strip in the open, so a fine grid over the box follows them. Runs in
+// the editor canvas; the block must be scrolled into view.
 export function uncoveredPoint(figure) {
   const box = figure.getBoundingClientRect();
   const spots = [[0.5, 0.5], [0.25, 0.25], [0.75, 0.25], [0.25, 0.75], [0.75, 0.75], [0.1, 0.1], [0.9, 0.1], [0.1, 0.9], [0.9, 0.9]];
+  const steps = 24;
+  for (let row = 0; row < steps; row++) for (let column = 0; column < steps; column++) spots.push([(column + 0.5) / steps, (row + 0.5) / steps]);
   for (const [fx, fy] of spots) {
     const hit = figure.ownerDocument.elementFromPoint(box.left + box.width * fx, box.top + box.height * fy);
     if (hit && figure.contains(hit)) return { x: box.width * fx, y: box.height * fy };
   }
   return null;
 }
+
+// Selects an image block as an owner does, by clicking a part of it that is
+// in the open. The previous probe leaves its own image selected, and that
+// block's floating toolbar can lie over the next image and take the click, so
+// the selection is cleared first. An image other blocks cover completely is
+// still clicked at its centre, and fails.
+export async function selectImage(page, image) {
+  await page.evaluate(() => window.wp.data.dispatch('core/block-editor').clearSelectedBlock());
+  await image.scrollIntoViewIfNeeded();
+  const point = await image.evaluate(uncoveredPoint);
+  await image.click(point ? { position: point } : {});
+}
+
+// The image blocks to probe: visible, not inert, and in no transparent layer.
+// Playwright's visible ignores opacity: an image in a transparent layer (a
+// stacked slideshow's inactive slide, as the source shows it) is unseen, and
+// the opaque layer above it takes the click. Each block is held by its client
+// ID, not its place in the list: a replacement can leave an earlier image with
+// no width (a source margin wider than the new picture), and every later place
+// in a list of visible images would then name another block, or none.
+//
+// A loop (core/post-template, woocommerce/product-template) draws its one
+// template block once per item, all with the same client ID: the active item
+// holds the real block, and every item has a preview whose content is inert.
+// Such a block is probed once, on the copy outside every inert subtree, which
+// is the one an owner can select. When no such copy is visible, a visible
+// preview stands for the block, and the click it cannot take reports it.
+export async function probedImages(frame, limit = SAVED_IMAGE_PROBES) {
+  const probes = await visible(frame.locator('[data-type="core/image"]:not([inert])')).evaluateAll((list) => {
+    const copies = new Map();
+    list.forEach((figure, index) => {
+      const id = figure.dataset.block;
+      copies.set(id, [...(copies.get(id) ?? []), { figure, index, live: !figure.closest('[inert]') }]);
+    });
+    return [...copies].flatMap(([id, shown]) => {
+      const { figure, index, live } = shown.find((copy) => copy.live) ?? shown[0];
+      for (let node = figure; node; node = node.parentElement) if (getComputedStyle(node).opacity === '0') return [];
+      const looped = figure.ownerDocument.querySelectorAll(`[data-block="${CSS.escape(id)}"]`).length > 1;
+      return [{ index, id, live, looped }];
+    });
+  });
+  return probes.slice(0, limit).map(({ index, id, live, looped }) => {
+    const block = frame.locator(`[data-block="${id}"]${live ? ':not([inert] *)' : ''}`);
+    return { index, looped, image: live ? block : visible(block).first() };
+  });
+}
+
+// Replaces an image from the Media Library as an owner does, saves, and
+// requires the front end to show the replacement. `frontPaths` loads the front
+// end and lists its images' site paths.
+//
+// The front end may already show the chosen picture: an earlier probe chose
+// the same one. That would hide a loop whose rendering ignores the saved
+// template (a value stored per item, say), so a looped image must add copies
+// of the picture, which must then differ from the one it holds: an imported
+// image can have no attachment ID, and the library does not mark its own
+// picture as selected.
+export async function replaceImage(page, { image, looped = false }, base, frontPaths) {
+  const before = looped ? await frontPaths() : [];
+  await selectImage(page, image);
+  const own = looped ? await image.locator('img').first().getAttribute('src') : null;
+  // A notice of an earlier save can lie over the toolbar of a block near the
+  // bottom of the canvas; an owner dismisses it or waits.
+  await page.evaluate(() => window.wp.data.dispatch('core/notices').removeAllNotices('snackbar'));
+  await page.getByRole('button', { name: /replace/i }).first().click();
+  await page.getByRole('menuitem', { name: /media library/i }).click();
+  const dialog = page.getByRole('dialog');
+  await dialog.waitFor();
+  // The modal can open on "Upload files"; choosing from the library is a tab away.
+  await dialog.getByRole('tab', { name: /media library/i }).click();
+  // Replace opens with the image's current attachment selected, and
+  // clicking a selected attachment deselects it, leaving Select
+  // disabled: choose one that is not selected, and wait for it to
+  // be checked before selecting.
+  const choices = dialog.locator('.attachment:not(.selected)');
+  await choices.first().waitFor();
+  const at = own === null ? 0 : await choices.evaluateAll((list, { own, base }) => {
+    // A registered size of a picture is the same picture.
+    const file = (url) => new URL(url, base).pathname.replace(/-\d+x\d+(?=\.\w+$)/, '');
+    return list.findIndex((item) => file(window.wp.media.attachment(item.dataset.id).get('url')) !== file(own));
+  }, { own, base });
+  if (at < 0) throw unobserved('The Media Library has no other picture to replace the looped image with');
+  await choices.nth(at).click();
+  await dialog.locator('.attachment[aria-checked="true"]').first().waitFor();
+  await dialog.getByRole('button', { name: /select|replace/i }).last().click();
+  await saveEdit(page);
+  const replaced = await image.locator('img').first().getAttribute('src');
+  const path = replaced && new URL(replaced, base).pathname;
+  const copies = (paths) => paths.filter((shown) => shown === path).length;
+  if (!path || copies(await frontPaths()) <= copies(before)) throw new Error('Replacement image absent from frontend');
+}
 // Blocks of each probed type (heading, paragraph, button, group) whose style controls are set.
 const BLOCK_CONTROL_PROBES = 3;
+// Blocks whose inner blocks are another entity's (a template part, a synced
+// pattern, a navigation menu): placed in a post, the editor shows them, but
+// savePost saves only the post, so a style probe edit on them never reaches
+// the front end and reads as a block that does not render.
+const ENTITY_BLOCK = /^core\/(template-part|block|navigation)$/;
+
+// A Playwright timeout, also one loadFront rethrew: a busy machine causes it as
+// well as a defect. A probe that ran and read a wrong result is not one.
+const timedOut = (error) => /Timeout \d+ms exceeded/.test(error?.message);
+const TRIED_TWICE = 'Tried twice, the second time alone on a freshly loaded editor page; the first attempt timed out.';
+const triedTwice = (evidence) => typeof evidence === 'string' ? `${TRIED_TWICE} ${evidence}` : { ...evidence, tried_twice: TRIED_TWICE };
 
 const unobserved = (message) => Object.assign(new Error(message), { unmeasured: true });
 async function loadFront(page, url) {
-  const response = await page.goto(url, { waitUntil: 'load', timeout: 120_000 }).catch((error) => { throw unobserved(error.message); });
+  const response = await page.goto(url, { waitUntil: 'load', timeout: NAVIGATION_TIMEOUT_MS }).catch((error) => { throw unobserved(error.message); });
   if (!response?.ok()) throw unobserved(`Navigation ${response ? `HTTP ${response.status()}` : 'did not respond'}: ${url}`);
 }
 
-// Gutenberg's savePost resolves even when the REST write fails. Never score
-// the old frontend as ignoring the controls after an unsuccessful save.
-async function saveEdit(page) {
-  const saved = await page.evaluate(async () => {
-    const editor = window.wp.data.select('core/editor');
-    await window.wp.data.dispatch('core/editor').savePost();
-    return !editor.didPostSaveRequestFail() && !editor.isEditedPostDirty();
-  });
-  if (!saved) throw unobserved('Editor did not save the probe edit');
+// Fills and submits the login form in one task. wp-login.php focuses and
+// selects the username 200 ms after it loads (wp_attempt_focus). Typed fields
+// race it: on a loaded host the password went into the username field, the
+// empty required password blocked the submit, and the login never left the page.
+export const submitLogin = (page, user, pass) => page.evaluate(([user, pass]) => {
+  document.querySelector('#user_login').value = user;
+  document.querySelector('#user_pass').value = pass;
+  document.querySelector('#wp-submit').click();
+}, [user, pass]);
+
+// Saves the post as its owner's Save button does. Gutenberg's savePost returns
+// without a request or an error while another save is in flight, and the editor
+// autosaves a changed post every 60 seconds, which a slow page's probes
+// outlast: wait for that save, then start this one in the same task, so no
+// autosave can start in between. savePost also resolves when the REST write
+// fails. Never score the old frontend as ignoring the edit after an
+// unsuccessful save, and say why it did not save.
+export async function saveEdit(page, timeout = 120_000) {
+  const failure = await page.evaluate(async (timeout) => {
+    const { select, dispatch } = window.wp.data;
+    const editor = select('core/editor');
+    const deadline = Date.now() + timeout;
+    while (editor.isSavingPost()) {
+      if (Date.now() >= deadline) return `another save was still in flight after ${timeout} ms`;
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+    await dispatch('core/editor').savePost();
+    if (editor.didPostSaveRequestFail()) {
+      const error = select('core').getLastEntitySaveError('postType', editor.getCurrentPostType(), editor.getCurrentPostId());
+      return `the save request failed: ${error?.message || error?.code || 'no error message'}`;
+    }
+    return editor.isEditedPostDirty() ? 'the post still has unsaved changes after the save' : null;
+  }, timeout);
+  if (failure) throw unobserved(`Editor did not save the probe edit: ${failure}`);
 }
 
 // Runs in the editor: the blocks of the page's template and of every template
@@ -154,26 +365,45 @@ const insideProvider = (blocks, at) => {
   for (let p = blocks[at].parent; p >= 0; p = blocks[p].parent) if (PROVIDER_BLOCK.test(blocks[p].name)) return true;
   return false;
 };
-export function notApplicableProbes(role, blocks) {
-  if (!role || blocks.some((b, at) => (b.name === 'core/paragraph' || b.name === 'core/heading') && !insideProvider(blocks, at))) return null;
-  return { checks: TEXT_PROBES, reason: { woocommerce_page: role } };
+// A page whose saved content holds no text at all (a gallery of images, say,
+// under a header that is a template part) has no paragraph or heading to
+// select or save either. Its canvas still has blocks to compare, so only the
+// probes that edit text skip it. Text kept anywhere in the content, even in a
+// block that is not a paragraph or heading, keeps the probes measuring it.
+export const EDIT_TEXT_PROBES = ['editor_real_controls', 'editor_saved_text'];
+export const contentText = (content) => String(content ?? '')
+  .replace(/<!--[\s\S]*?-->/g, ' ')
+  .replace(/<(script|style)\b[\s\S]*?<\/\1>/gi, ' ')
+  .replace(/<[^>]*>/g, ' ')
+  .replace(/&(?:nbsp|#160|#x0*a0);/gi, ' ')
+  .trim();
+export function notApplicableProbes(role, blocks, content) {
+  const ownText = blocks.some((b, at) => (b.name === 'core/paragraph' || b.name === 'core/heading') && !insideProvider(blocks, at));
+  if (role) return ownText ? null : { checks: TEXT_PROBES, reason: { woocommerce_page: role } };
+  if (ownText || content === undefined || contentText(content)) return null;
+  return { checks: EDIT_TEXT_PROBES, reason: { content_text_characters: 0 } };
 }
 
 // Runs `checkPage` over `todo` in `tabs` parallel tabs, keeping `todo`'s
-// order. A page whose checks throw is reported through `failed(item, error)`
-// and its tab moves on in a fresh page: one page must not reject the whole
-// run, which closed the browser under the other tabs and reported their
-// in-flight checks as "Target page, context or browser has been closed".
+// order. When a page throws, its tab moves on in a fresh page instead of
+// rejecting the whole run and closing the browser under the other tabs.
+//
+// Editor load timeouts and probes that `checkPage` defers through its third
+// argument share one retry list. They run alone in fresh pages after every
+// tab has closed. A whole-page retry fills the original result slot; a probe
+// retry sets `retry.ran` when it starts. Other page errors are reported at once.
 export async function checkPagesInTabs(todo, tabs, open, checkPage, failed) {
   const result = new Array(todo.length);
+  const retries = [];
   let next = 0;
   const tab = async () => {
     let own = await open();
     try {
       while (next < todo.length) {
         const at = next++;
-        try { result[at] = await checkPage(own, todo[at]); } catch (error) {
-          failed(todo[at], error);
+        try { result[at] = await checkPage(own, todo[at], (retry) => retries.push({ ...retry, item: todo[at] })); } catch (error) {
+          if (error?.loadingEditor && timedOut(error)) retries.push({ wholePage: true, at, item: todo[at] });
+          else failed(todo[at], error);
           await own.close().catch(() => {});
           own = await open();
         }
@@ -181,10 +411,19 @@ export async function checkPagesInTabs(todo, tabs, open, checkPage, failed) {
     } finally { await own.close().catch(() => {}); }
   };
   await Promise.all(Array.from({ length: Math.min(todo.length, tabs) }, tab));
+  for (const retry of retries) {
+    let own;
+    try {
+      own = await open();
+      const checked = await checkPage(own, retry.item, null, retry.wholePage ? null : retry);
+      if (retry.wholePage) result[retry.at] = checked;
+      else if (!retry.ran) throw new Error('the repeated page did not offer this probe');
+    } catch (error) { failed(retry.item, error, retry); } finally { await own?.close().catch(() => {}); }
+  }
   return result.filter(Boolean);
 }
 
-export async function editorPages(wpUrl, site, wpCli, report = () => {}, cells, widths = [1440], captureRoot, derivedRoutes = [], sourceRoutes = new Map(), { themeOnlyRoutes, onThemeError } = {}) {
+export async function editorPages(wpUrl, site, wpCli, report = () => {}, cells, widths = [1440], captureRoot, derivedRoutes = [], sourceRoutes = new Map(), { themeOnlyRoutes, onThemeError, inspect = true, theme = true, needsWrapperMeasurement = () => false } = {}) {
   const wp = wordpressRunner(site, wpCli);
   const user = wp('user', 'list', '--role=administrator', '--field=user_login').split('\n')[0];
   const pass = randomBytes(12).toString('hex');
@@ -193,7 +432,11 @@ export async function editorPages(wpUrl, site, wpCli, report = () => {}, cells, 
   // toolbar button is reachable and no canvas block is clickable. Closing it
   // after load raced its render, and a guide that opened late failed every
   // editor check on every page as a site defect. Store it dismissed instead.
-  wp('user', 'meta', 'update', user, 'wp_persisted_preferences', JSON.stringify({ 'core/edit-post': { welcomeGuide: false } }), '--format=json');
+  // The settings sidebar is stored closed too: the editor opens it by default
+  // and it narrows the canvas from 1440 to 1160px, so every probe edited and
+  // measured the page below the 1440 its findings report (blocks-engine
+  // #8828). editor_real_controls accepts the block toolbar.
+  wp('user', 'meta', 'update', user, 'wp_persisted_preferences', JSON.stringify({ 'core/edit-post': { welcomeGuide: false }, core: { isComplementaryAreaVisible: false } }), '--format=json');
   // The editor checks use English accessible names: a translated admin UI
   // times out on those selectors and reports site defects. Set only the probe
   // user's locale so the site language and imported content stay unchanged.
@@ -216,17 +459,15 @@ export async function editorPages(wpUrl, site, wpCli, report = () => {}, cells, 
     const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
     const page = await context.newPage();
     page.setDefaultTimeout(10_000);
-    await page.goto(new URL('/wp-login.php', wpUrl).href);
-    await page.fill('#user_login', user);
-    await page.fill('#user_pass', pass);
+    await page.goto(new URL('/wp-login.php', wpUrl).href, { timeout: NAVIGATION_TIMEOUT_MS });
     // Logging in lands on the first wp-admin load of a fresh import, which runs
     // one-time admin work that can outlast even an editor-boot budget on a
     // loaded host. Wait only for the redirect to wp-admin to commit, not for
     // that page's load event: the editor checks navigate on their own.
     try {
       await Promise.all([
-        page.waitForURL((url) => url.pathname.includes('/wp-admin'), { waitUntil: 'commit', timeout: 120_000 }),
-        page.click('#wp-submit'),
+        page.waitForURL((url) => url.pathname.includes('/wp-admin'), { waitUntil: 'commit', timeout: NAVIGATION_TIMEOUT_MS }),
+        submitLogin(page, user, pass),
       ]);
     } catch (error) {
       if (new URL(page.url()).pathname.includes('wp-login.php')) {
@@ -246,21 +487,44 @@ export async function editorPages(wpUrl, site, wpCli, report = () => {}, cells, 
       const sourceRoute = sourceRoutes.get(route) ?? route;
       return !derived.has(routeKey(sourceRoute)) && (!cells || cells.some((c) => c.route == null || ((c.source_route ?? c.route) === sourceRoute && (c.width == null || c.width === 1440))));
     });
-    const checkPage = async (page, { ID, url }) => {
-      await loadFront(page, new URL(`/wp-admin/post.php?post=${ID}&action=edit`, wpUrl).href);
-      // Ready, not non-empty: a page with no content (WooCommerce's Shop page)
-      // opens with zero blocks, and that is what an editor gets. The wait
-      // shares the navigation's budget: on a loaded runner an editor takes
-      // over 30s to boot, and a shorter wait reports a working editor as
-      // an unmeasured editor finding and refutes the fix under test.
-      await page.waitForFunction(() => window.wp?.data?.select('core/editor')?.__unstableIsEditorReady?.(), null, { timeout: 120_000 });
+    // An empty page_template keeps the page's template as it is.
+    // WooCommerce reports its Shop page's template as `archive-product`,
+    // which is no page template, and wp_update_post refuses to save a
+    // post given one ("Invalid page template").
+    const restore = (ID, content) => {
+      const file = `${site}/.import-loop-restore-${ID}.html`;
+      writeFileSync(file, content);
+      try { wp('post', 'update', String(ID), file, '--page_template='); } finally { unlinkSync(file); }
+    };
+    const checkPage = async (page, { ID, url }, retryLater, retry) => {
+      // A load timeout happens before any edits. A probe's first attempt
+      // restored the post, but a save still in flight could have landed since.
+      if (retry) restore(ID, retry.original);
+      try {
+        await loadFront(page, new URL(`/wp-admin/post.php?post=${ID}&action=edit`, wpUrl).href);
+        // Ready, not non-empty: a page with no content (WooCommerce's Shop page)
+        // opens with zero blocks, and that is what an editor gets. The wait
+        // shares the navigation's budget: on a loaded runner an editor takes
+        // over 30s to boot, and a shorter wait reports a working editor as
+        // an unmeasured editor finding and refutes the fix under test.
+        await page.waitForFunction(() => window.wp?.data?.select('core/editor')?.__unstableIsEditorReady?.(), null, { timeout: 120_000 });
+      } catch (error) { throw Object.assign(error, { loadingEditor: true }); }
       const blocks = await page.evaluate(() => {
         const all = [];
         const walk = (list, depth, parent) => list.forEach((b) => {
+          // A block type that names its container in `parent` or `ancestor` cannot sit any higher (checks.mjs).
+          const { parent: parents, ancestor } = window.wp.blocks.getBlockType(b.name) || {};
+          const required = parent >= 0 && [...(parents || []), ...(ancestor || [])].includes(all[parent].name) ? { required: true } : {};
           const { className, anchor, type } = b.attributes || {};
           // An authored-input's control type decides whether core could hold it (checks.mjs).
           const inputType = /\/authored-input(-[0-9a-f]{64})?$/.test(b.name) && typeof type === 'string' ? { inputType: type } : {};
-          const at = all.push({ name: b.name, valid: b.isValid, depth, parent, ...(className ? { className } : {}), ...(anchor ? { anchor } : {}), ...inputType, wrappers: Array.isArray(b.attributes?.wrappers) ? b.attributes.wrappers.map((w) => ({ tagName: w?.tagName, attributes: Object.fromEntries(Object.keys(w?.attributes || {}).map((n) => [n, ''])) })) : undefined }) - 1;
+          // Whether a carousel pages decides whether core blocks could hold its slides (checks.mjs).
+          const { slideCount, itemsPerView, presentation, showArrows, showDots, swipe, autoplayInterval, thumbnails } = b.attributes || {};
+          const carousel = /\/authored-carousel(-[0-9a-f]{64})?$/.test(b.name) ? { carousel: { slides: slideCount, visible: presentation === 'slideshow' ? 1 : itemsPerView, operable: showArrows === true || showDots === true || swipe === true || autoplayInterval > 0 || thumbnails?.length > 0 } } : {};
+          // Whether a select is wired to a product listing decides whether any block could sort or filter it (checks.mjs).
+          const control = /\/authored-select(-[0-9a-f]{64})?$/.test(b.name) ? b.attributes?.metadata?.staticSiteImporterListingControl : null;
+          const listing = typeof control?.param === 'string' && control.param ? { listingParam: control.param } : {};
+          const at = all.push({ name: b.name, valid: b.isValid, depth, parent, ...(className ? { className } : {}), ...(anchor ? { anchor } : {}), ...required, ...inputType, ...carousel, ...listing, wrappers: Array.isArray(b.attributes?.wrappers) ? b.attributes.wrappers.map((w) => ({ tagName: w?.tagName, attributes: Object.fromEntries(Object.keys(w?.attributes || {}).map((n) => [n, ''])) })) : undefined }) - 1;
           walk(b.innerBlocks, depth + 1, at);
         });
         walk(window.wp.data.select('core/editor').getEditorBlocks(), 1, -1);
@@ -274,28 +538,42 @@ export async function editorPages(wpUrl, site, wpCli, report = () => {}, cells, 
       const route = new URL(url).pathname;
       // The saved content before any probe edits it, rendered at each width:
       // content saved twice and shown at disjoint widths (duplicated-content.mjs).
-      const original = wp('post', 'get', String(ID), '--field=post_content');
+      const original = retry?.original ?? wp('post', 'get', String(ID), '--field=post_content');
+      const listFailure = listViewFailure(blocks);
+      const wrapperRedundancy = !retry && (listFailure || needsWrapperMeasurement(blocks))
+        ? await measureWrappers(browser, new URL(`${route}${new URL(url).search}`, wpUrl).href, original) : undefined;
       let duplicates;
-      try { duplicates = await duplicatedContentOnPage(browser, url, original, widths); }
+      if (!retry) try { duplicates = await duplicatedContentOnPage(browser, url, original, widths); }
       catch (error) { duplicates = { error: String(error.message || error) }; }
       // The subject is the check, so a finding's signature stays stable across
       // imports; `image` names the failing image in the evidence, so a Replace
       // failure is never anonymous. Upload paths carry the month and
       // WordPress's -1/-2 duplicate suffixes, so they cannot be a signature.
+      const probes = new Map();
       const check = async (name, action, image) => {
+        // Block client IDs change on every load: a retry finds its probe by
+        // name, image and place among the probes that share both.
+        const probe = JSON.stringify([name, image]);
+        probes.set(probe, (probes.get(probe) ?? 0) + 1);
+        const key = `${probe}#${probes.get(probe)}`;
+        if (retry && retry.key !== key) return;
+        if (retry) retry.ran = true;
         try { await action(); } catch (error) {
           // A Playwright call log ends with why an action failed (the element
           // that intercepts pointer events, say): keep its head and its tail.
           const text = String(error.message || error);
-          const evidence = error.evidence ?? (text.length > 1000 ? `${text.slice(0, 400)} … ${text.slice(-600)}` : text);
+          const found = error.evidence ?? (text.length > 1000 ? `${text.slice(0, 400)} … ${text.slice(-600)}` : text);
+          const evidence = retry ? triedTwice(found) : found;
           // The style probe can count failures only after it sampled the
           // saved blocks. An interrupted probe is not one failing block.
           const measured = !error.unmeasured && (name !== 'editor_block_controls' || Number.isInteger(error.evidence?.count));
-          report({ stage: 'editability', check: name, measured, owner_repo: 'blocks-engine', subject: name, route, width: 1440, evidence: image ? { image, error: evidence } : evidence });
+          const finding = { stage: 'editability', check: name, measured, owner_repo: 'blocks-engine', subject: name, route, width: 1440, evidence: image ? { image, error: evidence } : evidence };
+          if (retryLater && timedOut(error)) retryLater({ key, original, image, finding });
+          else report(finding);
         }
       };
 
-      const skipped = notApplicableProbes(wooRoles.get(Number(ID)), blocks);
+      const skipped = notApplicableProbes(wooRoles.get(Number(ID)), blocks, original);
       const applicable = (name) => !skipped?.checks.includes(name);
       const canvas = page.locator('iframe[name="editor-canvas"]');
       const frame = await canvas.count() ? page.frameLocator('iframe[name="editor-canvas"]') : page;
@@ -313,30 +591,39 @@ export async function editorPages(wpUrl, site, wpCli, report = () => {}, cells, 
         try {
           // The front page shares the editor's budget: on a loaded runner the
           // default 30s locator wait timed out on a page that renders, and
-          // reported a working canvas as a blocker (replit-zach-s21 p8).
+          // reported a working canvas as a blocker (pass 8 of one site's chain).
           await loadFront(front, url);
-          const a = await frame.locator('.editor-styles-wrapper, .is-root-container').first().evaluate(sampleCanvas, null, { timeout: 120_000 });
-          const b = await front.locator('main, .wp-site-blocks').first().evaluate(sampleCanvas, null, { timeout: 120_000 });
+          const shown = front.locator('main, .wp-site-blocks').first();
+          const b = await shown.evaluate(sampleCanvas, null, { timeout: 120_000 });
+          const cartViews = await shown.evaluate(showsEmptyCart) ? await page.evaluate(setCartViews, { view: EMPTY_CART_VIEW }) : [];
+          let a;
+          try {
+            if (cartViews.length) await frame.locator(`[data-type="${EMPTY_CART_VIEW}"]`).first().waitFor({ state: 'visible', timeout: 15_000 }).catch(() => {});
+            a = await frame.locator('.editor-styles-wrapper, .is-root-container').first().evaluate(sampleCanvas, null, { timeout: 120_000 });
+          } finally {
+            if (cartViews.length) await page.evaluate(setCartViews, { restore: cartViews });
+          }
           const missing = canvasParityMismatches(a, b);
-          if (missing.length) throw new Error(canvasParityEvidence(a, b, missing));
+          if (missing.length) throw Object.assign(new Error('Canvas text differs from the front end'), { evidence: canvasParityEvidence(a, b, missing) });
         } finally { await front.close(); }
       });
       if (applicable('editor_real_controls')) await check('editor_real_controls', async () => {
         await (await reachableText(frame)).click();
         if (!await page.locator('.block-editor-block-toolbar, .block-editor-block-inspector').count()) throw new Error('No block toolbar or inspector for selected text');
       });
-      await check('editor_list_view', async () => {
-        await page.getByRole('button', { name: /document overview|list view/i }).first().click();
-        const tree = page.locator('.block-editor-list-view-tree');
-        await tree.waitFor();
+      await check('editor_list_view', () => inListView(page, async () => {
         // The fixed evidence string gave an agent no path, counts, or target,
         // so its attempts were blind (issue #2956): report the counts and the
         // deepest chain, whose classNames and anchors map to the capture's DOM.
         // The evidence's `measure` lets a partial simplification count as
         // progress before the route stops failing (#3689).
-        const failure = listViewFailure(blocks);
-        if (failure) throw Object.assign(new Error(failure.message), { evidence: failure.evidence });
-      });
+        if (listFailure) throw Object.assign(new Error(listFailure.message), {
+          evidence: { ...listFailure.evidence, wrapper_redundancy: wrapperRedundancy ?? { error: 'no browser result recorded' } },
+        });
+      }));
+      // The canvas width the editing probes below act at: 1440, the width
+      // their findings report, unless a panel was left open.
+      const canvasWidth = await canvas.count() ? await canvas.evaluate((f) => Math.round(f.getBoundingClientRect().width)).catch(() => null) : null;
       // Save real edits, then restore the exact original post even on failure.
       const marker = `Import loop edit ${randomBytes(5).toString('hex')}`;
       try {
@@ -344,7 +631,7 @@ export async function editorPages(wpUrl, site, wpCli, report = () => {}, cells, 
           // WordPress 7.2 can move script-driven focus to the canvas body
           // on pages that start with an image-only paragraph. Skip blocks
           // with no text to replace and edit through the focused canvas.
-          const text = await reachableText(frame, { withText: true });
+          const text = await reachableText(frame);
           await text.click();
           await page.keyboard.press('ControlOrMeta+a');
           await page.keyboard.insertText(marker);
@@ -361,46 +648,17 @@ export async function editorPages(wpUrl, site, wpCli, report = () => {}, cells, 
         // onto an unrelated image, and its Replace timeout was scored against
         // the fix without naming any image at all. Each probe reports its own
         // image by src or anchor, so a failure points at the defect.
-        // Playwright's visible ignores opacity: an image in a transparent
-        // layer (a stacked slideshow's inactive slide, as the source shows
-        // it) is unseen, and the opaque layer above it takes the click.
         if (blocks.some((b) => b.name === 'core/image')) {
-          const images = visible(frame.locator('[data-type="core/image"]:not([inert])'));
-          const seen = await images.evaluateAll((list) => list.flatMap((figure, index) => {
-            for (let node = figure; node; node = node.parentElement) if (getComputedStyle(node).opacity === '0') return [];
-            return [index];
-          }));
-          for (const index of seen.slice(0, SAVED_IMAGE_PROBES)) {
-            const image = images.nth(index);
+          const frontPaths = async () => {
+            const front = await browser.newPage();
+            try {
+              await loadFront(front, url);
+              return frontendImagePaths(await front.locator('img').evaluateAll((list) => list.map((i) => i.src)), front.url());
+            } finally { await front.close(); }
+          };
+          for (const { index, image, looped } of await probedImages(frame)) {
             const identity = await image.evaluate((figure) => ({ src: figure.querySelector('img')?.getAttribute('src') ?? null, anchor: figure.querySelector('a[href]')?.getAttribute('href') ?? null })).catch(() => ({}));
-            await check('editor_saved_image', async () => {
-              await image.scrollIntoViewIfNeeded();
-              const point = await image.evaluate(uncoveredPoint);
-              await image.click(point ? { position: point } : {});
-              await page.getByRole('button', { name: /replace/i }).first().click();
-              await page.getByRole('menuitem', { name: /media library/i }).click();
-              const dialog = page.getByRole('dialog');
-              await dialog.waitFor();
-              // The modal can open on "Upload files"; choosing from the library is a tab away.
-              await dialog.getByRole('tab', { name: /media library/i }).click();
-              // Replace opens with the image's current attachment selected, and
-              // clicking a selected attachment deselects it, leaving Select
-              // disabled: choose one that is not selected, and wait for it to
-              // be checked before selecting.
-              const choice = dialog.locator('.attachment:not(.selected)').first();
-              await choice.waitFor();
-              await choice.click();
-              await dialog.locator('.attachment[aria-checked="true"]').first().waitFor();
-              await dialog.getByRole('button', { name: /select|replace/i }).last().click();
-              await saveEdit(page);
-              const replaced = await image.locator('img').first().getAttribute('src');
-              const front = await browser.newPage();
-              try {
-                await loadFront(front, url);
-                const paths = frontendImagePaths(await front.locator('img').evaluateAll((list) => list.map((i) => i.src)), front.url());
-                if (!replaced || !paths.includes(new URL(replaced, wpUrl).pathname)) throw new Error('Replacement image absent from frontend');
-              } finally { await front.close(); }
-            }, imageSubject(wpUrl, identity, index));
+            await check('editor_saved_image', () => replaceImage(page, { image, looped }, wpUrl, frontPaths), imageSubject(wpUrl, identity, index));
             // A failed probe can leave the media modal open: dismiss it so the
             // next probe fails on its own image, not on a leftover overlay.
             if (await page.getByRole('dialog').count()) {
@@ -416,10 +674,11 @@ export async function editorPages(wpUrl, site, wpCli, report = () => {}, cells, 
         // CSS that outranks block settings (a class rule on the block or on a
         // span inside it) fails here, so the design is not editable even when
         // the editor opens. Text inside a block with its own color setting
-        // keeps that setting. A block with a link color control gets the
-        // color there too, as an owner recoloring its text would: core's
-        // text color never reaches links, which the global link element
-        // (theme.json `elements.link`) paints. Each block that fails counts once.
+        // keeps that setting. A block with a link or heading color control
+        // gets the color there too, as an owner recoloring its text would:
+        // core's text color never reaches the links and headings the global
+        // elements (theme.json `elements.link`, `elements.h3`) paint. Each
+        // block that fails counts once.
         await check('editor_block_controls', async () => {
           // In template mode, never fall back to the template's blocks while
           // its post-content controller is still mounting.
@@ -434,9 +693,9 @@ export async function editorPages(wpUrl, site, wpCli, report = () => {}, cells, 
               return content && be.getBlockOrder(content).length > 0;
             }, null, { timeout: 120_000 });
           } catch (error) { throw unobserved(error.message); }
-          const picked = await page.evaluate(({ per, provider, providerBlock }) => {
+          const picked = await page.evaluate(({ per, provider, providerBlock, entityBlock }) => {
             const { select, dispatch } = window.wp.data;
-            const links = (name) => select('core/blocks').hasBlockSupport(name, ['color', 'link']);
+            const owns = (name, element) => select('core/blocks').hasBlockSupport(name, ['color', element]);
             const editor = select('core/editor');
             if (!editor.getEditorBlocks().length) return [];
             const be = select('core/block-editor');
@@ -444,18 +703,22 @@ export async function editorPages(wpUrl, site, wpCli, report = () => {}, cells, 
             const all = [];
             const walk = (root) => be.getBlockOrder(root).forEach((id) => { all.push(be.getBlock(id)); walk(id); });
             walk(editor.getRenderingMode() === 'post-only' ? undefined : content);
-            // On a WooCommerce page, only the page's own blocks (notApplicableProbes).
-            const own = (b) => !provider || !be.getBlockParents(b.clientId).some((id) => new RegExp(providerBlock).test(be.getBlockName(id)));
+            // Only blocks the post saves: not a template part's, synced
+            // pattern's or navigation menu's blocks placed in the content,
+            // which savePost leaves unsaved (their own entities), and on a
+            // WooCommerce page, only the page's own blocks (notApplicableProbes).
+            const own = (b) => !be.getBlockParents(b.clientId).some((id) => new RegExp(entityBlock).test(be.getBlockName(id)) || (provider && new RegExp(providerBlock).test(be.getBlockName(id))));
             const chosen = ['core/heading', 'core/paragraph', 'core/button', 'core/group'].flatMap((name) => all.filter((b) => b.name === name && own(b)).slice(0, per));
             return chosen.map((b, i) => {
               const color = `#0b1c${(16 + i).toString(16)}`;
               const style = b.attributes.style || {};
               // As the inspector does: a custom value replaces the block's preset.
-              const elements = links(b.name) ? { elements: { ...style.elements, link: { ...style.elements?.link, color: { ...style.elements?.link?.color, text: color } } } } : {};
-              dispatch('core/block-editor').updateBlockAttributes(b.clientId, { textColor: undefined, fontSize: undefined, style: { ...style, ...elements, color: { ...style.color, text: color }, typography: { ...style.typography, fontSize: '37px' }, spacing: { ...style.spacing, padding: { ...style.spacing?.padding, top: '23px' } } } });
+              const elements = { ...style.elements };
+              for (const element of ['link', 'heading']) if (owns(b.name, element)) elements[element] = { ...elements[element], color: { ...elements[element]?.color, text: color } };
+              dispatch('core/block-editor').updateBlockAttributes(b.clientId, { textColor: undefined, fontSize: undefined, style: { ...style, ...(Object.keys(elements).length ? { elements } : {}), color: { ...style.color, text: color }, typography: { ...style.typography, fontSize: '37px' }, spacing: { ...style.spacing, padding: { ...style.spacing?.padding, top: '23px' } } } });
               return { name: b.name, className: b.attributes.className || '', color, rgb: `rgb(11, 28, ${16 + i})` };
             });
-          }, { per: BLOCK_CONTROL_PROBES, provider: wooRoles.has(Number(ID)), providerBlock: PROVIDER_BLOCK.source });
+          }, { per: BLOCK_CONTROL_PROBES, provider: wooRoles.has(Number(ID)), providerBlock: PROVIDER_BLOCK.source, entityBlock: ENTITY_BLOCK.source });
           if (!picked.length) return;
           await saveEdit(page);
           const front = await browser.newPage({ viewport: { width: 1440, height: 900 } });
@@ -487,21 +750,23 @@ export async function editorPages(wpUrl, site, wpCli, report = () => {}, cells, 
           } finally { await front.close(); }
         });
       } finally {
-        const file = `${site}/.import-loop-restore-${ID}.html`;
-        const { writeFileSync, unlinkSync } = await import('node:fs');
-        writeFileSync(file, original);
-        // An empty page_template keeps the page's template as it is.
-        // WooCommerce reports its Shop page's template as `archive-product`,
-        // which is no page template, and wp_update_post refuses to save a
-        // post given one ("Invalid page template").
-        try { wp('post', 'update', String(ID), file, '--page_template='); } finally { unlinkSync(file); }
+        restore(ID, original);
       }
-      return { id: ID, route, blocks, duplicates, templateBlocks, ...(skipped ? { not_applicable: skipped } : {}) };
+      return { id: ID, route, blocks, duplicates, wrapperRedundancy, templateBlocks, canvas_width: canvasWidth, ...(skipped ? { not_applicable: skipped } : {}) };
     };
     const open = async () => { const own = await context.newPage(); own.setDefaultTimeout(10_000); return own; };
-    const result = await checkPagesInTabs(todo, Number(process.env.IMPORT_LOOP_EDITOR_TABS) || 4, open, checkPage, ({ url }, error) => {
-      report({ stage: 'editability', check: 'editor', measured: false, subject: 'block_editor', route: new URL(url).pathname, width: 1440, evidence: String(error.message || error) });
+    // Without `inspect`, the pages are only listed, for the theme checks.
+    const result = !inspect ? todo.map(({ url }) => ({ route: new URL(url).pathname })) : await checkPagesInTabs(todo, Number(process.env.IMPORT_LOOP_EDITOR_TABS) || 4, open, checkPage, ({ url }, error, retry) => {
+      // The probe never ran again, so nothing measured it: neither a pass nor a defect.
+      if (retry && !retry.wholePage && !retry.ran) {
+        const evidence = triedTwice(`The second attempt did not reach the probe: ${error.message || error}`);
+        report({ ...retry.finding, measured: false, evidence: retry.image ? { image: retry.image, error: evidence } : evidence });
+        return;
+      }
+      const evidence = String(error.message || error);
+      report({ stage: 'editability', check: 'editor', measured: false, subject: 'block_editor', route: new URL(url).pathname, width: 1440, evidence: retry?.wholePage ? triedTwice(evidence) : evidence });
     });
+    if (!theme) return result;
     const themeRoutes = result.map((p) => p.route);
     const themeFindings = [];
     try {

@@ -10,13 +10,16 @@ if ($mode === 'capture') {
     // The page as the importer compiles it: one artifact holding the capture's
     // evidence (interaction states, styles, reports) with the candidate as the
     // route's document. Other routes' documents and bulky per-viewport
-    // evidence stay out; they do not feed this route's blocks.
+    // evidence stay out; they do not feed this route's blocks. Shared HTML
+    // fragments under website/ (the compiler's component paths: parts/*.html)
+    // stay in: route documents pull them in with include directives.
     [$capture, $document] = array($argv[4], $argv[5]);
     $files = array(array('path' => $document, 'content' => $html));
     $skip = '#^(website/.*\.html?|reference/|semantic-evidence/|layout-geometry/|screenshots/|html/|html-mobile/|sections/|sections-mobile/|media/|resources/)#i';
     foreach (new RecursiveIteratorIterator(new RecursiveDirectoryIterator($capture, FilesystemIterator::SKIP_DOTS)) as $f) {
         $rel = substr($f->getPathname(), strlen(rtrim($capture, '/')) + 1);
-        if (preg_match('/\.(css|js|json|svg)$/i', $rel) && !preg_match($skip, $rel)) $files[] = array('path' => $rel, 'content' => file_get_contents($f->getPathname()));
+        $fragment = str_starts_with($rel, 'website/') && Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\HtmlFragmentIncludes::isComponentPath($rel);
+        if ($fragment || (preg_match('/\.(css|js|json|svg)$/i', $rel) && !preg_match($skip, $rel))) $files[] = array('path' => $rel, 'content' => file_get_contents($f->getPathname()));
     }
     $r = (new Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler())->compile(array('files' => $files))->toArray();
 } elseif ($mode === 'artifact') {

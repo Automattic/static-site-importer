@@ -51,6 +51,14 @@ foreach ( array( '4.25', '6.50' ) as $price ) {
 	$assert( 'From ' . $html . ' &amp; up' === apply_filters( 'woocommerce_get_price_html', $html, $product ), 'Affixes surround the live price without replacing sale markup' );
 	$assert( $html === apply_filters( 'woocommerce_get_price_html', $html, new WC_Product( array() ) ), 'An unbound price is unchanged' );
 }
+// A source showing whole amounts without decimals keeps showing them so.
+$whole = $validate( array( 'price_presentation' => array( 'prefix' => 'From ', 'suffix' => '', 'decimals' => 0 ) ) );
+$assert( array( 'prefix' => 'From ', 'suffix' => '', 'decimals' => 0 ) === $whole['price_presentation'], 'The manifest keeps the whole-amount fact' );
+$whole_product = new WC_Product( $whole['price_presentation'] );
+$amount = static fn( string $figure ): string => '<span class="amount" data-price="' . $figure . '"><bdi><span>&#36;</span>' . $figure . '</bdi></span>';
+$assert( 'From ' . str_replace( '1,150.00</bdi>', '1,150</bdi>', $amount( '1,150.00' ) ) === apply_filters( 'woocommerce_get_price_html', $amount( '1,150.00' ), $whole_product ), 'A whole live price drops its zero decimals, in text only' );
+$assert( 'From ' . $amount( '12.50' ) === apply_filters( 'woocommerce_get_price_html', $amount( '12.50' ), $whole_product ), 'A fractional live price keeps its decimals' );
+$assert( ! isset( $row['price_presentation']['decimals'] ), 'Decimals are only dropped on source evidence' );
 $product->price = '';
 $assert( 'Request a quote' === apply_filters( 'woocommerce_get_price_html', 'Request a quote', $product ), 'Affixes do not decorate an unpriced product' );
 
@@ -99,6 +107,27 @@ $cart = parse_blocks( Static_Site_Importer_Woo_Product_Seeder::binding_block_mar
 $html = '<div><form class="variations_form cart" style="margin-bottom:2em"><table class="variations" style="margin-bottom:1em"></table></form></div>';
 $hook = 'render_block_woocommerce/add-to-cart-form';
 $assert( 2 === substr_count( apply_filters( $hook, $html, $cart ), ';margin:0' ), 'Bound cart form and variation table still reset margins' );
+
+// A source form without a quantity control adds one item: its box is hidden and its input still submits.
+$form   = '<form class="cart"><div class="quantity"><label for="q">Hat quantity</label><input type="number" id="q" class="qty" name="quantity" value="1"></div><button type="submit" name="add-to-cart" value="7">Add</button></form>';
+$action = array( 'tag' => 'button', 'type' => 'submit', 'text' => 'Add to Cart', 'purchase_action' => true );
+foreach ( array(
+	'button only'              => array( array( $action ), true ),
+	'options and button'       => array( array( array( 'tag' => 'select', 'name' => 'size' ), array( 'tag' => 'input', 'type' => 'radio', 'name' => 'color' ), $action ), true ),
+	'option buttons'           => array( array( array( 'tag' => 'button', 'type' => 'submit', 'text' => '19"' ), array( 'tag' => 'button', 'type' => 'submit', 'text' => 'Gloss Black' ), $action ), true ),
+	'worded stepper'           => array( array( array( 'tag' => 'button', 'type' => 'button', 'text' => 'Increase quantity' ), $action ), false ),
+	'number field'             => array( array( array( 'tag' => 'input', 'type' => 'number', 'name' => 'count' ), $action ), false ),
+	'quantity select'          => array( array( array( 'tag' => 'select', 'name' => 'quantity' ), $action ), false ),
+	'button-only stepper'      => array( array( array( 'tag' => 'button', 'type' => 'button', 'text' => '-' ), array( 'tag' => 'button', 'type' => 'button', 'text' => '+' ), $action ), false ),
+	'no marked cart action'    => array( array( array( 'tag' => 'button', 'type' => 'submit', 'text' => 'Add to Cart' ) ), false ),
+	'no captured controls'     => array( array(), false ),
+) as $case => list( $controls, $hidden ) ) {
+	$bound = parse_blocks( Static_Site_Importer_Woo_Product_Seeder::binding_block_markup( array( 'entity_kind' => 'add_to_cart_form', 'controls' => $controls ), array( 'id' => 7 ) ) )[0]['innerBlocks'][0];
+	$out   = apply_filters( $hook, $form, $bound );
+	$assert( $hidden === str_contains( $out, 'type="hidden"' ) && $hidden === str_contains( $out, 'display:none' ), $case . ': the quantity box follows the source' );
+	$assert( $hidden === str_contains( $out, 'display:block' ), $case . ': the button takes the row only without a quantity box' );
+	$assert( str_contains( $out, 'name="quantity" value="1"' ) && str_contains( $out, 'name="add-to-cart"' ), $case . ': the form still submits a quantity' );
+}
 unset( $cart['attrs']['metadata'] );
 $assert( $html === apply_filters( $hook, $html, $cart ), 'Unbound cart remains untouched' );
 

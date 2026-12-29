@@ -103,6 +103,94 @@ final class Static_Site_Importer_Form_Presentation_Descriptor {
 	}
 
 	/**
+	 * How the text of the label that wraps the control sits beside it: `block`
+	 * below the control, `inline-block` as one box on its line when it fits, or
+	 * `inline`. The elements the text starts in decide: by the display the
+	 * producer states on them, else by their tag.
+	 */
+	public static function source_label_text_display( array $form, int $index ): string {
+		$tags = new WP_HTML_Tag_Processor( self::source_label_markup( $form, $index ) );
+		while ( $tags->next_token() ) {
+			if ( '#text' === $tags->get_token_type() && '' !== trim( $tags->get_modifiable_text() ) ) {
+				break;
+			}
+			if ( '#tag' !== $tags->get_token_type() || $tags->is_tag_closer() ) {
+				continue;
+			}
+			$style   = $tags->get_attribute( 'style' );
+			$display = is_string( $style ) && preg_match_all( '/(?:^|;)\s*display\s*:\s*([a-z-]+)/i', $style, $matches ) ? strtolower( (string) end( $matches[1] ) ) : '';
+			if ( in_array( $display, array( 'block', 'flex', 'flow-root', 'grid', 'list-item', 'table' ), true ) ) {
+				return 'block';
+			}
+			if ( in_array( $display, array( 'inline-block', 'inline-flex', 'inline-grid', 'inline-table' ), true ) ) {
+				return 'inline-block';
+			}
+			if ( '' === $display && in_array( $tags->get_tag(), array( 'ADDRESS', 'ARTICLE', 'BLOCKQUOTE', 'DIV', 'DL', 'H1', 'H2', 'H3', 'H4', 'H5', 'H6', 'OL', 'P', 'SECTION', 'UL' ), true ) ) {
+				return 'block';
+			}
+		}
+		return 'inline';
+	}
+
+	/**
+	 * Whether the control's source label is inline text on a line of its own: a
+	 * sibling in a block parent, before a control that fills the next line. That
+	 * line is as tall as the parent's text, however small the label's.
+	 *
+	 * @param array<string,mixed> $form Provider form manifest row.
+	 */
+	public static function source_label_is_inline_line( array $form, int $index ): bool {
+		$nodes      = array_column( $form['layout_graph']['nodes'] ?? array(), null, 'id' );
+		$control_id = 'control-' . $index;
+		$control    = $nodes[ $control_id ] ?? array();
+		$parent_id  = $control['parent'] ?? '';
+		$parent     = $nodes[ $parent_id ] ?? array();
+		$labels     = array();
+		foreach ( $nodes as $node ) {
+			$labelled = $node['for_control'] ?? null;
+			$beside   = $node['parent'] ?? null;
+			if ( 'label' === ( $node['kind'] ?? '' ) && $control_id === $labelled && $parent_id === $beside ) {
+				$labels[] = $node;
+			}
+		}
+		if ( 1 !== count( $labels ) || 2 !== ( $parent['in_flow_children'] ?? null ) || '100%' !== ( $control['layout']['width'] ?? null ) ) {
+			return false;
+		}
+		$label = $labels[0];
+		// Anything that states either box's flow, at any width, decides it instead.
+		$facts = array(
+			$label['id']   => array_keys( ( $label['layout'] ?? array() ) + ( $label['presentation']['styles'] ?? array() ) ),
+			$parent['id']  => array_keys( ( $parent['layout'] ?? array() ) + ( $parent['presentation']['styles'] ?? array() ) ),
+			$control['id'] => array(),
+		);
+		foreach ( $form['layout_graph']['variants'] ?? array() as $variant ) {
+			if ( isset( $facts[ $variant['node'] ?? '' ] ) ) {
+				$facts[ $variant['node'] ] = array_merge( $facts[ $variant['node'] ], array_keys( $variant['layout_patch'] ?? array() ) );
+			}
+		}
+		$flow = array( 'display', 'float', 'position' );
+		return ! array_intersect( $facts[ $label['id'] ], array_merge( $flow, Static_Site_Importer_Form_Presentation::MARGIN_FACTS ) )
+			&& ! array_intersect( $facts[ $parent['id'] ], array( 'display' ) )
+			&& ! array_intersect( $facts[ $control['id'] ], array_merge( $flow, array( 'width' ) ) );
+	}
+
+	/** The source markup of the label text the producer reports for a control's field block. */
+	private static function source_label_markup( array $form, int $index ): string {
+		$blocks = is_array( $form['readable_blocks'] ?? null ) ? $form['readable_blocks'] : array();
+		while ( array() !== $blocks ) {
+			$block = array_shift( $blocks );
+			if ( ! is_array( $block ) ) {
+				continue;
+			}
+			if ( ( $block['form_control_index'] ?? null ) === $index && is_string( $block['form_field']['label'] ?? null ) ) {
+				return $block['form_field']['label'];
+			}
+			$blocks = array_merge( $blocks, is_array( $block['innerBlocks'] ?? null ) ? $block['innerBlocks'] : array() );
+		}
+		return '';
+	}
+
+	/**
 	 * Label margin properties whose every source rule selects the control's
 	 * parent wrapper by classes it carries: a row gap the producer resolved
 	 * onto the label. A `for` sibling label shares that parent with its control.
@@ -124,6 +212,78 @@ final class Static_Site_Importer_Form_Presentation_Descriptor {
 		$margins = array_intersect_key( Static_Site_Importer_Form_Presentation_Overlay::layout_property_map(), array_flip( Static_Site_Importer_Form_Presentation::MARGIN_SIDE_FACTS ) );
 		$facts   = Static_Site_Importer_Form_Presentation::class_carried_box_facts( is_array( $label['styles'] ?? null ) ? $label['styles'] : array(), is_array( $label['provenance'] ?? null ) ? $label['provenance'] : array(), $tokens, $margins );
 		return array_values( array_map( static fn( string $fact ): string => $margins[ $fact ], $facts ) );
+	}
+
+	/**
+	 * Block margins that take an inline submit link's vertical padding back out
+	 * of its line. The padding of an inline link paints over the lines around it
+	 * and adds no height; the provider's button is a box, which the same padding
+	 * makes taller.
+	 *
+	 * @param array<string,mixed> $form Provider form manifest row.
+	 * @return string `margin-block` value, `0` when the source link is a box itself.
+	 */
+	public static function source_inline_link_margin_block( array $form, int $index ): string {
+		if ( 'a' !== strtolower( trim( (string) ( $form['controls'][ $index ]['tag'] ?? '' ) ) ) ) {
+			return '0';
+		}
+		$styles = array_column( $form['presentation_graph']['controls'] ?? array(), null, 'index' )[ $index ]['control']['styles'] ?? array();
+		$nodes  = array_column( $form['layout_graph']['nodes'] ?? array(), null, 'id' );
+		$id     = 'control-' . $index;
+		$parent = $nodes[ $id ]['parent'] ?? '';
+		if ( ! is_array( $styles ) || ! isset( $nodes[ $id ], $nodes[ $parent ] ) ) {
+			return '0';
+		}
+		// A box by its own rules, or as the item of a flex or grid container.
+		$facts = array_merge( $styles, $nodes[ $id ]['layout'] ?? array() );
+		if ( ! in_array( $facts['display'] ?? 'inline', array( '', 'inline' ), true ) || ! in_array( $facts['position'] ?? 'static', array( 'static', 'relative' ), true ) || 'none' !== ( $facts['float'] ?? 'none' ) || preg_match( '/flex|grid/', (string) ( $nodes[ $parent ]['layout']['display'] ?? '' ) ) ) {
+			return '0';
+		}
+		// One value cannot follow a link whose box changes with the viewport.
+		foreach ( $form['presentation_graph']['variants'] ?? array() as $variant ) {
+			if ( ( $variant['index'] ?? null ) === $index && 'control' === ( $variant['role'] ?? null ) && preg_grep( '/^(?:display|position|padding)/', array_keys( $variant['style_patch'] ?? array() ) ) ) {
+				return '0';
+			}
+		}
+		foreach ( $form['layout_graph']['variants'] ?? array() as $variant ) {
+			if ( in_array( $variant['node'] ?? null, array( $id, $parent ), true ) && isset( $variant['layout_patch']['display'] ) ) {
+				return '0';
+			}
+		}
+		$padding = preg_split( '/\s+/', trim( (string) ( $styles['padding'] ?? '0' ) ) );
+		$padding = false === $padding ? array( '0' ) : $padding;
+		$padding = array(
+			$styles['padding_top'] ?? $padding[0],
+			$styles['padding_bottom'] ?? $padding[2] ?? $padding[0],
+		);
+		if ( array() !== preg_grep( '/^(?:0|\d*\.?\d+(?:px|r?em))$/D', $padding, PREG_GREP_INVERT ) ) {
+			return '0';
+		}
+		return implode( ' ', array_map( static fn( string $value ): string => 0.0 === (float) $value ? '0' : '-' . $value, $padding ) );
+	}
+
+	/**
+	 * Whether a source button without a width of its own is as wide as its
+	 * content. A native button is, even with `display:block`, where the
+	 * provider's wrapper `<div>` would fill the row. A flex or grid container
+	 * sizes its items itself, at any width it applies.
+	 *
+	 * @param array<string,mixed> $form Provider form manifest row.
+	 */
+	public static function source_button_shrinks_to_content( array $form, int $index ): bool {
+		$tag = strtolower( trim( (string) ( $form['controls'][ $index ]['tag'] ?? '' ) ) );
+		if ( ! in_array( $tag, array( 'button', 'input' ), true ) ) {
+			return false;
+		}
+		$nodes    = array_column( $form['layout_graph']['nodes'] ?? array(), null, 'id' );
+		$parent   = $nodes[ 'control-' . $index ]['parent'] ?? null;
+		$displays = array( $nodes[ $parent ?? '' ]['layout']['display'] ?? '' );
+		foreach ( $form['layout_graph']['variants'] ?? array() as $variant ) {
+			if ( ( $variant['node'] ?? null ) === $parent ) {
+				$displays[] = $variant['layout_patch']['display'] ?? '';
+			}
+		}
+		return isset( $nodes[ $parent ?? '' ] ) && array() === preg_grep( '/flex|grid/', $displays );
 	}
 
 	/** A source implicit choice label owns the complete field, not just its input. */

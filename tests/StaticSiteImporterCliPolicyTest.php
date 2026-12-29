@@ -10,7 +10,7 @@ require_once dirname( __DIR__ ) . '/includes/cli.php';
 /** Memory sizing is independent of the machine running the test. */
 class StaticSiteImporterCliPolicyTest extends PHPUnit\Framework\TestCase {
 
-	/** Cover byte budgets, unlimited PHP memory, and both clamp boundaries. */
+	/** Cover byte budgets and unlimited PHP memory; an unreadable CPU count bounds every case at the assumed 4. */
 	public function test_compile_worker_count(): void {
 		$mb = 1024 * 1024;
 		// The readers supply the tighter available value; -1 uses a 768 MiB budget.
@@ -24,7 +24,7 @@ class StaticSiteImporterCliPolicyTest extends PHPUnit\Framework\TestCase {
 			'exact-boundary'  => array( 2412 * $mb, 1024 * $mb, 364 * $mb, 2 ),
 		);
 		foreach ( $cases as $name => [ $available, $budget, $reserve, $expected ] ) {
-			$this->assertSame( $expected, Static_Site_Importer_Compile_Workers::count( $available, $budget, $reserve ), $name );
+			$this->assertSame( $expected, Static_Site_Importer_Compile_Workers::count( $available, $budget, $reserve, null ), $name );
 		}
 	}
 }

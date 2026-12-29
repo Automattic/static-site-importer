@@ -152,15 +152,86 @@ try {
 				'terms' => $terms,
 			);
 			break;
+		case 'listing_inventory':
+			$posts   = array();
+			$authors = array();
+			foreach ( get_posts( array( 'numberposts' => -1 ) ) as $post ) {
+				if ( ! get_post_meta( $post->ID, '_static_site_importer_provenance', true ) ) {
+					continue;
+				}
+				$posts[] = ssi_authoring_item( $post );
+				$author  = (int) $post->post_author;
+				if ( $author && ! isset( $authors[ $author ] ) ) {
+					$authors[ $author ] = array(
+						'id'  => $author,
+						'url' => get_author_posts_url( $author ),
+					);
+				}
+			}
+			$archives = array( 'author' => array_values( $authors ) );
+			foreach ( array( 'category', 'post_tag' ) as $tax ) {
+				$archives[ $tax ] = array();
+				if ( ! $posts ) {
+					continue;
+				}
+				$terms = ssi_authoring_check(
+					get_terms(
+						array(
+							'taxonomy'   => $tax,
+							'object_ids' => array_column( $posts, 'id' ),
+						)
+					)
+				);
+				foreach ( $terms as $term ) {
+					$archives[ $tax ][] = array(
+						'id'  => $term->term_id,
+						'url' => ssi_authoring_check( get_term_link( $term ) ),
+					);
+				}
+			}
+			// Archives of past periods, at WordPress's and the source's routes: a post published now belongs in none of them.
+			$past_dates = array();
+			$today      = array_map( 'intval', explode( '-', current_time( 'Y-m-d' ) ) );
+			foreach ( $posts as $item ) {
+				$date  = array_pad( array_map( 'intval', explode( '-', (string) get_post_time( 'Y-m-d', false, $item['id'] ) ) ), 3, 0 );
+				$links = array( get_year_link( $date[0] ), get_month_link( $date[0], $date[1] ), get_day_link( $date[0], $date[1], $date[2] ) );
+				foreach ( $links as $depth => $link ) {
+					if ( array_slice( $today, 0, $depth + 1 ) !== array_slice( $date, 0, $depth + 1 ) ) {
+						$past_dates[] = $link;
+					}
+				}
+			}
+			foreach ( (array) get_option( 'static_site_importer_date_archive_routes', array() ) as $route => $query ) {
+				if ( array_values( $query ) !== array_slice( $today, 0, count( $query ) ) ) {
+					$past_dates[] = home_url( $route );
+				}
+			}
+			$result = array(
+				'posts'      => $posts,
+				'archives'   => $archives,
+				'past_dates' => array_values( array_unique( $past_dates ) ),
+			);
+			break;
 		case 'create':
-			$sibling = $input['sibling'];
-			$source  = isset( $sibling['taxonomy'] ) ? null : get_post( (int) $sibling['id'] );
-			$id      = ssi_authoring_check(
+			$sibling = $input['sibling'] ?? array();
+			$listing = $input['listing'] ?? null;
+			$source  = isset( $sibling['id'] ) && ! isset( $sibling['taxonomy'] ) ? get_post( (int) $sibling['id'] ) : null;
+			// This endpoint runs logged out; an entry written in the editor has its writer as author.
+			$administrators = get_users(
+				array(
+					'role'   => 'administrator',
+					'number' => 1,
+					'fields' => 'ID',
+				)
+			);
+
+			$id = ssi_authoring_check(
 				wp_insert_post(
 					array(
-						'post_type'      => $source ? $source->post_type : $sibling['type'],
+						'post_type'      => is_array( $listing ) ? 'post' : ( $source ? $source->post_type : $sibling['type'] ),
 						'post_status'    => 'publish',
-						'post_title'     => 'Authoring parity probe',
+						'post_title'     => is_array( $listing ) ? 'Listing probe ' . wp_generate_uuid4() : 'Authoring parity probe',
+						'post_author'    => (int) ( $listing['author'] ?? current( $administrators ) ),
 						'post_content'   => '<!-- wp:paragraph --><p>Probe body.</p><!-- /wp:paragraph -->',
 						'comment_status' => $source ? $source->comment_status : 'closed',
 						'meta_input'     => array( '_ssi_authoring_probe' => 'SSI_AUTHORING_TOKEN' ),
@@ -168,7 +239,18 @@ try {
 					true
 				)
 			);
-			if ( $source ) {
+			if ( is_array( $listing ) ) {
+				foreach ( array( 'category', 'post_tag' ) as $tax ) {
+					if ( isset( $listing[ $tax ] ) ) {
+						ssi_authoring_check( wp_set_object_terms( $id, array( (int) $listing[ $tax ] ), $tax ) );
+					}
+				}
+				$post = get_post( $id );
+				if ( ! $post || 'publish' !== $post->post_status ) {
+					throw new Exception( 'Listing probe was not published' );
+				}
+				$result = ssi_authoring_item( $post );
+			} elseif ( $source ) {
 				foreach ( get_object_taxonomies( $source->post_type ) as $tax ) {
 					ssi_authoring_check( wp_set_object_terms( $id, ssi_authoring_check( wp_get_object_terms( $source->ID, $tax, array( 'fields' => 'ids' ) ) ), $tax ) );
 				}

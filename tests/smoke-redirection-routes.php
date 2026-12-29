@@ -59,6 +59,21 @@ $assert( ! Static_Site_Importer_Redirection_Materializer::has_intent( array( 'pa
 $routes = Static_Site_Importer_Redirection_Materializer::routes( $receipt, array() );
 $assert( is_array( $routes ) && array_keys( $routes ) === array( '/about', '/about.html', '/notes/deep' ), 'Served file, directory and declared routes bind without capture index aliases.' );
 $assert( ! isset( $routes['/author/topic/page/1'] ), 'Redirects do not override the reserved author base.' );
+$document = 'website/index.html';
+$home = 'https://example.test/';
+$capture = array(
+	'schema' => 'blocks-engine-capture/capture-receipt/v1',
+	'source' => array( 'url' => $home ),
+	'routes' => array( array( 'url' => $home, 'path' => $document ) ),
+	'duplicateRoutes' => array( array( 'url' => $home . 'index.html', 'canonicalUrl' => $home, 'path' => $document ) ),
+);
+$input = array( 'files' => array(
+	array( 'path' => $document, 'content' => '<h1>Home</h1>' ),
+	array( 'path' => 'capture-receipt.json', 'content' => json_encode( $capture ) ),
+) );
+$manifest = Static_Site_Importer_Redirects_Manifest::extract( $input );
+$bound = Static_Site_Importer_Redirection_Materializer::routes( $receipt, array( 'source_route_aliases' => $manifest['aliases'] ) );
+$assert( 'https://native.test/' === ( $bound['/index.html'] ?? null ), 'A captured alternate document URL reaches its committed directory permalink.' );
 $receipt['completed']['pages']['website/about.html'] = 0;
 $routes = Static_Site_Importer_Redirection_Materializer::routes( $receipt, array() );
 $assert( ! isset( $routes['/about.html'] ), 'Uncommitted documents cannot claim routes.' );
@@ -175,6 +190,23 @@ foreach ( array(
 	$archive_receipt['completed'] = array();
 	$assert( array() === Static_Site_Importer_Redirection_Materializer::routes( $archive_receipt, array() ), 'Uncommitted archives cannot claim routes.' );
 }
+// A capture can store a document under another letter case than its links use.
+// Its rule answers both spellings, unless that would shadow another address or loop.
+$assert(
+	array( '/Guide/index-2.html' => true, '/Notes' => false, '/a.html' => false, '/A.html' => false, '/Team/' => false, '/team' => false, '^/topics/News/page/([1-9][0-9]*)/?$' => false )
+	=== Static_Site_Importer_Redirection_Materializer::case_insensitive_sources(
+		array(
+			'/Guide/index-2.html' => 'https://native.test/guide/index-2/',
+			'/Notes'              => 'https://native.test/notes/',
+			'/a.html'             => 'https://native.test/first/',
+			'/A.html'             => 'https://native.test/second/',
+			'/Team/'              => 'https://native.test/people/',
+			'/team'               => 'https://native.test/crew/',
+			'^/topics/News/page/([1-9][0-9]*)/?$' => 'https://native.test/category/news/page/$1/',
+		)
+	),
+	'Only a source no other address shares apart from case ignores case.'
+);
 // An on-demand activation must expose its real report before native writes.
 $GLOBALS['dependency_report'] = array(
 	'slug' => 'redirection',

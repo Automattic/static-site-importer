@@ -9,7 +9,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 
 const loop = path.resolve(import.meta.dirname, '..');
 const BE = 'Automattic/blocks-engine';
@@ -48,6 +48,10 @@ if (!pr) { console.error("no gh fixture for " + process.argv[1]); process.exit(1
 console.log(JSON.stringify({ state: pr.state ?? "OPEN", mergedAt: pr.mergedAt ?? null, headRefOid: pr.head ?? null }));' "$url"
 `);
   fs.writeFileSync(path.join(bin, 'homeboy'), `#!/bin/sh
+if [ "$1 $2" = "\${INTERVENTIONS_FAIL_COMMAND:-}" ]; then
+  printf '%s\\n' "$INTERVENTIONS_FAIL_OUTPUT"
+  exit 1
+fi
 if [ "$1 $2" = "runs list" ]; then
   exec node -e 'const f = JSON.parse(require("node:fs").readFileSync(process.env.INTERVENTIONS_HOMEBOY, "utf8"));
 console.log(JSON.stringify({ data: { entities: f.entities ?? [] } }));'
@@ -222,6 +226,29 @@ for (const [name, c] of Object.entries(cases)) {
   });
 }
 
+test('ops scripts report Homeboy refusals on stderr without recording an intervention', (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'loop-interventions-refusal-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const runs = path.join(root, 'runs');
+  const env = { ...process.env, ...fakeBoundary(root, {}, {}, [{ instance: 'wf-demo', status: 'running', slug: 'demo' }]), LOOP_RUNS_DIR: runs, LOOP_ENV: path.join(root, 'env') };
+  const summary = 'Homeboy refused the request';
+  for (const [script, arg, command, output] of [
+    ['launch.sh', 'demo', 'runs list'],
+    ['cancel.sh', 'wf-demo', 'runs show'],
+    ['cancel.sh', 'wf-demo', 'workflow cancel'],
+    ['cancel.sh', 'wf-demo', 'workflow cancel', summary], // Non-JSON stdout.
+  ]) {
+    const result = spawnSync('bash', [path.join(loop, 'ops', script), arg], {
+      env: { ...env, INTERVENTIONS_FAIL_COMMAND: command, INTERVENTIONS_FAIL_OUTPUT: output ?? JSON.stringify({ summary }) }, encoding: 'utf8', timeout: 5000,
+    });
+    assert.ifError(result.error);
+    assert.equal(result.status, 1, command);
+    assert.equal(result.stdout, '', command);
+    assert.equal(result.stderr, `${script}: ${summary}\n`, command);
+    assert.equal(fs.existsSync(path.join(runs, 'interventions.jsonl')), false, command);
+  }
+});
+
 test('ops scripts record launches and cancellations; the supervisor launches through launch.sh --by supervisor', () => {
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'loop-interventions-ops-')));
   try {
@@ -236,7 +263,7 @@ test('ops scripts record launches and cancellations; the supervisor launches thr
     const lines = () => fs.readFileSync(path.join(runs, 'interventions.jsonl'), 'utf8').trim().split('\n').map((l) => JSON.parse(l));
     const run = (script, ...argv) => execFileSync('bash', [path.join(loopDir, 'ops', script), ...argv], { env: { ...process.env, ...env }, encoding: 'utf8' });
     // A human launch records by "human" with the instance it started.
-    run('launch.sh', 'site-one');
+    assert.equal(run('launch.sh', 'site-one'), 'wf-import-findings-loop-0123456789ab\n');
     assert.deepEqual({ ...lines()[0], at: '…' }, { at: '…', action: 'launch', slug: 'site-one', instance: 'wf-import-findings-loop-0123456789ab', by: 'human' });
     // The supervisor's own relaunch records by "supervisor".
     run('launch.sh', '--by', 'supervisor', 'site-one', 'site-one-s2');
@@ -252,7 +279,7 @@ test('ops scripts record launches and cancellations; the supervisor launches thr
       { instance: 'wf-parent', parent: 'wf-import-findings-loop-aaaaaaaaaaaa', status: 'succeeded', workflow: 'import-findings-loop', slug: 'site-one-s1' },
       { instance: 'wf-child', parent: 'wf-parent', status: 'running', workflow: 'import-findings-loop', slug: 'site-one-s1' },
     ] }));
-    run('cancel.sh', 'site-one-s1', '2 passes no reduction');
+    assert.equal(run('cancel.sh', 'site-one-s1', '2 passes no reduction'), 'cancelled site-one-s1: wf-child\n');
     assert.equal(fs.readFileSync(cancels, 'utf8').trim(), 'wf-child');
     assert.deepEqual({ ...lines()[2], at: '…' }, { at: '…', action: 'cancel', slug: 'site-one-s1', instance: 'wf-child', by: 'human', reason: '2 passes no reduction' });
     // Any instance in the chain resolves it too.

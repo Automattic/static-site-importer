@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { args } from './lib.mjs';
 import { checkImport } from './checks.mjs';
-import { startSite, stopSite } from './studio.mjs';
+import { restartBrokenSite, startSite, stopSite } from './studio.mjs';
 // Workflow pass directories are <slug>-pN-eval. Persist real progress
 // automatically between live imports, including unchanged blocker counts.
 if (!args.before && args.out) {
@@ -22,6 +22,7 @@ if (args.site && fs.existsSync(path.join(args.site, 'wp-config.php'))) {
   process.on('exit', () => stopSite(args.site, args['wp-cli']));
   for (const signal of ['SIGTERM', 'SIGINT']) process.once(signal, () => process.exit(128 + (signal === 'SIGTERM' ? 15 : 2)));
   startSite(args.site, args['wp-cli']);
+  if (args['wp-url']) await restartBrokenSite(args['wp-url'], args.site, args['wp-cli']);
 }
 // The site was started above (and stops on exit): checkImport does not serve it again.
 const { output } = await checkImport(args, { serve: false, freezeReference: true });

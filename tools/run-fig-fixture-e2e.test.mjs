@@ -2,11 +2,13 @@
  * External dependencies
  */
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { fileURLToPath } from 'node:url';
 
 /**
  * Internal dependencies
@@ -14,16 +16,75 @@ import test from 'node:test';
 import { buildFigFixtureE2EPlan, summarizeRun, writeFigAcceptanceManifest } from './run-fig-fixture-e2e.mjs';
 import { buildFigAcceptanceProvider, STAGES } from './fig-acceptance-provider.mjs';
 
+const repoRoot = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
+
+test('import matrix command points at a script that exists in this checkout', () => {
+  const plan = buildFigFixtureE2EPlan({ blocksEngine: repoRoot, fixtures: [] });
+  const script = plan.steps.import_matrix.argv[1];
+  assert.ok(fs.existsSync(script), `missing matrix script: ${script}`);
+});
+
+test('plan-only run passes with a replayable recipe and records the import as not run', () => {
+  const workspace = planOnlyWorkspace();
+  const acceptanceConfig = path.join(workspace.root, 'acceptance-config.json');
+  fs.writeFileSync(acceptanceConfig, '{}');
+  const { status, summary, output } = runTool(workspace, ['--acceptance-config', acceptanceConfig]);
+
+  assert.deepEqual(summary.failures, [], output);
+  assert.equal(status, 0, output);
+  assert.equal(summary.status, 'passed');
+  assert.equal(summary.transform.completed_fixture_count, 3);
+  assert.equal(summary.import_matrix.enabled, false);
+  assert.equal(summary.import_matrix.execution_status, 'not_requested');
+  assert.equal(summary.import_matrix.fixture_count, 3);
+  assert.equal(summary.import_matrix.not_run_fixture_count, 3);
+  assert.equal(summary.import_matrix.passed_fixture_count, 0);
+  assert.equal(summary.import_matrix.min_native_conversion_rate, null);
+  assert.deepEqual(summary.acceptance, { enabled: true, execution_status: 'not_requested' });
+  const recipe = JSON.parse(fs.readFileSync(summary.artifacts.matrix_recipe, 'utf8'));
+  assert.ok(recipe.workflow.steps.length > 0);
+});
+
+test('plan-only run fails when the matrix command cannot plan', () => {
+  const workspace = planOnlyWorkspace();
+  fs.rmSync(path.join(workspace.staticSiteImporter, 'vendor'), { recursive: true });
+  const { status, summary, output } = runTool(workspace);
+
+  assert.equal(status, 1, output);
+  assert.deepEqual(summary.failures, ['SSI matrix command exited 1']);
+  assert.match(output, /hydration is incomplete/);
+});
+
+test('plan-only run fails when the plan does not cover every transformed fixture', () => {
+  const workspace = planOnlyWorkspace({ writeHtml: false });
+  const { status, summary, output } = runTool(workspace);
+
+  assert.equal(status, 1, output);
+  assert.equal(summary.import_matrix.exit_code, 0);
+  assert.ok(summary.failures.includes('SSI matrix planned 0/3 fixtures'), output);
+});
+
+test('--run still fails when the import command fails', () => {
+  const workspace = planOnlyWorkspace();
+  const { status, summary, output } = runTool(workspace, ['--run', '--wp-codebox-bin', path.join(workspace.root, 'missing-wp-codebox')]);
+
+  assert.equal(status, 1, output);
+  assert.equal(summary.import_matrix.enabled, true);
+  assert.equal(summary.import_matrix.execution_status, 'requested');
+  assert.ok(summary.failures.some((failure) => failure.startsWith('SSI matrix command exited')), output);
+  assert.ok(summary.failures.includes('3 SSI matrix fixture(s) failed'), output);
+});
+
 test('builds deterministic fig transform and SSI import matrix commands for three fixtures', () => {
   const root = fs.mkdtempSync(path.join(tmpdir(), 'ssi-fig-e2e-plan-'));
   const blocksEngine = path.join(root, 'blocks-engine');
   const staticSiteImporter = path.join(root, 'static-site-importer');
   fs.mkdirSync(path.join(blocksEngine, 'figma-transformer', 'scripts'), { recursive: true });
   fs.mkdirSync(path.join(blocksEngine, 'scripts'), { recursive: true });
-  fs.mkdirSync(path.join(staticSiteImporter, 'bench'), { recursive: true });
+  fs.mkdirSync(path.join(staticSiteImporter, 'lab', 'bench'), { recursive: true });
   fs.writeFileSync(path.join(blocksEngine, 'figma-transformer', 'scripts', 'figma-fixture-matrix.php'), '<?php');
   fs.writeFileSync(path.join(blocksEngine, 'scripts', 'production-acceptance-matrix.php'), '<?php');
-  fs.writeFileSync(path.join(staticSiteImporter, 'bench', 'static-site-fixture-matrix.bench.mjs'), '');
+  fs.writeFileSync(path.join(staticSiteImporter, 'lab', 'bench', 'static-site-fixture-matrix.bench.mjs'), '');
 
   const fixtures = ['Fisiostetic.fig', 'FSE Pilot Build Theme.fig', 'Twenty Twenty-Five.fig'].map((name) => path.join(root, name));
   for (const fixture of fixtures) {
@@ -297,6 +358,57 @@ test('three-Fig workflow writes a combined evaluator manifest from provider conf
   assert.equal(Object.keys(manifest.fixtures[0].evidence).length, 13);
   assert.deepEqual(JSON.parse(fs.readFileSync(manifestPath, 'utf8')).fixtures.map((fixture) => fixture.id), ['fisiostetic']);
 });
+
+// The real tool and the real matrix code, copied beside a placeholder Composer
+// autoloader so the test does not need `composer install`. Only the Blocks Engine
+// transform is a stand-in: it lives in another repository.
+function planOnlyWorkspace({ writeHtml = true } = {}) {
+  const root = fs.mkdtempSync(path.join(tmpdir(), 'ssi-fig-e2e-run-'));
+  const staticSiteImporter = path.join(root, 'static-site-importer');
+  for (const directory of ['lab/bench', 'lab/fixture-matrix', 'lib', 'tools']) {
+    fs.cpSync(path.join(repoRoot, directory), path.join(staticSiteImporter, directory), { recursive: true });
+  }
+  fs.symlinkSync(path.join(repoRoot, 'node_modules'), path.join(staticSiteImporter, 'node_modules'), 'dir');
+  fs.mkdirSync(path.join(staticSiteImporter, 'vendor'));
+  fs.writeFileSync(path.join(staticSiteImporter, 'vendor', 'autoload.php'), '<?php\n');
+
+  const blocksEngine = path.join(root, 'blocks-engine');
+  fs.mkdirSync(path.join(blocksEngine, 'figma-transformer', 'scripts'), { recursive: true });
+  fs.mkdirSync(path.join(blocksEngine, 'php-transformer'), { recursive: true });
+  fs.writeFileSync(path.join(blocksEngine, 'php-transformer', 'composer.json'), JSON.stringify({ name: 'automattic/blocks-engine-php-transformer' }));
+  fs.writeFileSync(path.join(blocksEngine, 'figma-transformer', 'scripts', 'figma-fixture-matrix.php'), `<?php
+$options = getopt('', array('output-dir:', 'max-pages:', 'max-nodes:', 'fixture:'));
+$fixtures = array();
+foreach ((array) $options['fixture'] as $fixture) {
+  $id = basename($fixture, '.fig');
+  mkdir($options['output-dir'] . '/' . $id, 0777, true);
+  ${writeHtml ? "file_put_contents($options['output-dir'] . '/' . $id . '/index.html', '<!doctype html><title>Page</title><p>Page</p>');" : ''}
+  $fixtures[] = array('id' => $id, 'status' => 'completed');
+}
+file_put_contents($options['output-dir'] . '/summary.json', json_encode(array('fixtures' => $fixtures)));
+`);
+  const fixtures = ['a', 'b', 'c'].map((name) => path.join(root, `${name}.fig`));
+  for (const fixture of fixtures) {
+    fs.writeFileSync(fixture, 'fig');
+  }
+  return { root, staticSiteImporter, blocksEngine, fixtures };
+}
+
+function runTool({ root, staticSiteImporter, blocksEngine, fixtures }, args = []) {
+  const outputDirectory = path.join(root, 'artifacts');
+  const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !/^(SSI_FI|HOMEBOY_)/.test(key)));
+  const result = spawnSync(process.execPath, [
+    path.join(staticSiteImporter, 'tools', 'run-fig-fixture-e2e.mjs'),
+    '--blocks-engine', blocksEngine,
+    '--output-directory', outputDirectory,
+    ...fixtures.flatMap((fixture) => ['--fixture', fixture]),
+    ...args,
+  ], { cwd: root, env, encoding: 'utf8' });
+  const output = `${result.stdout}\n${result.stderr}`;
+  const summaryPath = path.join(outputDirectory, 'summary.json');
+  assert.ok(fs.existsSync(summaryPath), output);
+  return { status: result.status, summary: JSON.parse(fs.readFileSync(summaryPath, 'utf8')), output };
+}
 
 function acceptanceBundle() {
   const root = fs.mkdtempSync(path.join(tmpdir(), 'ssi-acceptance-provider-'));

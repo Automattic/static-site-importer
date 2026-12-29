@@ -48,6 +48,11 @@ test( 'materialized placeholders preserve source colours, responsive rules and f
 			await page.addStyleTag( { content: `.${ scope } input::placeholder,.${ scope } textarea::placeholder{color:#15803d!important}` } );
 			assert.deepEqual( await colours(), [ 'rgb(21, 128, 61)', 'rgb(21, 128, 61)' ] );
 		}
+		// Tailwind declares its placeholder colour inside a cascade layer.
+		for ( const stylesheet of fixture.layered ) {
+			await page.setContent( `<style>${ provider }${ stylesheet }</style><div class="editor-styles-wrapper"><form class="contact-form ${ scope }">${ controls }</form></div>` );
+			assert.deepEqual( await colours(), [ 'rgb(156, 163, 175)', 'rgb(156, 163, 175)' ], 'layered source rules keep their colour' );
+		}
 		await page.setContent( `<style>${ provider }${ fixture.fallback }</style><form class="contact-form ${ scope }">${ controls }</form>` );
 		const fallback = await colours();
 		await page.setContent( '<style>input,textarea{color:#123456}</style><input placeholder="Name"><textarea placeholder="Message"></textarea>' );

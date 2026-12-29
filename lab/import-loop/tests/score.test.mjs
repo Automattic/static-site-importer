@@ -62,6 +62,13 @@ test('a timed-out import reports its budget and keeps the capture measurement', 
   assert.match(status, /step_budget_exceeded: import stopped after 3600\.2 seconds/);
 });
 
+test('the scoreboard records whether the pass reused its capture and why it captured again', (t) => {
+  const decision = { url: 'https://example.com/', reused: false, recapture_reason: 'capture_findings_recorded', recapture_detail: ['capture_source_unready:abc'] };
+  const { line } = runScore(t, { idle: true }, { capture: decision });
+  assert.deepEqual(line.capture, { reused: false, recapture_reason: 'capture_findings_recorded', recapture_detail: ['capture_source_unready:abc'] });
+  assert.equal(runScore(t, { idle: true }, { capture: { ...decision, instance: 'wf-old' } }).line.capture, null);
+});
+
 // `runs show` without `--format json` is the operator projection, which
 // replaces any string over 512 bytes with `[omitted N bytes; sha256=…]`; a
 // Homeboy mechanics reason (a gate timeout's supervision line) is longer.
@@ -98,4 +105,16 @@ esac
   const { line } = runScore(t, { cook_items: [{ issue_url: 'https://github.com/Automattic/static-site-importer/issues/1', signature: 'abc' }] }, {}, homeboy);
   assert.equal(line.cooks[0].terminal, 'gate_refused');
   assert.equal(line.cooks[0].failure, 'gate_failed');
+});
+
+test('the scoreboard line records the pass\'s step times and critical path from its run record', (t) => {
+  const step = (start) => ({ started_at_ms: 1000 + start, attempt: 1, items: [] });
+  const run = { job: { created_at_ms: 1000, finished_at_ms: 11_000 }, steps: { tools: { ...step(0), finished_at: new Date(3000).toISOString() }, capture: step(2000), score: step(9000) } };
+  const { line } = runScore(t, {}, {}, `#!/usr/bin/env bash
+[ "$*" = 'runs show wf-test --format json' ] || exit 1
+echo '${JSON.stringify({ data: run })}'
+`);
+  assert.equal(line.pass_wall_ms, 10_000);
+  assert.deepEqual(line.step_times, { tools: { start_ms: 0, end_ms: 2000 }, capture: { start_ms: 2000, end_ms: null }, score: { start_ms: 9000, end_ms: null } });
+  assert.deepEqual(line.critical_path, [{ step: 'tools', ms: 2000, share: 0.2 }, { step: 'capture', ms: 7000, share: 0.7 }, { step: 'score', ms: 1000, share: 0.1 }]);
 });

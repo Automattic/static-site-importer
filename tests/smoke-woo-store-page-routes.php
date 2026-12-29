@@ -135,4 +135,62 @@ if ( $expected !== $added ) {
 	fwrite( STDERR, "FAIL: add-to-cart links must add the seeded product named by its source id.\n" . $added . "\n" ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fwrite -- Standalone CLI failure report.
 	exit( 1 );
 }
+
+// WooCommerce names its pages before the import sets the site language: its own
+// titles follow the language, an owner's title and every address stay, and a
+// failed import puts the titles back.
+$pages     = array_map( 'wc_get_page_id', array_combine( array( 'shop', 'cart', 'checkout', 'myaccount' ), array( 'shop', 'cart', 'checkout', 'myaccount' ) ) );
+$read      = static fn( string $field ): array => array_map( static fn( int $id ): string => (string) get_post_field( $field, $id, 'raw' ), $pages );
+$titles    = $read( 'post_title' );
+$slugs     = $read( 'post_name' );
+$pack      = WP_LANG_DIR . '/plugins/woocommerce-zz_ZZ.mo';
+$mo        = new MO();
+$from      = array(
+	'shop'      => 'Shop',
+	'cart'      => 'Cart',
+	'checkout'  => 'Checkout',
+	'myaccount' => 'Our members',
+);
+$expected  = array(
+	'shop'      => 'Boutique',
+	'cart'      => 'Panier',
+	'checkout'  => 'Commande',
+	'myaccount' => 'Our members',
+);
+foreach ( array_diff_key( $expected, array( 'myaccount' => '' ) ) + array( 'myaccount' => 'Mon compte' ) as $page => $translation ) {
+	$mo->add_entry(
+		array(
+			'singular'     => 'myaccount' === $page ? 'My account' : $from[ $page ],
+			'context'      => 'Page title',
+			'translations' => array( $translation ),
+		)
+	);
+}
+wp_mkdir_p( dirname( $pack ) );
+$mo->export_to_file( $pack );
+$retitle = static function ( array $values ) use ( $pages ): void {
+	foreach ( $values as $page => $title ) {
+		wp_update_post(
+			wp_slash(
+				array(
+					'ID'         => $pages[ $page ],
+					'post_title' => $title,
+				)
+			)
+		);
+	}
+};
+$retitle( $from );
+$state = array();
+Static_Site_Importer_Woo_Routes::translate_page_titles( $state, 'zz_ZZ' );
+$translated = $read( 'post_title' );
+$addresses  = $read( 'post_name' );
+Static_Site_Importer_Persistence_Journal::rollback( $state );
+$restored = $read( 'post_title' );
+wp_delete_file( $pack );
+$retitle( $titles );
+if ( $expected !== $translated || $slugs !== $addresses || $from !== $restored ) {
+	fwrite( STDERR, "FAIL: WooCommerce's own page titles must follow the site language and roll back.\n" . wp_json_encode( array( $translated, $addresses, $restored ) ) . "\n" ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fwrite -- Standalone CLI failure report.
+	exit( 1 );
+}
 echo "PASS: store page and brand routes\n";

@@ -19,7 +19,10 @@
 # The run follows $LOOP_TOOLS_REF (default origin/main) of this checkout: each
 # pass pins that ref's current commit (tools.sh), so merged tool changes reach
 # a running chain on its next pass. A commit is a ref too, and holds a run on
-# fixed tools. A change to loop.json itself takes effect on the next launch.
+# fixed tools. The chain runs its own copy of loop.json, <runs>/<slug>-loop.json,
+# which a pass replaces when loop.json changes on the ref, so that change
+# reaches the chain one pass later, with the tools it was written for. A launch
+# replaces the slug's copy.
 set -euo pipefail
 # shellcheck source=lab/import-loop/git-network.sh
 . "$(dirname "$0")/git-network.sh"
@@ -52,7 +55,10 @@ optional=()
 # loop.json admits these, and Homeboy refuses a declared name that is unset.
 # Empty means the default (studio.sh): the pin's Studio CLI and the shared home.
 export IMPORT_LOOP_STUDIO=${IMPORT_LOOP_STUDIO-} IMPORT_LOOP_STUDIO_HOME=${IMPORT_LOOP_STUDIO_HOME-}
+definition="$runs/$slug-loop.json"
+cp "$here/loop.json" "$definition.tmp.$$"
+mv -f "$definition.tmp.$$" "$definition"
 echo "import loop: $url as $slug in $runs, tools following $ref" >&2
-exec homeboy workflow run "$here/loop.json" \
+exec homeboy workflow run "$definition" --input "definition=$definition" \
   --input "url=$url" --input "slug=$slug" --input "loop_dir=$here" --input "tools_repo=$repo" --input "tools_ref=$ref" --input "runs_dir=$runs" \
   --input "blocks_engine=$be" --input "cook_model=$LOOP_COOK_MODEL" ${optional[@]+"${optional[@]}"} "$@"

@@ -40,6 +40,7 @@ if ( ! class_exists( 'Static_Site_Importer_Form_Plan_State' ) ) {
 if ( ! class_exists( 'Static_Site_Importer_Form_Readable_Substitution' ) ) {
 	require_once dirname( __DIR__, 2 ) . '/class-static-site-importer-form-readable-substitution.php';
 }
+require_once __DIR__ . '/class-static-site-importer-form-step-projection.php';
 require_once __DIR__ . '/class-static-site-importer-jetpack-donations.php';
 
 /**
@@ -300,7 +301,10 @@ class Static_Site_Importer_Form_Seeder {
 		$identity = self::presentation_identity( $report, Static_Site_Importer_Form_Presentation::layout_scope( $form ) );
 		$authored = $form['form']['id'] ?? '';
 		$slug     = is_string( $authored ) ? (string) preg_replace( '/[^a-z0-9]+/', '-', strtolower( $authored ) ) : '';
-		$slug     = rtrim( substr( ltrim( $slug, '-0123456789' ), 0, 40 ), '-' );
+		$slug     = ltrim( $slug, '-0123456789' );
+		// Every overlay selector repeats this name, so a long source ID would use up
+		// the CSS budget. Keep whole words where they fit; the allocator adds a number.
+		$slug = rtrim( preg_match( '/^.{1,20}(?=-|$)/', $slug, $words ) ? $words[0] : substr( $slug, 0, 20 ), '-' );
 
 		$form['layout_scope'] = $allocate_scope( $identity, '' === $slug ? 'contact' : $slug );
 		return self::plan_form( $form, $available, $palette )->to_report();
@@ -319,26 +323,23 @@ class Static_Site_Importer_Form_Seeder {
 		};
 	}
 
-	/** Fingerprint the rendered presentation for deduplication, never for a CSS class. */
+	/**
+	 * Fingerprint a form's generated CSS for deduplication, never for a CSS class.
+	 *
+	 * The scope only selects these rules, so forms with equal rules can share it
+	 * whatever else their markup holds: other wording, or the classes the engine
+	 * gives a control for its place in the page.
+	 */
 	private static function presentation_identity( array $report, string $scope ): string {
+		$overlay = $report['provider_layout_overlay_css'] ?? null;
+		$overlay = is_array( $overlay ) ? $overlay : array();
 		// Digests and labels are derived from the scoped rules; leave them out.
-		$without_digests = static function ( $value ) use ( &$without_digests ) {
-			if ( ! is_array( $value ) ) {
-				return $value;
+		foreach ( array_keys( $overlay ) as $key ) {
+			if ( preg_match( '/(?:sha256|_hash)$/', (string) $key ) ) {
+				unset( $overlay[ $key ] );
 			}
-			foreach ( $value as $key => $item ) {
-				if ( is_string( $key ) && preg_match( '/(?:sha256|_hash)$/', $key ) ) {
-					unset( $value[ $key ] );
-					continue;
-				}
-				$value[ $key ] = $without_digests( $item );
-			}
-			return $value;
-		};
-
-		$presentation = $without_digests( array( $report['provider_layout_overlay_css'] ?? null, $report['provider_layout_target_map'] ?? null ) );
-		// Block comment JSON escapes the double hyphen in the scope class.
-		$output = str_replace( array( $scope, str_replace( '--', '\u002d\u002d', $scope ) ), 'ssi-form', $report['block_markup'] . "\n" . json_encode( $presentation, JSON_UNESCAPED_SLASHES ) ); // phpcs:ignore WordPress.WP.AlternativeFunctions.json_encode_json_encode -- Deterministic standalone contract.
+		}
+		$output = str_replace( $scope, 'ssi-form', (string) json_encode( $overlay, JSON_UNESCAPED_SLASHES ) ); // phpcs:ignore WordPress.WP.AlternativeFunctions.json_encode_json_encode -- Deterministic standalone contract.
 		$output = (string) preg_replace( '#/\*.*?\*/#s', '', $output );
 
 		return hash( 'sha256', $output );
@@ -356,8 +357,10 @@ class Static_Site_Importer_Form_Seeder {
 		foreach ( $state->controls as $control_index => $control ) {
 			if ( is_array( $control ) ) {
 				if ( Static_Site_Importer_Form_Presentation_Descriptor::source_label_wraps_control( $state->form, $control_index ) ) {
-					// The field-box shell carries the wrapping label's classes.
-					unset( $control['label_class'] );
+					// The field-box shell carries the wrapping label's classes. The
+					// producer's line marker addresses the caption the provider prints.
+					preg_match( '/(?<!\S)blocks-engine-form-label-strut-[a-f0-9]{12}(?!\S)/', (string) ( $control['label_class'] ?? '' ), $line_marker );
+					$control['label_class'] = $line_marker[0] ?? '';
 				}
 				// A block marker creates a text boundary in the source. The
 				// provider nests the marker inline, so carry that boundary as
@@ -376,6 +379,8 @@ class Static_Site_Importer_Form_Seeder {
 			}
 		}
 
+		Static_Site_Importer_Form_Step_Projection::prepare( $state, $available );
+
 		return self::readable_plan( $state, $available );
 	}
 
@@ -386,11 +391,36 @@ class Static_Site_Importer_Form_Seeder {
 		// so the group keeps the source form's layout around its children.
 		// The source form's classes live on that group, so the provider block
 		// carries only the layout scope.
-		$root                    = self::form_root_as_group( Static_Site_Importer_Form_Readable_Substitution::substitute( $state->form['readable_blocks'][0], $state ) );
-		$form_attrs              = Static_Site_Importer_Form_Field_Markup::contact_form_attributes( $state->form, $state->scope );
-		$form_attrs['className'] = $state->scope;
+		$root      = self::form_root_as_group( Static_Site_Importer_Form_Readable_Substitution::substitute( $state->form['readable_blocks'][0], $state ) );
+		$root      = Static_Site_Importer_Form_Step_Projection::project( $root, $state );
+		$is_steps  = array() !== $state->step_form_attributes;
+		$slot      = $is_steps ? null : Static_Site_Importer_Form_Readable_Substitution::control_slot( $state->form );
+		$slot_hook = '';
+		if ( null !== $slot && 1 === count( $root['innerBlocks'] ) ) {
+			$slot_hook = Static_Site_Importer_Form_Presentation::layout_node_class( $state->scope, $slot['id'] );
+			$root      = Static_Site_Importer_Form_Readable_Substitution::with_control_slot_hook( $root, $slot_hook );
+		}
+		if ( '' === $slot_hook ) {
+			$root = self::without_id_only_root( $root, $state->form['layout_graph'] ?? null );
+		}
+		$choice_labels = array();
+		$bare_labels   = array();
+		foreach ( $state->field_blocks as $control_index => $field_block ) {
+			$choice_label = 'jetpack/field-checkbox' === $field_block['name'] ? Static_Site_Importer_Form_Presentation_Descriptor::source_choice_label( $state->form, $control_index ) : null;
+			if ( 'label' === ( $choice_label['tag'] ?? null ) && Static_Site_Importer_Form_Presentation_Descriptor::source_label_wraps_control( $state->form, $control_index ) ) {
+				$choice_labels[ $control_index ] = true;
+				if ( Static_Site_Importer_Form_Readable_Substitution::is_bare_choice_label( $state->form, $control_index, $choice_label ) ) {
+					$bare_labels[ $control_index ] = Static_Site_Importer_Form_Presentation::layout_node_class( $state->scope, 'field-' . $control_index );
+				}
+			}
+		}
+		list( $root, $bare_labels ) = Static_Site_Importer_Form_Readable_Substitution::without_bare_choice_labels( $root, $bare_labels );
+		$form_attrs                 = Static_Site_Importer_Form_Field_Markup::contact_form_attributes( $state->form, $state->scope );
+		$form_attrs                 = array_merge( $form_attrs, $state->step_form_attributes );
+		$form_attrs['className']    = $state->scope;
 		// Jetpack otherwise constructs a legacy Submit button for a buttonless form.
-		$has_submit = false;
+		// A step form always submits from the provider's own navigation.
+		$has_submit = $is_steps;
 		foreach ( $state->field_blocks as $field ) {
 			$has_submit = $has_submit || ( 'core/button' === $field['name'] && 'submit' === ( $field['attrs']['type'] ?? '' ) );
 		}
@@ -406,16 +436,17 @@ class Static_Site_Importer_Form_Seeder {
 			'innerBlocks' => array( $root ),
 		);
 
-		// No wrapper/layout facts enter the overlay except the form element's
-		// own item sizing: the provider container holds its old slot in the
-		// source parent's layout now. The presentation destinations still own
+		// No wrapper/layout facts enter the overlay except the item sizing of
+		// the element the provider container replaces (the form, or the wrapper
+		// around its controls): the container holds its old slot in the source
+		// parent's layout now. The presentation destinations still own
 		// label paint, input sizing and the textarea rows policy.
 		$presentation_form                       = $state->form;
-		$presentation_form['layout_graph']       = Static_Site_Importer_Form_Presentation::form_item_layout_graph( $state->form['layout_graph'] ?? null );
-		$presentation_form['presentation_graph'] = Static_Site_Importer_Form_Readable_Substitution::with_submit_item_placement( $state->form );
+		$presentation_form['layout_graph']       = '' === $slot_hook ? Static_Site_Importer_Form_Presentation::form_item_layout_graph( $state->form['layout_graph'] ?? null ) : Static_Site_Importer_Form_Presentation::slot_item_layout_graph( $state->form['layout_graph'], $slot, ' .' . $slot_hook );
+		$presentation_form['presentation_graph'] = Static_Site_Importer_Form_Readable_Substitution::with_control_item_placement( $state->form, $state->presentation_descriptors );
 		$state->presentation_descriptors         = array_intersect_key( $state->presentation_descriptors, $state->field_blocks );
 		$field_box_labels                        = array();
-		$checkbox_layouts                        = Static_Site_Importer_Form_Readable_Substitution::checkbox_layouts( $state->form );
+		$checkbox_layouts                        = array_diff_key( Static_Site_Importer_Form_Readable_Substitution::checkbox_layouts( $state->form ), $state->radio_groups['groups'] );
 		$choice_proxies                          = array();
 		foreach ( $state->field_blocks as $control_index => $field_block ) {
 			if ( isset( $checkbox_layouts[ $control_index ], $state->presentation_descriptors[ $control_index ] ) ) {
@@ -424,8 +455,9 @@ class Static_Site_Importer_Form_Seeder {
 			if ( 'jetpack/field-checkbox' === $field_block['name'] && isset( $state->presentation_descriptors[ $control_index ] ) ) {
 				// A wrapping source `<label>` is the checkbox's field box: the
 				// producer's shell paints it, the provider choice wrap only arranges it.
-				$choice_label = Static_Site_Importer_Form_Presentation_Descriptor::source_choice_label( $state->form, $control_index );
-				if ( 'label' === ( $choice_label['tag'] ?? null ) && Static_Site_Importer_Form_Presentation_Descriptor::source_label_wraps_control( $state->form, $control_index ) ) {
+				if ( isset( $bare_labels[ $control_index ] ) ) {
+					$state->presentation_descriptors[ $control_index ] = Static_Site_Importer_Form_Readable_Substitution::with_bare_choice_label( $state->presentation_descriptors[ $control_index ], $state->scope, $control_index );
+				} elseif ( isset( $choice_labels[ $control_index ] ) ) {
 					$state->presentation_descriptors[ $control_index ] = Static_Site_Importer_Form_Readable_Substitution::with_choice_box_label( $state->presentation_descriptors[ $control_index ] );
 					$field_box_labels[ $control_index ]                = true;
 				}
@@ -436,7 +468,7 @@ class Static_Site_Importer_Form_Seeder {
 				}
 			}
 			if ( 'core/button' === $field_block['name'] && isset( $state->presentation_descriptors[ $control_index ] ) ) {
-				$state->presentation_descriptors[ $control_index ] = Static_Site_Importer_Form_Readable_Substitution::with_source_box_submit_wrapper( $state->presentation_descriptors[ $control_index ] );
+				$state->presentation_descriptors[ $control_index ] = Static_Site_Importer_Form_Readable_Substitution::with_source_box_submit_wrapper( $state->presentation_descriptors[ $control_index ], Static_Site_Importer_Form_Presentation_Descriptor::source_button_shrinks_to_content( $state->form, $control_index ) );
 				continue;
 			}
 			// A field's own caption arrangement applies where the provider renders
@@ -453,13 +485,16 @@ class Static_Site_Importer_Form_Seeder {
 				$state->presentation_descriptors[ $control_index ] = Static_Site_Importer_Form_Readable_Substitution::with_caption_after_control( $state->presentation_descriptors[ $control_index ], $state->scope, $control_index, isset( $field_box_labels[ $control_index ] ) );
 			}
 		}
+		$choice_proxies += self::proxied_options( $state );
 		// A control box frame's box renders around the provider control now
 		// (control_box_field()): a wrapped field gives the frame a destination
 		// of its own, and its facts rest on that box's row before the field-box
 		// label trims the graph. A field the provider wraps in no box keeps the
 		// facts on the control row, as when the box was flat.
 		$state->presentation_descriptors                     = Static_Site_Importer_Form_Readable_Substitution::with_control_box_destinations( $state->presentation_descriptors, $state->scope, $state->control_box_frames );
+		$state->presentation_descriptors                     = Static_Site_Importer_Form_Readable_Substitution::with_control_frame_destinations( $state->presentation_descriptors, $state->scope, $state->control_frames );
 		$presentation_form['presentation_graph']             = Static_Site_Importer_Form_Readable_Substitution::with_control_box_frames( $presentation_form['presentation_graph'], $state->control_box_frames );
+		$presentation_form['presentation_graph']             = Static_Site_Importer_Form_Readable_Substitution::with_boxed_frame_padding( $presentation_form['presentation_graph'], $state->presentation_descriptors );
 		$presentation_form['presentation_graph']             = Static_Site_Importer_Form_Readable_Substitution::with_checkbox_layout_rows( Static_Site_Importer_Form_Readable_Substitution::field_box_presentation( $presentation_form['presentation_graph'], $field_box_labels ), array_intersect_key( $checkbox_layouts, $state->field_blocks ) );
 		$presentation_form['presentation_graph']             = Static_Site_Importer_Form_Readable_Substitution::choice_proxy_presentation( $presentation_form['presentation_graph'], $choice_proxies );
 		$presentation_form['presentation_graph']['controls'] = array_values( array_filter( $presentation_form['presentation_graph']['controls'] ?? array(), static fn( array $control ): bool => isset( $state->field_blocks[ $control['index'] ] ) ) );
@@ -486,6 +521,9 @@ class Static_Site_Importer_Form_Seeder {
 			array_values( array_filter( $presentation_form['presentation_graph']['control_containers'], static fn( array $container ): bool => ! isset( $radios['descriptors'][ $container['index'] ] ) ) ),
 			$radios['control_containers']
 		);
+		$captions                        = Static_Site_Importer_Form_Readable_Substitution::handoff_caption_presentation( $state, $state->form['presentation_graph'] ?? array() );
+		$state->presentation_descriptors = array_replace( $state->presentation_descriptors, $captions['descriptors'] );
+		$presentation_form['presentation_graph']['controls'] = array_merge( $presentation_form['presentation_graph']['controls'], $captions['controls'] );
 		// A colour the provider block saves natively is the editor's to change;
 		// neither surface restates it (Form_Presentation::native_text_color()).
 		$presentation_form['presentation_graph'] = Static_Site_Importer_Form_Presentation::without_native_text_colors( $presentation_form['presentation_graph'], $state->native_text_colors );
@@ -493,17 +531,32 @@ class Static_Site_Importer_Form_Seeder {
 		$overlay                                 = Static_Site_Importer_Jetpack_Form_Presentation::collapse_inactive_field_errors(
 			// Core's editor does not run the server-side source-class transfer hook,
 			// so only the front end leaves class-owned submit colours to the live source rules.
-			Static_Site_Importer_Form_Presentation_Overlay::compile_surfaces( $presentation_form['layout_graph'], $maps['target'], $maps['editor'], $presentation_form['presentation_graph'], Static_Site_Importer_Form_Presentation::without_class_carried_submit_colors( $presentation_form['presentation_graph'], $state->controls ) ),
-			$state->scope
+			Static_Site_Importer_Form_Presentation_Overlay::compile_surfaces( $presentation_form['layout_graph'], $maps['target'], $maps['editor'], Static_Site_Importer_Form_Readable_Substitution::with_editor_control_box_margins( $presentation_form['presentation_graph'], $state->presentation_descriptors ), Static_Site_Importer_Form_Presentation::without_class_carried_submit_colors( $presentation_form['presentation_graph'], $state->controls ) ),
+			$state->scope,
+			$is_steps
 		);
-		$receipt = array();
-		Static_Site_Importer_Form_Mapping_Decision::append_receipt_entries( $receipt, 'operations', $overlay['operations'] );
-		Static_Site_Importer_Form_Mapping_Decision::append_receipt_entries( $receipt, 'losses', array_merge( $overlay['losses'], $state->control_attribute_losses ) );
+		foreach ( $state->phone_country_icons as $hook => $source ) {
+			$drawn = Static_Site_Importer_Jetpack_Form_Presentation::with_phone_country_icon( $overlay, $state->scope, $hook, $source['icon'] );
+			if ( null === $drawn ) {
+				$state->control_attribute_losses[] = array(
+					'dimension'     => 'control',
+					'reason_code'   => 'inline_svg_icon_dropped',
+					'attribute'     => 'icon',
+					'control_index' => $source['trigger'],
+				);
+				continue;
+			}
+			$overlay = $drawn;
+		}
+		$overlay['overlay'] = Static_Site_Importer_Form_Presentation_Overlay::with_control_frames( $overlay['overlay'], $state->scope, Static_Site_Importer_Form_Readable_Substitution::editor_control_frames( $state->presentation_descriptors, $state->scope, $state->control_frames ) );
+		$receipt            = array();
+		Static_Site_Importer_Form_Mapping_Decision::append_receipt_entries( $receipt, 'operations', array_merge( Static_Site_Importer_Form_Step_Projection::operations( $state ), $overlay['operations'] ) );
+		Static_Site_Importer_Form_Mapping_Decision::append_receipt_entries( $receipt, 'losses', array_merge( $overlay['losses'], $state->control_attribute_losses, $state->step_losses ) );
 		// Accepted omissions still belong in the persisted form receipt. Never
 		// mistake an omitted control for a successfully submitted provider field.
 		foreach ( $state->field_contract as $contract ) {
 			$reason = $contract['reason_code'] ?? '';
-			if ( 'jetpack_upload_endpoint_requires_connected_site_and_supported_plan' !== $reason && 'unconditionally_hidden_control' !== $reason ) {
+			if ( ! in_array( $reason, array( 'jetpack_upload_endpoint_requires_connected_site_and_supported_plan', 'jetpack_file_field_accepts_fixed_types', 'unconditionally_hidden_control' ), true ) ) {
 				continue;
 			}
 			Static_Site_Importer_Form_Mapping_Decision::append_receipt_entries(
@@ -585,22 +638,140 @@ class Static_Site_Importer_Form_Seeder {
 		return $root;
 	}
 
+	/**
+	 * The form's one inner group in place of a form group that states nothing
+	 * but the form's id, which the inner group takes: the group would only add
+	 * a level to the editor's tree. The provider gives either group the full
+	 * row, so the inner group keeps its box when it has no size, margin or
+	 * item placement of its own, at any width. A rule that names the id keeps
+	 * the form group, since it could reach the inner group through it.
+	 *
+	 * @param array<string,mixed> $root  Form group ({@see self::form_root_as_group()}).
+	 * @param mixed               $graph Producer layout graph.
+	 * @return array<string,mixed>
+	 */
+	private static function without_id_only_root( array $root, mixed $graph ): array {
+		$inner  = $root['innerBlocks'][0] ?? array();
+		$anchor = $root['attrs']['anchor'] ?? '';
+		if ( ! is_string( $anchor ) || array() !== array_diff_key( $root['attrs'], array( 'anchor' => true ) )
+			|| 1 !== count( $root['innerBlocks'] ) || 'core/group' !== ( $inner['blockName'] ?? '' )
+			|| isset( $inner['attrs']['anchor'] ) || isset( $inner['attrs']['tagName'] ) || isset( $inner['attrs']['style'] ) || ! is_string( $inner['innerContent'][0] ?? null ) ) {
+			return $root;
+		}
+		// The group's markup is its wrapper and nothing else.
+		if ( 1 !== preg_match( '/^\s*<div(?: id="[^"]*")? class="wp-block-group"(?: id="[^"]*")?>\s*<\/div>\s*$/', implode( '', array_filter( $root['innerContent'], 'is_string' ) ) ) ) {
+			return $root;
+		}
+		$classes = array_filter( explode( ' ', (string) ( $inner['attrs']['className'] ?? '' ) ) );
+		$form    = array();
+		$boxes   = array();
+		foreach ( is_array( $graph['nodes'] ?? null ) ? $graph['nodes'] : array() as $node ) {
+			$source = $node['source']['classes'] ?? array();
+			if ( 'form' === ( $node['id'] ?? null ) ) {
+				$form[] = $node;
+			} elseif ( 'form' === ( $node['parent'] ?? null ) && array() !== $source && array() === array_diff( $source, $classes ) ) {
+				$boxes[] = $node;
+			}
+		}
+		if ( 1 !== count( $form ) || 1 !== count( $boxes ) ) {
+			return $root;
+		}
+		$form_facts = self::layout_node_facts( $form[0], $graph );
+		$box_facts  = self::layout_node_facts( $boxes[0], $graph );
+		foreach ( array_merge( $form_facts['selectors'], $box_facts['selectors'] ) as $selector ) {
+			if ( '' !== $anchor && str_contains( $selector, $anchor ) ) {
+				return $root;
+			}
+		}
+		// A gap changes nothing on a block box; a rule for every element reaches the inner group itself.
+		if ( array() !== array_diff( $form_facts['layout'], array( 'gap', 'row_gap', 'column_gap' ) ) || array() !== array_diff( $form_facts['presentation_selectors'], array( '*' ) ) ) {
+			return $root;
+		}
+		$own_box = '/^(?:margin|padding|border|width$|height$|(?:min|max)_|flex(?:_(?:grow|shrink|basis))?$|(?:align|justify)_self$|order$|position$|inset|top$|right$|bottom$|left$|float$|clear$|grid_(?:column|row|area)(?:$|_(?:start|end)$))/';
+		if ( array() !== preg_grep( $own_box, array_merge( $box_facts['layout'], $box_facts['presentation'] ) )
+			|| array() !== array_diff( $box_facts['displays'], array( 'block', 'flex', 'grid' ) ) ) {
+			return $root;
+		}
+		if ( '' !== $anchor ) {
+			$tags = new WP_HTML_Tag_Processor( $inner['innerContent'][0] );
+			if ( ! $tags->next_tag() || 'DIV' !== $tags->get_tag() || null !== $tags->get_attribute( 'id' ) ) {
+				return $root;
+			}
+			$tags->set_attribute( 'id', $anchor );
+			$inner['innerContent'][0] = $tags->get_updated_html();
+			$inner['innerHTML']       = implode( '', array_filter( $inner['innerContent'], 'is_string' ) );
+			$inner['attrs']['anchor'] = $anchor;
+		}
+		return $inner;
+	}
+
+	/**
+	 * What a layout node states at any width: its fact names, the displays
+	 * among them, and the selectors they come from.
+	 *
+	 * @param array<string,mixed> $node  Layout node.
+	 * @param array<string,mixed> $graph Producer layout graph.
+	 * @return array{layout:list<string>,presentation:list<string>,displays:list<string>,selectors:list<string>,presentation_selectors:list<string>}
+	 */
+	private static function layout_node_facts( array $node, array $graph ): array {
+		$presentation = is_array( $node['presentation'] ?? null ) ? $node['presentation'] : array();
+		$sets         = array(
+			'layout'       => array( $node['layout'] ?? array() ),
+			'presentation' => array( $presentation['styles'] ?? array() ),
+		);
+		$sources      = array(
+			'layout'       => $node['provenance'] ?? array(),
+			'presentation' => $presentation['provenance'] ?? array(),
+		);
+		foreach ( $graph['variants'] ?? array() as $variant ) {
+			if ( ( $variant['node'] ?? null ) === $node['id'] ) {
+				$sets['layout'][]  = $variant['layout_patch'] ?? array();
+				$sources['layout'] = array_merge( $sources['layout'], $variant['provenance'] ?? array() );
+			}
+		}
+		foreach ( $presentation['variants'] ?? array() as $variant ) {
+			$sets['presentation'][]  = $variant['styles'] ?? array();
+			$sources['presentation'] = array_merge( $sources['presentation'], $variant['provenance'] ?? array() );
+		}
+		$displays = array();
+		foreach ( array_merge( $sets['layout'], $sets['presentation'] ) as $set ) {
+			if ( isset( $set['display'] ) ) {
+				$displays[] = (string) $set['display'];
+			}
+		}
+		$names     = static fn ( array $facts ): array => array_map( 'strval', array_values( array_unique( array_merge( array(), ...array_map( 'array_keys', $facts ) ) ) ) );
+		$selectors = static fn ( array $provenance ): array => array_values( array_filter( array_column( $provenance, 'selector' ), 'is_string' ) );
+		return array(
+			'layout'                 => $names( $sets['layout'] ),
+			'presentation'           => $names( $sets['presentation'] ),
+			'displays'               => $displays,
+			'selectors'              => array_merge( $selectors( $sources['layout'] ), $selectors( $sources['presentation'] ) ),
+			'presentation_selectors' => $selectors( $sources['presentation'] ),
+		);
+	}
+
 	/** Normalize the producer form and release the controls the provider will map. */
 	private static function normalized_plan_state( array $form ): Static_Site_Importer_Form_Plan_State {
 		$state    = new Static_Site_Importer_Form_Plan_State();
 		$form     = Static_Site_Importer_Form_Presentation::normalize_unconditional_layout_variants( $form );
 		$controls = isset( $form['controls'] ) && is_array( $form['controls'] ) ? $form['controls'] : array();
-		foreach ( self::intrinsic_width_counts( $form, $controls ) as $index => $count ) {
+		$controls = self::with_file_type_restrictions( $form, $controls );
+		$counts   = self::intrinsic_width_counts( $form, $controls );
+		$form     = self::with_labels_on_their_own_line( $form, $controls, array_keys( $counts ) );
+		foreach ( $counts as $index => $count ) {
 			$controls[ $index ]['intrinsic_width_count'] = $count;
-			$form                                        = self::with_control_styles(
+			$widths                                      = self::authored_control_widths( $form, $index );
+			if ( isset( $widths['base'] ) && array() === array_filter( $widths, static fn ( string $width ): bool => ! self::is_definite_length( $width ) ) ) {
+				// Every authored width is definite, so the native width is never used.
+				continue;
+			}
+			$form = self::with_control_styles(
 				$form,
 				$index,
 				// Native width depends on the control's font metrics. Release
-				// Jetpack's inherited size unless the source specified one.
-				static fn ( array $styles ): array => $styles + ( isset( $styles['font'] ) ? array( 'width' => 'auto' ) : array(
-					'width'     => 'auto',
-					'font_size' => 'revert',
-				) )
+				// Jetpack's inherited size unless the source specified one, and
+				// its width unless the source authored one.
+				static fn ( array $styles ): array => $styles + ( isset( $styles['font'] ) ? array() : array( 'font_size' => 'revert' ) ) + array( 'width' => $widths['base'] ?? 'auto' )
 			);
 		}
 		$form               = self::project_submit_style_into_presentation_graph( $form, $controls );
@@ -615,45 +786,94 @@ class Static_Site_Importer_Form_Seeder {
 	}
 
 	/**
+	 * State the file types each upload control is limited to. The producer's
+	 * control facts omit `accept`, so it is read from the source form as the
+	 * native width attributes are. A control that takes any type carries none.
+	 *
+	 * @param array<string,mixed>            $form     Provider form manifest row.
+	 * @param array<int,array<string,mixed>> $controls Source control metadata.
+	 * @return array<int,array<string,mixed>>
+	 */
+	private static function with_file_type_restrictions( array $form, array $controls ): array {
+		$source = null;
+		foreach ( $controls as $index => $control ) {
+			if ( 'input' !== ( $control['tag'] ?? '' ) || 'file' !== ( $control['type'] ?? '' ) ) {
+				continue;
+			}
+			$source ??= self::source_accepted_file_types( $form );
+			$accept   = $control['accept'] ?? $source[ trim( (string) ( $control['name'] ?? '' ) ) . "\n" . trim( (string) ( $control['id'] ?? '' ) ) ] ?? '';
+			$accept   = is_string( $accept ) ? trim( $accept ) : '';
+			unset( $controls[ $index ]['accept'] );
+			if ( '' !== $accept && ! in_array( '*/*', array_map( 'trim', explode( ',', $accept ) ), true ) ) {
+				$controls[ $index ]['accept'] = $accept;
+			}
+		}
+		return $controls;
+	}
+
+	/**
+	 * The `accept` value of each source file input that declares one, keyed by
+	 * its name and ID. Hidden controls move in the manifest, so position is no identity.
+	 *
+	 * @param array<string,mixed> $form Provider form manifest row.
+	 * @return array<string,string>
+	 */
+	private static function source_accepted_file_types( array $form ): array {
+		$types = array();
+		foreach ( class_exists( 'DOMDocument' ) ? self::source_form_markup( $form ) : array() as $html ) {
+			if ( ! preg_match( '/\baccept\s*=/i', $html ) ) {
+				continue;
+			}
+			$document = new DOMDocument();
+			$document->loadHTML( '<?xml encoding="UTF-8">' . $html, LIBXML_NONET | LIBXML_NOERROR | LIBXML_NOWARNING );
+			foreach ( $document->getElementsByTagName( 'input' ) as $input ) {
+				$accept = trim( $input->getAttribute( 'accept' ) );
+				if ( '' !== $accept && 'file' === strtolower( trim( $input->getAttribute( 'type' ) ) ) ) {
+					$types += array( trim( $input->getAttribute( 'name' ) ) . "\n" . trim( $input->getAttribute( 'id' ) ) => $accept );
+				}
+			}
+		}
+		return $types;
+	}
+
+	/**
+	 * The markup the source form is known by: its replacement anchors, which are
+	 * complete, then the bounded fallback HTML.
+	 *
+	 * @param array<string,mixed> $form Provider form manifest row.
+	 * @return list<string>
+	 */
+	private static function source_form_markup( array $form ): array {
+		$markup = array();
+		foreach ( $form['bindings'] ?? array() as $binding ) {
+			if ( 'form' === ( $binding['role'] ?? null ) ) {
+				$markup[] = $binding['search_block_markup'] ?? null;
+			}
+		}
+		$markup[] = $form['html'] ?? null;
+		return array_values( array_filter( $markup, 'is_string' ) );
+	}
+
+	/**
 	 * Recover native width attributes from the form's replacement anchor. Unlike
 	 * the diagnostic fallback HTML, the binding contains the complete markup.
 	 * Manifests without a matching binding can still use their fallback HTML.
 	 *
+	 * An authored width does not retire the attributes: under a percentage they
+	 * still set the control's contribution to a shrink-to-fit parent, and under
+	 * a definite width they have no effect.
+	 *
 	 * @param array<string,mixed>            $form     Provider form manifest row.
 	 * @param array<int,array<string,mixed>> $controls Source control metadata in document order.
-	 * @return array<int,string> Attribute counts keyed by control index.
+	 * @return array<int,string> Attribute counts keyed by control index, empty for the browser default count.
 	 */
 	private static function intrinsic_width_counts( array $form, array $controls ): array {
 		$source = self::intrinsic_width_source_controls( $form, $controls );
 		if ( null === $source ) {
 			return array();
 		}
-		$authored = array();
-		foreach ( $form['presentation_graph']['controls'] ?? array() as $row ) {
-			if ( isset( $row['control']['styles']['width'] ) ) {
-				$authored[ $row['index'] ] = true;
-			}
-		}
-		foreach ( $form['layout_graph']['nodes'] ?? array() as $node ) {
-			if ( isset( $node['layout']['width'] ) && preg_match( '/^control-([0-9]+)$/D', $node['id'] ?? '', $match ) ) {
-				$authored[ (int) $match[1] ] = true;
-			}
-		}
-		foreach ( $form['presentation_graph']['variants'] ?? array() as $variant ) {
-			if ( 'control' === ( $variant['role'] ?? null ) && isset( $variant['style_patch']['width'] ) ) {
-				$authored[ $variant['index'] ] = true;
-			}
-		}
-		foreach ( $form['layout_graph']['variants'] ?? array() as $variant ) {
-			if ( isset( $variant['layout_patch']['width'] ) && preg_match( '/^control-([0-9]+)$/D', $variant['node'] ?? '', $match ) ) {
-				$authored[ (int) $match[1] ] = true;
-			}
-		}
 		$counts = array();
 		foreach ( $source as $index => $element ) {
-			if ( isset( $authored[ $index ] ) ) {
-				continue;
-			}
 			$control   = $controls[ $index ];
 			$tag       = $element->tagName;
 			$attribute = match ( true ) {
@@ -663,9 +883,113 @@ class Static_Site_Importer_Form_Seeder {
 			};
 			if ( '' !== $attribute && preg_match( '/^0*([1-9][0-9]{0,8})$/D', trim( $element->getAttribute( $attribute ) ), $match ) ) {
 				$counts[ $index ] = $match[1];
+			} elseif ( '' !== $attribute && self::sits_in_flow( $form, $index ) ) {
+				// Without the attribute the browser draws its default count.
+				$counts[ $index ] = '';
 			}
 		}
 		return $counts;
+	}
+
+	/**
+	 * Keep each label above its control where a source `<br>` put it there. The
+	 * provider field has no line break: a control that fills the field wraps
+	 * below its label by itself, but one at its native width would sit beside it.
+	 *
+	 * @param array<string,mixed>            $form     Provider form manifest row.
+	 * @param array<int,array<string,mixed>> $controls Source control metadata.
+	 * @param array<int,int>                 $indexes  Controls at their native width.
+	 * @return array<string,mixed>
+	 */
+	private static function with_labels_on_their_own_line( array $form, array $controls, array $indexes ): array {
+		$source = array() === $indexes ? null : self::intrinsic_width_source_controls( $form, $controls );
+		$broken = array();
+		foreach ( $indexes as $index ) {
+			$break = $source[ $index ]->previousElementSibling ?? null;
+			$label = $break->previousElementSibling ?? null;
+			if ( 'br' === ( $break->tagName ?? '' ) && 'label' === ( $label->tagName ?? '' ) ) {
+				$broken[ $index ] = true;
+			}
+		}
+		foreach ( $form['presentation_graph']['controls'] ?? array() as $row_index => $row ) {
+			if ( isset( $broken[ $row['index'] ?? -1 ] ) ) {
+				$form['presentation_graph']['controls'][ $row_index ]['label']['styles'] = ( $row['label']['styles'] ?? array() ) + array( 'display' => 'block' );
+				unset( $broken[ $row['index'] ] );
+			}
+		}
+		foreach ( array_keys( $broken ) as $index ) {
+			$form['presentation_graph']['controls'][] = array(
+				'index' => $index,
+				'label' => array( 'styles' => array( 'display' => 'block' ) ),
+			);
+		}
+		return $form;
+	}
+
+	/**
+	 * Whether a control sits in normal flow, where an automatic width is its
+	 * native one. A flex or grid parent can stretch or grow the control. The
+	 * graph leaves out boxes without styles: a control it does not place counts
+	 * as in flow only when no box in the form is flex or grid.
+	 *
+	 * @param array<string,mixed> $form          Provider form manifest row.
+	 * @param int                 $control_index Control index.
+	 */
+	private static function sits_in_flow( array $form, int $control_index ): bool {
+		$nodes   = array_column( $form['layout_graph']['nodes'] ?? array(), null, 'id' );
+		$parent  = $nodes[ 'control-' . $control_index ]['parent'] ?? null;
+		$parents = null === $parent ? $nodes : array_intersect_key( $nodes, array( $parent => true ) );
+		$layouts = array_column( $parents, 'layout' );
+		foreach ( $form['layout_graph']['variants'] ?? array() as $variant ) {
+			if ( isset( $parents[ $variant['node'] ?? '' ] ) ) {
+				$layouts[] = $variant['layout_patch'] ?? array();
+			}
+		}
+		foreach ( $layouts as $layout ) {
+			if ( 1 === preg_match( '/flex|grid|box/', (string) ( $layout['display'] ?? '' ) ) ) {
+				return false;
+			}
+		}
+		return true;
+	}
+
+	/**
+	 * Every width the source authored for one control: its unconditional width
+	 * under `base`, then each conditional one (media query or state).
+	 *
+	 * @param array<string,mixed> $form          Provider form manifest row.
+	 * @param int                 $control_index Control index.
+	 * @return array<int|string,string>
+	 */
+	private static function authored_control_widths( array $form, int $control_index ): array {
+		$node_id = 'control-' . $control_index;
+		$widths  = array();
+		foreach ( $form['presentation_graph']['controls'] ?? array() as $row ) {
+			if ( ( $row['index'] ?? null ) === $control_index && isset( $row['control']['styles']['width'] ) ) {
+				$widths['base'] = (string) $row['control']['styles']['width'];
+			}
+		}
+		foreach ( $form['layout_graph']['nodes'] ?? array() as $node ) {
+			if ( ( $node['id'] ?? null ) === $node_id && isset( $node['layout']['width'] ) ) {
+				$widths['base'] ??= (string) $node['layout']['width'];
+			}
+		}
+		foreach ( $form['presentation_graph']['variants'] ?? array() as $variant ) {
+			if ( 'control' === ( $variant['role'] ?? null ) && ( $variant['index'] ?? null ) === $control_index && isset( $variant['style_patch']['width'] ) ) {
+				$widths[] = (string) $variant['style_patch']['width'];
+			}
+		}
+		foreach ( $form['layout_graph']['variants'] ?? array() as $variant ) {
+			if ( ( $variant['node'] ?? null ) === $node_id && isset( $variant['layout_patch']['width'] ) ) {
+				$widths[] = (string) $variant['layout_patch']['width'];
+			}
+		}
+		return $widths;
+	}
+
+	/** Whether a CSS width is a plain length, which neither its container nor its content can change. */
+	private static function is_definite_length( string $width ): bool {
+		return 1 === preg_match( '/^\+?(?:[0-9]+(?:\.[0-9]+)?|\.[0-9]+)(?:[a-z]+)?$/iD', trim( $width ) );
 	}
 
 	/**
@@ -674,37 +998,38 @@ class Static_Site_Importer_Form_Seeder {
 	 *
 	 * @param array<string,mixed>            $form     Provider form manifest row.
 	 * @param array<int,array<string,mixed>> $controls Source control metadata in document order.
-	 * @return list<DOMElement>|null
+	 * @return array<int,DOMElement>|null Visible controls keyed by control index.
 	 */
 	private static function intrinsic_width_source_controls( array $form, array $controls ): ?array {
 		if ( ! class_exists( 'DOMDocument' ) || empty( $controls ) ) {
 			return null;
 		}
-		$candidates = array();
-		foreach ( $form['bindings'] ?? array() as $binding ) {
-			if ( 'form' === ( $binding['role'] ?? null ) ) {
-				$candidates[] = $binding['search_block_markup'] ?? null;
-			}
-		}
-		$candidates[] = $form['html'] ?? null;
-		foreach ( $candidates as $html ) {
-			if ( ! is_string( $html ) || ! preg_match( '/\b(?:size|cols)\s*=/i', $html ) ) {
-				continue;
-			}
+		// Hidden inputs have no width, and the plan lists them after the visible
+		// controls wherever the source put them: match the others in order.
+		$visible = array_filter( $controls, static fn ( array $control ): bool => 'input' !== ( $control['tag'] ?? '' ) || 'hidden' !== strtolower( trim( (string) ( $control['type'] ?? '' ) ) ) );
+		// A diagnostic copy can lack the attributes, so markup that states them goes first.
+		$markup = self::source_form_markup( $form );
+		$stated = array_filter( $markup, static fn ( string $html ): bool => 1 === preg_match( '/\b(?:size|cols)\s*=/i', $html ) );
+		foreach ( array_merge( $stated, array_diff_key( $markup, $stated ) ) as $html ) {
 			$document = new DOMDocument();
 			$document->loadHTML( '<?xml encoding="UTF-8">' . $html, LIBXML_NONET | LIBXML_NOERROR | LIBXML_NOWARNING );
 			$xpath  = new DOMXPath( $document );
 			$source = $xpath->query( '//form[count(//form) = 1]//*[self::input or self::textarea or self::button or self::select]' );
-			if ( false === $source || count( $controls ) !== $source->length ) {
+			$source = array_values( array_filter(
+				false === $source ? array() : iterator_to_array( $source, false ),
+				static fn ( $element ): bool => $element instanceof DOMElement && ( 'input' !== $element->tagName || 'hidden' !== strtolower( trim( $element->getAttribute( 'type' ) ) ) )
+			) );
+			if ( count( $visible ) !== count( $source ) ) {
 				continue;
 			}
 			$matched = array();
-			foreach ( $source as $index => $element ) {
-				$control = $controls[ $index ] ?? array();
-				if ( ! $element instanceof DOMElement || ( $control['tag'] ?? '' ) !== $element->tagName || ( $control['name'] ?? '' ) !== $element->getAttribute( 'name' ) || ( $control['id'] ?? '' ) !== $element->getAttribute( 'id' ) ) {
+			foreach ( array_keys( $visible ) as $position => $index ) {
+				$control = $visible[ $index ];
+				$element = $source[ $position ];
+				if ( ( $control['tag'] ?? '' ) !== $element->tagName || ( $control['name'] ?? '' ) !== $element->getAttribute( 'name' ) || ( $control['id'] ?? '' ) !== $element->getAttribute( 'id' ) ) {
 					continue 2;
 				}
-				$matched[] = $element;
+				$matched[ $index ] = $element;
 			}
 			return $matched;
 		}
@@ -736,13 +1061,20 @@ class Static_Site_Importer_Form_Seeder {
 	private static function map_control( Static_Site_Importer_Form_Plan_State $state, int $control_index, array $control ): void {
 		$form = $state->form;
 		if ( isset( $state->choice_pairs[ $control_index ] ) ) {
-			$carrier         = $state->controls[ $state->choice_pairs[ $control_index ] ];
-			$control         = array_merge( $carrier, array_intersect_key( $control, array_flip( array( 'label', 'label_class', 'required_text', 'required_indicator', 'description' ) ) ) );
-			$control['tag']  = 'select';
-			$control['type'] = 'select';
+			$carrier            = $state->controls[ $state->choice_pairs[ $control_index ] ];
+			$control            = array_merge( $carrier, array_intersect_key( $control, array_flip( array( 'label', 'label_class', 'required_text', 'required_indicator', 'description' ) ) ) );
+			$control['tag']     = 'select';
+			$control['type']    = 'select';
+			$control['options'] = self::shown_choice_options( $carrier['options'], $state->controls[ $control_index ] );
 			// The source carrier was hidden; its class cannot follow the new
 			// visitor-facing provider input.
 			unset( $control['class'] );
+		} elseif ( 'button' === ( $control['tag'] ?? null ) && 'combobox' === ( $control['role'] ?? null ) && ! isset( $control['choice_source_selector'] ) && ! empty( $control['options'] ) && is_array( $control['options'] ) ) {
+			// A script-drawn dropdown with no native select behind it: the
+			// producer read its choices from its own popup.
+			$control['options'] = self::shown_choice_options( $control['options'], $control );
+			$control['tag']     = 'select';
+			$control['type']    = 'select';
 		}
 		// The producer names the declaration that hides a control the reader
 		// never sees (a honeypot, or a conditional field only script reveals).
@@ -774,7 +1106,7 @@ class Static_Site_Importer_Form_Seeder {
 			return;
 		}
 		$choice_box                                        = null !== Static_Site_Importer_Form_Presentation_Descriptor::source_choice_label( $form, $control_index );
-		$state->presentation_descriptors[ $control_index ] = Static_Site_Importer_Jetpack_Form_Descriptor::presentation_descriptor( $state->scope, $control_index, $type, $state->presentation_roles[ $control_index ] ?? array(), isset( $control['label_classes'] ) || isset( $control['label_marker'] ), $choice_box, Static_Site_Importer_Form_Presentation_Descriptor::source_label_wraps_control( $form, $control_index ), Static_Site_Importer_Form_Presentation_Descriptor::source_label_row_carried_margins( $form, $control_index ) );
+		$state->presentation_descriptors[ $control_index ] = Static_Site_Importer_Jetpack_Form_Descriptor::presentation_descriptor( $state->scope, $control_index, $type, $state->presentation_roles[ $control_index ] ?? array(), isset( $control['label_classes'] ) || isset( $control['label_marker'] ), $choice_box, Static_Site_Importer_Form_Presentation_Descriptor::source_label_wraps_control( $form, $control_index ), Static_Site_Importer_Form_Presentation_Descriptor::source_label_row_carried_margins( $form, $control_index ), Static_Site_Importer_Form_Presentation_Descriptor::source_label_text_display( $form, $control_index ), $tag, Static_Site_Importer_Form_Presentation_Descriptor::source_inline_link_margin_block( $form, $control_index ), Static_Site_Importer_Form_Presentation_Descriptor::source_label_is_inline_line( $form, $control_index ) );
 		if ( isset( $state->suppressed_controls[ $control_index ] ) ) {
 			$state->record_suppressed( $control_index, isset( $state->choice_pairs[ $control_index ] ) ? 'choice_carrier' : 'radio_group_member' );
 			return;
@@ -821,6 +1153,19 @@ class Static_Site_Importer_Form_Seeder {
 			$state->record_handoff( $control_index, 'file_upload', 'jetpack_upload_endpoint_requires_connected_site_and_supported_plan' );
 			return;
 		}
+		if ( 'file' === $type && 'input' === $tag && ! empty( $control['accept'] ) && empty( $control['required'] ) && 'true' !== strtolower( trim( (string) ( $control['aria-required'] ?? $control['aria_required'] ?? '' ) ) ) ) {
+			// Jetpack's picker takes its own fixed types, so it would accept files the
+			// source refuses. The visitor can submit without an optional upload: leave
+			// it out by name. A required one still declines the form with its losses.
+			$state->skipped[]                  = 'file';
+			$state->unsupported_capabilities[] = array(
+				'capability'    => 'file_type_restriction',
+				'reason_code'   => 'jetpack_file_field_accepts_fixed_types',
+				'control_index' => $control_index,
+			);
+			$state->record_handoff( $control_index, 'file_type_restriction', 'jetpack_file_field_accepts_fixed_types' );
+			return;
+		}
 		if ( 'select' === $tag && ( in_array( $type, array( 'select-multiple', 'multiple' ), true ) || ! empty( $control['multiple'] ) ) ) {
 			// A multi-select narrowed to the provider's single dropdown would drop
 			// the source's multiple-selection behavior; that is an owner decision.
@@ -836,9 +1181,11 @@ class Static_Site_Importer_Form_Seeder {
 		$state->submit_presentation['control_carrier_classes'] = $control['control_carrier_classes'] ?? array();
 		// The caption is what the source button paints; a separately declared
 		// accessible name stays the button's name, not its visible text.
+		// An icon-only button paints no caption and is named apart from it, so
+		// its empty caption replaces the default rather than falling back to it.
 		$text               = Static_Site_Importer_Form_Field_Markup::control_caption( $control );
-		$state->submit_text = '' !== $text ? $text : $state->submit_text;
 		$accessible_name    = Static_Site_Importer_Form_Field_Markup::control_accessible_name( $control );
+		$state->submit_text = '' !== $text || '' !== $accessible_name ? $text : $state->submit_text;
 		if ( '' !== $accessible_name ) {
 			$state->submit_presentation['accessible_name'] = $accessible_name;
 		}
@@ -862,6 +1209,10 @@ class Static_Site_Importer_Form_Seeder {
 		$label = Static_Site_Importer_Form_Field_Markup::control_label( $control );
 		if ( ! isset( $state->submit_presentation['label_classes'] ) && ! isset( $state->submit_presentation['label_parts'] ) && isset( $label['parts'] ) ) {
 			$state->submit_presentation['label_parts'] = $label['parts'];
+		}
+		unset( $state->submit_presentation['label_image'] );
+		if ( isset( $label['image'] ) ) {
+			$state->submit_presentation['label_image'] = $label['image'];
 		}
 		// The provider emits every submit as a `<button>`; a retagged control
 		// carries the marker the projected stylesheet excludes with its tag.
@@ -917,6 +1268,43 @@ class Static_Site_Importer_Form_Seeder {
 	}
 
 	/**
+	 * The group options whose source hides the input behind a drawn box.
+	 *
+	 * @return array<int,true>
+	 */
+	private static function proxied_options( Static_Site_Importer_Form_Plan_State $state ): array {
+		$members = array_flip( array_merge( array(), ...array_column( $state->radio_option_groups, 'controls' ) ) );
+		return array_intersect_key( Static_Site_Importer_Form_Readable_Substitution::choice_proxies( $state->form['presentation_graph'] ?? array() ), $members );
+	}
+
+	/**
+	 * An option's width and flex in a source flex row, where the row's item can
+	 * be a wrapper around the label. The provider option takes that item's place.
+	 *
+	 * @param array<string,array<string,mixed>> $nodes Layout nodes by id.
+	 * @return array<string,string>|null Null when the label is the item itself.
+	 */
+	private static function option_item_size( array $nodes, ?string $row, int $index ): ?array {
+		if ( null === $row || 'flex' !== ( $nodes[ $row ]['layout']['display'] ?? null ) ) {
+			return null;
+		}
+		$item  = $nodes[ 'control-' . $index ]['parent'] ?? null;
+		$depth = 0;
+		while ( is_string( $item ) && ( $nodes[ $item ]['parent'] ?? null ) !== $row && $depth < 64 ) {
+			$item = $nodes[ $item ]['parent'] ?? null;
+			++$depth;
+		}
+		if ( ! is_string( $item ) || 'label' === ( $nodes[ $item ]['source']['tag'] ?? null ) ) {
+			return null;
+		}
+		$size = array_filter( array_intersect_key( $nodes[ $item ]['layout'] ?? array(), array_flip( array( 'width', 'flex' ) ) ), 'is_string' );
+		return $size + array(
+			'width' => 'auto',
+			'flex'  => '0 1 auto',
+		);
+	}
+
+	/**
 	 * The presentation of each native radio group on its provider options.
 	 *
 	 * The producer reports each source radio's own facts (its control role,
@@ -929,23 +1317,27 @@ class Static_Site_Importer_Form_Seeder {
 	 * @return array{descriptors:array<int,array<string,mixed>>,controls:array<int,array<string,mixed>>,control_containers:array<int,array<string,mixed>>}
 	 */
 	private static function radio_group_presentation( Static_Site_Importer_Form_Plan_State $state ): array {
-		$out  = array(
+		$out     = array(
 			'descriptors'        => array(),
 			'controls'           => array(),
 			'control_containers' => array(),
 		);
-		$rows = array();
-		foreach ( $state->form['presentation_graph']['controls'] ?? array() as $row ) {
+		$rows    = array();
+		$proxied = self::proxied_options( $state );
+		$graph   = Static_Site_Importer_Form_Readable_Substitution::choice_proxy_presentation( $state->form['presentation_graph'] ?? array(), $proxied );
+		foreach ( $graph['controls'] ?? array() as $row ) {
 			if ( is_array( $row ) && is_int( $row['index'] ?? null ) ) {
 				$rows[ $row['index'] ] = $row;
 			}
 		}
-		$layouts = array();
-		foreach ( $state->form['layout_graph']['nodes'] ?? array() as $node ) {
-			if ( is_array( $node ) && is_string( $node['id'] ?? null ) ) {
-				$layouts[ $node['id'] ] = $node['layout'] ?? null;
+		$checked = array();
+		foreach ( $graph['variants'] ?? array() as $variant ) {
+			if ( 'control' === ( $variant['role'] ?? null ) && 'checked' === ( $variant['condition']['state'] ?? null ) ) {
+				$checked[ $variant['index'] ] = true;
 			}
 		}
+		$nodes      = array_column( $state->form['layout_graph']['nodes'] ?? array(), null, 'id' );
+		$layouts    = array_map( static fn( array $node ): mixed => $node['layout'] ?? null, $nodes );
 		$properties = array_keys( Static_Site_Importer_Form_Presentation_Overlay::positioned_control_presentation_property_keys() );
 		$descriptor = static fn(): array => array(
 			'has_presentation'   => true,
@@ -1026,8 +1418,12 @@ class Static_Site_Importer_Form_Seeder {
 				}
 				$hook                         = Static_Site_Importer_Form_Presentation_Descriptor::presentation_node_class( $state->scope, $index, 'option' );
 				$out['descriptors'][ $index ] = $out['descriptors'][ $index ] ?? $descriptor();
+				$item                         = self::option_item_size( $nodes, $group['row'], $index );
+				if ( null !== $item && isset( $row['label'] ) ) {
+					$row['label']['styles'] = $item + array_diff_key( $row['label']['styles'], array_flip( array( 'flex_basis', 'flex_grow', 'flex_shrink' ) ) );
+				}
 				if ( isset( $row['control'] ) ) {
-					$out['descriptors'][ $index ]['destinations'][] = array(
+					$input = array(
 						'part'       => 'radio_option_input',
 						'role'       => 'control',
 						'selector'   => '.' . $state->scope . ' .' . $hook . ' > input',
@@ -1037,6 +1433,32 @@ class Static_Site_Importer_Form_Seeder {
 						// The editor option renders its stand-in radio first, as the front end does.
 						'editor'     => array( 'selector' => '{scope} .' . $hook . ' > input.jetpack-option__type' ),
 					);
+					$out['descriptors'][ $index ]['destinations'][] = isset( $proxied[ $index ] ) ? Static_Site_Importer_Form_Readable_Substitution::choice_proxy_destination( $input ) : $input;
+				}
+				// The option states the selection its source shows by other means
+				// than the input, and the focus a hidden input cannot show.
+				$option = '.' . $state->scope . ' .' . $hook;
+				$states = array();
+				if ( isset( $proxied[ $index ] ) && 'radio' === ( $state->form['controls'][ $index ]['type'] ?? null ) ) {
+					// The provider draws its own ring over the radio, on top of the source's.
+					$states[ $option . ' > input::before' ] = array( 'display' => 'none' );
+				}
+				if ( isset( $proxied[ $index ] ) && ! isset( $checked[ $index ] ) ) {
+					$states[ $option . ' > input:checked' ] = array( 'background' => 'currentcolor' );
+				} elseif ( Static_Site_Importer_Form_Readable_Substitution::paints_a_frame( $row['label']['styles'] ?? array() ) && self::is_visually_hidden_control_declaration( $row['control']['styles'] ?? array() ) ) {
+					$states[ $option . ':has(> input:checked)' ]       = array( 'box-shadow' => 'inset 0 0 0 2px currentcolor' );
+					$states[ $option . ':has(> input:focus-visible)' ] = array( 'outline' => '2px solid currentcolor' );
+				}
+				foreach ( $states as $selector => $resets ) {
+					$out['descriptors'][ $index ]['destinations'][] = array(
+						'part'       => 'choice_option_state',
+						'role'       => isset( $proxied[ $index ] ) ? 'control' : 'label',
+						'selector'   => $selector,
+						'properties' => array(),
+						'resets'     => $resets,
+						'priority'   => 'important',
+						'editor'     => array( 'drop' => true ),
+					);
 				}
 				if ( isset( $row['label'] ) ) {
 					$out['descriptors'][ $index ]['destinations'][] = array(
@@ -1044,7 +1466,8 @@ class Static_Site_Importer_Form_Seeder {
 						'role'       => 'label',
 						'selector'   => '.' . $state->scope . ' .' . $hook,
 						'properties' => array_values( array_diff( $properties, Static_Site_Importer_Form_Presentation_Overlay::choice_paint_property_keys() ) ),
-						'resets'     => array(),
+						// The provider bolds every label; the source option inherits its weight.
+						'resets'     => array( 'font-weight' => 'inherit' ),
 						'priority'   => 'important',
 						// The editor option is the option block, which carries the same class.
 						'editor'     => array( 'selector' => '{scope} .' . $hook ),
@@ -1057,9 +1480,9 @@ class Static_Site_Importer_Form_Seeder {
 	}
 
 	/**
-	 * The source fieldset the provider radio field stands for: the labelled
-	 * fieldset (its legend names the field) whose only controls are the
-	 * group's radios. The provider renders that fieldset itself, so its box
+	 * The source fieldset the provider choice field stands for: the named
+	 * fieldset (its legend or accessible name is the field's label) whose only
+	 * controls are the group's choices. The provider renders that fieldset itself, so its box
 	 * belongs on the provider fieldset (radio_fieldset_box()).
 	 *
 	 * @param array<string,mixed> $form    Producer form.
@@ -1080,7 +1503,7 @@ class Static_Site_Importer_Form_Seeder {
 		$expected = $members;
 		sort( $expected );
 		foreach ( $nodes as $node ) {
-			if ( ! is_array( $node ) || 'wrapper' !== ( $node['kind'] ?? null ) || 'fieldset' !== ( $node['tag'] ?? null ) || 'labelled_group' !== ( $node['fieldset_semantics'] ?? null ) || ! is_string( $node['id'] ?? null ) ) {
+			if ( ! is_array( $node ) || 'wrapper' !== ( $node['kind'] ?? null ) || 'fieldset' !== ( $node['tag'] ?? null ) || ( 'labelled_group' !== ( $node['fieldset_semantics'] ?? null ) && ! Static_Site_Importer_Form_Field_Markup::is_named_group( $node ) ) || ! is_string( $node['id'] ?? null ) ) {
 				continue;
 			}
 			$held = array();
@@ -1339,6 +1762,15 @@ class Static_Site_Importer_Form_Seeder {
 		}
 		if ( 'jetpack/field-telephone' === ( $field_block['name'] ?? '' ) && 0 < $control_index && Static_Site_Importer_Form_Field_Markup::is_provider_auxiliary_button( $state->controls, $control_index - 1 ) ) {
 			$field_block['attrs'] = Static_Site_Importer_Form_Field_Markup::with_country_selector( $field_block['attrs'], $state->controls[ $control_index - 1 ] );
+			// A field with a default country shows its flag from the start.
+			$icon = isset( $field_block['attrs']['default'] ) ? null : Static_Site_Importer_Jetpack_Form_Presentation::phone_country_icon( is_array( $state->form['presentation_graph'] ?? null ) ? $state->form['presentation_graph'] : array(), $control_index - 1 );
+			$hook = array_values( array_filter( array_column( $control_phone_destinations, 'class' ), static fn( string $class_name ): bool => str_ends_with( $class_name, '-destination-prefix' ) ) );
+			if ( null !== $icon && array() !== $hook ) {
+				$state->phone_country_icons[ $hook[0] ] = array(
+					'trigger' => $control_index - 1,
+					'icon'    => $icon,
+				);
+			}
 		}
 		$state->field_blocks[ $control_index ] = $field_block;
 		$state->mapped_types[]                 = $field_block['name'];
@@ -1669,13 +2101,57 @@ class Static_Site_Importer_Form_Seeder {
 			}
 			$carrier_index = $index + 1;
 			$carrier       = $controls[ $carrier_index ] ?? null;
-			if ( ! is_array( $carrier ) || 'select' !== ( $carrier['tag'] ?? null ) || ( $carrier['selector'] ?? null ) !== $trigger['choice_source_selector'] || ( $parents[ $carrier_index ] ?? null ) !== $parents[ $index ] || isset( $used[ $carrier_index ] ) || empty( $carrier['options'] ) || ! isset( $trigger['options'] ) || $carrier['options'] !== $trigger['options'] ) {
+			if ( ! is_array( $carrier ) || 'select' !== ( $carrier['tag'] ?? null ) || ( $carrier['selector'] ?? null ) !== $trigger['choice_source_selector'] || ( $parents[ $carrier_index ] ?? null ) !== $parents[ $index ] || isset( $used[ $carrier_index ] ) || empty( $carrier['options'] ) || ! isset( $trigger['options'] ) || self::unselected_options( $carrier['options'] ) !== self::unselected_options( $trigger['options'] ) ) {
 				continue;
 			}
 			$pairs[ $index ]        = $carrier_index;
 			$used[ $carrier_index ] = true;
 		}
 		return $pairs;
+	}
+
+	/**
+	 * A choice list without its selection. A hidden carrier with no authored
+	 * selection reports its first option as selected; its trigger does not.
+	 *
+	 * @param array<int,mixed> $options Producer option rows.
+	 * @return array<int,mixed>
+	 */
+	private static function unselected_options( array $options ): array {
+		return array_map( static fn( $option ) => is_array( $option ) ? array_diff_key( $option, array( 'selected' => true ) ) : $option, $options );
+	}
+
+	/**
+	 * The carrier's options with the selection its visible trigger shows: the
+	 * option the trigger names, or the trigger's own text as an unanswered prompt.
+	 *
+	 * @param array<int,mixed>    $options Carrier option rows.
+	 * @param array<string,mixed> $trigger Visible choice trigger.
+	 * @return array<int,mixed>
+	 */
+	private static function shown_choice_options( array $options, array $trigger ): array {
+		// `text` is the accessible name; the producer adds `visible_text` when the trigger shows something else.
+		$text = $trigger['visible_text'] ?? $trigger['text'] ?? '';
+		$text = is_string( $text ) ? trim( $text ) : '';
+		if ( '' === $text || array() !== array_filter( $trigger['options'], static fn( $option ): bool => is_array( $option ) && ! empty( $option['selected'] ) ) ) {
+			return $options;
+		}
+		$options = self::unselected_options( $options );
+		$shown   = array_search( $text, array_map( static fn( $option ): string => is_array( $option ) ? trim( (string) ( $option['label'] ?? '' ) ) : '', $options ), true );
+		if ( false !== $shown ) {
+			$options[ $shown ]['selected'] = true;
+			return $options;
+		}
+		array_unshift(
+			$options,
+			array(
+				'label'       => $text,
+				'value'       => '',
+				'selected'    => true,
+				'placeholder' => true,
+			)
+		);
+		return $options;
 	}
 
 	/**
@@ -1686,6 +2162,10 @@ class Static_Site_Importer_Form_Seeder {
 	 * box. The provider emits its own native control and does not reproduce that
 	 * sibling, so those declarations would hide the only remaining control. Detection
 	 * reads declared styles only; a measured box is not evidence. Label roles stay.
+	 *
+	 * An option of a provider choice group keeps its place under the source row,
+	 * so the row still lays the options out. It also stays hidden when its label
+	 * paints the choice itself: the provider option takes that label's paint.
 	 *
 	 * @param array<string,mixed> $form     Provider form manifest row.
 	 * @param array<int,mixed>    $controls Normalized controls list.
@@ -1718,6 +2198,16 @@ class Static_Site_Importer_Form_Seeder {
 				'controls' => $controls,
 			);
 		}
+		$options = array();
+		foreach ( Static_Site_Importer_Form_Field_Markup::labelled_radio_groups( $form, $controls )['groups'] as $group ) {
+			$options += array_flip( $group['radio_members'] );
+		}
+		$painted = array();
+		foreach ( $form['presentation_graph']['controls'] ?? array() as $row ) {
+			if ( isset( $row['index'], $options[ $row['index'] ] ) && ! isset( $row['control_proxy'] ) && Static_Site_Importer_Form_Readable_Substitution::paints_a_frame( $row['label']['styles'] ?? array() ) ) {
+				$painted[ $row['index'] ] = true;
+			}
+		}
 		foreach ( array_keys( $hidden ) as $index ) {
 			if ( isset( $controls[ $index ] ) && is_array( $controls[ $index ] ) ) {
 				unset( $controls[ $index ]['class'] );
@@ -1729,14 +2219,14 @@ class Static_Site_Importer_Form_Seeder {
 		if ( is_array( $form['presentation_graph']['controls'] ?? null ) ) {
 			$kept_controls = array();
 			foreach ( $form['presentation_graph']['controls'] as $row ) {
-				if ( ! is_array( $row ) || ! isset( $hidden[ $row['index'] ?? null ] ) ) {
+				if ( ! is_array( $row ) || ! isset( $hidden[ $row['index'] ?? null ] ) || isset( $painted[ $row['index'] ] ) ) {
 					$kept_controls[] = $row;
 					continue;
 				}
 				unset( $row['control'] );
-				if ( isset( $row['control_proxy'] ) && 'checkbox' === ( $form['controls'][ $row['index'] ]['type'] ?? null ) ) {
+				if ( isset( $row['control_proxy'] ) && ( isset( $options[ $row['index'] ] ) || 'checkbox' === ( $form['controls'][ $row['index'] ]['type'] ?? null ) ) ) {
 					// The producer reports the box that sibling paints: the provider
-					// checkbox keeps a control role and is drawn as that box instead.
+					// checkbox or option keeps a control role and is drawn as that box instead.
 					$row['control'] = array(
 						'styles'     => array(),
 						'provenance' => array(),
@@ -1752,19 +2242,26 @@ class Static_Site_Importer_Form_Seeder {
 			$form['presentation_graph']['variants'] = array_values(
 				array_filter(
 					$form['presentation_graph']['variants'],
-					static fn ( $variant ): bool => ! is_array( $variant ) || 'control' !== ( $variant['role'] ?? null ) || ! isset( $hidden[ $variant['index'] ?? null ] )
+					static fn ( $variant ): bool => ! is_array( $variant ) || 'control' !== ( $variant['role'] ?? null ) || ! isset( $hidden[ $variant['index'] ?? null ] ) || isset( $painted[ $variant['index'] ] )
 				)
 			);
 		}
 		if ( is_array( $form['layout_graph']['nodes'] ?? null ) ) {
+			foreach ( $form['layout_graph']['nodes'] as &$node ) {
+				// The option keeps its place only; the hidden box is not the field's.
+				if ( is_array( $node ) && 1 === preg_match( '/^control-([0-9]+)$/D', (string) ( $node['id'] ?? '' ), $match ) && isset( $hidden[ (int) $match[1] ], $options[ (int) $match[1] ] ) ) {
+					$node['layout'] = array();
+				}
+			}
+			unset( $node );
 			$form['layout_graph']['nodes'] = array_values(
 				array_filter(
 					$form['layout_graph']['nodes'],
-					static function ( $node ) use ( $hidden ): bool {
+					static function ( $node ) use ( $hidden, $options ): bool {
 						if ( ! is_array( $node ) || ! is_string( $node['id'] ?? null ) || 1 !== preg_match( '/^control-([0-9]+)$/D', $node['id'], $match ) ) {
 							return true;
 						}
-						return ! isset( $hidden[ (int) $match[1] ] );
+						return ! isset( $hidden[ (int) $match[1] ] ) || isset( $options[ (int) $match[1] ] );
 					}
 				)
 			);

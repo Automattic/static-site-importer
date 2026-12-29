@@ -26,21 +26,24 @@ const SURFACES = {
 		form: 'main form',
 		parentBox: 'main > div',
 		controls: 'form :is(input:not([type="hidden"]), select, textarea, button[type="submit"])',
+		choices: 'label:has(> input[type="checkbox"])',
 	},
 	front: {
 		form: '.wp-block-jetpack-contact-form > .wp-block-group',
 		parentBox: '#ssi-role-root > div:not([class*="ssi-form-"])',
 		controls: '[data-jp-field-id] :is(input:not([type="hidden"]):not(.jetpack-combobox-search), select, textarea), .wp-block-button__link',
+		choices: 'label.grunion-field-label.checkbox',
 	},
 	editor: {
 		form: '[data-type="jetpack/contact-form"] [data-type="core/group"]',
 		parentBox: '#ssi-role-root > div:not([data-type])',
 		controls: ':is([data-type="jetpack/input"], [data-type="jetpack/phone-input"], input.jetpack-field-option__checkbox, [data-type="core/button"] .wp-block-button__link)',
+		choices: '.jetpack-field-option__label-wrapper > .rich-text',
 	},
 };
 
 /** In-page: the form box and each control box, relative to the form's origin. */
-function measure( { form, controls, parentBox } ) {
+function measure( { form, controls, parentBox, choices } ) {
 	const root = document.querySelector( form );
 	if ( ! root ) {
 		return null;
@@ -49,6 +52,14 @@ function measure( { form, controls, parentBox } ) {
 	const box = ( node ) => {
 		const rect = node.getBoundingClientRect();
 		return { left: rect.left - origin.left, top: rect.top - origin.top, width: rect.width, height: rect.height };
+	};
+	// A checkbox paints its own box per surface; its corners are not authored.
+	const corners = ( node ) => {
+		if ( node.matches( '[type="checkbox"]' ) ) {
+			return {};
+		}
+		const style = getComputedStyle( node );
+		return Object.fromEntries( [ 'TopLeft', 'TopRight', 'BottomRight', 'BottomLeft' ].map( ( corner ) => [ `radius${ corner }`, parseFloat( style[ `border${ corner }Radius` ] ) ] ) );
 	};
 	// Decorative images inside the form (a field's leading icon): their box,
 	// and whether they paint at their own centre rather than under a sibling.
@@ -60,8 +71,24 @@ function measure( { form, controls, parentBox } ) {
 	// The source parent the case wraps the form in: its box, relative to the
 	// form, shows whether the form's vertical margins still collapse through it.
 	const parent = document.querySelector( parentBox );
+	// Copy the page keeps beside the provider form sits where it sat in the source.
+	const copy = document.querySelector( '.terms' );
+	const beside = copy ? { copyLeft: copy.getBoundingClientRect().left - origin.left, copyTop: copy.getBoundingClientRect().top - origin.top } : {};
 	const placement = parent ? { parentTop: parent.getBoundingClientRect().top - origin.top, parentHeight: parent.getBoundingClientRect().height } : {};
-	return { form: { width: origin.width, height: origin.height, ...placement }, controls: [ ...document.querySelectorAll( controls ) ].map( box ), decorations };
+	// Where a single checkbox's text starts, and where its last line ends.
+	const choiceTexts = [ ...document.querySelectorAll( choices ) ].map( ( node ) => {
+		const walker = document.createTreeWalker( node, NodeFilter.SHOW_TEXT, ( text ) => text.data.trim() ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_SKIP );
+		const first = walker.nextNode();
+		const start = document.createRange();
+		start.setStart( first, first.data.search( /\S/ ) );
+		start.setEnd( first, first.data.search( /\S/ ) + 1 );
+		const all = document.createRange();
+		all.setStart( first, first.data.search( /\S/ ) );
+		all.setEndAfter( node.lastChild );
+		const from = start.getBoundingClientRect();
+		return { left: from.left - origin.left, top: from.top - origin.top, bottom: all.getBoundingClientRect().bottom - origin.top };
+	} );
+	return { choiceTexts, form: { width: origin.width, height: origin.height, ...placement, ...beside }, controls: [ ...document.querySelectorAll( controls ) ].map( ( node ) => ( { ...box( node ), ...corners( node ) } ) ), decorations };
 }
 
 /** Differences over the tolerance between two surfaces' boxes. */
@@ -80,6 +107,8 @@ function differences( expected, actual ) {
 		return out;
 	}
 	expected.controls.forEach( ( control, index ) => compare( `control ${ index }`, control, actual.controls[ index ] ) );
+	assert.equal( actual.choiceTexts.length, expected.choiceTexts.length, 'every single checkbox keeps its text' );
+	expected.choiceTexts.forEach( ( text, index ) => compare( `choice text ${ index }`, text, actual.choiceTexts[ index ] ) );
 	if ( expected.decorations && actual.decorations ) {
 		if ( expected.decorations.length !== actual.decorations.length ) {
 			out.push( `decoration count: ${ expected.decorations.length } vs ${ actual.decorations.length }` );
@@ -113,7 +142,8 @@ test( 'imported forms keep the source form geometry on the front end and in the 
 						assert.ok( slots.length, `${ form.name } ${ surface }: submit keeps its required buttons parent` );
 						assert.ok( slots.every( ( display ) => display === 'contents' ), `${ form.name } ${ surface }: the required parent does not introduce a source layout box` );
 					}
-					boxes[ surface ] = await page.evaluate( measure, SURFACES[ surface ] );
+					const selectors = 'source' === surface && form.sourceForm ? { ...SURFACES.source, form: form.sourceForm } : SURFACES[ surface ];
+					boxes[ surface ] = await page.evaluate( measure, selectors );
 				}
 				results.push( { form: form.name, width, boxes } );
 			}
@@ -143,7 +173,8 @@ test( 'imported forms keep the source form geometry on the front end and in the 
 			const editor = editorParity[ form ] ? { ...boxes.editor, decorations: undefined } : null;
 			assert.deepEqual( [
 				...differences( boxes.source, boxes.front ).map( ( line ) => `front ${ line }` ),
-				...( editor ? differences( { ...boxes.front, decorations: undefined }, editor ).map( ( line ) => `editor ${ line }` ) : [] ),
+				// Jetpack's editor renders no space between the checkbox and its text.
+				...( editor ? differences( { ...boxes.front, decorations: undefined, choiceTexts: boxes.front.choiceTexts.map( ( { top, bottom } ) => ( { top, bottom } ) ) }, editor ).map( ( line ) => `editor ${ line }` ) : [] ),
 			], [] );
 		} );
 	}

@@ -26,7 +26,9 @@ require_once __DIR__ . '/class-static-site-importer-woo-product-seeder.php';
  * - the `description` slot shows the product's live description;
  * - the `add_to_cart` slot keeps the source control and wires it to
  *   WooCommerce's AJAX add-to-cart;
- * - every other slot renders the current product's own source block.
+ * - every other slot shows what the source showed for the current product: the
+ *   template block filled with live values when that reproduces it, otherwise
+ *   the product's own source block with the owner's design edits applied.
  *
  * The source grid wrapper stays, minus the attributes its script used to
  * redraw the cards. The plan supplies transport classes and CSS for the native
@@ -69,6 +71,7 @@ final class Static_Site_Importer_Woo_Product_Grid_Materializer {
 			'rollback_callback'        => array( self::class, 'rollback' ),
 			'binding_callback'         => array( self::class, 'binding_block_markup' ),
 			'classic_binding_callback' => array( self::class, 'binding_classic_render' ),
+			'binding_receipt_callback' => array( self::class, 'decorate_binding_receipt' ),
 			'report_callback'          => array( self::class, 'new_report' ),
 			'dependencies'             => array(
 				array(
@@ -103,6 +106,7 @@ final class Static_Site_Importer_Woo_Product_Grid_Materializer {
 				'error'   => 0,
 			),
 			'product_grids' => array(),
+			'rollback'      => array( 'menu_order' => array() ),
 		);
 	}
 
@@ -126,6 +130,7 @@ final class Static_Site_Importer_Woo_Product_Grid_Materializer {
 		if ( ! $available ) {
 			$report['reason'] = 'woocommerce_inactive';
 		}
+		$largest = null;
 		foreach ( $grids as $grid ) {
 			$reason = $available ? '' : 'woocommerce_inactive';
 			if ( '' === $reason && null === self::retirable_hooks( $grid['bindings'][0]['superseded_runtime_selectors'] ?? array() ) ) {
@@ -142,19 +147,58 @@ final class Static_Site_Importer_Woo_Product_Grid_Materializer {
 				static fn( string $value ): bool => '' !== $value
 			);
 			++$report['counts'][ $status ];
+			if ( 'mapped' === $status && ( null === $largest || count( $grid['items'] ?? array() ) > count( $largest['items'] ?? array() ) ) ) {
+				$largest = $grid;
+			}
+		}
+		// The largest grid becomes the shop archive, which WooCommerce sorts by
+		// menu order, then title. A listing that already ordered the catalog wins.
+		if ( null !== $largest && ! self::has_ordered_products( $largest ) ) {
+			$report['rollback']['menu_order'] = Static_Site_Importer_Woo_Product_Listing_Materializer::apply_source_order( $largest );
 		}
 		return $report;
 	}
 
 	/**
-	 * The loop reads seeded products; this adapter created nothing to restore.
+	 * Whether any product of a grid already has a catalog position.
+	 *
+	 * @param array<string,mixed> $grid Grid entity.
+	 */
+	private static function has_ordered_products( array $grid ): bool {
+		foreach ( is_array( $grid['items'] ?? null ) ? $grid['items'] : array() as $item ) {
+			$slug    = is_array( $item ) ? sanitize_title( (string) ( $item['product'] ?? '' ) ) : '';
+			$product = '' === $slug ? null : get_page_by_path( $slug, OBJECT, 'product' );
+			if ( $product instanceof WP_Post && 0 !== (int) $product->menu_order ) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/**
+	 * Restore product ordering; the loop itself created nothing.
 	 *
 	 * @param array<string,mixed> $report Import report.
 	 * @return array<string,mixed> Rollback status.
 	 */
 	public static function rollback( array $report ): array {
-		unset( $report );
-		return array( 'status' => 'rolled_back' );
+		$failures = Static_Site_Importer_Woo_Product_Listing_Materializer::restore_order( $report );
+		return array() === $failures ? array( 'status' => 'rolled_back' ) : array(
+			'status'   => 'partial',
+			'failures' => $failures,
+		);
+	}
+
+	/**
+	 * Carry the grid's size, which decides the page the shop archive shows.
+	 *
+	 * @param array<string,mixed> $record Binding receipt.
+	 * @param array<string,mixed> $entity Grid entity.
+	 * @return array<string,mixed> Binding receipt.
+	 */
+	public static function decorate_binding_receipt( array $record, array $entity ): array {
+		$record['archive_product_count'] = count( is_array( $entity['items'] ?? null ) ? $entity['items'] : array() );
+		return $record;
 	}
 
 	/**
@@ -362,7 +406,32 @@ final class Static_Site_Importer_Woo_Product_Grid_Materializer {
 			}
 		}
 		self::mark_card_images( $card );
-		return serialize_block( $card );
+		return serialize_block( self::as_item_content( $card ) );
+	}
+
+	/**
+	 * Save a source list-item card as the content of WooCommerce's own `li`.
+	 *
+	 * The product template prints an `li` around every card. A second `li`
+	 * directly inside it is invalid: the browser closes the first one, and the
+	 * card becomes a child of WooCommerce's list, whose `> li` rules then set
+	 * its width and margin. The card keeps its classes, including the plan's
+	 * source-tag marker that carries the source's `li` rules.
+	 *
+	 * @param array<string,mixed> $card Parsed card block.
+	 * @return array<string,mixed> Card block whose element may sit in an `li`.
+	 */
+	private static function as_item_content( array $card ): array {
+		$last = count( $card['innerContent'] ) - 1;
+		if ( 'core/group' !== $card['blockName'] || 'li' !== ( $card['attrs']['tagName'] ?? '' ) || ! is_string( $card['innerContent'][0] ?? null ) || ! is_string( $card['innerContent'][ $last ] ) ) {
+			return $card;
+		}
+		// `div` is the group block's default element, so it is not an attribute.
+		unset( $card['attrs']['tagName'] );
+		$card['innerContent'][0]       = (string) preg_replace( '/^(\s*<)li(?=[\s>])/i', '${1}div', $card['innerContent'][0] );
+		$card['innerContent'][ $last ] = (string) preg_replace( '/<\/li>(\s*)$/i', '</div>${1}', $card['innerContent'][ $last ] );
+		$card['innerHTML']             = implode( '', array_filter( $card['innerContent'], 'is_string' ) );
+		return $card;
 	}
 
 	/** Scope link-box sizing to native images inside imported cards. */
@@ -427,6 +496,13 @@ final class Static_Site_Importer_Woo_Product_Grid_Materializer {
 			if ( $linked && array_key_exists( 'isLink', $replacement['attrs'] ?? array() ) ) {
 				$replacement['attrs']['isLink'] = false;
 			}
+			if ( 'woocommerce/product-image' === $replacement['blockName'] && ! isset( $replacement['attrs']['aspectRatio'] ) ) {
+				$ratio = self::shared_image_ratio( array_column( array_column( $items, (string) ( $slot['id'] ?? '' ) ), 'markup' ) );
+				if ( '' !== $ratio ) {
+					$replacement['attrs']['aspectRatio'] = $ratio;
+					$replacement['attrs']['scale']       = 'contain';
+				}
+			}
 			$node = $replacement;
 			return true;
 		}
@@ -456,10 +532,90 @@ final class Static_Site_Importer_Woo_Product_Grid_Materializer {
 				if ( '' !== $source_name ) {
 					$marker['template']['name'] = $source_name;
 				}
+				if ( ! $marker['optional'] && self::is_live( $source_markup, $marker['template'], $marker['values'] ) ) {
+					$marker['values'] = array();
+				}
 			}
+		}
+		// The control's own words can name the template product ("Add Mug to bag").
+		if ( 'add_to_cart' === $marker['role'] && $template_id ) {
+			$product            = function_exists( 'wc_get_product' ) ? wc_get_product( $template_id ) : null;
+			$marker['template'] = array(
+				'product_id' => $template_id,
+				'name'       => '' === $source_name && $product instanceof WC_Product ? $product->get_name() : $source_name,
+				'price'      => $product instanceof WC_Product ? $product->get_price() : '',
+			);
 		}
 		$node['attrs']['metadata'][ Static_Site_Importer_Product_Grid_Runtime::SLOT_KEY ] = $marker;
 		return true;
+	}
+
+	/**
+	 * Whether the template block, filled from each live product, is exactly
+	 * what the source showed for it. Such a slot saves no copy per product, so
+	 * it follows both the owner's edits and later catalog changes. One product
+	 * cannot tell a live value from fixed text.
+	 *
+	 * @param string              $source   Template slot markup.
+	 * @param array<string,mixed> $template Recorded template values.
+	 * @param array<array-key,string> $values Product id => captured markup.
+	 */
+	private static function is_live( string $source, array $template, array $values ): bool {
+		if ( count( $values ) < 2 || ! function_exists( 'wc_get_product' ) ) {
+			return false;
+		}
+		foreach ( $values as $product_id => $markup ) {
+			$product = wc_get_product( (int) $product_id );
+			$block   = self::single_block( $markup );
+			if ( ! $product instanceof WC_Product || null === $block || Static_Site_Importer_Product_Grid_Runtime::render_live( $source, $template, $product ) !== serialize_block( $block ) ) {
+				return false;
+			}
+		}
+		return true;
+	}
+
+	/**
+	 * The one ratio every captured card image was drawn at, or ''.
+	 *
+	 * A store that pads each card image to one canvas needs no crop in its CSS:
+	 * the images stand at their natural height and still line up. WooCommerce
+	 * draws the product's own image instead, often the unpadded rendition from
+	 * the product page, so the shared shape has to be stated on the block. One
+	 * card proves nothing about its siblings, and an image the source sized or
+	 * cropped itself already carries its own box.
+	 *
+	 * @param array<int,mixed> $markups Captured image markup per product.
+	 * @return string CSS ratio such as `4/3`.
+	 */
+	private static function shared_image_ratio( array $markups ): string {
+		$width  = 0;
+		$height = 0;
+		foreach ( $markups as $markup ) {
+			$image = self::single_block( (string) $markup );
+			$attrs = $image['attrs'] ?? array();
+			$size  = $attrs['metadata']['blocksEngineIntrinsicSize'] ?? array();
+			$tags  = new WP_HTML_Tag_Processor( $image['innerHTML'] ?? '' );
+			if ( 'core/image' !== ( $image['blockName'] ?? '' ) || isset( $attrs['aspectRatio'] ) || isset( $attrs['scale'] ) || isset( $attrs['height'] )
+				|| ! is_int( $size['width'] ?? null ) || ! is_int( $size['height'] ?? null ) || $size['width'] < 1 || $size['height'] < 1
+				|| ! $tags->next_tag( array( 'tag_name' => 'img' ) ) || ! preg_match( '/(?:^|;)\s*height\s*:\s*auto\s*(?:;|$)/i', (string) $tags->get_attribute( 'style' ) ) ) {
+				return '';
+			}
+			$width  = $width ? $width : $size['width'];
+			$height = $height ? $height : $size['height'];
+			// A rendition's pixel rounding is not another shape.
+			if ( abs( $size['width'] * $height / ( $size['height'] * $width ) - 1 ) > 0.01 ) {
+				return '';
+			}
+		}
+		if ( count( $markups ) < 2 ) {
+			return '';
+		}
+		$divisor = $width;
+		$rest    = $height;
+		while ( $rest ) {
+			list( $divisor, $rest ) = array( $rest, $divisor % $rest );
+		}
+		return ( $width / $divisor ) . '/' . ( $height / $divisor );
 	}
 
 	/**

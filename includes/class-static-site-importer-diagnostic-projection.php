@@ -379,6 +379,25 @@ final class Static_Site_Importer_Diagnostic_Projection {
 		$editor_invalid_count   = is_int( $editor_validation['invalid_block_count'] ?? null ) ? $editor_validation['invalid_block_count'] : 0;
 		$design_system_summary  = isset( $report['materialization_receipt']['design_system_summary'] ) && is_string( $report['materialization_receipt']['design_system_summary'] ) ? $report['materialization_receipt']['design_system_summary'] : '';
 
+		// Keep specific findings first in the bounded response. Repeating the same
+		// advice for every page consumes the shared budget before diagnostics.
+		$page_checks = array();
+		foreach ( $diagnostics as $index => $row ) {
+			if ( 'source_interactivity_unreproduced' === ( $row['type'] ?? null ) ) {
+				$page_checks[] = $row;
+				unset( $diagnostics[ $index ] );
+			}
+		}
+		$warnings = $diagnostics;
+		if ( $page_checks ) {
+			$diagnostics = array_merge( $diagnostics, $page_checks );
+			$check       = $page_checks[0];
+			if ( count( $page_checks ) > 1 ) {
+				$check['message'] = sprintf( 'Check interactions on %d pages before publishing. See the full import report for all affected pages.', count( $page_checks ) );
+			}
+			$warnings[] = $check;
+		}
+
 		$reasons = is_array( $quality['failure_reasons'] ?? null ) ? array_values( $quality['failure_reasons'] ) : array();
 		$summary = array(
 			'schema'                                  => 'static-site-importer/import-metrics/v1',
@@ -426,7 +445,7 @@ final class Static_Site_Importer_Diagnostic_Projection {
 			'loss_count'                              => array_sum( Static_Site_Importer_Diagnostic_Loss_Classes::loss_counts( $diagnostics ) ),
 			'loss_counts'                             => Static_Site_Importer_Diagnostic_Loss_Classes::loss_counts( $diagnostics ),
 			'omitted_page_count'                      => count( Static_Site_Importer_Diagnostic_Loss_Classes::omitted_page_paths( $diagnostics ) ),
-			'warning_summaries'                       => self::compact_import_report_diagnostic_summaries_by_severity( $diagnostics, 'warning' ),
+			'warning_summaries'                       => self::compact_import_report_diagnostic_summaries_by_severity( $warnings, 'warning' ),
 			'error_summaries'                         => self::compact_import_report_diagnostic_summaries_by_severity( $diagnostics, 'error' ),
 			'diagnostics'                             => self::compact_import_report_diagnostics( $diagnostics ),
 		);

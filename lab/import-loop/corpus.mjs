@@ -9,8 +9,9 @@ import { parseArgs } from 'node:util';
 import { captureRoutes } from './checks.mjs';
 import { compareInvocation, visualCells } from './visual.mjs';
 import { assertClientBrowser, installClient } from './playwright.mjs';
+import { logSourceObservations } from './source-observations.mjs';
 import { classCounts, visualScoreRegressed } from './progress.mjs';
-import { mergeRuns, metricRegressions, metricUnmeasured, routeCss, siteStructure } from './corpus-metrics.mjs';
+import { mergeRuns, metricRegressions, metricUnmeasured, phpMatches, routeCss, siteStructure } from './corpus-metrics.mjs';
 import { routeWeight, siteImportTime } from './performance.mjs';
 import { captureProvenance } from './provenance.mjs';
 import { STUDIO_WP, deleteSite, stopSite, useWordPress, wordpressVersion } from './studio.mjs';
@@ -63,8 +64,9 @@ function run(command, args, env = process.env, timeout = 30 * 60_000, log) {
     child.on('close', status => resolve({ status, stdout, stderr, timedOut: child.killed }));
   });
 }
-async function checked(command, args, env) {
-  const result = await run(command, args, env);
+async function checked(command, args, env, timeout) {
+  const result = await run(command, args, env, timeout);
+  if (result.timedOut) throw new Error(`${path.basename(args[0])} ${args[1] ?? ''} timed out after ${Math.round((timeout ?? 30 * 60_000) / 60_000)} min: ${(result.stderr || result.stdout).slice(-2000)}`);
   if (result.status !== 0) throw new Error(`${command}: ${result.stderr || result.stdout}`);
   return result.stdout.trim();
 }
@@ -92,14 +94,15 @@ export function wordpressMatches(expected, wordpress = wordpressVersion()) {
 // The corpus baseline for a Blocks Engine trunk and an importer release.
 export const baselineDir = (corpus, trunk, release) => path.join(path.resolve(corpus), '.baselines', `${String(trunk).slice(0, 12)}-${String(release).slice(0, 12)}`);
 // Sites whose baseline under `baseline` was recorded from another capture than
-// the corpus now holds (a recapture made them stale), or on another WordPress
-// version than `wordpress` (a rebaseline). A site without a readable capture or
+// the corpus now holds (a recapture made them stale), on another WordPress
+// version than `wordpress` (a rebaseline), or, given `php`, with another PHP
+// build or no instruction count. A site without a readable capture or
 // baseline is not stale; replay reports it.
-export function staleBaselines(corpus, baseline, sites, wordpress = wordpressVersion()) {
+export function staleBaselines(corpus, baseline, sites, wordpress = wordpressVersion(), php) {
   return sites.filter((site) => {
     try {
       const expected = json(path.join(baseline, `${site}.json`));
-      return !wordpressMatches(expected, wordpress) || !baselineMatches(expected, path.join(path.resolve(corpus), site, 'capture'));
+      return !wordpressMatches(expected, wordpress) || !phpMatches(expected, php) || !baselineMatches(expected, path.join(path.resolve(corpus), site, 'capture'));
     } catch {
       return false;
     }
@@ -217,11 +220,18 @@ export async function replayCorpus(mode, args, evaluate) {
       } catch (error) {
         result.metrics_error = `metrics: ${error.message}`;
       }
+      const php = result.metrics?.import?.php;
+      if (expected && !phpMatches(expected, php)) {
+        const was = expected.metrics?.import?.php || 'no instruction count';
+        result.rebaseline = { baseline: was, measured: php, php };
+        throw new Error(`rebaseline: ${expectedPath(site)} was measured with ${was}, this replay runs PHP ${php}; record it again`);
+      }
       const { command: [program, ...argv], reportPath, timeoutMs } = compareInvocation(capture, url, clientEntry);
       fs.rmSync(reportPath, { force: true });
       const log = path.join(dir, 'compare.log');
       fs.writeFileSync(log, '');
       const compared = await run(program, argv, env, timeoutMs, log);
+      logSourceObservations(compared.stderr);
       if (compared.timedOut) throw new Error(`compare_timeout: budget ${Math.round(timeoutMs / 60_000)} min (${log})`);
       assertClientBrowser(compared, null, log);
       if (![0, 1].includes(compared.status)) throw new Error(`compare failed (${log}): ${(compared.stderr || compared.stdout).trim().slice(-500)}`);
@@ -242,9 +252,10 @@ export async function replayCorpus(mode, args, evaluate) {
       } else {
         Object.assign(result, compareCells(expected.cells, result.cells));
         result.baseline_metrics = expected.metrics ?? null;
-        // Page weight and import time worse than the baseline's beyond their noise floor.
+        result.capture = expected.capture;
+        // Page weight and import instructions worse than the baseline's beyond their noise floor.
         result.regressions.push(...metricRegressions(result.baseline_metrics, result.metrics));
-        result.unmeasured.push(...metricUnmeasured(result.baseline_metrics, result.metrics));
+        result.unmeasured.push(...metricUnmeasured({ baseline: result.baseline_metrics, head: result.metrics }));
         result.frozen_unmeasured = result.frozen_unmeasured.filter(c => expected.frozen_unmeasured?.some(e => e.route === c.route && e.width === c.width));
       }
       result.unmeasured = result.unmeasured.filter(key => !result.frozen_unmeasured.some(c => key === `${c.route}@${c.width}`));
@@ -265,9 +276,7 @@ export async function replayCorpus(mode, args, evaluate) {
     for (let i = 0; i < repeat; i++) runs.push(await replaySite(site, repeat > 1 ? i + 1 : 0));
     if (evaluate) return runs[0];
     const { recordable, ...merged } = mergeRuns(runs);
-    if (mode === 'record' && !(merged.metrics?.import?.cpu_ms_per_page > 0)) {
-      merged.unmeasured.push('import_cpu_ms_per_page: missing baseline measurement');
-    }
+    if (mode === 'record') merged.unmeasured.push(...metricUnmeasured({ baseline: merged.metrics }));
     if (mode === 'record' && runs.every(r => r.recordable?.complete)) save(expectedPath(site), { blocks_engine_sha: sha, ssi_release: release, wordpress, client_package: recordable.client, capture: recordable.capture, frozen_unmeasured: merged.frozen_unmeasured, cells: merged.cells, metrics: merged.metrics });
     return merged;
   }
@@ -290,10 +299,13 @@ export function baselineScore(expected) {
 const readJson = file => { try { return json(file); } catch { return null; } };
 const clientVersion = capture => readJson(path.join(capture, 'capture-receipt.json'))?.producer?.version || 'unknown';
 
+// A template sample of 40 routes takes over half an hour on a busy machine.
+const CAPTURE_TIMEOUT_MS = 3 * 60 * 60_000;
+
 // The loop's capture (capture.sh): the latest released client with compare-client.json's arguments.
 export const loopCapture = {
   package: () => checked('bash', [path.join(here, 'capture.sh'), 'package']),
-  run: (pkg, url, scratch) => checked('bash', [path.join(here, 'capture.sh'), 'run', pkg, url, scratch, path.dirname(scratch)]).then(out => out.split('\n').at(-1)),
+  run: (pkg, url, scratch) => checked('bash', [path.join(here, 'capture.sh'), 'run', pkg, url, scratch, path.dirname(scratch)], process.env, CAPTURE_TIMEOUT_MS).then(out => out.split('\n').at(-1)),
 };
 
 // The current trunk's baseline directory: the --blocks-engine checkout and the

@@ -1,10 +1,10 @@
 <?php
 /**
- * A provider form control keeps the source rules anchored to its id.
+ * A provider form control keeps the source rules for the control it replaces.
  *
- * Jetpack owns each input's id, so the compiler's id-anchored source rules
- * (here a captured textarea height) reach the provider input only through the
- * id's editor-anchor class.
+ * Jetpack owns each input's id, so a captured textarea height reaches the
+ * provider input only through a class it wears: the id's editor-anchor class or
+ * the authored class, whichever the compiler's rule uses.
  *
  * Run from the repository root:
  *   php tests/smoke-form-control-editor-anchor.php
@@ -43,14 +43,26 @@ foreach ( parse_blocks( $row['block_markup'] ) as $block ) {
 }
 $css = implode( '', array_map( static fn( array $asset ): string => is_string( $asset['content'] ?? null ) ? $asset['content'] : '', $plan['assets'] ) );
 
+// Each height rule's subject classes, ignoring :not() guards. An id-only subject cannot reach the input.
+$worn    = preg_split( '/\s+/', $input_class );
+$reaches = array();
+preg_match_all( '/([^{}]+)\{height:(86|120)px\}/', $css, $rules, PREG_SET_ORDER );
+foreach ( $rules as $rule ) {
+	$compounds = preg_split( '/[\s>+~]+/', trim( preg_replace( '/:not(\((?:[^()]++|(?1))*\))/', '', $rule[1] ) ) );
+	if ( preg_match_all( '/\.([\w-]+)/', end( $compounds ), $classes ) ) {
+		$reaches[ $rule[2] ][] = array() === array_diff( $classes[1], $worn );
+	}
+}
+
 $checks = array(
 	'form maps'                                => 'mapped' === $row['status'],
-	'site plan anchors the height to the id'   => 1 === preg_match( '/blocks-engine-editor-anchor-textarea_1\b[^{}]*\{height:86px\}/', $css ),
-	'provider textarea wears the anchor class' => in_array( 'blocks-engine-editor-anchor-textarea_1', preg_split( '/\s+/', $input_class ), true ),
+	'desktop height reaches the textarea'      => isset( $reaches['86'] ) && ! in_array( false, $reaches['86'], true ),
+	'mobile height reaches the textarea'       => isset( $reaches['120'] ) && ! in_array( false, $reaches['120'], true ),
+	'provider textarea wears the anchor class' => in_array( 'blocks-engine-editor-anchor-textarea_1', $worn, true ),
 );
 $failed = array_keys( array_filter( $checks, static fn( bool $ok ): bool => ! $ok ) );
 if ( $failed ) {
 	fwrite( STDERR, 'FAIL: ' . implode( ', ', $failed ) . "\n" );
 	exit( 1 );
 }
-echo "PASS: provider form control keeps id-anchored source rules\n";
+echo "PASS: provider form control keeps its source height rules\n";

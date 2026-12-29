@@ -387,6 +387,33 @@ final class Static_Site_Importer_Redirection_Materializer {
 		return $routes;
 	}
 
+	/**
+	 * Which sources also answer other spellings of their letter case.
+	 *
+	 * WordPress ignores case in page addresses, and a capture can record one
+	 * address in two spellings, so an old address should not 404 over case alone.
+	 * A source stays exact when another source or any destination differs from it
+	 * only by case (or a final slash, which rules ignore): it would take that
+	 * request, or redirect to itself. Patterns are always exact.
+	 *
+	 * @param array<string,string> $routes Source route => destination.
+	 * @return array<string,bool>
+	 */
+	public static function case_insensitive_sources( array $routes ): array {
+		$fold  = static fn( string $path ): string => mb_strtolower( rtrim( $path, '/' ) );
+		$taken = array_count_values( array_map( $fold, array_map( 'strval', array_keys( $routes ) ) ) );
+		foreach ( $routes as $target ) {
+			$path           = $fold( rawurldecode( (string) wp_parse_url( $target, PHP_URL_PATH ) ) );
+			$taken[ $path ] = ( $taken[ $path ] ?? 0 ) + 1;
+		}
+		$sources = array();
+		foreach ( array_keys( $routes ) as $from ) {
+			$from             = (string) $from;
+			$sources[ $from ] = ! str_starts_with( $from, '^' ) && 1 === $taken[ $fold( $from ) ];
+		}
+		return $sources;
+	}
+
 	/** A concrete request for provider collision checks of our paged family. */
 	private static function route_sample( string $from ): string {
 		return str_starts_with( $from, '^' ) ? str_replace( array( '\\', '([1-9][0-9]*)/?$' ), array( '', '2/' ), substr( $from, 1 ) ) : $from;
@@ -568,9 +595,14 @@ final class Static_Site_Importer_Redirection_Materializer {
 			$inventory = self::inventory();
 			if ( is_wp_error( $inventory ) ) {
 				return $inventory; }
-			$existing = array();
+			$existing    = array();
+			$ignore_case = self::case_insensitive_sources( $routes );
+			// Our own rules for sources this import dropped are retired below.
+			$retiring = array_column( array_diff_key( $owned['rules'] ?? array(), $routes ), 'config', 'id' );
 			foreach ( $routes as $from => $target ) {
 				foreach ( $inventory as $item ) {
+					if ( isset( $retiring[ (int) ( $item['id'] ?? 0 ) ] ) && self::config( $item ) === $retiring[ (int) $item['id'] ] ) {
+						continue; }
 					// Exact owner rules anywhere in the paged family also conflict.
 					$family_match = str_starts_with( $from, '^' ) && empty( $item['regex'] ) && 1 === preg_match( '~' . $from . '~', (string) ( $item['url'] ?? '' ) );
 					if ( ( $item['url'] ?? '' ) !== $from && ! $family_match && ! self::matches( $item, self::route_sample( $from ) ) ) {
@@ -644,7 +676,7 @@ final class Static_Site_Importer_Redirection_Materializer {
 					'match_data'  => array(
 						'source' => array(
 							'flag_regex'    => str_starts_with( $from, '^' ),
-							'flag_case'     => false,
+							'flag_case'     => $ignore_case[ $from ],
 							'flag_trailing' => true,
 							'flag_query'    => 'pass',
 						),

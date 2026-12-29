@@ -31,6 +31,23 @@ $seed    = static function ( string $html ): array {
 	$declaration = current( array_filter( $plan['runtime_declarations'], static fn( array $row ): bool => 'forms' === ( $row['type'] ?? null ) ) );
 	$entities    = Static_Site_Importer_Entity_Materializer_Registry::with_form_source_html( $declaration['payload']['entities'], $plan );
 	$validated   = Static_Site_Importer_Form_Manifest_Validator::validate_forms_manifest( array( 'forms' => $entities ) );
+	// An engine that predates `padding` on a painted container omits it, so
+	// state the message frame's as a newer one reports it.
+	$graph = &$validated['forms'][0]['presentation_graph'];
+	foreach ( $graph['control_containers'] as &$container ) {
+		if ( str_starts_with( $container['styles']['border_radius'] ?? '', '21px' ) && ! isset( $container['styles']['padding'] ) ) {
+			$container['styles']['padding'] = '8px 0';
+			$graph['variants'][]            = array(
+				'index'       => $container['index'],
+				'role'        => 'control_container',
+				'condition'   => array( 'kind' => 'media', 'query' => '(max-width:1023px)' ),
+				'style_patch' => array( 'padding' => '4px 0' ),
+				'precedence'  => array(),
+				'provenance'  => array(),
+			);
+		}
+	}
+	unset( $container, $graph );
 	return Static_Site_Importer_Form_Seeder::seed( $validated )['forms'][0];
 };
 $row         = $seed( $fixture );
@@ -114,6 +131,21 @@ $area_box   = preg_match( '/<div class="(ssi-form__[a-z][a-z0-9-]*_[0-9]+__contr
 $area_rules = '' === $area_box ? '' : $joined( $rules( $css, $area_box ) );
 $checks['textarea box carries the frame border'] = str_contains( $area_rules, 'border:1px solid rgb(234,234,158)' ) && str_contains( $area_rules, 'border-radius:21px' );
 $checks['textarea box carries the frame height'] = str_contains( $area_rules, 'height:92px' );
+// `.pad .area` relates two wrappers that are one box now, so its padding
+// reaches the box through the overlay, at every width the source states it.
+$area_padding = static fn( string $media ): array => array_filter( '' === $area_box ? array() : $rules( $css, $area_box ), static fn( array $rule ): bool => $media === $rule['media'] && str_contains( $rule['declarations'], '' === $media ? 'padding:8px 0' : 'padding:4px 0' ) );
+$checks['textarea box carries the frame padding']       = array() !== $area_padding( '' );
+$checks['textarea box carries the media frame padding'] = array() !== $area_padding( '(max-width:1023px)' );
+$checks['editor control keeps its own padding']         = ! str_contains( $editor_css, 'padding:8px 0' ) && ! str_contains( $editor_css, 'padding:4px 0' );
+// A painted frame with no box of its own paints the control, which keeps its own padding.
+$unboxed = Static_Site_Importer_Form_Readable_Substitution::with_boxed_frame_padding(
+	array(
+		'control_containers' => array( array( 'index' => 0, 'styles' => array( 'border' => '1px solid #123', 'padding' => '8px 0' ) ) ),
+		'variants'           => array( array( 'index' => 0, 'role' => 'control_container', 'style_patch' => array( 'padding' => '4px 0' ) ) ),
+	),
+	array()
+);
+$checks['an unboxed frame states no padding'] = array( 'border' => '1px solid #123' ) === $unboxed['control_containers'][0]['styles'] && array() === $unboxed['variants'];
 $area_tokens  = preg_match( "/class='([^']*)'/", $area_input, $m ) ? preg_split( '/\s+/', trim( $m[1] ) ) : array();
 $area_painted = array_filter( $area_tokens, static fn( string $token ): bool => 1 === preg_match( '/^ssi-form__[a-z][a-z0-9-]*_[0-9]+__(?:field|submit|control|label)-[0-9]+$/D', $token ) && $frame_paint( $joined( $rules( $css, $token ) ) ) );
 $checks['textarea paints no frame'] = array() === $area_painted;

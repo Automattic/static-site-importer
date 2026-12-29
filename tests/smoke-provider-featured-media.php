@@ -27,8 +27,8 @@ $state = array(
 	'ordered_pages' => array( array(
 		'source_path' => $source, 'provider_owned' => true, 'skip_materialization' => true,
 		'provider_featured_image_target_path' => $target,
-		// A conflicting metadata token must not override the provider claim.
-		'metadata' => array( 'featured_image' => array( 'asset_token' => 'other', 'target_path' => 'assets/other.png' ) ),
+		// Conflicting metadata must not override the provider claim.
+		'metadata' => array( 'featured_image' => array( 'asset_token' => 'other', 'target_path' => 'assets/other.png', 'source_url' => 'https://source.example/other.png' ) ),
 	) ),
 	'source_ids' => array( $source => 101 ),
 	'plan' => array( 'assets' => array( array( 'target_path' => $target, 'token' => $token, 'delivery' => 'media-library' ) ) ),
