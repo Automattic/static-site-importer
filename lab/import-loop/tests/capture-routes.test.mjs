@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { captureCoverageFindings, captureRoutes, foldedRoutes, referenceDrift, severityOf, sourceDeviceDocuments, unexportedRoutes } from '../checks.mjs';
+import { captureCoverageFindings, captureRoutes, foldedRoutes, referenceDrift, renderedRoutes, severityOf, sourceDeviceDocuments, unexportedRoutes } from '../checks.mjs';
 import { routeDocument } from '../lib.mjs';
 import { readCaptureHtml } from '../capture-includes.mjs';
 import { issueEffects } from '../triage-issues.mjs';
@@ -80,6 +80,14 @@ test('routes come from the capture receipt for directory and file sites', (t) =>
     // Each route reads back the document it was captured from.
     assert.deepEqual(captureRoutes(root).map((route) => path.relative(root, routeDocument(path.join(root, 'website'), route))).sort(), [...paths].sort());
   }
+});
+
+test('a page composed from a template sibling is captured but has no source rendering to compare', (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'capture-rendered-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  fs.copyFileSync(new URL('./fixtures/template-sampled-receipt.json', import.meta.url), path.join(root, 'capture-receipt.json'));
+  assert.deepEqual(captureRoutes(root), ['/', '/post/first/', '/post/second/']);
+  assert.deepEqual(renderedRoutes(root), ['/', '/post/first/']);
 });
 
 test('triage inlines a finding’s source route when WordPress changes the slug', async (t) => {
