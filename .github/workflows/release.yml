@@ -143,6 +143,7 @@ jobs:
         run: bash scripts/release/blocks-engine-refresh-pr.sh failure "${RUNNER_TEMP}/blocks-engine-refresh-tests.log"
 
       - name: Commit refreshed pins
+        id: push
         if: steps.pins.outputs.changed == 'true'
         run: |
           set -euo pipefail
@@ -155,15 +156,21 @@ jobs:
           # bump so a dependency refresh with no other SSI change still
           # ships (operator intent: no manual release ceremony).
           git commit -m "fix(deps): refresh Blocks Engine pins to latest release"
-          git push origin HEAD:main
+          outcome="$(bash scripts/release/push-refreshed-pins.sh)"
+          echo "outcome=${outcome}" >> "$GITHUB_OUTPUT"
+          if [[ "$outcome" == 'superseded' ]]; then
+            echo '::notice::main changed the Blocks Engine pins while these were tested. The queued run for that change releases them.'
+          fi
 
       - name: Resolve prepared source SHA
         id: source
+        if: steps.push.outputs.outcome != 'superseded'
         run: |
           set -euo pipefail
           echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
           # Also retry a refresh already committed to main whose release failed.
-          if [[ "$(git log -1 --format=%s)" == 'fix(deps): refresh Blocks Engine pins to latest release' ]]; then
+          subjects="$(git log --format=%s "$(git describe --tags --abbrev=0 --match 'v*')..HEAD")"
+          if grep -Fxq 'fix(deps): refresh Blocks Engine pins to latest release' <<<"$subjects"; then
             echo 'refresh-pending=true' >> "$GITHUB_OUTPUT"
           fi
 
@@ -179,7 +186,8 @@ jobs:
     name: Release import gate (html-site-import zip)
     needs: refresh
     # A scheduled run with no newer engine release ends after dependency resolution.
-    if: github.event_name != 'schedule' || needs.refresh.outputs.refresh-pending == 'true'
+    # Neither does one whose pins main replaced: it has no source to release.
+    if: needs.refresh.outputs.source-sha != '' && (github.event_name != 'schedule' || needs.refresh.outputs.refresh-pending == 'true')
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:
@@ -286,6 +294,9 @@ jobs:
     with:
       prepared-ref: ${{ needs.refresh.outputs.source-sha }}
       release-branch: main
+      # PRs keep merging during a run. Release the commit the gate tested, not
+      # the newer main tip; later commits ship in the next release (#4209).
+      release-exact: true
       dry-run: ${{ inputs.dry-run || false }}
       extension: wordpress
       extension-ref: dd63b7befe89820c8704229f8b15486346e1e317 # empty workspace defaults do not require sibling helpers (#2907)
