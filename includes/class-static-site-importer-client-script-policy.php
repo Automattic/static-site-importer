@@ -57,6 +57,10 @@ class Static_Site_Importer_Client_Script_Policy {
 				continue;
 			}
 			$path = isset( $file['path'] ) && is_scalar( $file['path'] ) ? (string) $file['path'] : '';
+			if ( self::is_isolated_document( $file, $payload_reader ) ) {
+				$filtered[] = $file;
+				continue;
+			}
 			if ( self::is_script_file( $file ) ) {
 				self::record( $report, $preserve ? 'preserved' : 'dropped', self::file_row( $path, $file ) );
 				if ( ! $preserve ) {
@@ -345,6 +349,30 @@ class Static_Site_Importer_Client_Script_Policy {
 			return trim( (string) $provenance['ref'] );
 		}
 		return '';
+	}
+
+	/**
+	 * Whether a file is a captured frame document Blocks Engine isolates.
+	 *
+	 * Such a document is stored as plain text and only served under a
+	 * `Content-Security-Policy: sandbox` header, so its scripts never run on the
+	 * site's origin. Its name is the hash of its bytes; anything else at that
+	 * path, or an engine that would publish it as HTML, gets the normal policy.
+	 *
+	 * @param array<string,mixed> $file           Artifact file.
+	 * @param object|null         $payload_reader Reader for reference-backed files.
+	 */
+	private static function is_isolated_document( array $file, ?object $payload_reader ): bool {
+		$path = is_string( $file['path'] ?? null ) ? $file['path'] : '';
+		if ( 1 !== preg_match( '~\Awebsite/embedded-documents/([a-f0-9]{64})\.html\z~', $path, $match ) ) {
+			return false;
+		}
+		$stored_as = 'Automattic\\BlocksEngine\\PhpTransformer\\Contract\\EmbeddedDocument::TARGET_MIME';
+		if ( ! class_exists( strstr( $stored_as, '::', true ) ) || ! defined( $stored_as ) || 'text/plain' !== constant( $stored_as ) ) {
+			return false;
+		}
+		$content = self::is_reference_backed( $file ) ? self::referenced_content( $file, $payload_reader ) : self::file_content( $file );
+		return null !== $content && hash_equals( $match[1], hash( 'sha256', $content ) );
 	}
 
 	private static function is_html_file( array $file ): bool {
