@@ -15,10 +15,9 @@ export function frontPageOnly(site, wpCli) {
   return inventory.front_page_only && inventory.pages === 1 ? { pages: 1 } : null;
 }
 
-export async function authoringParity(site, wpCli, routes) {
-  if (routes?.length === 0) return [];
+export async function authoringParity(site, wpCli) {
   const browser = await chromium.launch();
-  try { return await collectAuthoringParity({ wp: wordpressRunner(site, wpCli), browser, routes }); }
+  try { return await collectAuthoringParity({ wp: wordpressRunner(site, wpCli), browser }); }
   finally { await browser.close(); }
 }
 

@@ -110,7 +110,29 @@ function issueCandidates(finding) {
     related.push(...relatedIssues(legacyHits, legacy, legacyRepos, allowlist));
   }
   const duplicates = record ? divergenceMatches(hits, finding.signature, result.url, repoNames, allowlist, record).filter((hit) => hit.state === 'open') : [];
-  return { issue, byRepo, related: [...new Set(related)], divergence: record, duplicates };
+  const matches = record ? duplicates : hits.filter((hit) => ownIssue([hit], finding.signature, result.url, repoNames, allowlist, unreleasedOf));
+  const records = [...new Map([issue, ...Object.values(byRepo), ...matches].filter(Boolean).map((hit) => [hit.url, hit])).values()];
+  // Named reroutes can track this site in a comment without putting the
+  // signature in the target's body. The site's finding record remembers them.
+  for (const url of readJson(recordFile(finding.signature))?.issues ?? []) {
+    if (records.some((hit) => hit.url === url)) continue;
+    if (!repoNames.some((repo) => url.startsWith(`https://github.com/${repos[repo].github}/issues/`))) continue;
+    const hit = trackedIssue(url);
+    if (hit) records.push(hit);
+  }
+  return { issue, byRepo, records, related: [...new Set(related)], divergence: record, duplicates };
+}
+const trackedIssues = new Map();
+function trackedIssue(url) {
+  if (!trackedIssues.has(url)) {
+    let issue = null;
+    try {
+      const hit = JSON.parse(gh('issue', 'view', url, '--json', 'url,number,state,body,author,comments'));
+      if (hit.state && trustedAuthor(hit, allowlist)) issue = { ...hit, state: hit.state.toLowerCase(), repository: { name: new URL(url).pathname.split('/')[2] } };
+    } catch { /* The tracked issue is no longer readable. */ }
+    trackedIssues.set(url, issue);
+  }
+  return trackedIssues.get(url);
 }
 const issueComments = new Map();
 // A trusted comment as the loop wrote it: the full text its public one stands for.
@@ -123,7 +145,7 @@ const prComments = (url) => {
 const corpusRefusal = (pr) => corpusRefutation(prComments(pr.url), pr.headRefOid, args.corpus);
 const corpusRefusalChanged = (pr, current) => (current?.length ?? 0) < (corpusRefutation(prComments(pr.url), pr.headRefOid)?.length ?? 0);
 const commentsOf = (url) => {
-  if (!issueComments.has(url)) issueComments.set(url, trustedComments(JSON.parse(gh('issue', 'view', url, '--json', 'comments'))));
+  if (!issueComments.has(url)) issueComments.set(url, trustedComments(trackedIssues.get(url) ?? JSON.parse(gh('issue', 'view', url, '--json', 'comments'))));
   return issueComments.get(url);
 };
 // Only fixes this pass's tools checkout contains (triage.json `tools_base`).
@@ -454,46 +476,58 @@ const readHistory = (issue, prs) => {
   const comments = issue ? visible(commentsOf(issue.url)) : [];
   const notes = withPullRequestNotes(comments, prs.map((pr) => visible(prComments(pr.url))), issue ? merges.filter((merge) => merge.issue === issue.url) : [], issue ? visible(toolsFixNotes(issue.url, toolsPulls())) : []);
   // A replay sees only what was completed before the pass it replays.
-  const history = cookHistory(notes, result.url, fixInPass, (url, at) => { const served = servedBy(url, at); return served && visible([{ createdAt: served.at }]).length ? served : null; });
+  const history = cookHistory(notes, result.url, fixInPass, (url, at) => { const served = servedBy(url, at); return served && visible([{ createdAt: served.at }]).length ? served : null; }, issue);
   const served = history.rerouted?.served;
   return { issueComments: comments, comments: served ? inOrder([...notes, servedNote(served)]) : notes, history };
 };
 function prepare(finding) {
   const saved = archived.get(finding.signature);
   const archiveIssue = saved?.issue_url ? { url: saved.issue_url, repository: { name: saved.repo }, state: saved.reopened || saved.awaiting_release ? 'closed' : 'open', number: saved.number, ...(saved.lane === 'tools' ? { lane: 'tools' } : {}) } : null;
-  const { related, divergence, duplicates, ...candidates } = replay ? { issue: archiveIssue } : issueCandidates(finding);
+  const { related, divergence, duplicates, records = archiveIssue ? [archiveIssue] : [], ...candidates } = replay ? { issue: archiveIssue } : issueCandidates(finding);
   const measuredOwner = finding.evidence?.measured_owner ?? null;
   // A closed record whose merged fix this pass's measured base does not
   // contain waits for the release instead of reopening (unreleasedFix).
-  const closedRecords = [...new Map([candidates.issue, ...Object.values(candidates.byRepo || {})].filter((issue) => issue?.state === 'closed').map((issue) => [issue.url, issue])).values()];
+  const closedRecords = records.filter((issue) => issue.state === 'closed');
   const unreleased = Object.fromEntries(closedRecords.flatMap((issue) => {
     const pending = replay ? saved?.awaiting_release : unreleasedOf(issue);
     return pending ? [[issue.url, pending]] : [];
   }));
   const facts = { repos: repoNames, ...candidates, measuredOwner, bases, toolsCommit: replay ? replay.tools_commit ?? null : toolsCommit, measurementPending: measurementPending(finding, gaps), cookCap: COOK_CAP, designRounds: DESIGN_ROUNDS, unreleased };
-  const selected = destination(finding, facts);
   const pullRequestsFor = (issue) => issue ? (replay ? (saved?.open_pr ? [{ url: saved.open_pr, headRefOid: saved.refuted?.head ?? saved.head_check?.head ?? saved.tools_check?.head }] : []) : linkedOf(issue.url)) : [];
-  const initial = readHistory(selected.issue, pullRequestsFor(selected.issue));
-  facts.history = initial.history;
+  const histories = new Map(records.map((issue) => [issue.url, readHistory(issue, pullRequestsFor(issue))]));
+  const all = [...histories.values()].map(({ history }) => history);
+  const newest = all.toSorted((a, b) => String(b.routingAt ?? '').localeCompare(String(a.routingAt ?? '')))[0];
+  // A design round that replaced an ordinary return without rerouting keeps
+  // cooking at the record that ran the round, not the older decision's target.
+  if (newest?.designRecord) facts.issue = newest.designRecord;
+  facts.routingAt = newest?.routingAt;
+  facts.history = { rerouted: newest?.rerouted,
+    reroutedFrom: all.flatMap((history) => history.reroutedFrom ?? []),
+    designs: all.reduce((count, history) => count + history.designs, 0),
+    reroutedDesigns: all.reduce((count, history) => count + (history.reroutedDesigns ?? 0), 0),
+  };
+  facts.records = records;
   const route = destination(finding, facts);
   const owned = { ...finding, owner_repo: route.repo, related };
   const record = replay ? () => saved || { status: 'untracked', reason: 'no retained measurement' }
     : route.record === 'file' ? owned
       : () => unresolvedRoute(owned) ?? (repos[route.repo] ? recordEffects[route.record](owned, route.issue, route.reroute ?? pendingFix(route.issue, facts)) : { status: 'untracked', reason: `no repository config for ${route.repo}` });
-  return { finding, facts, owned, route, selected, initial, pullRequestsFor, record, divergence, duplicates };
+  return { finding, facts, owned, route, histories, pullRequestsFor, record, divergence, duplicates };
 }
 
-async function finish({ finding, facts, owned, route, selected, initial, pullRequestsFor, divergence, duplicates }, entry) {
+async function finish({ finding, facts, owned, route, histories, pullRequestsFor, divergence, duplicates }, entry) {
   // A reroute that tracks an existing issue (named by the decision, or filed
   // this pass for the same cause) reads that issue's pull requests and history.
   const recordIssue = !route.reroute ? route.issue
     : entry.tracks_existing && /^https:/.test(entry.issue_url) ? { url: entry.issue_url, number: entry.number, state: 'open', repository: { name: route.repo } } : null;
   const prs = pullRequestsFor(recordIssue);
   const pr = prs[0];
-  const context = recordIssue === selected.issue ? initial : readHistory(recordIssue, prs);
-  // A served check-right goes back to the owner issue, whose Cook reads of the fix too.
-  const { checkRight, served } = initial.history.rerouted ?? {};
-  if (context !== initial && checkRight && served) context.comments = inOrder([...context.comments, servedNote(served)]);
+  const context = histories.get(recordIssue?.url) ?? readHistory(recordIssue, prs);
+  // Decisions travel with the finding; attempts and open PRs stay with the
+  // destination issue. A served decision is also a new fact on that issue.
+  const { served } = facts.history.rerouted ?? {};
+  const comments = inOrder([...new Set([...context.comments, ...[...histories.values()].flatMap((entry) => entry.comments)])]);
+  const stopContext = served && context.history.rerouted?.served !== served ? [...context.comments, servedNote(served)] : context.comments;
   const lane = route.path ? { lane: 'tools' } : {};
   const item = { signature: finding.signature, stage: finding.stage, check: finding.check, subject: finding.subject, ...entry, ...lane, repo: route.repo };
   // Archived output is evidence, not a decision; remove the old annotations.
@@ -521,14 +555,14 @@ async function finish({ finding, facts, owned, route, selected, initial, pullReq
     }
   }
   Object.assign(facts, { pr, previous: past?.get(pr?.url), recordHistory: context.history, path: route.path,
-    ...stoppedCook(outcomes.get(recordIssue?.url), context.comments), unreproduced: unreproduced.has(item.signature) });
+    ...stoppedCook(outcomes.get(recordIssue?.url), stopContext, facts.history.rerouted && facts.routingAt), unreproduced: unreproduced.has(item.signature) });
   const checkable = Boolean(repos[item.repo]?.candidate && item.cells?.length);
   // Confirm owns the whole-site re-import for bounded performance findings.
   const measurement = headPlan(finding, facts, prs, past, checkable && !boundedTarget(item));
   if (measurement.skipped.length) skippedHeads[item.signature] = measurement.skipped;
   if (item.status === 'tracked') item.open_pr = pr?.url || null;
   evidence[item.signature] = { bases: facts.bases, measuredOwner: facts.measuredOwner };
-  return { ...context, finding, facts, item, pr, prs, checkable, measurement };
+  return { ...context, comments, finding, facts, item, pr, prs, checkable, measurement };
 }
 
 async function measureHead(context) {
