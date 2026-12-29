@@ -13,6 +13,17 @@
 set -euo pipefail
 package=$1; url=$2; base=$3; capture=$4; transformer=$5; site=$6
 here=$(cd "$(dirname "$0")" && pwd)
+origin=${7:-}
+upload=
+if [ -f "$base/.loop-upload-input" ]; then
+  upload="$base/.loop-upload"
+  [ -d "$upload" ] || { echo 'client-candidate: upload snapshot missing' >&2; exit 1; }
+  if [ -z "$origin" ]; then
+    exec node "$here/../upload.mjs" serve "$upload" bash "$0" "$@" '{origin}'
+  fi
+  [[ "$origin" =~ ^http://127\.0\.0\.1:[0-9]+$ ]] || exit 2
+  url="$origin/"
+fi
 client="$here/../compare-client.json"
 work=$(mktemp -d); trap 'chmod -R u+w "$work" 2>/dev/null; rm -rf "$work"' EXIT
 built=
@@ -25,18 +36,31 @@ fi
 capture_args=(); while IFS= read -r arg; do capture_args+=("$arg"); done < <(jq -r '.capture_args[]' "$client")
 # The client resumes the site directory it names for <url> under --output.
 kept="$work/source/$(node "$here/../capture-dir.mjs" "$url")"
-mkdir -p "$work/source"; cp -RL "$base" "$kept"; chmod -R u+w "$kept"; rm -f "$kept/.client.tgz"
+mkdir -p "$work/source"
+if [ -n "$upload" ]; then
+  # Frozen discovery belongs to a different loopback port. Both clients
+  # instead capture the same unchanged snapshot from scratch.
+  capture_args+=(--trusted-origin "$origin")
+else
+  cp -RL "$base" "$kept"; chmod -R u+w "$kept"; rm -f "$kept/.client.tgz"
+fi
+resume_args=()
+[ -n "$upload" ] || resume_args=(--resume)
 mkdir -p "$(dirname "$capture")"
 kept_package=$package
 if [ -n "$built" ]; then kept_package="$(cd "$(dirname "$capture")" && pwd)/$(basename "$capture")/.client.tgz"; fi
 package_file=$(node "$here/../client-cache.mjs" "$package")
 status=0
-npx --yes "--package=$package_file" -- node "$here/../playwright.mjs" "$(jq -r .executable "$client")" "$url" --output "$work/source" --resume --producer-package "$kept_package" "${capture_args[@]}" >&2 || status=$?
+npx --yes "--package=$package_file" -- node "$here/../playwright.mjs" "$(jq -r .executable "$client")" "$url" --output "$work/source" "${resume_args[@]}" --producer-package "$kept_package" "${capture_args[@]}" >&2 || status=$?
 # A candidate can still be measured on a partial export, but never on the copied
 # receipt from before it ran. A failed release export is not a usable baseline.
 if [ "$status" -ne 0 ] && { [ -z "$built" ] || [ "$status" -eq 78 ]; }; then exit "$status"; fi
 jq -e --arg package "$kept_package" '.producer.package == $package' "$kept/capture-receipt.json" >/dev/null \
   || { echo "import_failed: the client kept no receipt for its re-export" >&2; exit 1; }
+if [ -n "$upload" ]; then
+  cp -R "$upload" "$kept/.loop-upload"
+  cp "$base/.loop-upload-input" "$kept/.loop-upload-input"
+fi
 rm -rf "$capture"; mv "$kept" "$capture"
 if [ -n "$built" ]; then cp "$package" "$kept_package"; fi
 bash "$here/reimport.sh" "$transformer" "$capture" "$site"
