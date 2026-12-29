@@ -327,9 +327,9 @@ test('a worked site joins the corpus from its pass and reports a lost icon under
   const url = 'https://quillmere-bakery.test/', runs = path.join(root, 'runs'), corpus = path.join(root, 'corpus');
   const pass = path.join(runs, 'site-p3'), capture = path.join(pass, 'source', 'quillmere-bakery.test');
   const layouts = [['news/'], ['gallery/'], ['shop/'], ['team/'], ['contact/'], ['draft/']];
-  const pages = ['recipes/', 'recipes/rye/', 'recipes/oat/', ...layouts.flat().reverse(), ''], routes = pages.map((page) => `/${page}`);
+  const pages = ['recipes/', 'recipes/rye/', 'recipes/oat/', 'café/', ...layouts.flat().reverse(), ''], routes = pages.map((page) => `/${page}`);
   const receipted = { ...receipt, schema: 'blocks-engine-capture/capture-receipt/v1', title: 'Quillmere Bakery', source: { url }, websiteRoot: 'website', entrypoint: 'website/index.html',
-    reports: ['capture-receipt.json'], routes: pages.map((page) => ({ url: url + page, path: `website/${page}index.html` })) };
+    reports: ['capture-receipt.json'], routes: pages.map((page) => ({ url: url + encodeURI(page), path: `website/${page}index.html` })) };
   write(path.join(capture, 'capture-receipt.json'), receipted);
   const reference = { entries: routes.flatMap(route => [390, 768, 1440].map(viewport => ({ route, viewport, profile: 'desktop', state: 'baseline' }))) };
   write(path.join(capture, 'fidelity-reference.json'), reference);
@@ -345,6 +345,10 @@ test('a worked site joins the corpus from its pass and reports a lost icon under
     fs.mkdirSync(path.join(capture, 'website', page), { recursive: true });
     fs.writeFileSync(path.join(capture, 'website', page, 'index.html'), '<!doctype html><title>Quillmere Bakery</title><link rel="stylesheet" href="/site.css"><!--#include virtual="/parts/header.html" --><main><a href="/contact/?from=menu#hours">Hours</a></main>');
   }
+  const menu = 'href=\\&quot;/café/index.html?from=menu&amp;lang=en#hours\\&quot;';
+  fs.appendFileSync(path.join(capture, 'website/index.html'), `<nav data-menu="&lt;a ${menu}&gt;Café&lt;/a&gt; &lt;a href=&quot;/news/index.html&quot;&gt;News&lt;/a&gt;"><a href="tel:+15550100">Call</a><a href=/contact/>Hours</a></nav>`);
+  const banner = { links: [{ href: '/contact/index.html' }, { href: '/news/index.html' }] };
+  write(path.join(capture, 'website/consent-banner.json'), banner);
   fs.mkdirSync(path.join(capture, 'website/parts'));
   fs.writeFileSync(path.join(capture, 'website/parts/header.html'), '<header><a href="/news/">News</a></header>');
   fs.writeFileSync(path.join(capture, 'website/site.css'), 'header { background-image: url(./icon.svg) }');
@@ -378,7 +382,10 @@ test('a worked site joins the corpus from its pass and reports a lost icon under
   assert.equal(JSON.parse((await add()).stdout).status, 'replaced');
   assert.equal(fileDigest(path.join(capture, 'capture-receipt.json')), digest);
   assert.ok(fs.existsSync(path.join(capture, 'website/contact/index.html')));
-  assert.match(fs.readFileSync(path.join(capture, 'website/index.html'), 'utf8'), /href="\/contact\//);
+  const passEntry = fs.readFileSync(path.join(capture, 'website/index.html'), 'utf8');
+  assert.match(passEntry, /href="\/contact\//);
+  assert.ok(passEntry.includes(menu));
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(capture, 'website/consent-banner.json'), 'utf8')), banner);
   // The imported page, by transformer; the client scores the icons it finds.
   // Its own process: recording a baseline blocks this one.
   const server = spawn(process.execPath, ['-e', `const server = require('node:http').createServer((req, res) => res.end('<html>' + (req.url === '/head/recipes/oat/' ? '' : '<i class="icon"></i>') + '</html>'));
@@ -413,7 +420,12 @@ export async function checkFidelity({ directory, candidateUrl, routes, widths })
       if [[ "$pages" == 6 ]]; then
         diff -u <(printf '%s\\n' ${selected.map(route => `'${route.slice(1)}index.html'`).sort().join(' ')}) <(cd "$3/website" && find . -name index.html | cut -c3- | sort)
         grep -Fq 'href="${url}contact/?from=menu#hours"' "$3/website/index.html"
+        grep -Fq 'href=\\&quot;${url}caf%C3%A9/?from=menu&amp;lang=en#hours\\&quot;' "$3/website/index.html"
+        grep -Fq 'href=${url}contact/>' "$3/website/index.html"
+        grep -Fq 'href=&quot;/news/index.html&quot;' "$3/website/index.html"
+        grep -Fq 'href="tel:+15550100"' "$3/website/index.html"
         grep -Fq 'href="/news/"' "$3/website/parts/header.html"
+        jq -e '.links == [{"href":"${url}contact/"},{"href":"/news/index.html"}]' "$3/website/consent-banner.json" > /dev/null
         jq -e '.routes | length == 6' "$3/capture-receipt.json" > /dev/null
       fi
       echo '{"instructions":30,"php":"8.4.0 sha256:a"}' > "$4/.studio-import/instructions.json"

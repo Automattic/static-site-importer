@@ -2,7 +2,6 @@
 // still reads the original receipt, template groups, export and reference.
 import fs from 'node:fs';
 import path from 'node:path';
-import { parse } from 'parse5';
 import { receiptRoute } from './site-metadata.mjs';
 
 const RECEIPT = 'capture-receipt.json';
@@ -11,34 +10,26 @@ const websiteRoute = (root, file) => receiptRoute('website/' + path.posix.relati
 const routeKey = url => url.origin + url.pathname.replace(/\/(?:index\.html?)?$/i, '').replace(/\/$/, '') + url.search;
 
 // Leave links between selected pages alone. A link to an omitted page can
-// still go to its original source, rather than becoming a local 404. Use
-// source locations from the parser so unrelated markup stays byte-for-byte.
-function restoreLinks(html, file, website, held, omitted) {
+// still go to its original source, rather than becoming a local 404. Menus and
+// banners can contain hrefs as JSON fields or as escaped markup inside HTML
+// attributes. Match the serialized href and retain its original delimiters.
+const QUOTE = String.raw`(?:\\|&(?:amp;)*(?:quot|apos|#0*34|#0*39|#x0*22|#x0*27);|["'])`;
+const HREF = new RegExp(String.raw`(?<![\w:-])(href${QUOTE}*\s*[=:]\s*)(?:(${QUOTE}+)([^"'<>\\]*?)\2|(?!${QUOTE})([^\s"'\x60<>\\]+))`, 'gi');
+function restoreLinks(text, file, website, held, omitted) {
   const base = new URL(path.relative(website, file).split(path.sep).map(encodeURIComponent).join('/'), portable);
-  const edits = [];
-  function visit(node) {
-    const attribute = ['a', 'area'].includes(node.tagName) && 'href';
-    const value = attribute && node.attrs?.find(attr => attr.name === attribute)?.value;
-    const location = attribute && node.sourceCodeLocation?.attrs?.[attribute];
-    if (value && location && !/^[?#]/.test(value.trim())) {
-      try {
-        const link = new URL(value, base);
-        const key = routeKey(link), unqualified = routeKey(new URL(link.pathname, link.origin));
-        const source = held.has(key) ? null : omitted.get(key) ?? (!held.has(unqualified) && omitted.get(unqualified));
-        if (source) {
-          const target = new URL(source);
-          if (link.search) target.search = link.search;
-          target.hash = link.hash;
-          edits.push([location.startOffset, location.endOffset, `${attribute}="${target.href.replaceAll('&', '&amp;').replaceAll('"', '&quot;')}"`]);
-        }
-      } catch { /* Not a URL the projection can restore. */ }
-    }
-    for (const child of node.childNodes ?? []) visit(child);
-    if (node.content) visit(node.content);
-  }
-  visit(parse(html, { sourceCodeLocationInfo: true }));
-  for (const [start, end, text] of edits.sort(([a], [b]) => b - a)) html = html.slice(0, start) + text + html.slice(end);
-  return html;
+  return text.replace(HREF, (whole, name, quote = '', quoted, unquoted) => {
+    const value = (quoted ?? unquoted).trim();
+    if (!value || /^[?#]/.test(value) || !URL.canParse(value, base)) return whole;
+    const link = new URL(value, base);
+    if (!['http:', 'https:'].includes(link.protocol)) return whole;
+    const key = routeKey(link), unqualified = routeKey(new URL(link.pathname, link.origin));
+    const source = held.has(key) ? null : omitted.get(key) ?? (!held.has(unqualified) && omitted.get(unqualified));
+    if (!source) return whole;
+    // Keep the query and fragment in the same encoding as the surrounding text.
+    const suffix = value.match(/[?#].*$/)?.[0] ?? '';
+    const search = suffix.startsWith('?') ? '' : source.search;
+    return `${name}${quote}${source.origin}${source.pathname}${search}${suffix}${quote}`;
+  });
 }
 
 // The importer derives routes relative to its entry document. A replacement
@@ -84,10 +75,11 @@ export function copyCorpusImport(capture, input, receipt, selection, { withoutTr
       else omitted.set(key, original);
     }
   }
-  for (const { name, parentPath } of fs.readdirSync(website, { recursive: true, withFileTypes: true }).filter(file => file.isFile() && /\.html?$/i.test(file.name))) {
-    const filename = path.join(parentPath, name);
-    const html = fs.readFileSync(filename, 'utf8'), restored = restoreLinks(html, filename, website, held, omitted);
-    if (restored !== html) fs.writeFileSync(filename, restored);
+  for (const file of fs.readdirSync(website, { recursive: true, withFileTypes: true })) {
+    if (!file.isFile() || !/\.(?:html?|json)$/i.test(file.name)) continue;
+    const filename = path.join(file.parentPath, file.name);
+    const text = fs.readFileSync(filename, 'utf8'), restored = restoreLinks(text, filename, website, held, omitted);
+    if (restored !== text) fs.writeFileSync(filename, restored);
   }
   receipt.routes = kept;
   if (receipt.duplicateRoutes) receipt.duplicateRoutes = receipt.duplicateRoutes.filter(({ path: file }) => keptPaths.has(file));
