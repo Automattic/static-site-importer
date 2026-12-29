@@ -57,7 +57,9 @@ jobs:
       # outside the wordpress component, so it ships in no component release.
       - uses: Extra-Chill/homeboy-action@55115091db20858fe8e872b13e93b548d3fa7c07 # v2.33.0
         with:
-          prepare-only: true
+          # Install Homeboy, the extension and its runtime without running a command.
+          commands: none
+          extension-setup: always
           extension: wordpress
           extension-ref: dd63b7befe89820c8704229f8b15486346e1e317 # empty workspace defaults do not require sibling helpers (#2907)
           component: static-site-importer
