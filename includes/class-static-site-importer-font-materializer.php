@@ -54,12 +54,12 @@ final class Static_Site_Importer_Font_Materializer {
 				if ( is_wp_error( $materialized ) ) {
 					return $materialized;
 				}
-				if ( empty( $materialized['faces'] ) ) {
-					// Every face was unavailable and reported; the theme keeps its fallback fonts.
-					return self::with_runtime_registration( $writes, $resolved_plan, array(), $diagnostics, array(), array(), array(), false );
-				}
 				$writes = array_merge( $writes, $materialized['writes'] );
-				$svg    = self::materialize_svg_consumers( $producer_faces['svg_consumers'], $materialized, $diagnostics );
+				if ( empty( $materialized['faces'] ) ) {
+					// Every face was unavailable and reported; only a kept remote import can still load one.
+					return self::with_runtime_registration( $writes, $resolved_plan, array(), $diagnostics, array(), array(), array(), ! empty( $materialized['writes'] ) );
+				}
+				$svg = self::materialize_svg_consumers( $producer_faces['svg_consumers'], $materialized, $diagnostics );
 				if ( is_wp_error( $svg ) ) {
 					return $svg;
 				}
@@ -413,6 +413,7 @@ final class Static_Site_Importer_Font_Materializer {
 		$svg_faces          = array();
 		$required_faces     = array();
 		$dropped_faces      = array();
+		$retained_imports   = array();
 		$total              = 0;
 		$stylesheet_cache   = array();
 		$asset_cache        = array();
@@ -424,6 +425,7 @@ final class Static_Site_Importer_Font_Materializer {
 			$face_writes = array();
 			$assets      = array();
 			$unavailable = '';
+			$resolution  = 'dropped';
 			$failed_url  = $url;
 			if ( 'direct' === $import['provider'] ) {
 				if ( ! isset( $asset_cache[ $url ] ) ) {
@@ -460,7 +462,12 @@ final class Static_Site_Importer_Font_Materializer {
 				}
 				$cached      = $stylesheet_cache[ $url ];
 				$unavailable = (string) ( $cached['unavailable'] ?? '' );
-				$blocks      = isset( $cached['css'] ) ? self::matching_producer_blocks( $cached['css'], $face ) : array();
+				if ( '' !== $unavailable ) {
+					// Only this import could not read the stylesheet; visitors still can.
+					$resolution               = 'remote_import_retained';
+					$retained_imports[ $url ] = '@import "' . addcslashes( $url, "\"\\\n" ) . '";';
+				}
+				$blocks = isset( $cached['css'] ) ? self::matching_producer_blocks( $cached['css'], $face ) : array();
 				if ( '' === $unavailable && empty( $blocks ) ) {
 					$unavailable = 'producer_face_source_missing';
 				}
@@ -498,7 +505,7 @@ final class Static_Site_Importer_Font_Materializer {
 				$dropped_faces[ $face['id'] ] = true;
 				$diagnostics[]                = self::face_unavailable(
 					$unavailable,
-					'dropped',
+					$resolution,
 					array(
 						'url'     => $failed_url,
 						'face_id' => $face['id'],
@@ -532,7 +539,11 @@ final class Static_Site_Importer_Font_Materializer {
 			$materialized_faces[]     = $receipt_face;
 			$required_faces[]         = $receipt_face;
 		}
-		$writes['assets/css/embedded-fonts.css'] = self::write( 'assets/css/embedded-fonts.css', implode( "\n", $css ) . "\n", 'theme.font_materialization' );
+		// An @import only applies ahead of every other rule.
+		$css = array_merge( $retained_imports, $css );
+		if ( ! empty( $css ) ) {
+			$writes['assets/css/embedded-fonts.css'] = self::write( 'assets/css/embedded-fonts.css', implode( "\n", $css ) . "\n", 'theme.font_materialization' );
+		}
 		return array(
 			'writes'         => array_values( $writes ),
 			'faces'          => $materialized_faces,
