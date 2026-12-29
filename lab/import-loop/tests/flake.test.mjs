@@ -10,12 +10,14 @@ import { splitFlaky } from '../flake.mjs';
 import { recheckRegressions } from '../corpus-check.mjs';
 import { compareToolsCorpus, recheckToolsSite, toolsGate, toolsSiteOutcome } from '../gates/tools.mjs';
 
-const evaluation = (findings = [], coverage = []) => ({ findings, coverage });
 // A measured target the candidate removes, and the visual_parity motion
 // finding that appears in some evaluations of one import and not others.
 const target = { check: 'authoring_parity', signature: 'ccda24eed3e8', occurrences: [{ route: '/accessibility/', width: 1280 }] };
 const motion = { check: 'visual_parity', signature: 'bef4614d433d', occurrences: [{ route: '/about/', width: 1280 }] };
 const fresh = { check: 'theme_css_weight', signature: 'a1b2c3d4e5f6', occurrences: [{ route: '/' }] };
+// The base measures this check even when it reports no finding for it.
+const coverage = [{ check: fresh.check, status: 'measured' }];
+const evaluation = (findings = []) => ({ findings, coverage });
 const removedMotion = `visual_parity: changed or removed measured finding ${motion.signature}`;
 const newFresh = `theme_css_weight: new finding ${fresh.signature} without a base measurement gap`;
 
@@ -44,8 +46,8 @@ const pass = evaluation([target, motion]);
 for (const [name, after, again, afterAgain, expected] of [
   ['non-target finding flips on the candidate rerun', evaluation(), evaluation([target, motion]), evaluation([motion]), { pass: true, flaky: [removedMotion] }],
   ['non-target finding flips between base runs', evaluation(), evaluation([target]), evaluation(), { pass: true, flaky: [removedMotion] }],
-  ['repeated new finding while the base stays steady', evaluation([motion, fresh]), evaluation([target, motion]), evaluation([motion, fresh]), { pass: false, differences: [newFresh] }],
-  ['repeated new finding beside one that flips between base runs', evaluation([fresh]), evaluation([target]), evaluation([fresh]), { pass: false, differences: [newFresh], flaky: [removedMotion] }],
+  ['repeated finding from a known measurement while the base stays steady', evaluation([motion, fresh]), evaluation([target, motion]), evaluation([motion, fresh]), { pass: false, differences: [newFresh] }],
+  ['repeated finding from a known measurement beside one that flips between base runs', evaluation([fresh]), evaluation([target]), evaluation([fresh]), { pass: false, differences: [newFresh], flaky: [removedMotion] }],
 ]) test(`flake rule, tools site: ${name}`, () => {
   const first = toolsSiteOutcome(pass, after, target.signature);
   assert.equal(first.pass, false, 'one sample alone fails the site');
@@ -70,7 +72,7 @@ export async function checkImport(inputs) {
   fs.writeFileSync(file, String(n + 1));
   const runs = ${JSON.stringify(runs)};
   fs.mkdirSync(inputs.out, { recursive: true });
-  fs.writeFileSync(path.join(inputs.out, 'findings.json'), JSON.stringify({ findings: runs[n % runs.length], coverage: [] }));
+  fs.writeFileSync(path.join(inputs.out, 'findings.json'), JSON.stringify({ findings: runs[n % runs.length], coverage: ${JSON.stringify(coverage)} }));
 }\n`);
     return path.join(root, name);
   };
