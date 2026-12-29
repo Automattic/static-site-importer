@@ -50,14 +50,17 @@ function phase(line) {
     try { fs.writeSync(3, `${line}\n`); } catch (error) { if (error.code !== 'EBADF') throw error; }
   }
 }
-// A site that stopped answering or a release re-export that failed is a tools
-// failure. There is no verdict for triage, and Homeboy reads "gate transport
-// failed" as an environment failure.
+// There is no verdict for triage on transport failures. Homeboy reads
+// "gate transport failed" as an environment failure.
+function transportFailure(reason, side, detail) {
+  phase(`import-loop-gate phase=acceptance_stopped reason=${reason} side=${side}`);
+  return new Error(`gate transport failed: ${detail}`);
+}
 process.on('uncaughtException', (error) => {
   process.exitCode = 1;
   if (!/^site_not_serving: /.test(error?.message)) { console.error(error); return; }
-  phase(`import-loop-gate phase=acceptance_stopped reason=site_not_serving side=${error.message.includes(args['candidate-url']) ? 'candidate' : 'trunk'}`);
-  console.error(`Error: gate transport failed: ${error.message}`);
+  const side = error.message.includes(args['candidate-url']) ? 'candidate' : 'trunk';
+  console.error(transportFailure('site_not_serving', side, error.message).toString());
 });
 const client = Boolean(process.env.IMPORT_LOOP_CLIENT_PACKAGE);
 const fullClientScope = [{ cells: [{ route: null, width: null }] }];
@@ -122,7 +125,7 @@ async function stop(result, sides = []) {
 // page or with the finding's own check on its own cells.
 let repro = null;
 let triedClientTest = false;
-function tryClientTest() {
+async function tryClientTest() {
   if (triedClientTest || !finding || finding.measured === false) return;
   triedClientTest = true;
   const tree = args['candidate-tree'];
@@ -134,7 +137,12 @@ function tryClientTest() {
   const scratch = fs.mkdtempSync(path.join(os.tmpdir(), 'client-regression-'));
   try {
     const base = treeAt(args['base-pin'], path.join(scratch, 'base'), { clone: args['client-repo'], paths: ['.'] });
-    repro = clientRegressionRepro(base, tree, tests, scratch);
+    const result = await clientRegressionRepro(base, tree, tests, scratch);
+    if (result?.failure) {
+      const { side, step, problem } = result.failure;
+      throw transportFailure('client_regression_test', side, `client_regression_test: ${side} ${step} ${problem}`);
+    }
+    repro = result;
     phase(`import-loop-gate phase=acceptance_own_finding proof=client_regression_test before=${repro?.before ?? null} after=${repro?.after ?? null}`);
   } finally {
     fs.rmSync(scratch, { recursive: true, force: true });
@@ -188,7 +196,7 @@ else {
     refused = refusal(trunk);
   }
   if (client && refused) {
-    tryClientTest();
+    await tryClientTest();
     refused = refusal(before);
   }
   if (refused) await stop(refused, sides);
@@ -256,8 +264,8 @@ async function withBaseClient(measure) {
     linkCapture(capture, path.join(source, captureName(args.url)));
     return await measure((out, scope, reuseVisual) => measureBase(out, scope, site, url, source, reuseVisual));
   } catch (error) {
-    phase('import-loop-gate phase=acceptance_stopped reason=base_client_reexport_unmeasured side=trunk');
-    throw new Error(`gate transport failed: base_client_reexport: ${error.message}`);
+    if (error.message.startsWith('gate transport failed: ')) throw error;
+    throw transportFailure('base_client_reexport_unmeasured', 'trunk', `base_client_reexport: ${error.message}`);
   } finally {
     process.removeListener('exit', cleanup);
     process.removeListener('SIGINT', interrupt);
@@ -297,7 +305,7 @@ const verdict = (clientBase, pair, clientRelease, clientChecked) => acceptanceVe
 const confirmation = () => acceptanceConfirmation(base, after.measuredResult, args.signature, decision, client ? null : repro, { clientTest: client && testPassed() });
 let flags = confirmation();
 if (client && !flags.provable) {
-  tryClientTest();
+  await tryClientTest();
   flags = confirmation();
 }
 const { cells: selectedCells, visual_cells } = decision;
@@ -341,7 +349,7 @@ else if (flags.cells.length) {
   pair = { ...flags, before: null, after: candidate, otherHost: client && otherHost };
 }
 if (client && !verdict(null, pair).own_proved && !triedClientTest) {
-  tryClientTest();
+  await tryClientTest();
   // The retry may rule out re-export proof. Gaps already present in the
   // frozen pass are not failures when the proof comes from a source test.
   if (pair && testPassed()) pair = { ...pair, ...confirmation() };
@@ -360,7 +368,7 @@ else if (client && (provisional.pass || (trunkScope.length && !provisional.own_u
     }
     if (trunkScope.length) pair.before = clientBase;
     if (!verdict(clientBase, pair).own_proved) {
-      tryClientTest();
+      await tryClientTest();
       if (pair && testPassed()) pair = { ...pair, ...confirmation() };
     }
     const paired = verdict(clientBase, pair);
