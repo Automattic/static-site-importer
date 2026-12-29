@@ -15,7 +15,7 @@ import { coreHtmlFindings } from './core-html.mjs';
 import { compareImports, excess, measurementOf, parityClassReports, progressSummary, sameView } from './progress.mjs';
 import { wrapperWeight, repeatedStructures, QUALITY } from './quality.mjs';
 import { canonicalSiteUrl, findingSignature, routeDocument } from './lib.mjs';
-import { importedSourceRoutes, mediaLibraryFindings, pageIdentityFindings, receiptRoute, siteIdentityFindings, sitePlanPages, wordpressSnapshot } from './site-metadata.mjs';
+import { importedSourceRoutes, mediaLibraryFindings, pageIdentityFindings, receiptRoute, siteIdentityFindings, sitePlanPages, sourceKey, wordpressSnapshot } from './site-metadata.mjs';
 import { wordpressRunner } from './wordpress.mjs';
 import { captureProvenance } from './provenance.mjs';
 import { captureDir } from './capture-dir.mjs';
@@ -330,13 +330,6 @@ const readReceipt = (captureRoot) => JSON.parse(fs.readFileSync(path.join(captur
 const portableRoutes = (routes) => [...new Set(routes.map(({ path: file }) => receiptRoute(file)))].sort();
 export const captureRoutes = (captureRoot) => portableRoutes(readReceipt(captureRoot).routes || []);
 
-// Match DLA's document identity for slash variants, without conflating query routes.
-const sourceKey = (url) => {
-  const parsed = new URL(url);
-  parsed.hash = '';
-  parsed.pathname = parsed.pathname.replace(/\/$/, '') || '/';
-  return parsed.href;
-};
 const diagnosticRoutes = (receipt, ...codes) => (receipt.discoveryDiagnostics || []).filter(({ code }) => codes.includes(code));
 const derivedKeys = (receipt) => new Set(diagnosticRoutes(receipt, 'route_template_derived').map(({ url }) => sourceKey(url)));
 const missingRouteCodes = new Set([

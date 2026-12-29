@@ -847,3 +847,23 @@ test('tools scope: upstream commits after the pin are not candidate changes', as
     assert.throws(() => verifyToolsScope(cook, pin), /outside the loop tools.*includes\/new\.php/);
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
+
+test('tools gate: a corpus site with chosen routes is evaluated on those routes, and other routes are another base evaluation', async (t) => {
+  const { root, tree, corpus, transformer, replay, toolsGate, path, fs } = await gateFixture(t);
+  const scopes = path.join(root, 'scopes.log');
+  const base = tree('base', 'base', []), checks = path.join(base, 'lab', 'import-loop', 'checks.mjs');
+  fs.appendFileSync(checks, `const plain = checkImport; export { scoped as checkImport };
+async function scoped(inputs) { fs.appendFileSync(${JSON.stringify(scopes)}, JSON.stringify(inputs['check-scope'] ?? null) + '\\n'); return plain(inputs); }\n`);
+  fs.writeFileSync(checks, fs.readFileSync(checks, 'utf8').replace('export async function checkImport', 'async function checkImport'));
+  const gate = async (routes) => {
+    await toolsGate({ base, candidate: base, corpus, transformer, replay: (mode, args, evaluate) => replay(mode, args, (site) => evaluate({ ...site, routes })) });
+    const lines = fs.readFileSync(scopes, 'utf8').trim().split('\n').map((line) => JSON.parse(line));
+    fs.rmSync(scopes);
+    return lines.map((scope) => scope && scope[0].cells.map((cell) => `${cell.route}@${cell.width}`));
+  };
+  const cells = (route) => [390, 768, 1440].map((width) => `${route}@${width}`);
+  assert.deepEqual(await gate(['/about/']), [cells('/about/'), cells('/about/')]);
+  assert.deepEqual(await gate(['/about/']), [cells('/about/')], 'the base evaluation is shared');
+  assert.deepEqual(await gate(['/']), [cells('/'), cells('/')]);
+  assert.deepEqual(await gate(undefined), [null, null]);
+});

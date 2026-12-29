@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { execFile, spawnSync } from 'node:child_process';
+import { execFile, spawn, spawnSync } from 'node:child_process';
 import { once } from 'node:events';
 import { createServer } from 'node:http';
 import { promisify } from 'node:util';
@@ -316,4 +316,113 @@ mkdir -p "$3/node_modules/.bin"; touch "$3/node_modules/.bin/data-liberation"`);
   assert.match(fs.readFileSync(path.join(root, 'client-1', 'install.log'), 'utf8'), /network attempt 1/);
   assert.throws(() => install(2), /^Error: capture_client_install_failed: npm error network attempt 2: https:/);
   assert.equal(fs.readFileSync(tries, 'utf8'), 'try\ntry\n');
+});
+
+// The acceptance path of a private corpus site: a finished pass's frozen
+// capture joins the corpus, trunk is recorded, and a head that loses one page's
+// icons is replayed against it. Only the import, Studio and the browser are
+// stand-ins; the import's page says which icons it kept.
+test('a worked site joins the corpus from its pass and reports a lost icon under its public id', async t => {
+  const { root, env, write, script } = fixture(t);
+  const url = 'https://quillmere-bakery.test/', runs = path.join(root, 'runs'), corpus = path.join(root, 'corpus');
+  const pass = path.join(runs, 'site-p3'), capture = path.join(pass, 'source', 'quillmere-bakery.test');
+  const pages = ['', 'recipes/', 'recipes/rye/', 'recipes/oat/'], routes = pages.map((page) => `/${page}`);
+  const receipted = { ...receipt, title: 'Quillmere Bakery', source: { url }, routes: pages.map((page) => ({ url: url + page, path: `website/${page}index.html` })) };
+  write(path.join(capture, 'capture-receipt.json'), receipted);
+  write(path.join(capture, 'fidelity-reference.json'), {});
+  // Both recipes share a layout; its representative was not measured at every width.
+  write(path.join(capture, 'template-groups.json'), { groups: [{ members: [url] }, { members: [`${url}recipes`] }, { representative: `${url}recipes/rye/`, members: [`${url}recipes/rye/`, `${url}recipes/oat/`] }] });
+  for (const page of pages) {
+    fs.mkdirSync(path.join(capture, 'website', page), { recursive: true });
+    fs.writeFileSync(path.join(capture, 'website', page, 'index.html'), '<title>Quillmere Bakery</title>');
+  }
+  const { fileDigest } = await import('../evaluation-cache.mjs');
+  const digest = fileDigest(path.join(capture, 'capture-receipt.json'));
+  const evaluated = { url, site: path.join(pass, 'site'), capture_digest: digest, findings: [],
+    visual: routes.flatMap((route) => [390, 768, 1440].map((width) => ({ route, width, verified: !(route === '/recipes/rye/' && width === 390) }))) };
+  write(`${pass}-eval/findings.json`, evaluated);
+
+  const corpusCli = (...args) => promisify(execFile)(process.execPath, [path.join(loop, 'corpus.mjs'), ...args], { env, timeout: 25_000 });
+  await assert.rejects(corpusCli('add', '--corpus', corpus, '--pass', pass, '--routes', '/recipes/rye/'), (error) => /corpus_routes_unmeasured/.test(error.stdout));
+  assert.equal(fs.existsSync(corpus), false);
+  const added = JSON.parse((await corpusCli('add', '--corpus', corpus, '--pass', pass)).stdout);
+  const id = added.site, home = path.join(corpus, id);
+  assert.match(id, /^site-[0-9a-f]{12}$/);
+  assert.deepEqual(added, { site: id, status: 'added', pages: 3, layouts_uncovered: 0 });
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(home, 'site.json'), 'utf8')), { url, names: ['Quillmere Bakery'], routes: ['/', '/recipes/', '/recipes/oat/'] });
+  // The corpus owns its copy: the pass's capture expires.
+  fs.rmSync(runs, { recursive: true });
+
+  // The imported page, by transformer; the client scores the icons it finds.
+  // Its own process: recording a baseline blocks this one.
+  const server = spawn(process.execPath, ['-e', `const server = require('node:http').createServer((req, res) => res.end('<html>' + (req.url === '/head/recipes/' ? '' : '<i class="icon"></i>') + '</html>'));
+    server.listen(0, '127.0.0.1', () => console.log(server.address().port));`], { stdio: ['ignore', 'pipe', 'inherit'] });
+  t.after(() => server.kill());
+  const [port] = await once(server.stdout, 'data');
+  const origin = `http://127.0.0.1:${String(port).trim()}`;
+  fs.writeFileSync(`${env.CLIENT_FIXTURE}.bundle`, `import fs from 'node:fs';
+export async function checkFidelity({ candidateUrl, routes, widths }) {
+  fs.appendFileSync(process.env.CALLS + '.args', JSON.stringify({ routes, widths }) + '\\n');
+  const scores = [];
+  for (const route of routes) {
+    const pass = (await (await fetch(candidateUrl + route.slice(1))).text()).includes('icon');
+    for (const viewport of widths) scores.push({ route, viewport, profile: 'desktop', state: 'baseline', pass, failures: pass ? [] : ['icon ${url}recipes/ is missing'] });
+  }
+  return { scores, pending: [] };
+}`);
+  script('bash', `case "$1" in
+    */ssi-release.sh) touch "$2"; echo v1.0.0 ;;
+    */reimport.sh)
+      mkdir -p "$4/.studio-import"
+      echo '{"schema":"static-site-importer/import-cli-receipt/v1","response":{"artifact_run":{"progress":{"page_count":4},"phase_timings":{"compile_pages_seconds":0.1}}}}' > "$4/.studio-import/receipt.log"
+      echo '{"instructions":30,"php":"8.4.0 sha256:a"}' > "$4/.studio-import/instructions.json"
+      if [[ -f "$2/refuse" ]]; then echo "cannot import ${url}recipes/oat/ of Quillmere Bakery" >&2; exit 1; fi
+      echo "${origin}/$(basename "$2")/" ;;
+    *) exec /bin/bash "$@" ;;
+  esac`);
+  for (const name of ['trunk', 'head', 'broken']) write(path.join(root, name, 'php-transformer.php'), '');
+  for (const name of ['trunk', 'head', 'broken']) fs.writeFileSync(path.join(root, name, 'VERSION'), '1');
+  fs.writeFileSync(path.join(root, 'broken', 'refuse'), '');
+
+  const { corpusCheck, corpusNote, corpusRefutation, corpusStatus } = await import('../corpus-check.mjs');
+  // corpusCheck starts corpus.mjs with this process's environment.
+  const before = { ...process.env };
+  Object.assign(process.env, env);
+  t.after(() => { for (const key of Object.keys(process.env)) if (!(key in before)) delete process.env[key]; Object.assign(process.env, before); });
+  const logged = [];
+  const heads = ['trunk', 'head', 'broken'].map((key) => ({ key, transformer: path.join(root, key), verdict: { failing: [], reasons: [] } }));
+  const check = (sites) => corpusCheck({ corpus, sites, here: loop, heads, log: (...line) => logged.push(line.join(' ')),
+    triage: { trunk: 'a'.repeat(40), bases: { 'static-site-importer': 'v1.0.0' }, transformer: path.join(root, 'trunk'), reimport: { ssi_zip: '', studio: env.IMPORT_LOOP_STUDIO } } });
+  const { summary } = await check();
+  const [same, lost, broken] = heads.map(({ verdict }) => corpusStatus(verdict, summary.sites));
+
+  assert.deepEqual(summary.sites, [id], JSON.stringify(summary));
+  assert.deepEqual(same, { state: 'success', description: 'no regression on 1 corpus sites' });
+  assert.equal(lost.state, 'failure');
+  assert.match(lost.description, new RegExp(`^worse on ${id} \\(3\\)`));
+  const note = corpusNote('b'.repeat(40), heads[1].verdict.failing[0].corpus, summary.baseline);
+  assert.ok(note.includes(`- ${id}: \`page-2@390\`, \`page-2@768\`, \`page-2@1440\``), note);
+  assert.equal(corpusRefutation([{ body: note }], 'b'.repeat(40), corpus)[0].site, id);
+  assert.equal(broken.state, 'error');
+  assert.ok(heads[2].verdict.reasons[0].includes(`${id}: import failed`));
+  // Only the chosen routes were compared.
+  for (const line of fs.readFileSync(`${env.CALLS}.args`, 'utf8').trim().split('\n')) assert.deepEqual(JSON.parse(line).routes, ['/', '/recipes/', '/recipes/oat/']);
+  const published = JSON.stringify([same, lost, broken, note, summary, logged, heads.map((head) => head.verdict)]);
+  assert.doesNotMatch(published, /quillmere|recipes/i);
+  assert.ok(!published.includes(url) && !published.includes(new URL(url).hostname));
+
+  // Other routes make the baseline stale: it is recorded again, not compared.
+  const site = JSON.parse(fs.readFileSync(path.join(home, 'site.json'), 'utf8'));
+  write(path.join(home, 'site.json'), { ...site, routes: ['/'] });
+  assert.equal(corpusRefutation([{ body: note }], 'b'.repeat(40), corpus), null);
+  heads.splice(1);
+  heads[0].verdict = { failing: [], reasons: [] };
+  await check();
+  assert.deepEqual(heads[0].verdict.failing, []);
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(summary.baseline, `${id}.json`), 'utf8')).cells.map((cell) => cell.route), ['/', '/', '/']);
+
+  // A site added after the trunk's recording has no baseline there yet.
+  fs.rmSync(path.join(summary.baseline, `${id}.json`));
+  const { summary: later } = await check();
+  assert.deepEqual([later.sites, later.unbaselined], [[id], []]);
 });

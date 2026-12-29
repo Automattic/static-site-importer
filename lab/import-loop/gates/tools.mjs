@@ -7,6 +7,7 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { isDeepStrictEqual, parseArgs } from 'node:util';
 import { captureIdentity, replayCorpus } from '../corpus.mjs';
+import { corpusSites } from '../corpus-sites.mjs';
 import { baseEvaluations, cacheKey, fileDigest, readCached, treeDigest, writeCached } from '../evaluation-cache.mjs';
 import { gh, linkCapture, mergedHead } from '../lib.mjs';
 import { captureName } from '../capture-dir.mjs';
@@ -14,6 +15,7 @@ import { privateGateEnv } from '../gate-env.mjs';
 import { logSourceObservations } from '../source-observations.mjs';
 import { excess, occurrences, unmeasuredFindings } from '../progress.mjs';
 import { STUDIO_WP, wordpressVersion } from '../studio.mjs';
+import { WIDTHS } from '../visual.mjs';
 import { isEntry } from '../entry.mjs';
 import { TOOLS_LANE } from '../decide.mjs';
 import { splitFlaky } from '../flake.mjs';
@@ -242,7 +244,7 @@ export function evaluate(repo, inputs, env, { lock, clientEntry, saved, serve, s
   const run = spawnSync(command[0], command.slice(1), { env, encoding: 'utf8', ...(lock ? {} : { timeout: seconds * 1000 }), maxBuffer: 64 << 20 });
   if (lock && [124, 137].includes(run.status)) throw new Error(`evaluation exceeded ${seconds} seconds`);
   if (run.status !== 0) throw new Error(run.error?.message || String(run.stderr || run.stdout).trim().slice(-1500));
-  logSourceObservations(run.stderr);
+  if (!inputs['private-corpus-site']) logSourceObservations(run.stderr);
   const result = json(findings);
   if (!Array.isArray(result.findings)) throw new Error('checkImport did not return findings');
   return result;
@@ -254,11 +256,15 @@ export function evaluate(repo, inputs, env, { lock, clientEntry, saved, serve, s
 export const evaluatePass = (repo, pass, inputs, env, options = {}) => evaluate(repo, { 'wp-url': pass.wp_url, ...inputs, site: pass.site }, env,
   { ...options, lock: path.join(path.dirname(fs.realpathSync(pass.site)), '.tools-evaluation.lock') });
 
-// The captures the corpus holds now: a recapture changes what a verdict proved.
-const corpusCaptures = (corpus) => fs.readdirSync(corpus).sort().flatMap((site) => {
-  const capture = path.join(corpus, site, 'capture');
-  return fs.existsSync(path.join(capture, 'capture-receipt.json')) ? [[site, captureIdentity(capture)]] : [];
-});
+// The captures the corpus holds now, and the routes compared of a site that
+// has chosen ones: either changes what a verdict proved.
+const corpusCaptures = (corpus) => {
+  const known = corpusSites(corpus);
+  return Object.keys(known).sort().flatMap((site) => {
+    const capture = path.join(corpus, site, 'capture');
+    return fs.existsSync(path.join(capture, 'capture-receipt.json')) ? [[site, captureIdentity(capture, known[site].routes)]] : [];
+  });
+};
 
 // Compare both evaluations of each single materialization before deleting it.
 // Use the same output path on both runs: it is part of some check evidence.
@@ -337,9 +343,10 @@ export async function toolsGate({ base, candidate, corpus, sites, transformer, z
     // request's linked issue's (toolsTargetSignatures), each applied wherever the
     // base measures it. Without either, the corpus compares as is.
     const allowed = findings ? (site.measured ? signatures : []) : targets;
-    const replayed = await replay('tools', { corpus, sites, 'blocks-engine': transformer, 'ssi-zip': zip, jobs: '1', ...(replayOut ? { out: replayOut, 'keep-failures': true } : {}) }, ({ site: name, capture, wp, url, sourceUrl, dir, env, clientEntry }) => {
-      const args = inputs({ capture, site: wp, url, sourceUrl, dir, wp: STUDIO_WP });
-      const shared = baseEvaluations(corpus, cacheKey([imports, captureIdentity(capture)]));
+    const replayed = await replay('tools', { corpus, sites, 'blocks-engine': transformer, 'ssi-zip': zip, jobs: '1', ...(replayOut ? { out: replayOut, 'keep-failures': true } : {}) }, ({ site: name, capture, wp, url, sourceUrl, routes, dir, env, clientEntry }) => {
+      const args = { ...inputs({ capture, site: wp, url, sourceUrl, dir, wp: STUDIO_WP }),
+        ...(routes ? { 'private-corpus-site': true, 'check-scope': [{ cells: routes.flatMap((route) => WIDTHS.map((width) => ({ route, width }))) }] } : {}) };
+      const shared = baseEvaluations(corpus, cacheKey([imports, captureIdentity(capture, routes)]));
       const file = path.join(shared, `${name}.1.json`);
       let before = readCached(file);
       if (!before) {

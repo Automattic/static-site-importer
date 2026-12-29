@@ -1304,7 +1304,8 @@ stops the supervisor.
 ### Frozen-capture corpus
 
 Keep `<corpus>/<site>/capture/` (its `capture-receipt.json` names the client
-that made it, and frozen reference evidence) for names in `sites.json`. A
+that made it, and frozen reference evidence) for names in `sites.json`. Other
+sites join under their public id ([below](#sites-the-loop-has-worked-on)). A
 capture made before DLA v0.42.0 names no client: replay reports it
 `unmeasured` with `capture_producer_missing` until it is captured again (its
 receipt is part of the frozen reference's digest, so it cannot be amended).
@@ -1416,6 +1417,50 @@ The `measure` mode
 replays without recording or comparing. `--repeat N` (record and measure)
 replays each site N times: a cell passes only when every replay passes it, and
 measured cells the replays disagree on count as `flaky_cells`.
+
+#### Sites the loop has worked on
+
+Any site the loop has evaluated can join the corpus from its frozen capture:
+
+```sh
+node lab/import-loop/corpus.mjs add --corpus /data/corpus --pass /data/loop-runs/example-p3
+# To choose the pages explicitly, append: --routes /,/about/
+```
+
+The site keeps its public id ([Naming the site in public](#naming-the-site-in-public)).
+`add` copies the capture the pass measured to `<corpus>/<id>/capture/` and
+writes `<corpus>/<id>/site.json` with the site's URL, the names its import uses
+and the routes to compare. Keep this directory outside the repository, on the
+corpus machine. Use a pass in the runs directory that holds the `site-id-secret`.
+
+Visual comparison, page weight and route CSS use only the listed routes. The
+tools gate scopes its per-page checks to the same routes. The import still uses
+the whole capture. By default they are one page per
+layout, from the capture's `template-groups.json`; without layout information,
+the default is one measured page. A route must have been measured by the pass at every
+width, or no baseline could be recorded. `layouts_uncovered` in the output counts
+the layouts without such a page. Adding a site again replaces its capture and
+routes, and its baselines are then recorded again. `add` refuses a pass whose
+capture has been replaced since, and a site in `sites.json`.
+
+A solved site joins by itself: when a pass ends without blockers, `score.mjs`
+adds it to the pass's corpus (`LOOP_CORPUS`), unless it is there already. A
+failure to join is logged and never fails the pass. An unsolved site can be added
+by hand: a head is compared with trunk, so its existing defects are no
+regressions.
+
+`record`, `replay`, `recapture`, confirm, `corpus-pr.mjs` and the tools gate
+take these sites wherever they take one from `sites.json`: all of them by
+default, or by id in `--sites` and `LOOP_CORPUS_SITES`. Each adds an import and
+three cells per route to every head's check, so set the list when the corpus
+outgrows the time budget. The next check of a trunk that is already recorded
+records only the site that joined.
+
+Reports name the site by its id and its routes by their place in `site.json`
+(`page-2@390` is the second route at 390 pixels). Statuses, comments and
+summaries do not include the site's URL, host or name.
+Look the page up in `site.json` on the corpus machine. Baselines and kept replay
+directories stay on that machine and hold the real routes.
 
 #### Recapture
 
@@ -1629,14 +1674,15 @@ For product changes both consumers use `corpus-check.mjs`. Each records
 one baseline per Blocks Engine trunk and importer release under
 `<corpus>/.baselines/`, and replays a candidate head against it. Before
 replaying, it records again any site whose baseline names another capture
-than the corpus holds (a recapture since it was recorded), or another
+than the corpus holds (a recapture since it was recorded), other routes, or another
 WordPress version than the pass's (a rebaseline). A site that cannot
 be recorded again loses its stale baseline and is listed in `.recorded.json`
 `unmeasured` with the reason; re-recorded sites are listed under `rerecorded`,
 and rebaselined ones also under `rebaselined` beside the `wordpress` version.
 A site listed there because the recording's own setup failed (the capture client
 or its browser could not be installed, or the run died before reporting the site)
-is recorded again on the next run; one listed for any other reason is not.
+is recorded again on the next run, and so is a site added to the corpus since;
+one listed for any other reason is not.
 Sites without a baseline are not replayed, and a `success` or `failure` status names them:
 `no regression on 1 of 4 corpus sites; not measured: bizcasual, bolt-lumen, sdnunca`
 (`+N more` when the names do not fit GitHub's 140 characters).
