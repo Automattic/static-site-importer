@@ -15,7 +15,7 @@ const SETTLE_MS = 2_000;
 // A menu in a shared header is the same control on every route, so a page is
 // loaded only while it holds a control tried on fewer pages than this. Three
 // still catches a menu that one template breaks.
-const PAGES_PER_CONTROL = 3;
+export const PAGES_PER_CONTROL = 3;
 // Clicks per page and width. Pages hold a menu and a few popups; a longer list
 // is one component repeated per card, and its first copies show the defect. A
 // dead control costs up to about 10 s, so one page stays within two minutes.
@@ -23,7 +23,7 @@ const CLICKS_PER_PAGE = 12;
 
 // An imported page can choose its phone document by user agent and touch, so
 // a narrow desktop window is not a phone.
-const DEVICES = [
+export const DEVICES = [
   { width: 390, context: { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1' } },
   { width: 1440, context: { viewport: { width: 1440, height: 900 } } },
 ];
