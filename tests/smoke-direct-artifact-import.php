@@ -349,6 +349,58 @@ $drive_apply = static function ( array $request, ?callable $invoke = null ): arr
 	}
 	throw new RuntimeException( 'The direct apply fixture exceeded its continuation bound.' );
 };
+// Real folder and ZIP sources should produce the same pages and assets with or without macOS metadata.
+$macos_files = array(
+	'index.html' => '<link rel="stylesheet" href="style.css"><main><h1>Home</h1></main>',
+	'about.html' => '<main><h1>About</h1></main>',
+	'style.css'  => 'main{color:#123456}',
+);
+$macos_metadata = array(
+	'._index.html'                    => "\x00\x05\x16\x07Mac OS X metadata",
+	'._photo.png'                     => "\x00\x05\x16\x07Mac OS X metadata",
+	'__MACOSX/extra.html'             => '<main><h1>Extra</h1></main>',
+	'assets/__MACOSX/deep/hidden.html' => '<main><h1>Hidden</h1></main>',
+);
+$macos_inventory = array();
+foreach ( array( 'clean' => $macos_files, 'metadata' => $macos_files + $macos_metadata ) as $variant => $source_files ) {
+	$dirname  = 'macos-' . $variant;
+	$zip_name = $dirname . '.zip';
+	$zip      = new ZipArchive();
+	$assert( true === $zip->open( $test_root . '/' . $zip_name, ZipArchive::CREATE ), 'open macOS fixture ZIP' );
+	foreach ( $source_files as $path => $content ) {
+		$file_path = $test_root . '/' . $dirname . '/' . $path;
+		wp_mkdir_p( dirname( $file_path ) );
+		file_put_contents( $file_path, $content );
+		$assert( $zip->addFile( $file_path, $path ), 'add real file to macOS fixture ZIP: ' . $path );
+	}
+	$assert( $zip->close(), 'write macOS fixture ZIP' );
+	foreach ( array( 'files' => $dirname, 'zip' => $zip_name ) as $type => $name ) {
+		$request = Static_Site_Importer_Request_Bundle::prepare(
+			array(
+				'operation' => 'plan',
+				'slug'      => 'macos-metadata-fixture',
+				'source'    => array( 'type' => $type, 'ref' => 'request-bundle:' . $name ),
+			),
+			$test_root . '/request.json'
+		);
+		$assert( is_array( $request ), 'prepare macOS fixture request: ' . $name );
+		$result = $drive_apply( $request );
+		$assert( ! empty( $result['success'] ), 'plan macOS fixture: ' . $name );
+		$pages  = array_column( $result['plan']['pages'] ?? array(), 'source_path' );
+		$assets = array_column( $result['plan']['assets'] ?? array(), 'source_path' );
+		sort( $pages );
+		sort( $assets );
+		$assert( array( 'website/about.html', 'website/index.html' ) === $pages, 'import only the two site pages: ' . $name . ' (' . implode( ', ', $pages ) . ')' );
+		$assert( in_array( 'website/style.css', $assets, true ), 'import the linked stylesheet: ' . $name );
+		// An unreferenced binary sidecar must not be retained even if it would not appear in the plan.
+		$inventory = array( $assets, $result['artifact_run']['work']['payloads_retained'] ?? null );
+		if ( 'clean' === $variant ) {
+			$macos_inventory[ $type ] = $inventory;
+		} else {
+			$assert( $macos_inventory[ $type ] === $inventory, 'macOS metadata does not change the pages or files imported from ' . $type );
+		}
+	}
+}
 // Declared capture reports use their intake budget all the way through public import.
 $report_root = $test_root . '/report-capture';
 mkdir( $report_root . '/website', 0777, true );
