@@ -8,8 +8,9 @@
 // rechecked on the head and its trunk baseline so flicker is reported as flaky
 // and a cell trunk shows too as pre-existing on trunk.
 // Heads a loop confirm is shipping (lib.mjs waitingLandings) are measured
-// first. In queue order, transformer and importer heads replay --concurrency
-// at a time, and tools heads run alone, sharing the base tree's evaluations.
+// first, then ready pull requests, then drafts. In queue order, transformer
+// and importer heads replay --concurrency at a time, and tools heads run
+// alone, sharing the base tree's evaluations.
 // A head (or parallel group) starts only if its estimate fits --budget-minutes.
 //
 // Usage: node corpus-pr.mjs --corpus <dir> --runs <dir> [--sites a,b] [--max N] [--concurrency N] [--budget-minutes N] [--wp-version <version>] [--dry-run]
@@ -39,11 +40,15 @@ export const corpusPullRequests = (prs, github, allowlist) => prs.filter((pr) =>
 const log = (...a) => console.error(`[corpus-pr] ${a.join(' ')}`);
 
 // The order heads are measured in: heads a loop confirm is waiting to ship
-// (landings: [{repo, head}]) first, then the rest; each group longest waiting
-// first. pending: [{repo: {github}, pr: {headRefOid}, waitingSince}].
+// (landings: [{repo, head}]) first, then ready pull requests, then drafts;
+// each group longest waiting first.
+// pending: [{repo: {github}, pr: {headRefOid, isDraft}, waitingSince}].
 export function orderPending(pending, landings = []) {
   const waiting = new Set(landings.map((l) => `${l.repo}@${l.head}`));
-  const rank = (h) => (waiting.has(`${h.repo.github}@${h.pr.headRefOid}`) ? 0 : 1);
+  const rank = (h) => {
+    if (waiting.has(`${h.repo.github}@${h.pr.headRefOid}`)) return 0;
+    return h.pr.isDraft ? 2 : 1;
+  };
   return [...pending].sort((a, b) => rank(a) - rank(b) || Date.parse(a.waitingSince) - Date.parse(b.waitingSince));
 }
 
@@ -141,12 +146,12 @@ async function main() {
   const keptPaths = [];
   const onKept = (dir) => { keptPaths.push(dir); log(`kept replay evidence: ${dir}`); };
 
-  // Heads not yet measured, those a confirm is shipping first, at most --max per run.
+  // Collect unmeasured heads; measure at most --max in queue order.
   const pending = [];
   const allowlist = trustedAccounts();
   for (const [name, repo] of Object.entries(repos)) {
     if (!['transformer', 'importer'].includes(repo.candidate.slot)) continue;
-    const prs = JSON.parse(gh('pr', 'list', '-R', repo.github, '--state', 'open', '--base', repo.branch, '--limit', '200', '--json', `number,headRefOid,url,files,body,closingIssuesReferences,${PR_TRUST_FIELDS}`));
+    const prs = JSON.parse(gh('pr', 'list', '-R', repo.github, '--state', 'open', '--base', repo.branch, '--limit', '200', '--json', `number,headRefOid,isDraft,url,files,body,closingIssuesReferences,${PR_TRUST_FIELDS}`));
     for (const pr of corpusPullRequests(prs, repo.github, allowlist)) {
       const statuses = JSON.parse(gh('api', `repos/${repo.github}/commits/${pr.headRefOid}/statuses?per_page=100`));
       // A verdict stands; a replay that could not measure (`error`) runs again.

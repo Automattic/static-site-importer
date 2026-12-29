@@ -228,6 +228,28 @@ test('corpus-pr replays a head a confirm is shipping first, then the longest wai
   } finally { fs.rmSync(runs, { recursive: true, force: true }); }
 });
 
+test('corpus-pr orders landings, ready heads and drafts by waiting time within each group', async () => {
+  const { orderPending } = await import('../corpus-pr.mjs');
+  const head = (id, day, isDraft, tools = false) => ({
+    repo: { github: tools ? 'Automattic/static-site-importer' : 'Automattic/blocks-engine' },
+    pr: { headRefOid: id.repeat(40), isDraft }, tools,
+    waitingSince: `2026-01-0${day}T00:00:00Z`,
+  });
+  const landing = head('a', 4, true);
+  const ready = head('b', 3, false, true);
+  const olderDraft = head('c', 1, true);
+  const newerDraft = head('d', 2, true, true);
+  const landings = [{ repo: landing.repo.github, head: landing.pr.headRefOid }];
+  for (const { label, pending, expected } of [
+    { label: 'draft landing before a ready tools head and an older draft', pending: [olderDraft, ready, landing], expected: [landing, ready, olderDraft] },
+    { label: 'ready landing before an older ready head', pending: [olderDraft, ready, { ...landing, pr: { ...landing.pr, isDraft: false } }], expected: [landing, ready, olderDraft] },
+    { label: 'drafts alone go oldest first', pending: [newerDraft, olderDraft], expected: [olderDraft, newerDraft] },
+    { label: 'newly ready head keeps its waiting time', pending: [ready, newerDraft, { ...olderDraft, pr: { ...olderDraft.pr, isDraft: false } }], expected: [olderDraft, ready, newerDraft] },
+  ]) {
+    assert.deepEqual(orderPending(pending, landings).map(({ pr }) => pr.headRefOid), expected.map(({ pr }) => pr.headRefOid), label);
+  }
+});
+
 // SSI#3657: heads replayed concurrently get the same verdicts, statuses and
 // summary order as one after another, and trunk is rechecked once per site.
 test('a concurrent corpus replay posts the same statuses as a serial one', async () => {
