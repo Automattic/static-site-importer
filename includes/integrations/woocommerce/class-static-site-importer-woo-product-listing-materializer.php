@@ -29,10 +29,10 @@ defined( 'ABSPATH' ) || exit;
  *   the source design.
  *
  * Any other control keeps its source block unchanged. The theme serves this
- * archive markup as `archive-product`. Pages query their category, retaining
- * hand-picked source order when populated; a category holding more products
- * than the source page pages through the whole term with native pagination,
- * page 1 being the source products in source order. Empty grids become no-results
+ * archive markup as `archive-product`. A page listing queries its category with
+ * native pagination, so products the owner adds to the category show up there;
+ * page 1 is the source products in source order. A listing without a category,
+ * or whose order the category cannot reproduce, stays hand-picked. Empty grids become no-results
  * content beside a live product template. Page sort selects use catalog ordering;
  * other page controls retain their source markup.
  */
@@ -60,6 +60,9 @@ final class Static_Site_Importer_Woo_Product_Listing_Materializer {
 
 	/** Native paging appended after the grid of a paginated page listing. */
 	private const PAGINATION = '<!-- wp:query-pagination {"layout":{"type":"flex","justifyContent":"center"}} --><!-- wp:query-pagination-previous /--><!-- wp:query-pagination-numbers /--><!-- wp:query-pagination-next /--><!-- /wp:query-pagination -->';
+
+	/** Products per page of a page listing whose source showed its whole category on one page. */
+	private const PAGE_SIZE = 12;
 
 	/** Script handle that turns a wired source control's change into the archive URL. */
 	private const CONTROL_SCRIPT = 'static-site-importer-listing-controls';
@@ -139,9 +142,11 @@ final class Static_Site_Importer_Woo_Product_Listing_Materializer {
 			$report['product_listings'][] = $row;
 			++$report['counts'][ $status ];
 			if ( 'mapped' === $status && is_array( $listing['grid'] ?? null ) ) {
-				// A paginated page listing always carries its source order; otherwise
-				// only the first populated listing sets the catalog order.
-				$floor = self::unlisted_menu_order( (int) ( $row['term_id'] ?? 0 ), array_keys( Static_Site_Importer_Woo_Product_Grid_Materializer::product_ids( $listing['grid'] ) ) );
+				// A listing with a category always carries its source order, ahead of
+				// products added later (menu order 0); otherwise only the first
+				// populated listing sets the catalog order.
+				$term_id = (int) ( $row['term_id'] ?? 0 );
+				$floor   = self::unlisted_menu_order( $term_id, array_keys( Static_Site_Importer_Woo_Product_Grid_Materializer::product_ids( $listing['grid'] ) ) ) ?? ( $term_id > 0 ? 0 : null );
 				if ( null !== $floor || array() === $report['rollback']['menu_order'] ) {
 					$report['rollback']['menu_order'] += self::apply_source_order( $listing['grid'], $floor, $report['rollback']['menu_order'] );
 				}
@@ -321,6 +326,41 @@ final class Static_Site_Importer_Woo_Product_Listing_Materializer {
 	}
 
 	/**
+	 * Whether the term's published products, in catalog order, are exactly the
+	 * grid's in source order. Products another listing ordered first may not be.
+	 *
+	 * @param int   $term_id     Listing `product_cat` term.
+	 * @param int[] $product_ids Grid product ids in source order.
+	 */
+	private static function term_lists_in_order( int $term_id, array $product_ids ): bool {
+		if ( $term_id <= 0 || array() === $product_ids || ! function_exists( 'get_posts' ) ) {
+			return false;
+		}
+		$listed = get_posts(
+			array(
+				'post_type'        => 'product',
+				'post_status'      => 'publish',
+				'posts_per_page'   => count( $product_ids ) + 1,
+				'orderby'          => array(
+					'menu_order' => 'ASC',
+					'title'      => 'ASC',
+				),
+				'fields'           => 'ids',
+				'no_found_rows'    => true,
+				'suppress_filters' => true,
+				'tax_query'        => array( // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_tax_query -- The listing's category membership.
+					array(
+						'taxonomy' => 'product_cat',
+						'field'    => 'term_id',
+						'terms'    => $term_id,
+					),
+				),
+			)
+		);
+		return array_map( 'intval', $product_ids ) === array_map( 'intval', $listed );
+	}
+
+	/**
 	 * Number the grid's products in source order. With a floor (a paginated
 	 * listing), the positions are negative and below it, so the source page sorts
 	 * ahead of the term's unlisted products, which default to menu order 0.
@@ -447,9 +487,11 @@ final class Static_Site_Importer_Woo_Product_Listing_Materializer {
 			$term_id = (int) ( $entity['term_id'] ?? 0 );
 			$term_id = $term_id > 0 ? $term_id : ( $term instanceof WP_Term ? (int) $term->term_id : 0 );
 		}
-		// A term holding more products than the source page shows pages through all of them.
-		$paged  = $page && null !== self::unlisted_menu_order( $term_id, $product_ids );
-		$region = '';
+		// A term holding more products than the source page shows pages through all
+		// of them. One the source page shows whole keeps showing it as it grows.
+		$partial = $page && null !== self::unlisted_menu_order( $term_id, $product_ids );
+		$paged   = $partial || ( $page && self::term_lists_in_order( $term_id, $product_ids ) );
+		$region  = '';
 		foreach ( is_array( $entity['bindings'] ?? null ) ? $entity['bindings'] : array() as $binding ) {
 			$region = is_array( $binding ) && 'commerce_listing' === ( $binding['role'] ?? '' ) ? (string) ( $binding['search_block_markup'] ?? '' ) : $region;
 		}
@@ -523,7 +565,7 @@ final class Static_Site_Importer_Woo_Product_Listing_Materializer {
 		if ( $paged ) {
 			// Page 1 is the source page: its products carry menu orders below the
 			// rest of the term, which follows in catalog order (menu order, then title).
-			$attrs['query']['perPage'] = count( $product_ids );
+			$attrs['query']['perPage'] = $partial ? count( $product_ids ) : max( self::PAGE_SIZE, count( $product_ids ) );
 			$attrs['query']['pages']   = 0;
 			$attrs['query']['orderBy'] = 'menu_order';
 			$attrs['query']['order']   = 'asc';

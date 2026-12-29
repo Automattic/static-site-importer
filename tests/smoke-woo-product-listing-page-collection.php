@@ -201,8 +201,18 @@ $report = Static_Site_Importer_Woo_Product_Listing_Materializer::materialize( ar
 $row    = $report['product_listings'][0] ?? array();
 $assert( 'mapped' === ( $row['status'] ?? '' ) && (int) $term['term_id'] === (int) ( $row['term_id'] ?? 0 ), 'listing-maps-onto-its-category', (string) json_encode( $report ) );
 $markup = Static_Site_Importer_Woo_Product_Listing_Materializer::binding_block_markup( $listing, $row );
-$blocks = parse_blocks( $markup );
-$query  = $blocks[0]['attrs']['query'] ?? array();
+$collection_attrs = static function ( string $markup ): array {
+	for ( $blocks = parse_blocks( $markup ); array() !== $blocks; ) {
+		$block = array_shift( $blocks );
+		if ( 'woocommerce/product-collection' === $block['blockName'] ) {
+			return $block['attrs'];
+		}
+		array_push( $blocks, ...$block['innerBlocks'] );
+	}
+	return array();
+};
+$collection       = $collection_attrs( $markup );
+$query            = $collection['query'] ?? array();
 $assert(
 	array( 'product_cat' => array( (int) $term['term_id'] ) ) === ( $query['taxQuery'] ?? null ) && false === ( $query['inherit'] ?? null ) && 3 === ( $query['perPage'] ?? null ) && 0 === ( $query['pages'] ?? null ) && ! empty( $query['staticSiteImporterListingQuery'] ) && empty( $query['woocommerceHandPickedProducts'] ),
 	'listing-becomes-a-paginated-term-collection',
@@ -241,7 +251,7 @@ $listed = static function ( array $get ) use ( $page_id, $names ): array {
 		'html'  => $html,
 	);
 };
-$page_key = 'query-' . (int) ( $blocks[0]['attrs']['queryId'] ?? 0 ) . '-page';
+$page_key = 'query-' . (int) ( $collection['queryId'] ?? 0 ) . '-page';
 $first    = $listed( array() );
 $second   = $listed( array( $page_key => '2' ) );
 $sorted   = $listed( array( 'orderby' => 'title-asc' ) );
@@ -257,6 +267,45 @@ $rolled = Static_Site_Importer_Woo_Product_Listing_Materializer::rollback( $repo
 clean_post_cache( $ids['a'] );
 $orders = array_map( static fn( int $id ): int => (int) get_post_field( 'menu_order', $id ), $ids );
 $assert( 'rolled_back' === ( $rolled['status'] ?? '' ) && array( 3, 0, 0, 0, 0 ) === array_values( $orders ), 'rollback-restores-previous-menu-orders', (string) json_encode( $orders ) );
+
+// --- A page showing its whole category keeps listing products added to it later.
+$publish = static function ( string $key, string $status ) use ( $ids ): void {
+	wp_update_post(
+		array(
+			'ID'          => $ids[ $key ],
+			'post_status' => $status,
+		)
+	);
+};
+$publish( 'b', 'draft' );
+$publish( 'd', 'draft' );
+$report = Static_Site_Importer_Woo_Product_Listing_Materializer::materialize( array( 'product_listings' => array( $listing ) ) );
+$row    = $report['product_listings'][0] ?? array();
+$markup = Static_Site_Importer_Woo_Product_Listing_Materializer::binding_block_markup( $listing, $row );
+$query  = $collection_attrs( $markup )['query'] ?? array();
+wp_update_post(
+	array(
+		'ID'           => $page_id,
+		'post_content' => $markup,
+	)
+);
+$whole = $listed( array() );
+$assert( array( $names['c'], $names['a'], $names['e'] ) === $whole['names'] && ! str_contains( $whole['html'], 'wp-block-query-pagination' ), 'whole-category-shows-the-source-products-without-paging', (string) json_encode( $whole['names'] ) );
+$publish( 'b', 'publish' );
+$grown = $listed( array() );
+$assert( 12 === ( $query['perPage'] ?? null ) && array( $names['c'], $names['a'], $names['e'], $names['b'] ) === $grown['names'], 'a-product-added-later-follows-the-source-products', (string) json_encode( array( $query, $grown['names'] ) ) );
+
+// --- An order the category cannot reproduce stays hand-picked.
+$publish( 'b', 'draft' );
+wp_update_post(
+	array(
+		'ID'         => $ids['e'],
+		'menu_order' => -99,
+	)
+);
+$markup = Static_Site_Importer_Woo_Product_Listing_Materializer::binding_block_markup( $listing, $row );
+$assert( str_contains( $markup, '"orderBy":"post__in"' ), 'another-listings-order-keeps-the-page-hand-picked', $markup );
+Static_Site_Importer_Woo_Product_Listing_Materializer::rollback( $report );
 
 $cleanup();
 if ( array() !== $failures ) {
