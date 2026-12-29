@@ -1890,11 +1890,13 @@ scored visual failures. Gates and later evaluations reuse observations in the
 [shared source observations directory](#shared-source-observations), keyed by
 capture, installed client build, route and width. No live source is needed.
 
-Within the same profile and state, a region wholly inside an export failure
-belongs to capture, as do all pixel-level failures when the export already
-fails text position or page height. Named text or image failures move only
-when the export reports the same element and class; animation coverage moves
-when it fails on both sides. A text-count mismatch alone moves nothing.
+Compare scores the import's pixels against the frozen reference, and its text,
+images, page height and animation against the exported page. So, within the same
+profile and state, only pixel regions can repeat an export failure: a region
+wholly inside an export region belongs to capture, as do all regions when the
+export already fails text position or page height. Every other failure is a
+difference between the export and the import, and stays with the product even
+when the export fails on the same element.
 Capture-owned failures are `capture_visual_parity` blockers, measured by
 `visual_parity` and routed to the compare client's repository. Other failures
 keep their existing signatures, so one cell can report both owners. The full

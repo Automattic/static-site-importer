@@ -78,18 +78,20 @@ test('capture parity attributes each failure in its own view', (t) => {
     'another-image source 80x64 at (0,100), copy 80x64 at (0,70)',
     'demo-image source 170x113 at (519,2678), copy 170x113 at (519,2454)',
   ]);
+  // Compare reads the import's text and images against the exported page, and
+  // only its pixels against the frozen source: a named import failure is a
+  // difference the import made, even beside an export failure of the same element.
   const cases = [
     ['image', 768, 'mobile', [image], [image], [image], []],
-    ...[768, 1440].map((width) => ['late widget', width, 'tablet', [heading(18), ...shift, tiles], [heading(20), ...shift], [heading(18), ...shift, tiles], []]),
+    ...[768, 1440].map((width) => ['late widget', width, 'tablet', [heading(18), ...shift, tiles], [heading(20), ...shift], [tiles], [heading(18), ...shift]]),
     ['disjoint', 1440, 'tablet', [tiles], [image], [], [tiles]],
     ['mixed', 768, 'mobile', [image, tiles], [image], [image], [tiles]],
     ['contained', 768, 'mobile', [image], [larger], [image], []],
     ['larger', 768, 'mobile', [larger], [image], [], [larger]],
     ['other view', 768, 'mobile', [image], [image, ...shift], [], [image], true],
     ['text count', 768, 'mobile', [image, failures.textContent], [failures.textContent], [], [image, failures.textContent]],
-    ['named defects', 768, 'mobile', [failures.motion, 'image geometry differs for 1 matched image(s): img:/demo.svg source 80x64 at (0,100), copy 120x50 at (20,70)'], [failures.motion, 'image geometry differs for 1 matched image(s): img:/demo.svg source 80x64 at (0,100), copy 60x50 at (0,70)'], null, []],
-    ['bare image key', 768, 'mobile', [bareImage], [exportedImages], [bareImage], []],
-    ['different image key', 768, 'mobile', [bareImage], [exportedImages.replace('demo-image', 'different-image')], [], [bareImage]],
+    ['named defects', 768, 'mobile', [failures.motion, 'image geometry differs for 1 matched image(s): img:/demo.svg source 80x64 at (0,100), copy 120x50 at (20,70)'], [failures.motion, 'image geometry differs for 1 matched image(s): img:/demo.svg source 80x64 at (0,100), copy 60x50 at (0,70)'], [], null],
+    ['image the export also moved', 768, 'mobile', [bareImage, image], [exportedImages, image], [image], [bareImage]],
     ['unavailable', 768, 'mobile', [image], null, [], [image]],
     ['passing', 1440, 'tablet', [], [], [], []],
   ];
@@ -140,7 +142,7 @@ test('capture parity attributes each failure in its own view', (t) => {
     const reports = parityCellReports(measured[i]);
     const owned = (repo) => reports.filter((r) => r.owner_repo === repo).flatMap((r) => r.evidence.failures).sort();
     assert.deepEqual(owned('data-liberation-agent'), [...(capture ?? imported)].sort(), name);
-    assert.deepEqual(owned('blocks-engine'), [...product].sort(), name);
+    assert.deepEqual(owned('blocks-engine'), [...(product ?? imported)].sort(), name);
     assert.ok(reports.filter((r) => r.owner_repo === 'data-liberation-agent').every((r) => r.stage === 'capture' && r.measurement === 'visual_parity'), name);
     assert.equal(measured[i].verified, true, name);
   }
