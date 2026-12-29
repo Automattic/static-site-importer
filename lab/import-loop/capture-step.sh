@@ -3,7 +3,7 @@
 # again when site-capture.mjs gives a reason. Keep the frozen capture untouched
 # until its replacement is ready; import-failure.mjs may need the prior capture
 # to bisect.
-# Usage: capture-step.sh <url> <pass dir> [kept capture dir] [max age days]
+# Usage: capture-step.sh <url> <pass dir> [kept capture dir] [max age days] [upload snapshot]
 # An empty or omitted kept capture dir is the site's, shared by its chains.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
@@ -15,7 +15,10 @@ url=$(node --input-type=module -e '
   if (!url) throw new Error("capture: expected a source site URL");
   console.log(url);
 ' "$here/lib.mjs" "$1")
-decision=$(node "$here/site-capture.mjs" decide --url "$url" --pass "$pass" --capture "${3:-}" --max-age-days "${4:-}")
+upload=${5:-}
+decision_args=()
+[ -z "$upload" ] || decision_args+=(--upload "$upload")
+decision=$(node "$here/site-capture.mjs" decide --url "$url" --pass "$pass" --capture "${3:-}" --max-age-days "${4:-}" "${decision_args[@]}")
 capture=$(jq -r .capture <<< "$decision")
 first="$pass-capture"
 if [ "$(jq -r .reused <<< "$decision")" = true ]; then
@@ -24,7 +27,7 @@ else
   echo "[capture] capturing $url: $(jq -c '[.recapture_reason, .recapture_detail]' <<< "$decision")" >&2
   package=$(bash "$here/capture.sh" package)
   # capture.sh resolves the shared archive; the step records the release URL.
-  kept=$(bash "$here/capture.sh" run "$package" "$url" "$first" "$first-gate")
+  kept=$(bash "$here/capture.sh" run "$package" "$url" "$first" "$first-gate" ${upload:+"$upload"})
   mkdir -p "$(dirname "$capture")"
   if [ -d "$capture" ]; then
     rm -rf "$capture-previous"

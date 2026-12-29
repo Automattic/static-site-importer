@@ -34,7 +34,10 @@ const DEMO_HOSTS = new Set(demos.map(bareHost));
 // The canonical URL of a site that is no public demo, else null.
 export const privateSite = (url) => { const site = canonicalSiteUrl(url); return site && new URL(site).hostname && !DEMOS.has(demoKey(site)) ? site : null; };
 
-export const siteId = (url, secret) => `site-${createHmac('sha256', secret).update(canonicalSiteUrl(url)).digest('hex').slice(0, 12)}`;
+// Uploaded sites have an opaque identity assigned when they are staged. It
+// travels with the site, independent of the runner's site-id secret.
+export const uploadId = (url) => /^https:\/\/(site-[a-f0-9]{12})\.upload\.invalid\/$/.exec(url)?.[1];
+export const siteId = (url, secret) => uploadId(canonicalSiteUrl(url)) ?? `site-${createHmac('sha256', secret).update(canonicalSiteUrl(url)).digest('hex').slice(0, 12)}`;
 
 // --- The site's names ---------------------------------------------------------
 

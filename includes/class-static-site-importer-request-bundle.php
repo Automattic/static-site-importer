@@ -12,6 +12,10 @@ require_once __DIR__ . '/class-static-site-importer-box-tree-binding.php';
 require_once __DIR__ . '/class-static-site-importer-deferred-media-stage.php';
 require_once __DIR__ . '/class-static-site-importer-site-identity.php';
 
+if ( ! class_exists( 'Static_Site_Importer_Embedded_Document' ) ) {
+	require_once __DIR__ . '/class-static-site-importer-embedded-document.php';
+}
+
 /**
  * Resolves `request-bundle:` source references beside an import request and
  * projects the staged files as bounded, metadata-only payload references.
@@ -99,6 +103,9 @@ final class Static_Site_Importer_Request_Bundle {
 	 * asserts that containment against the Blocks Engine constant.
 	 */
 	public static function is_read_source( string $relative ): bool {
+		if ( Static_Site_Importer_Embedded_Document::is_isolated_path( $relative ) ) {
+			return false;
+		}
 		return ! class_exists( 'Static_Site_Importer_Content_Policy' ) || Static_Site_Importer_Content_Policy::is_textual_path( $relative );
 	}
 
@@ -415,7 +422,7 @@ final class Static_Site_Importer_Request_Bundle {
 				if ( $read_source && ! $report && $total_bytes + $bytes > $limits['max_total_bytes'] ) {
 					return new WP_Error( 'static_site_importer_cli_request_bundle_total_too_large', 'Request-bundle source files exceed the 256 MiB aggregate compiler limit.' );
 				}
-				$is_html           = ! $report && (bool) preg_match( '/\.html?$/i', $relative );
+				$is_html           = $read_source && ! $report && (bool) preg_match( '/\.html?$/i', $relative );
 				$inline_expansions = $is_html ? array_diff_key( array_flip( self::inline_expansion_keys( $absolute ) ), $generated_files ) : array();
 
 				$route_documents += $is_html ? 1 : 0;
@@ -443,7 +450,7 @@ final class Static_Site_Importer_Request_Bundle {
 						'sha256' => $digest,
 					),
 				);
-				if ( $deferred && preg_match( '/\.html?$/i', $relative ) ) {
+				if ( $deferred && $read_source && preg_match( '/\.html?$/i', $relative ) ) {
 					$content = Static_Site_Importer_Deferred_Media_Stage::source_references( (string) file_get_contents( $absolute ), $deferred ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Bounded document only; never media bytes.
 
 					$files[ array_key_last( $files ) ] = array(

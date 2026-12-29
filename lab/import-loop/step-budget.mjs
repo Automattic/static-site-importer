@@ -125,7 +125,7 @@ try {
     process.exitCode = status;
   } else {
     const result = JSON.parse(fs.readFileSync(output));
-    const measuredRoutes = phase === 'capture' ? routeCount(capture) : routes;
+    const measuredRoutes = phase === 'capture' ? routeCount(result.capture || capture) : routes;
     const measured = phase === 'capture' ? !result.reused : result.imported;
     const timing = { elapsed_seconds: elapsed, budget_seconds: budgetMs / 1000, budget_basis: budgetBasis, routes: measuredRoutes, seconds_per_route: measured && measuredRoutes ? elapsed / measuredRoutes : null };
     fs.writeFileSync(timingFile, JSON.stringify({ ...timing, instance }) + '\n');

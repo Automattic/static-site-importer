@@ -5,6 +5,7 @@
     "url": {
       "required": true
     },
+    "upload": { "default": "" },
     "loop_dir": {
       "required": true
     },
@@ -110,7 +111,8 @@
           "{{inputs.url}}",
           "{{inputs.runs_dir}}/{{inputs.slug}}-p{{inputs.iteration}}",
           "",
-          "{{inputs.capture_max_age_days}}"
+          "{{inputs.capture_max_age_days}}",
+          "{{inputs.upload}}"
         ]
       }
     },

@@ -226,7 +226,7 @@ Trunk is measured again only on the open flags' cells. An `import-loop-gate phas
 
 For transformer and importer candidates, the trunk retry is measured on the site the pass already imported and evaluated (`site` in the base findings), under the lock the [tools gate](#tools-self-repair) holds for the same site: a stopped site is started and stopped again, and it is never deleted and gets no plugin. Trunk is imported again, to `--prepare-base-site`, only when that site belongs to another host (`other_host`), is gone (`site_missing`) or does not serve (`site_not_serving`), or the machine has no `flock` (`flock_missing`). An `import-loop-gate phase=confirmation_trunk` line says which trunk was measured (`trunk=pass_site`, or `trunk=import` with its `reason`) and its seconds, including the wait for the lock. A regression has to show in the candidate retry against the trunk retry to count. Confirmation runs only while the finding itself can still be proved: when the reduced repro fails, the finding did not improve enough even if a retry cleared every own cell with a gap, or the view that showed the finding was dropped (below), the gate refuses the candidate without it. Differences the first comparison saw are then listed under `unconfirmed` (`blockers`, `visual`), not as regressions. The verdict records disappearing flags under `noise` with both observations and the trunk measurement they were compared with (`trunk`: `first` or `retry`); unresolved gaps remain unmeasured, not proof of a fix. The raw confirmation findings are saved under `confirm-after` (candidate) and, when trunk was measured again, `confirm-before`. The next pass still evaluates the entire site and attributes regressions to the merged fix.
 
-For a capture-client candidate, trunk is never the pass's site, even on another host. `--resume` starts from the frozen capture, keeping stored documents and ready reference views but repeating live discovery, template sampling and derivation. The gate re-exports the same `--base-capture` with the released client recorded in `producer.package` and imports it with the same trunk transformer after the candidate's re-export finishes. Each side uses its own package and re-exported capture. For re-export proof, the release check covers only open flags and the finding's own cells. If the unchanged client also clears the finding, the gate tries the candidate's regression test then. Only a test proof needs a full release comparison: when a scoped check has already run, the gate keeps its visual scores and measures the remaining visual cells on the same release import. The gate exports and imports the release side at most once and does not take a fresh live capture. A test proof still refuses regressions, lost pages and new unmeasured cells. The log names `trunk=base_client_reexport`. Failure to prepare or serve that side leaves the comparison unmeasured, with no verdict against the candidate.
+For a capture-client candidate, trunk is never the pass's site, even on another host. `--resume` starts from the frozen capture, keeping stored documents and ready reference views but repeating live discovery, template sampling and derivation. The gate re-exports the same `--base-capture` with the released client recorded in `producer.package` and imports it with the same trunk transformer after the candidate's re-export finishes. Each side uses its own package and re-exported capture. For re-export proof, the release check covers only open flags and the finding's own cells. If the unchanged client also clears the finding, the gate tries the candidate's regression test then. Only a test proof needs a full release comparison: when a scoped check has already run, the gate keeps its visual scores and measures the remaining visual cells on the same release import. The gate exports and imports the release side at most once. For URL sites it does not take a fresh live capture; for uploads both clients take a fresh reference from the same staged files, since the old loopback origin is gone. Both upload imports use those original files. A test proof still refuses regressions, lost pages and new unmeasured cells. The log names `trunk=base_client_reexport`. Failure to prepare or serve that side leaves the comparison unmeasured, with no verdict against the candidate.
 
 The verdict records `own_proof` as `client_reexport` or `client_regression_test`. If neither proof holds, `own_reason` says what is missing. A test proof is not a site clearance: `own_site` keeps the finding's count unchanged. After the fix merges, triage waits while the capture's client lacks the fix. Once a release contains the fix, the capture step takes a new capture (`client_fix_released`). If the new capture still shows the finding, triage can reopen it and Cook it again.
 
@@ -785,7 +785,7 @@ The source rarely changes between passes, so every chain of a site shares one ke
 | `capture_options_changed` | The receipt's options differ from `compare-client.json`'s `capture_options`. |
 | `capture_routes_missing` | The receipt records routes whose browser capture failed. |
 | `capture_findings_recorded` | The last evaluate of this capture, in any chain of the site, recorded blockers the capture client owns. |
-| `capture_too_old` | The capture is older than `capture_max_age_days`. |
+| `capture_too_old` | A URL site's capture is older than `capture_max_age_days`. |
 | `client_fix_released` | A merged change in the client's repository links an issue tracked for this site, and the newest release has it while the client that made the capture does not. |
 
 A missing route or finding that a recapture did not clear is not a reason to capture again (`<capture>-record.json` holds what the capture was taken to fill); a client fix or age still is. A client release alone is no reason either: evaluate and the gates compare with the client named in `capture-receipt.json`. When a site has no shared capture yet, the newest one an earlier chain kept as `<runs>/<slug>-capture` is taken over. Run one chain per site at a time: a recapture replaces the capture its other chains read.
@@ -800,7 +800,7 @@ The capture step canonicalizes the source URL before capture and passes that URL
 
 ### The `import` step: `import-step.sh`
 
-`lab/import-loop/import-step.sh` takes the frozen capture from the `capture` step and re-imports it into a Studio site. It never resolves or runs the capture client. It needs `curl`, `unzip`, `jq` and a Blocks Engine clone (`git clone https://github.com/Automattic/blocks-engine /tmp/loop/blocks-engine`).
+`lab/import-loop/import-step.sh` takes the frozen capture from the `capture` step and creates a Studio site. For a URL it imports the capture; for a folder it imports only the original snapshot carried alongside it. It never resolves or runs the capture client. It needs `curl`, `unzip`, `jq` and a Blocks Engine clone (`git clone https://github.com/Automattic/blocks-engine /tmp/loop/blocks-engine`).
 
 Every loop step reaches Studio through `lab/import-loop/studio.sh`, never a global `studio`. It runs the Studio nightly CLI `tools.sh` installed beside the pinned tools (`<pinned checkout>/.studio-cli`, a link to `loops/studio-nightly-<build>` under the runs directory), or `IMPORT_LOOP_STUDIO` (an executable, or a Studio CLI `main.mjs`). Studio keeps its config and site registry under `$HOME/.studio`, and loop steps and Cook gates run under private HOMEs, so `studio.sh` runs Studio with `HOME` set to one directory every loop process shares: `IMPORT_LOOP_STUDIO_HOME`, by default `~/.import-loop-studio` of the account. WP-CLI for every loop site is `studio.sh wp --path=<site>`.
 
@@ -1135,13 +1135,18 @@ contains only merged `owner/repo#number` entries for scoring and supervision.
 
 ### Run the loop
 
-Give it a URL:
+Give it a URL or a folder of uploaded HTML, CSS and JavaScript:
 
 ```sh
 LOOP_COOK_MODEL=<model route> lab/import-loop/run.sh https://example.com/
+LOOP_COOK_MODEL=<model route> lab/import-loop/run.sh ./uploaded-demo
 ```
 
-`run.sh` derives the slug from the URL's host and path, keeps runs in
+The folder should have an `index.html` at its root and contain regular files and directories (no symlinks). At launch, the loop takes a byte-for-byte snapshot under `<runs>/uploads/`; the caller can then move or remove the folder. To measure edits, launch again from the edited folder. With no slug, the initial contents determine the public `site-…` id, and the runs directory remembers that id for subsequent launches from the same folder. Pass the same private slug as the second argument on each launch to link revisions across different machines or folder paths. For uploads this is an identity key, not a published run name: the run uses the public id instead.
+
+On capture, the loop serves only that snapshot on an ephemeral `127.0.0.1` port and passes only that origin to DLA as `--trusted-origin`. The loopback URL is capture evidence, not the site's identity. The kept capture is keyed by site and file-content revision; unchanged bytes reuse it regardless of capture age, and changed bytes get a new reference. The original files travel alongside the reference, not inside its captured website tree. The normal import, acceptance, confirmation and corpus replay all feed those original files to SSI. Client candidates and the released client can take a fresh reference from the same saved files without reaching the caller's folder. Uploads can join the private corpus with the same `corpus.mjs add --corpus … --pass …` command as private URL sites.
+
+For URLs, `run.sh` derives the default slug from the host and path. It keeps runs in
 `$LOOP_RUNS_DIR` (default `~/loop-runs`), and keeps its own Blocks Engine
 clone at `<runs>/clones/blocks-engine`, fetching `trunk` into it each pass.
 This measures merged engine fixes without waiting for a Blocks Engine or SSI
@@ -1150,7 +1155,7 @@ release. To reproduce against a fixed engine revision, set
 workflow). The pass records the selected SHA and uses that same transformer for
 triage and candidate comparisons. SSI and capture-client code still come from
 published releases; the loop does not poll for releases containing particular fixes.
-Reusing a slug continues that site's captures and issues; pass a second
+For URL sites, reusing a slug continues that site's captures and issues; pass a second
 argument for a fresh run. `LOOP_COOK_PLACEMENT` overrides the workflow
 default (`auto`), and any further arguments,
 such as `--notification-transport` and `--notification-route`, go to
@@ -1747,7 +1752,13 @@ replays its own merged tree in a separate run directory under
 failed sites' `reimport.log`, `compare.log` and any npm debug logs. The shared
 install's `install.log` and `npm-logs/` are under its `capture-client-*` prefix.
 Replay directories are removed 2 days after their last change (see `score` above).
-Tools heads still run one at a time.
+Tools heads run one at a time in that same queue order. Consecutive transformer
+and importer heads run in parallel groups and share one corpus check, including
+its baseline and base rechecks. Before each tools head or parallel group starts,
+`budget_minutes` is checked against its estimated wall time. A tools head uses
+recent matching Homeboy replay timings with headroom, or 20 minutes without
+usable history. When the next measurement does not fit, it and the remaining
+batch are reported as deferred, without posting statuses or resetting their wait.
 A head whose last status is `error` (the replay could not measure it) is measured again.
 A head that conflicts with its base is skipped.
 Each head's structure and weight that moved against the trunk baseline follow

@@ -62,7 +62,13 @@ PHP
       'config set') [ "\${FAKE_IMPORT_MODE:-}" = read-only ] || sed -i.bak "s/'WP_DEVELOPMENT_MODE', '.*'/'WP_DEVELOPMENT_MODE', '\${args[3]}'/" "$path/wp-config.php" ;;
       'static-site-importer import')
         request=\${args[2]#--request=}
-        test -f "$(dirname "$request")/capture/capture-receipt.json"
+        input="$(dirname "$request")/capture"
+        if [ "\${FAKE_UPLOAD:-}" = 1 ]; then
+          test ! -e "$input/capture-receipt.json"
+          diff -r "$FAKE_UPLOAD_FILES" "$input"
+        else
+          test -f "$input/capture-receipt.json"
+        fi
         cp "$request" "$path/.fake-request.json"
         case \${FAKE_IMPORT_MODE:-} in
           maintenance) echo '<?php $upgrading = 1; ?>' > "$path/.maintenance" ;;
@@ -178,6 +184,28 @@ test('reimport.sh creates the site with Studio from the capture and the candidat
   assert.equal(run.request.client_script_isolated, undefined);
   assert.equal(run.slot, 'candidate\n', 'the candidate transformer fills the vendor slot');
   assert.doesNotMatch(run.classmap, /blocks-engine-php-transformer\/src\//, 'the classmap no longer pins the bundled transformer');
+});
+
+test('reimport.sh imports only the original files from an upload capture', () => {
+  const run = reimport('', (f, env) => {
+    const input = path.join(f.capture, '.loop-upload');
+    fs.mkdirSync(path.join(input, 'about'), { recursive: true });
+    fs.writeFileSync(path.join(input, 'index.html'), '<h1>Home</h1><a href="about/">About</a>');
+    fs.writeFileSync(path.join(input, 'about/index.html'), '<h1>About</h1>');
+    fs.writeFileSync(path.join(input, 'site.css'), 'body { color: green; }\n');
+    fs.writeFileSync(path.join(f.capture, '.loop-upload-input'), '');
+    env.FAKE_UPLOAD = '1';
+    env.FAKE_UPLOAD_FILES = input;
+  });
+  assert.equal(run.status, 0, run.stderr);
+  assert.equal(run.request.name, undefined, 'the capture title must not reach SSI');
+});
+
+test('reimport.sh refuses to import the web capture if the original files are missing', () => {
+  const run = reimport('', (f) => fs.writeFileSync(path.join(f.capture, '.loop-upload-input'), ''));
+  assert.notEqual(run.status, 0);
+  assert.match(run.stderr, /upload snapshot missing/);
+  assert.equal(run.request, null);
 });
 
 // #3788: the acceptance gate's re-import installed Jetpack 16.5 where the pass's

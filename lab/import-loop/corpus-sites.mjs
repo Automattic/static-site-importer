@@ -11,7 +11,8 @@ import path from 'node:path';
 import { captureDir } from './capture-dir.mjs';
 import { fileDigest } from './evaluation-cache.mjs';
 import { importedNames } from './imported-names.mjs';
-import { privateSite, redact, siteId, siteSecret } from './public-text.mjs';
+import { privateSite, redact, siteId, siteSecret, uploadId } from './public-text.mjs';
+import { UPLOAD_FILES, UPLOAD_MARKER } from './upload.mjs';
 import { captureProvenance } from './provenance.mjs';
 import { receiptRoute, sourceKey } from './site-metadata.mjs';
 import { WIDTHS } from './visual.mjs';
@@ -117,6 +118,9 @@ export function addCorpusSite({ corpus, pass, routes, ifMissing = false }) {
 function copyPassCapture({ root, dir, home, url, id, wordpress, visual, digest, routes }) {
   const capture = fs.realpathSync(captureDir(path.join(dir, 'source'), url));
   captureProvenance(capture);
+  if (uploadId(url) && (!fs.existsSync(path.join(capture, UPLOAD_MARKER)) || !fs.statSync(path.join(capture, UPLOAD_FILES)).isDirectory())) {
+    throw new Error('missing original upload files');
+  }
   json(path.join(capture, 'fidelity-reference.json'));
   // A baseline needs every cell of a compared page measured (corpus.mjs record).
   const measured = [...Map.groupBy(visual, (cell) => cell.route)]
