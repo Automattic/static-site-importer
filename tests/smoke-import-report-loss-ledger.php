@@ -614,6 +614,39 @@ $assert(
 	wp_json_encode_fallback( $summary['loss_counts'] ?? null )
 );
 
+// Count removed script elements, rather than every loss row in the policy report.
+$shared_script = '<script src="shared.js"></script>';
+$script_cases  = array(
+	'shared script and file' => array( 2, array( 'index.html' => $shared_script, 'about.html' => $shared_script, 'shared.js' => 'window.loaded = true;' ) ),
+	'inline'                 => array( 1, array( 'index.html' => '<script>window.loaded = true;</script>' ) ),
+	'module'                 => array( 1, array( 'index.html' => '<script type="module">export default true;</script>' ) ),
+	'remote and telemetry'   => array( 2, array( 'index.html' => '<script src="https://cdn.example.test/app.js"></script><script src="analytics.js"></script>' ) ),
+	'preloads'               => array( 0, array( 'index.html' => '<link rel="preload" as="script" href="shared.js"><link rel="modulepreload" href="shared.js">' ) ),
+	'JSON data'              => array( 0, array( 'index.html' => '<script type="application/json">{"ready":true}</script>' ) ),
+	'no scripts'             => array( 0, array( 'index.html' => '<p>No scripts here.</p>' ) ),
+	'unreadable document'    => array( 0, array( 'index.html' => null ) ),
+	'no policy report'       => array( null, null ),
+);
+foreach ( $script_cases as $label => list( $expected_count, $contents ) ) {
+	$script_report = array();
+	if ( null !== $contents ) {
+		$files = array();
+		foreach ( $contents as $path => $content ) {
+			$files[] = null === $content
+				? array( 'path' => $path, 'payload_reference' => array() )
+				: array( 'path' => $path, 'content' => $content );
+		}
+		$policy_result                        = Static_Site_Importer_Client_Script_Policy::apply( array( 'files' => $files ), array() );
+		$script_report['client_script_policy'] = $policy_result['report'];
+	}
+	$script_summary = Static_Site_Importer_Diagnostic_Projection::import_report_summary( $script_report, array() );
+	$assert( array_key_exists( 'removed_script_count', $script_summary ) && $expected_count === $script_summary['removed_script_count'], 'removed-script-count: ' . $label );
+}
+
+$empty_policy_summary = Static_Site_Importer_Diagnostic_Projection::import_report_summary( array( 'client_script_policy' => array() ), array() );
+$assert( array_key_exists( 'removed_script_count', $empty_policy_summary ) && null === $empty_policy_summary['removed_script_count'], 'empty-policy-section-means-no-policy-result' );
+$assert( 1 === ( $summary['removed_script_count'] ?? null ), 'composed-report-summary-counts-its-removed-script' );
+
 // A single compiler diagnostic keeps its canonical top-level fields through the compiler normalizer.
 $single = Static_Site_Importer_Compiler_Diagnostic_Normalizer::normalize( array( $plan_rows[7] ) );
 $assert( 'item' === ( $single[0]['unit'] ?? '' ) && 'website/shop.html' === ( $single[0]['source_path'] ?? '' ) && 'runtime_entity_exceeds_byte_limit' === ( $single[0]['reason_code'] ?? '' ) && array( 'bytes' => 70000, 'limit_bytes' => 65536 ) === ( $single[0]['metrics'] ?? null ), 'compiler-normalizer-keeps-canonical-fields' );

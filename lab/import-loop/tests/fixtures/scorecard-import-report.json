@@ -216,6 +216,7 @@
         "gutenberg_save_validation": "unverified",
         "image_missing_source_count": 0,
         "interaction_candidate_count": 0,
+        "removed_script_count": null,
         "choice_submission_form_count": 0,
         "runtime_dependency_parity_issue_count": 0,
         "semantic_parity_failure_count": 0,
