@@ -48,6 +48,7 @@ if ( is_readable( $static_site_importer_autoload ) ) {
 
 require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-product-handoff-contract.php';
 require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-import-report.php';
+require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-client-script-policy.php';
 require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-diagnostic-loss-classes.php';
 require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-source-findings.php';
 require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-diagnostic-contract.php';
@@ -405,6 +406,7 @@ $expected = array(
 	'static_site_importer_non_static_file_skipped'   => array( 'omitted_unit', 'file', 'static-site-importer', 'website/assets/style.php' ),
 	'static_site_importer_non_static_page_dropped'   => array( 'omitted_unit', 'page', 'static-site-importer', 'website/blog/feed.php' ),
 	'static_site_importer_svg_active_content_removed' => array( 'degraded_unit', 'file', 'static-site-importer', 'website/assets/logo.svg' ),
+	'static_site_importer_script_content_dropped'     => array( 'degraded_unit', 'block', 'static-site-importer', 'website/work.html' ),
 	'static_site_importer_archive_entry_skipped'     => array( 'omitted_unit', 'file', 'static-site-importer', 'website/assets/clip.mp4' ),
 	'static_site_importer_url_route_omitted'         => array( 'omitted_unit', 'route', 'static-site-importer', 'https://example.com/gone/' ),
 	'font_face_unavailable'                          => array( 'omitted_unit', 'asset', 'static-site-importer', 'https://fonts.example.test/inter.woff2' ),
@@ -500,7 +502,22 @@ $receipt = array(
 	'existing_matches' => array( 'pages' => array() ),
 	'extensions'       => array(),
 );
-$args    = array( 'source_metadata' => array( 'intake_findings' => array_merge( array( $intake_row ), $more_intake_rows, $source_rows ) ) );
+$args    = array(
+	'source_metadata'             => array( 'intake_findings' => array_merge( array( $intake_row ), $more_intake_rows, $source_rows ) ),
+	// The inert policy drops the inline script that fills the work grid.
+	'client_script_policy_report' => Static_Site_Importer_Client_Script_Policy::apply(
+		array(
+			'files' => array(
+				array(
+					'path'      => 'website/work.html',
+					'mime_type' => 'text/html',
+					'content'   => (string) file_get_contents( __DIR__ . '/fixtures/inert-script-content/gallery-from-script.html' ),
+				),
+			),
+		),
+		array()
+	)['report'],
+);
 
 $projection = Static_Site_Importer_Receipt_Projection::compose( $receipt, $args, array(), array(), array(), 'loss-ledger-run', array(), array() );
 $report     = $projection['report'];
@@ -584,11 +601,11 @@ foreach ( $expected as $code => list( $loss_class, $unit, $owning_layer, $locati
 $assert( array( 'bytes' => 70000, 'limit_bytes' => 65536 ) === ( $compact['runtime_entity_dropped']['metrics'] ?? null ), 'compact-row-keeps-metrics' );
 $assert( '/manifest.json' === ( $compact['wordpress_site_plan_omitted_link_declaration']['value'] ?? '' ), 'compact-row-keeps-value' );
 $assert( 1 === ( $summary['omitted_page_count'] ?? null ), 'compact-omitted-page-count' );
-$assert( 36 === ( $summary['loss_count'] ?? null ), 'compact-loss-count', wp_json_encode_fallback( $summary['loss_counts'] ?? null ) );
+$assert( 37 === ( $summary['loss_count'] ?? null ), 'compact-loss-count', wp_json_encode_fallback( $summary['loss_counts'] ?? null ) );
 $assert(
 	array(
 		'page_compile_omitted'         => 1,
-		'degraded_unit'                => 14,
+		'degraded_unit'                => 15,
 		'omitted_unit'                 => 21,
 		'unsupported_loss'             => 0,
 		'importer_materialization_bug' => 0,

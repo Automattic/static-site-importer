@@ -36,6 +36,7 @@ Degrade codes SSI and Blocks Engine own are classified by code, before any expli
 | `static_site_importer_non_static_file_skipped` | `omitted_unit` | `file` | `static-site-importer` |
 | `static_site_importer_non_static_page_dropped` | `omitted_unit` | `page` | `static-site-importer` |
 | `static_site_importer_svg_active_content_removed` | `degraded_unit` | `file` | `static-site-importer` |
+| `static_site_importer_script_content_dropped` | `degraded_unit` | `block` | `static-site-importer` |
 | `static_site_importer_archive_entry_skipped` | `omitted_unit` | `file` | `static-site-importer` |
 | `static_site_importer_url_route_omitted` | `omitted_unit` | `route` | `static-site-importer` |
 | `font_face_unavailable` | `omitted_unit` | `asset` | `static-site-importer` |
