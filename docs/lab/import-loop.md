@@ -1752,7 +1752,13 @@ replays its own merged tree in a separate run directory under
 failed sites' `reimport.log`, `compare.log` and any npm debug logs. The shared
 install's `install.log` and `npm-logs/` are under its `capture-client-*` prefix.
 Replay directories are removed 2 days after their last change (see `score` above).
-Tools heads still run one at a time.
+Tools heads run one at a time in that same queue order. Consecutive transformer
+and importer heads run in parallel groups and share one corpus check, including
+its baseline and base rechecks. Before each tools head or parallel group starts,
+`budget_minutes` is checked against its estimated wall time. A tools head uses
+recent matching Homeboy replay timings with headroom, or 20 minutes without
+usable history. When the next measurement does not fit, it and the remaining
+batch are reported as deferred, without posting statuses or resetting their wait.
 A head whose last status is `error` (the replay could not measure it) is measured again.
 A head that conflicts with its base is skipped.
 Each head's structure and weight that moved against the trunk baseline follow
