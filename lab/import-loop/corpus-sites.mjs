@@ -19,6 +19,8 @@ import { WIDTHS } from './visual.mjs';
 const json = (file) => JSON.parse(fs.readFileSync(file, 'utf8'));
 const { _comment, ...DEMOS } = json(new URL('./sites.json', import.meta.url));
 const SITE_FILE = 'site.json';
+// Solved sites join automatically; bound the new cells each adds to every PR.
+const DEFAULT_PAGE_LIMIT = 6;
 
 // Every site the corpus may hold: name → { url }, and for a site that is no
 // public demo also { id, names, routes }.
@@ -62,17 +64,25 @@ export function publicReport(known, report) {
   };
 }
 
-// One route per page layout: the capture's template groups, each by its first
-// page among `measured`. Without layout information use one measured page,
-// as changed-routes.mjs does for its legacy template sample.
+// Start with the measured front page, then take one measured page per layout
+// in descending size. Stable sort keeps the capture's order for ties.
 function layoutRoutes(capture, measured) {
+  const receipt = json(path.join(capture, 'capture-receipt.json'));
+  const front = receiptRoute(receipt.entrypoint || 'website/index.html');
+  const selected = new Set(measured.includes(front) ? [front] : []);
   const file = path.join(capture, 'template-groups.json');
   const groups = fs.existsSync(file) ? json(file).groups || [] : [];
-  if (!groups.length) return { routes: measured.slice(0, 1), uncovered: 0 };
-  const byUrl = new Map((json(path.join(capture, 'capture-receipt.json')).routes || []).filter(({ url }) => url).map(({ url, path: page }) => [sourceKey(url), receiptRoute(page)]));
-  const picked = groups.map(({ representative, members = [] }) =>
-    [representative, ...members].filter(Boolean).map((url) => byUrl.get(sourceKey(url))).find((route) => measured.includes(route)));
-  return { routes: [...new Set(picked.filter(Boolean))], uncovered: picked.filter((route) => !route).length };
+  if (!groups.length) return { routes: selected.size ? [front] : measured.slice(0, 1), uncovered: 0 };
+  const byUrl = new Map((receipt.routes || []).filter(({ url }) => url).map(({ url, path: page }) => [sourceKey(url), receiptRoute(page)]));
+  const layouts = groups.map(({ representative, members = [] }) => {
+    const pages = new Set([representative, ...members].filter(Boolean).map(sourceKey));
+    return { size: pages.size, routes: [...pages].map((url) => byUrl.get(url)).filter((route) => measured.includes(route)) };
+  }).sort((a, b) => b.size - a.size);
+  for (const { routes } of layouts) {
+    if (selected.size === DEFAULT_PAGE_LIMIT) break;
+    if (routes.length && !routes.some((route) => selected.has(route))) selected.add(routes[0]);
+  }
+  return { routes: [...selected], uncovered: layouts.filter(({ routes }) => !routes.some((route) => selected.has(route))).length };
 }
 
 // Adds the site a finished pass (<runs>/<slug>-p<n>) worked on, with a copy of

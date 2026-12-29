@@ -1435,11 +1435,15 @@ corpus machine. Use a pass in the runs directory that holds the `site-id-secret`
 
 Visual comparison, page weight and route CSS use only the listed routes. The
 tools gate scopes its per-page checks to the same routes. The import still uses
-the whole capture. By default they are one page per
-layout, from the capture's `template-groups.json`; without layout information,
-the default is one measured page. A route must have been measured by the pass at every
-width, or no baseline could be recorded. `layouts_uncovered` in the output counts
-the layouts without such a page. Adding a site again replaces its capture and
+the whole capture. By default `add` selects at most six pages to keep pull
+request checks fast. It starts with the front page if measured, then picks one
+measured page per remaining layout from the capture's `template-groups.json`,
+largest layouts first and ties in the capture's order. Without layout
+information it picks just one measured page. A selected route must have been
+measured by the pass at every width. `layouts_uncovered` in the default output
+counts layouts left out because none of their pages was measured at every width
+or because the six-page limit was reached. Explicit `--routes` has no page
+limit. Adding a site again replaces its capture and
 routes, and its baselines are then recorded again. `add` refuses a pass whose
 capture has been replaced since, and a site in `sites.json`.
 

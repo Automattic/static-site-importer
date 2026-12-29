@@ -326,12 +326,20 @@ test('a worked site joins the corpus from its pass and reports a lost icon under
   const { root, env, write, script } = fixture(t);
   const url = 'https://quillmere-bakery.test/', runs = path.join(root, 'runs'), corpus = path.join(root, 'corpus');
   const pass = path.join(runs, 'site-p3'), capture = path.join(pass, 'source', 'quillmere-bakery.test');
-  const pages = ['', 'recipes/', 'recipes/rye/', 'recipes/oat/'], routes = pages.map((page) => `/${page}`);
-  const receipted = { ...receipt, title: 'Quillmere Bakery', source: { url }, routes: pages.map((page) => ({ url: url + page, path: `website/${page}index.html` })) };
+  const layouts = [['news/'], ['gallery/'], ['shop/'], ['team/'], ['contact/'], ['draft/']];
+  const pages = ['recipes/', 'recipes/rye/', 'recipes/oat/', ...layouts.flat().reverse(), ''], routes = pages.map((page) => `/${page}`);
+  const receipted = { ...receipt, title: 'Quillmere Bakery', source: { url }, entrypoint: 'website/index.html',
+    routes: pages.map((page) => ({ url: url + page, path: `website/${page}index.html` })) };
   write(path.join(capture, 'capture-receipt.json'), receipted);
   write(path.join(capture, 'fidelity-reference.json'), {});
-  // Both recipes share a layout; its representative was not measured at every width.
-  write(path.join(capture, 'template-groups.json'), { groups: [{ members: [url] }, { members: [`${url}recipes`] }, { representative: `${url}recipes/rye/`, members: [`${url}recipes/rye/`, `${url}recipes/oat/`] }] });
+  // The largest layout wins even though its representative lacks one width;
+  // among singletons the capture's order breaks the tie at the cutoff.
+  write(path.join(capture, 'template-groups.json'), { groups: [
+    ...layouts.map((members) => ({ members: members.map((page) => url + page) })),
+    { members: [`${url}recipes`] },
+    { representative: `${url}recipes/rye/`, members: [`${url}recipes/rye/`, `${url}recipes/oat/`] },
+    { members: [url] },
+  ] });
   for (const page of pages) {
     fs.mkdirSync(path.join(capture, 'website', page), { recursive: true });
     fs.writeFileSync(path.join(capture, 'website', page, 'index.html'), '<title>Quillmere Bakery</title>');
@@ -339,7 +347,7 @@ test('a worked site joins the corpus from its pass and reports a lost icon under
   const { fileDigest } = await import('../evaluation-cache.mjs');
   const digest = fileDigest(path.join(capture, 'capture-receipt.json'));
   const evaluated = { url, site: path.join(pass, 'site'), capture_digest: digest, findings: [],
-    visual: routes.flatMap((route) => [390, 768, 1440].map((width) => ({ route, width, verified: !(route === '/recipes/rye/' && width === 390) }))) };
+    visual: routes.flatMap((route) => [390, 768, 1440].map((width) => ({ route, width, verified: !(width === 390 && ['/recipes/rye/', '/draft/'].includes(route)) }))) };
   write(`${pass}-eval/findings.json`, evaluated);
 
   const corpusCli = (...args) => promisify(execFile)(process.execPath, [path.join(loop, 'corpus.mjs'), ...args], { env, timeout: 25_000 });
@@ -348,14 +356,27 @@ test('a worked site joins the corpus from its pass and reports a lost icon under
   const added = JSON.parse((await corpusCli('add', '--corpus', corpus, '--pass', pass)).stdout);
   const id = added.site, home = path.join(corpus, id);
   assert.match(id, /^site-[0-9a-f]{12}$/);
-  assert.deepEqual(added, { site: id, status: 'added', pages: 3, layouts_uncovered: 0 });
-  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(home, 'site.json'), 'utf8')), { url, names: ['Quillmere Bakery'], routes: ['/', '/recipes/', '/recipes/oat/'] });
+  assert.deepEqual(added, { site: id, status: 'added', pages: 6, layouts_uncovered: 3 });
+  const selected = ['/', '/recipes/oat/', '/news/', '/gallery/', '/shop/', '/team/'];
+  const readSite = () => JSON.parse(fs.readFileSync(path.join(home, 'site.json'), 'utf8'));
+  assert.deepEqual(readSite(), { url, names: ['Quillmere Bakery'], routes: selected });
+
+  const explicit = [...selected, '/contact/'];
+  const add = (...args) => corpusCli('add', '--corpus', corpus, '--pass', pass, ...args);
+  assert.equal(JSON.parse((await add('--routes', explicit.join(','))).stdout).pages, 7);
+  assert.deepEqual(readSite().routes, explicit);
+
+  write(`${pass}-eval/findings.json`, { ...evaluated, visual: evaluated.visual.filter(({ route }) => route !== '/') });
+  assert.equal(JSON.parse((await add()).stdout).layouts_uncovered, 3);
+  assert.deepEqual(readSite().routes, [...selected.slice(1), '/contact/']);
+  write(`${pass}-eval/findings.json`, evaluated);
+  await add();
   // The corpus owns its copy: the pass's capture expires.
   fs.rmSync(runs, { recursive: true });
 
   // The imported page, by transformer; the client scores the icons it finds.
   // Its own process: recording a baseline blocks this one.
-  const server = spawn(process.execPath, ['-e', `const server = require('node:http').createServer((req, res) => res.end('<html>' + (req.url === '/head/recipes/' ? '' : '<i class="icon"></i>') + '</html>'));
+  const server = spawn(process.execPath, ['-e', `const server = require('node:http').createServer((req, res) => res.end('<html>' + (req.url === '/head/recipes/oat/' ? '' : '<i class="icon"></i>') + '</html>'));
     server.listen(0, '127.0.0.1', () => console.log(server.address().port));`], { stdio: ['ignore', 'pipe', 'inherit'] });
   t.after(() => server.kill());
   const [port] = await once(server.stdout, 'data');
@@ -366,7 +387,7 @@ export async function checkFidelity({ candidateUrl, routes, widths }) {
   const scores = [];
   for (const route of routes) {
     const pass = (await (await fetch(candidateUrl + route.slice(1))).text()).includes('icon');
-    for (const viewport of widths) scores.push({ route, viewport, profile: 'desktop', state: 'baseline', pass, failures: pass ? [] : ['icon ${url}recipes/ is missing'] });
+    for (const viewport of widths) scores.push({ route, viewport, profile: 'desktop', state: 'baseline', pass, failures: pass ? [] : ['icon ${url}recipes/oat/ is missing'] });
   }
   return { scores, pending: [] };
 }`);
@@ -374,7 +395,7 @@ export async function checkFidelity({ candidateUrl, routes, widths }) {
     */ssi-release.sh) touch "$2"; echo v1.0.0 ;;
     */reimport.sh)
       mkdir -p "$4/.studio-import"
-      echo '{"schema":"static-site-importer/import-cli-receipt/v1","response":{"artifact_run":{"progress":{"page_count":4},"phase_timings":{"compile_pages_seconds":0.1}}}}' > "$4/.studio-import/receipt.log"
+      echo '{"schema":"static-site-importer/import-cli-receipt/v1","response":{"artifact_run":{"progress":{"page_count":${pages.length}},"phase_timings":{"compile_pages_seconds":0.1}}}}' > "$4/.studio-import/receipt.log"
       echo '{"instructions":30,"php":"8.4.0 sha256:a"}' > "$4/.studio-import/instructions.json"
       if [[ -f "$2/refuse" ]]; then echo "cannot import ${url}recipes/oat/ of Quillmere Bakery" >&2; exit 1; fi
       echo "${origin}/$(basename "$2")/" ;;
@@ -406,7 +427,7 @@ export async function checkFidelity({ candidateUrl, routes, widths }) {
   assert.equal(broken.state, 'error');
   assert.ok(heads[2].verdict.reasons[0].includes(`${id}: import failed`));
   // Only the chosen routes were compared.
-  for (const line of fs.readFileSync(`${env.CALLS}.args`, 'utf8').trim().split('\n')) assert.deepEqual(JSON.parse(line).routes, ['/', '/recipes/', '/recipes/oat/']);
+  for (const line of fs.readFileSync(`${env.CALLS}.args`, 'utf8').trim().split('\n')) assert.deepEqual(JSON.parse(line).routes, selected);
   const published = JSON.stringify([same, lost, broken, note, summary, logged, heads.map((head) => head.verdict)]);
   assert.doesNotMatch(published, /quillmere|recipes/i);
   assert.ok(!published.includes(url) && !published.includes(new URL(url).hostname));
