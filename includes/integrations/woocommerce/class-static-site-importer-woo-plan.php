@@ -262,7 +262,8 @@ final class Static_Site_Importer_Woo_Plan {
 	 * capture never visited renders in the site's own chrome. That default
 	 * serves other products, so a layout that still names one of its own
 	 * products literally (an unbound image alt, description or share link)
-	 * never becomes it. A one-off layout that is product neutral too and
+	 * never becomes it. Without a neutral layout, the default is the captured
+	 * frame: its wrappers and live fields only. A one-off layout that is product neutral too and
 	 * shows nothing the default lacks is a rendition of the same design
 	 * (capture geometry, carousel anchors, content-length controls), so the
 	 * default serves its product as well. Every other repeated layout becomes
@@ -314,6 +315,10 @@ final class Static_Site_Importer_Woo_Plan {
 		}
 		if ( null === $default && $groups ) {
 			$frame = Static_Site_Importer_Product_Layout::shared_default( $served, $state );
+			if ( null === $frame ) {
+				$members = array_merge( ...array_values( $groups ) );
+				$frame   = Static_Site_Importer_Product_Layout::live_frame( $served, static fn( string $markup ): bool => self::names_no_product( $state, $members, $markup ) );
+			}
 			if ( null !== $frame ) {
 				$source = $state['ordered_pages'][ reset( $groups )[0] ]['source_path'];
 				$result = self::write_product_template( $state, 'templates/single-product.html', $source, $frame );
@@ -371,6 +376,11 @@ final class Static_Site_Importer_Woo_Plan {
 				return false;
 			}
 		}
+		return self::names_no_product( $state, $members, $markup );
+	}
+
+	/** @param int[] $members Page indexes of the products to look for. */
+	private static function names_no_product( array $state, array $members, string $markup ): bool {
 		$text = html_entity_decode( $markup, ENT_QUOTES, 'UTF-8' );
 		foreach ( $members as $index ) {
 			$name = trim( (string) ( $state['ordered_pages'][ $index ]['product_data']['name'] ?? '' ) );
