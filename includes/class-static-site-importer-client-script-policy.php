@@ -384,7 +384,10 @@ class Static_Site_Importer_Client_Script_Policy {
 
 	private static function filter_html( string $html, string $path, bool $preserve, Static_Site_Importer_Client_Script_Policy_Report $report ): string {
 		$empty_ids    = null;
-		$root_classes = array();
+		$root_classes = array(
+			'html' => array(),
+			'body' => array(),
+		);
 		$html         = self::replace_scripts(
 			$html,
 			static function ( array $matches ) use ( $html, &$empty_ids, &$root_classes, $path, $preserve, $report ): string {
@@ -418,13 +421,17 @@ class Static_Site_Importer_Client_Script_Policy {
 					}
 				}
 				if ( null === $source && 'data' !== $row['class'] ) {
-					array_push( $root_classes, ...self::startup_root_classes( $matches[2] ) );
+					foreach ( self::startup_root_classes( $matches[2], $html ) as $root => $names ) {
+						array_push( $root_classes[ $root ], ...$names );
+					}
 				}
 				self::record( $report, 'data' === $row['class'] ? 'quarantined' : 'dropped', $row );
 				return '';
 			}
 		);
-		$html         = self::with_root_classes( $html, $root_classes );
+		foreach ( $root_classes as $root => $names ) {
+			$html = self::with_root_classes( $html, $root, $names );
+		}
 		return (string) preg_replace_callback(
 			'#<link\b([^>]*)/?>#is',
 			static function ( array $matches ) use ( $path, $preserve, $report ): string {
@@ -452,37 +459,42 @@ class Static_Site_Importer_Client_Script_Policy {
 	}
 
 	/**
-	 * Classes an inline script adds to the document root as soon as it runs.
+	 * Classes an inline script adds to `<html>` or `<body>` as soon as it runs.
 	 *
 	 * A page marks its root this way so its stylesheet applies only when scripts run (`.js nav{display:none}`).
 	 * Every visitor of the source had the class, so it belongs to the page once its script is gone. A class added
-	 * inside a function, condition or event handler is a later state and is left out.
+	 * inside a function, condition or event handler, or one the page's scripts take away again (`loading`), is a
+	 * passing state and is left out.
 	 *
-	 * @return list<string>
+	 * @param string $html The page, whose scripts may remove the class again.
+	 * @return array<string,list<string>> Classes by root tag name.
 	 */
-	private static function startup_root_classes( string $script ): array {
-		if ( strlen( $script ) > 262144 || ! str_contains( $script, 'documentElement' ) ) {
+	private static function startup_root_classes( string $script, string $html ): array {
+		if ( strlen( $script ) > 262144 || ! str_contains( $script, 'classList' ) ) {
 			return array();
 		}
 		$code = (string) preg_replace( '~/\*.*?\*/~s', '', $script );
-		if ( ! preg_match_all( '~(?:^|[;}\n])\s*document\.documentElement\.classList\.add\(\s*((?:["\'][\w-]+["\']\s*,?\s*)+)\)~', $code, $calls, PREG_OFFSET_CAPTURE ) ) {
+		if ( ! preg_match_all( '~(?:^|[;}\n])\s*document\.(documentElement|body)\.classList\.add\(\s*((?:["\'][\w-]+["\']\s*,?\s*)+)\)~', $code, $calls, PREG_OFFSET_CAPTURE ) ) {
 			return array();
 		}
+		preg_match_all( '~classList\.(?:remove|toggle|replace)\(([^)]*)\)~', $html, $removals );
+		preg_match_all( '~[\w-]+~', implode( ' ', $removals[1] ), $removed );
 		$classes = array();
-		foreach ( $calls[1] as $call ) {
+		foreach ( $calls[2] as $index => $call ) {
 			$before = substr( $code, 0, $call[1] );
 			if ( substr_count( $before, '{' ) !== substr_count( $before, '}' ) || substr_count( $before, '(' ) !== substr_count( $before, ')' ) + 1 ) {
 				continue;
 			}
 			preg_match_all( '~[\w-]+~', $call[0], $names );
-			array_push( $classes, ...$names[0] );
+			$root             = 'body' === $calls[1][ $index ][0] ? 'body' : 'html';
+			$classes[ $root ] = array_merge( $classes[ $root ] ?? array(), array_values( array_diff( $names[0], $removed[0] ) ) );
 		}
 		return $classes;
 	}
 
 	/** @param list<string> $classes */
-	private static function with_root_classes( string $html, array $classes ): string {
-		if ( array() === $classes || ! preg_match( '~<html\b([^>]*)>~i', $html, $root, PREG_OFFSET_CAPTURE ) ) {
+	private static function with_root_classes( string $html, string $tag_name, array $classes ): string {
+		if ( array() === $classes || ! preg_match( '~<' . $tag_name . '\b([^>]*)>~i', $html, $root, PREG_OFFSET_CAPTURE ) ) {
 			return $html;
 		}
 		$own     = (string) self::attribute( $root[1][0], 'class' );
@@ -492,7 +504,7 @@ class Static_Site_Importer_Client_Script_Policy {
 			return $html;
 		}
 		$rest = (string) preg_replace( '~\sclass\s*=\s*(?:"[^"]*"|\'[^\']*\'|[^\s"\'>]+)~i', '', $root[1][0], 1 );
-		$tag  = '<html class="' . htmlspecialchars( trim( $own . ' ' . implode( ' ', $added ) ), ENT_QUOTES, 'UTF-8' ) . '"' . $rest . '>';
+		$tag  = '<' . $tag_name . ' class="' . htmlspecialchars( trim( $own . ' ' . implode( ' ', $added ) ), ENT_QUOTES, 'UTF-8' ) . '"' . $rest . '>';
 		return substr_replace( $html, $tag, $root[0][1], strlen( $root[0][0] ) );
 	}
 
