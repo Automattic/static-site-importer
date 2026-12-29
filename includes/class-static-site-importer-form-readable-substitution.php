@@ -2948,7 +2948,11 @@ class Static_Site_Importer_Form_Readable_Substitution {
 			if ( ! in_array( $child['name'] ?? '', array( self::provider_markup( 'label' ), self::provider_markup( 'option' ) ), true ) ) {
 				continue;
 			}
+			// A marker the importer already wrote into the label is markup, not text.
 			$label  = (string) ( $child['attrs']['label'] ?? '' );
+			$split  = strpos( $label, '<span class="grunion-label-required"' );
+			$marker = false === $split ? '' : substr( $label, $split );
+			$label  = false === $split ? $label : substr( $label, 0, $split );
 			$marked = '';
 			$offset = 0;
 			foreach ( $runs as list( $text, $markup, $required ) ) {
@@ -2963,7 +2967,7 @@ class Static_Site_Importer_Form_Readable_Substitution {
 				$offset  = $at + strlen( $text );
 			}
 			if ( '' !== $marked ) {
-				$field['innerBlocks'][ $key ]['attrs']['label'] = $marked . esc_html( substr( $label, $offset ) );
+				$field['innerBlocks'][ $key ]['attrs']['label'] = $marked . esc_html( substr( $label, $offset ) ) . $marker;
 			}
 		}
 		return $field;
