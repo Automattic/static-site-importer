@@ -495,19 +495,31 @@ function prepare(finding) {
   const facts = { repos: repoNames, ...candidates, measuredOwner, bases, toolsCommit: replay ? replay.tools_commit ?? null : toolsCommit, measurementPending: measurementPending(finding, gaps), cookCap: COOK_CAP, designRounds: DESIGN_ROUNDS, unreleased };
   const pullRequestsFor = (issue) => issue ? (replay ? (saved?.open_pr ? [{ url: saved.open_pr, headRefOid: saved.refuted?.head ?? saved.head_check?.head ?? saved.tools_check?.head }] : []) : linkedOf(issue.url)) : [];
   const histories = new Map(records.map((issue) => [issue.url, readHistory(issue, pullRequestsFor(issue))]));
-  const all = [...histories.values()].map(({ history }) => history);
-  const newest = all.toSorted((a, b) => String(b.routingAt ?? '').localeCompare(String(a.routingAt ?? '')))[0];
+  const applyHistory = (active) => {
+    const all = active.map((issue) => histories.get(issue.url).history);
+    const newest = all.toSorted((a, b) => String(b.routingAt ?? '').localeCompare(String(a.routingAt ?? '')))[0];
+    facts.routingAt = newest?.routingAt;
+    facts.history = { rerouted: newest?.rerouted,
+      reroutedFrom: all.flatMap((history) => history.reroutedFrom ?? []),
+      designs: all.reduce((count, history) => count + history.designs, 0),
+      reroutedDesigns: all.reduce((count, history) => count + (history.reroutedDesigns ?? 0), 0),
+    };
+    return newest?.designRecord;
+  };
+  // Closed records stay in the reports but cannot choose another issue's lane
+  // or spend its design rounds. Restore their history only on continuation.
+  const active = records.filter((issue) => issue.state === 'open');
+  facts.records = active;
   // A design round that replaced an ordinary return without rerouting keeps
   // cooking at the record that ran the round, not the older decision's target.
-  if (newest?.designRecord) facts.issue = newest.designRecord;
-  facts.routingAt = newest?.routingAt;
-  facts.history = { rerouted: newest?.rerouted,
-    reroutedFrom: all.flatMap((history) => history.reroutedFrom ?? []),
-    designs: all.reduce((count, history) => count + history.designs, 0),
-    reroutedDesigns: all.reduce((count, history) => count + (history.reroutedDesigns ?? 0), 0),
-  };
-  facts.records = records;
+  facts.issue = applyHistory(active) ?? facts.issue;
   const route = destination(finding, facts);
+  // Restore the selected closed issue's history for its disposition, without
+  // sending triage back through destination selection with that history.
+  if (!route.reroute && route.issue?.state === 'closed') {
+    applyHistory([...active, route.issue]);
+    route.record = pendingFix(route.issue, facts) ? 'awaiting_release' : 'reopen';
+  }
   const owned = { ...finding, owner_repo: route.repo, related };
   const record = replay ? () => saved || { status: 'untracked', reason: 'no retained measurement' }
     : route.record === 'file' ? owned
@@ -523,8 +535,8 @@ async function finish({ finding, facts, owned, route, histories, pullRequestsFor
   const prs = pullRequestsFor(recordIssue);
   const pr = prs[0];
   const context = histories.get(recordIssue?.url) ?? readHistory(recordIssue, prs);
-  // Decisions travel with the finding; attempts and open PRs stay with the
-  // destination issue. A served decision is also a new fact on that issue.
+  // Active decisions travel with the finding; attempts and open PRs stay with
+  // the destination issue. A served decision is also a new fact on that issue.
   const { served } = facts.history.rerouted ?? {};
   const comments = inOrder([...new Set([...context.comments, ...[...histories.values()].flatMap((entry) => entry.comments)])]);
   const stopContext = served && context.history.rerouted?.served !== served ? [...context.comments, servedNote(served)] : context.comments;
@@ -562,7 +574,7 @@ async function finish({ finding, facts, owned, route, histories, pullRequestsFor
   if (measurement.skipped.length) skippedHeads[item.signature] = measurement.skipped;
   if (item.status === 'tracked') item.open_pr = pr?.url || null;
   evidence[item.signature] = { bases: facts.bases, measuredOwner: facts.measuredOwner };
-  return { ...context, comments, finding, facts, item, pr, prs, checkable, measurement };
+  return { ...context, comments, finding, facts, item, route, pr, prs, checkable, measurement };
 }
 
 async function measureHead(context) {
@@ -619,8 +631,8 @@ const sharing = (context) => keys.get(context).size ? ordered.filter((other) =>
 for (const context of ordered) {
   const { item, facts, finding } = context;
   const shared = sharing(context);
-  const repair = shared.find((other) => cook_items.some((cook) => cook.signature === other.item.signature) || decide(other.finding, other.facts).type === 'confirm_existing');
-  const action = decide(finding, { ...facts, sharedRepair: repair?.item.issue_url, corpusMissing: !args.corpus, alreadyScheduled: scheduled.has(item.issue_url), budgetSpent: cook_items.length >= MAX_COOKS });
+  const repair = shared.find((other) => cook_items.some((cook) => cook.signature === other.item.signature) || decide(other.finding, other.facts, other.route).type === 'confirm_existing');
+  const action = decide(finding, { ...facts, sharedRepair: repair?.item.issue_url, corpusMissing: !args.corpus, alreadyScheduled: scheduled.has(item.issue_url), budgetSpent: cook_items.length >= MAX_COOKS }, context.route);
   decisions.push({ signature: item.signature, issue_url: item.issue_url, ...action });
   if (facts.measurementPending && item.lane !== 'tools') item.measurement_pending = true;
   const count = cook_items.length;

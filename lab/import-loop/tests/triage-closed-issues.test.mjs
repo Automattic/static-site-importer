@@ -309,7 +309,10 @@ test('triage follows the newest site decision across records and shows both side
   const design = (day) => note(day, `${DESIGN_NOTICE}\n${designScope({ site, instance: `wf-${day}` })}`);
   const track = (day, from) => note(day, `${REROUTE_NOTICE}\n${rerouteScope({ site, from, signature })}`);
   const arrival = track('02', owner.url);
-  for (const [name, ownerNotes, peerNotes, type, target, hits = [owner, peer]] of [
+  const closedPeer = { ...peer, state: 'closed' };
+  const toTools = `Decision: reroute ${importer}/lab/import-loop`;
+  const closedNotes = [design('01'), cook('02', 'Decision: narrow', site, 'wf-01'), cook('03', toTools)];
+  for (const [name, ownerNotes, peerNotes, type, target, hits = [owner, peer], round] of [
     ['newer decision on the other record', [cook('01', out)], [cook('03', back)], 'cook', owner.url],
     ['a named record without the signature in its body', [cook('01', `Decision: reroute ${peer.url}`)], [cook('03', back)], 'cook', owner.url, [owner]],
     ['the other record cannot decide for another site', [cook('01', out)], [cook('03', back, 'https://b.test/')], 'cook', peer.url],
@@ -318,12 +321,15 @@ test('triage follows the newest site decision across records and shows both side
     ['design can send it back', [cook('01', out)], [arrival, cook('03', back), design('04'), cook('05', back, site, 'wf-04')], 'cook', owner.url],
     ['narrowing replaces the return without reviving the older reroute', [cook('01', out)], [arrival, cook('03', back), design('04'), cook('05', 'Decision: narrow', site, 'wf-04')], 'cook', peer.url],
     ['exhausted reroute rounds leave the blocker active', [design('01'), cook('02', out, site, 'wf-01'), track('06', peer.url), cook('07', out)], [arrival, design('04'), cook('05', back, site, 'wf-04')], 'wait', owner.url],
+    ['a new defect with the same signature cooks at its owner', [], closedNotes, 'cook', owner.url, [owner, closedPeer]],
+    ['a closed record does not spend another issue’s design rounds', [track('05', peer.url), cook('06', out)], closedNotes, 'design', owner.url, [owner, closedPeer], 1],
+    ['reopening the same defect keeps its decisions and rounds', [], closedNotes, 'design', peer.url, [closedPeer], 2],
   ]) await t.test(name, () => {
-    for (const [issue, comments] of [[owner, ownerNotes], [peer, peerNotes]]) {
+    for (const [issue, comments] of [[owner, ownerNotes], [hits.find(({ url }) => url === peer.url) ?? peer, peerNotes]]) {
       fs.writeFileSync(path.join(root, `view-${issue.number}.json`), JSON.stringify({ ...issue, comments }));
     }
     // A previous pass tracked the named issue before it reported a decision.
-    if (hits.length === 1) {
+    if (!hits.some(({ url }) => url === peer.url)) {
       fs.writeFileSync(path.join(root, `view-${peer.number}.json`), JSON.stringify({ ...peer, body: 'Demo issue', comments: [] }));
       triage([finding], { hits });
       fs.writeFileSync(path.join(root, `view-${peer.number}.json`), JSON.stringify({ ...peer, body: 'Demo issue', comments: peerNotes }));
@@ -331,7 +337,12 @@ test('triage follows the newest site decision across records and shows both side
     const { decisions: [decision], cook_items } = triage([finding], { hits });
     assert.deepEqual([decision.type, decision.issue_url], [type, target]);
     if (type === 'wait') assert.equal(decision.reason, 'design rounds exhausted after reroutes');
-    if (type === 'design') {
+    if (peerNotes === closedNotes) {
+      assert.deepEqual(cook_items.map(({ repo, task_url }) => [repo, task_url]), [[target === owner.url ? engine : importer, target]]);
+      assert.equal(decision.round, round);
+      const prompt = fs.readFileSync(cook_items[0].prompt.slice(1), 'utf8');
+      assert.ok(prompt.includes(toTools), prompt);
+    } else if (type === 'design') {
       const prompt = fs.readFileSync(cook_items[0].prompt.slice(1), 'utf8');
       assert.ok(prompt.includes(out) && prompt.includes(back), prompt);
     }
