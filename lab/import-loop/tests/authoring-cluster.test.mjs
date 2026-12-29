@@ -88,6 +88,18 @@ test('a new page that matches one shared page layout need not match pages with a
   assert.equal(authoringParityPasses(rows), true);
 });
 
+// The gate measures a candidate on part of the site. The page that shows the
+// new page's layout is shared can lie outside that part.
+test('a scope narrows which clusters are reported, not which layouts are shared', () => {
+  const scoped = (rows, routes) => authoringParityFindings(rows, 'http://site.test', routes).map(({ route }) => route);
+  const matching = pageRows(at(200, 1040), templates);
+  assert.deepEqual(scoped(matching, ['/page-shared-news-3', '/page-careers-0/']), []);
+  const wrong = pageRows(at(220, 1000), templates);
+  assert.deepEqual(scoped(wrong, ['/page-shared-news-3', '/page-careers-0/']), ['/page-shared-news-3/', '/page-careers-0/'], 'a cluster is reported at its page in the scope');
+  assert.deepEqual(scoped(wrong, ['/elsewhere']), []);
+  assert.equal(scoped(wrong).length, 5);
+});
+
 test('a new page that matches no shared page layout fails every cluster', () => {
   for (const wrong of [at(220, 1000), at(0, 1440), at(200, 1040, 0)]) {
     const rows = pageRows(wrong, templates);
