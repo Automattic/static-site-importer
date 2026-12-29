@@ -270,7 +270,7 @@ const page = process.argv.at(-1);
 fs.appendFileSync(${JSON.stringify(calls)}, page + '\\n');
 console.log(JSON.stringify({ cpu_ms: ${JSON.stringify(times)}[page] }));
 `, { mode: 0o755 });
-        execFileSync(process.execPath, [fileURLToPath(new URL('../page-compile-alone.mjs', import.meta.url)), site, wpCli]);
+        execFileSync(process.execPath, [fileURLToPath(new URL('../page-compile-alone.mjs', import.meta.url)), site, wpCli], { env: { ...process.env, IMPORT_LOOP_QUIET_WAIT_MS: '0' } });
         const retimed = pages.slice(0, runs);
         assert.deepEqual(fs.readFileSync(calls, 'utf8').trim().split('\n'), retimed);
         assert.deepEqual(JSON.parse(fs.readFileSync(aloneRecord(site), 'utf8')), Object.fromEntries(retimed.map((page) => [page, times[page]])));
