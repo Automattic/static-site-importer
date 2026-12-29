@@ -80,6 +80,7 @@ test('the client Cook gate delegates release preparation to acceptance on either
     assert.match(calls[0], /^accept .*--cache-only 1$/);
     assert.match(calls[1], /^client \S+\/merged https:\/\/example\.com\/ \S+\/work\/capture \S+\/capture \S+\/engine\/php-transformer \S+\/site$/);
     assert.match(calls[2], /^accept .*--prepare-base-transformer \S+\/engine\/php-transformer --base-capture \S+\/work\/capture .*--prepare-base-site \S+\/base-site .*package=\S+\/capture\/\.client\.tgz$/);
+    assert.match(calls[2], /--client-repo \. --client-tests \S+\/merged-own-tests /);
     assert.doesNotMatch(calls[2], /--base-site /);
   }
 });
