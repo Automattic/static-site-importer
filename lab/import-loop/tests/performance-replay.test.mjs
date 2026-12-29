@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createHash } from 'node:crypto';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { cookGateEffects } from '../triage-gate.mjs';
+import { cookGateEffects, exportEngine } from '../triage-gate.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -65,7 +65,6 @@ test('the generated Cook gate carries the retained plan and measures the merged 
   };
   write(run, 'final-response.json', JSON.stringify({ kind: 'final', payload: { response: { artifact_run: { state: 'completed', progress: { page_count: 1 }, phase_timings: { compile_pages_seconds: 90 } } } } }));
   for (const name of ['run.json', 'shared-plan.json', pageName]) write(run, name, '{}');
-  write(engine, 'php-transformer/tools/benchmarks/compile-page-steps.php', '');
   const zip = write(root, 'ssi.zip', '');
   const gateDir = path.join(tools, 'lab/import-loop');
   for (const file of ['entry.mjs', 'gate-env.mjs', 'git-network.sh', 'gates/merge-onto.sh']) {
@@ -74,7 +73,14 @@ test('the generated Cook gate carries the retained plan and measures the merged 
   write(gateDir, 'gates/performance-replay.sh', `set -eu\ntest -f "$2/${pageName}"\nprintf '%s:%s' "$IMPORT_LOOP_UNCHANGED" "$(<"$4/fixture")"\n`);
   const git = (...argv) => execFileSync('git', ['-C', candidate, '-c', 'user.name=Test', '-c', 'user.email=test@example.com', ...argv], { encoding: 'utf8' }).trim();
   write(candidate, 'php-transformer/fixture', 'base');
+  // The engine's release archives leave its tools out; the gate needs the benchmark.
+  write(candidate, 'php-transformer/tools/benchmarks/compile-page-steps.php', '');
+  write(candidate, 'php-transformer/tools/other.php', '');
+  write(candidate, '.gitattributes', '/php-transformer/tools export-ignore\n');
   git('init', '-q', '-b', 'trunk'); git('remote', 'add', 'origin', candidate); git('add', '.'); git('commit', '-qm', 'base');
+  exportEngine(candidate, git('rev-parse', 'HEAD'), engine, ['php-transformer']);
+  assert.equal(fs.readFileSync(path.join(engine, 'php-transformer/fixture'), 'utf8'), 'base');
+  assert.equal(fs.existsSync(path.join(engine, 'php-transformer/tools/other.php')), false);
   const { performanceGate } = cookGateEffects({ args: { work }, bases: { 'blocks-engine': git('rev-parse', 'HEAD') }, reimport: { ssi_zip: zip }, result: { site }, trunkTransformer: engine });
   const gate = performanceGate({ signature: 'slow', repo: 'blocks-engine' }, { branch: 'trunk', candidate: { slot: 'transformer', paths: ['php-transformer'] } }, target);
   const inputs = gate.gate_inputs.map(JSON.parse);
