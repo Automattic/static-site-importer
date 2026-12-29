@@ -31,7 +31,8 @@ const demoKey = (url) => bareHost(url) + sitePath(url);
 const demos = Object.values(JSON.parse(fs.readFileSync(new URL('./sites.json', import.meta.url), 'utf8'))).map((site) => site.url).filter(Boolean);
 const DEMOS = new Set(demos.map(demoKey));
 const DEMO_HOSTS = new Set(demos.map(bareHost));
-const named = (url) => { const site = canonicalSiteUrl(url); return site && new URL(site).hostname && !DEMOS.has(demoKey(site)) ? site : null; };
+// The canonical URL of a site that is no public demo, else null.
+export const privateSite = (url) => { const site = canonicalSiteUrl(url); return site && new URL(site).hostname && !DEMOS.has(demoKey(site)) ? site : null; };
 
 export const siteId = (url, secret) => `site-${createHmac('sha256', secret).update(canonicalSiteUrl(url)).digest('hex').slice(0, 12)}`;
 
@@ -227,8 +228,8 @@ const nameRules = (names) => ({
 });
 
 const compiled = new Map();
-function patterns(url, names) {
-  const key = JSON.stringify([url, names]);
+function patterns(url, names, hideSharedHost) {
+  const key = JSON.stringify([url, names, hideSharedHost]);
   if (compiled.has(key)) return compiled.get(key);
   const host = bareHost(url), hosts = [...new Set([host, domainToUnicode(host) || host])];
   const www = `(?:${spelled('www.')})?`;
@@ -242,7 +243,7 @@ function patterns(url, names) {
   const result = {
     // On a demo's host only the site's whole URL names it.
     full: own ? new RegExp(`${origin}${spelled(own)}(?![\\w-])${slash}`, 'gi') : shared ? new RegExp(`${origin}(?!\\/?[\\w%~?-])${slash}`, 'gi') : null,
-    host: shared ? [] : [new RegExp(`${origin}${slash}`, 'gi'), new RegExp(`${START}${SCHEME}${www}${spelled(host.slice(0, 4))}${cut}(?![\\w.%-])`, 'gi')],
+    host: shared && !hideSharedHost ? [] : [new RegExp(`${origin}${slash}`, 'gi'), new RegExp(`${START}${SCHEME}${www}${spelled(host.slice(0, 4))}${cut}(?![\\w.%-])`, 'gi')],
     names: nameRules(known),
     certain: nameRules(known.filter((name) => name.certain)),
   };
@@ -251,13 +252,13 @@ function patterns(url, names) {
 }
 
 // `text` with `site` (a URL, also known by `names`) named by its id, or unchanged
-// for a public demo. Every occurrence gets the same id, so a selector rewritten
+// for a public demo. The id comes from `secret`, or is given (`id`). Every occurrence gets the same id, so a selector rewritten
 // in a predicate still matches the page it was rewritten in. `certain` leaves out
 // names that may be just words, for a check that refuses text instead.
-export function redact(text, { site, names = [], secret, certain = false }) {
-  const url = named(site);
+export function redact(text, { site, names = [], secret, id: given, certain = false, hideSharedHost = false }) {
+  const url = privateSite(site);
   if (!url) return String(text);
-  const id = siteId(url, secret), known = patterns(url, names);
+  const id = given ?? siteId(url, secret), known = patterns(url, names, hideSharedHost);
   let out = String(text);
   for (const pattern of [known.full, ...known.host]) if (pattern) out = out.replace(pattern, id);
   return replaceNames(out, certain ? known.certain : known.names, id);
@@ -308,7 +309,7 @@ let declared = null;
 // `names` are the ones its import uses (imported-names.mjs); without them only
 // the host names it. A step that works on public demos alone declares `site: null`.
 export function declareSite({ site, runs, names = [] }) {
-  declared = { url: canonicalSiteUrl(site), runs, ...(named(site) ? { site: named(site), names, secret: siteSecret(runs) } : {}) };
+  declared = { url: canonicalSiteUrl(site), runs, ...(privateSite(site) ? { site: privateSite(site), names, secret: siteSecret(runs) } : {}) };
 }
 // What the running step declared: `url` is null when it works on no one site.
 export const declaredSite = () => declared ?? { url: null, runs: null };

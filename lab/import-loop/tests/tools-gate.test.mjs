@@ -519,7 +519,7 @@ test('tools gate: an unmeasured target is evaluated on its own check and cells, 
     write('capture/capture-receipt.json', { producer: { name: 'data-liberation', version: '1.0.0' }, discoveryDiagnostics: [{ code: 'route_template_derived', url }],
       routes: ['', 'about/', 'derived/'].map((route) => ({ path: `website/${route}index.html`, url: `https://pass.example/${route}` })) });
     const imported = (...routes) => write('pass/site/wp-content/static-site-importer/run/materialization-receipt.json', { skipped_targets: routes.map(([source, wordpress_route]) => ({ source_path: `website/${source}/index.html`, wordpress_route })) });
-    const about = ['about', '/tag/about/'], authored = [{ route: '/derived/', checks: ['source_device_documents', 'authoring_parity'] }];
+    const about = ['about', '/tag/about/'], authored = [{ route: '/derived/', checks: ['source_device_documents', 'authoring_parity', 'content_on_source_platform'] }];
     const held = (state, cells) => { const { routes, derived_routes } = full(state, cells && [{ cells }]); return [routes, derived_routes]; };
     imported(about, ['derived', '/post/derived/']);
     assert.deepEqual(held({ authoring: 'siblings' }), [['/', '/about/'], authored]);
@@ -529,7 +529,7 @@ test('tools gate: an unmeasured target is evaluated on its own check and cells, 
     assert.ok(ran.includes('editor /about/'), String(ran));
     const unopened = [{ route: '/derived/', checks: ['source_device_documents'] }];
     assert.deepEqual(held({ authoring: 'siblings' }, [{ route: '/about/', width: 1440 }]), [['/about/'], unopened], 'another scope does not');
-    assert.deepEqual(held({ authoring: 'throws' }), [['/', '/about/'], unopened]);
+    assert.deepEqual(held({ authoring: 'throws' }), [['/', '/about/'], [{ route: '/derived/', checks: ['source_device_documents', 'content_on_source_platform'] }]]);
     imported(about);
     assert.deepEqual(held({ authoring: 'siblings' }), [['/', '/about/'], []], 'the import does not hold it');
   });
@@ -846,4 +846,24 @@ test('tools scope: upstream commits after the pin are not candidate changes', as
     write(cook, 'includes/new.php', 'candidate\n');
     assert.throws(() => verifyToolsScope(cook, pin), /outside the loop tools.*includes\/new\.php/);
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+test('tools gate: a corpus site with chosen routes is evaluated on those routes, and other routes are another base evaluation', async (t) => {
+  const { root, tree, corpus, transformer, replay, toolsGate, path, fs } = await gateFixture(t);
+  const scopes = path.join(root, 'scopes.log');
+  const base = tree('base', 'base', []), checks = path.join(base, 'lab', 'import-loop', 'checks.mjs');
+  fs.appendFileSync(checks, `const plain = checkImport; export { scoped as checkImport };
+async function scoped(inputs) { fs.appendFileSync(${JSON.stringify(scopes)}, JSON.stringify(inputs['check-scope'] ?? null) + '\\n'); return plain(inputs); }\n`);
+  fs.writeFileSync(checks, fs.readFileSync(checks, 'utf8').replace('export async function checkImport', 'async function checkImport'));
+  const gate = async (routes) => {
+    await toolsGate({ base, candidate: base, corpus, transformer, replay: (mode, args, evaluate) => replay(mode, args, (site) => evaluate({ ...site, routes })) });
+    const lines = fs.readFileSync(scopes, 'utf8').trim().split('\n').map((line) => JSON.parse(line));
+    fs.rmSync(scopes);
+    return lines.map((scope) => scope && scope[0].cells.map((cell) => `${cell.route}@${cell.width}`));
+  };
+  const cells = (route) => [390, 768, 1440].map((width) => `${route}@${width}`);
+  assert.deepEqual(await gate(['/about/']), [cells('/about/'), cells('/about/')]);
+  assert.deepEqual(await gate(['/about/']), [cells('/about/')], 'the base evaluation is shared');
+  assert.deepEqual(await gate(['/']), [cells('/'), cells('/')]);
+  assert.deepEqual(await gate(undefined), [null, null]);
 });

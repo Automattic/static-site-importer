@@ -210,7 +210,7 @@ The gate runs a capture-client candidate's own check on its own cells first. If 
 
 For a non-client candidate, a finding whose own check had a measurement gap is not refused there, unless the cells it did measure already leave too many occurrences: the gate continues, as it does for an improved one, with the whole scope. That measurement decides the verdict and includes the own cells again, so a candidate that gets past the first step without a reduced page pays for its own check twice.
 
-A finding on a derived page (`derived_routes`) is judged there by its own check. `authoring_parity` compares the import's pages with each other and needs no reference, so it also opens the derived pages in its scope, on the candidate and on trunk. It always reads every page of the import, because the layouts pages share decide which clusters a new page must match; the scope narrows only what is reported. Finding nothing on such a page counts as fixed only when that measurement lists the finding's check for it. Otherwise the finding is `own_unmeasured`, and an `unmeasured` line gives the reason: `The check did not open this derived page`, or `The import does not hold this route` when the page is lost. An evaluation written before `derived_routes` existed reads as holding no derived pages.
+A finding on a derived page (`derived_routes`) is judged there by its own check. `authoring_parity` compares the import's pages with each other and needs no reference, so it also opens the derived pages in its scope, on the candidate and on trunk; so does `content_on_source_platform`. `authoring_parity` always reads every page of the import, because the layouts pages share decide which clusters a new page must match; the scope narrows only what is reported. Finding nothing on such a page counts as fixed only when that measurement lists the finding's check for it. Otherwise the finding is `own_unmeasured`, and an `unmeasured` line gives the reason: `The check did not open this derived page`, or `The import does not hold this route` when the page is lost. An evaluation written before `derived_routes` existed reads as holding no derived pages.
 
 Both sides' sites must answer before each measurement. After one that lost pages, acceptance looks again: a site that stopped is started and that measurement is repeated once. If the site still does not answer, or stops again, the gate ends with `import-loop-gate phase=acceptance_stopped reason=site_not_serving side=candidate` (or `trunk`) and no verdict, so triage leaves the head unconfirmed. Its last line, `Error: gate transport failed: site_not_serving: …`, is what Homeboy classifies as an environment failure rather than a candidate failure; `reimport.sh` prints the same marker when Studio reports no URL for a site. A candidate that answers with a server error (5xx) is measured and refused as its own failure; trunk answering 5xx is `site_not_serving`.
 
@@ -1304,7 +1304,8 @@ stops the supervisor.
 ### Frozen-capture corpus
 
 Keep `<corpus>/<site>/capture/` (its `capture-receipt.json` names the client
-that made it, and frozen reference evidence) for names in `sites.json`. A
+that made it, and frozen reference evidence) for names in `sites.json`. Other
+sites join under their public id ([below](#sites-the-loop-has-worked-on)). A
 capture made before DLA v0.42.0 names no client: replay reports it
 `unmeasured` with `capture_producer_missing` until it is captured again (its
 receipt is part of the frozen reference's digest, so it cannot be amended).
@@ -1416,6 +1417,54 @@ The `measure` mode
 replays without recording or comparing. `--repeat N` (record and measure)
 replays each site N times: a cell passes only when every replay passes it, and
 measured cells the replays disagree on count as `flaky_cells`.
+
+#### Sites the loop has worked on
+
+Any site the loop has evaluated can join the corpus from its frozen capture:
+
+```sh
+node lab/import-loop/corpus.mjs add --corpus /data/corpus --pass /data/loop-runs/example-p3
+# To choose the pages explicitly, append: --routes /,/about/
+```
+
+The site keeps its public id ([Naming the site in public](#naming-the-site-in-public)).
+`add` copies the capture the pass measured to `<corpus>/<id>/capture/` and
+writes `<corpus>/<id>/site.json` with the site's URL, the names its import uses
+and the routes to compare. Keep this directory outside the repository, on the
+corpus machine. Use a pass in the runs directory that holds the `site-id-secret`.
+
+Visual comparison, page weight and route CSS use only the listed routes. The
+tools gate scopes its per-page checks to the same routes. The import still uses
+the whole capture. By default `add` selects at most six pages to keep pull
+request checks fast. It starts with the front page if measured, then picks one
+measured page per remaining layout from the capture's `template-groups.json`,
+largest layouts first and ties in the capture's order. Without layout
+information it picks just one measured page. A selected route must have been
+measured by the pass at every width. `layouts_uncovered` in the default output
+counts layouts left out because none of their pages was measured at every width
+or because the six-page limit was reached. Explicit `--routes` has no page
+limit. Adding a site again replaces its capture and
+routes, and its baselines are then recorded again. `add` refuses a pass whose
+capture has been replaced since, and a site in `sites.json`.
+
+A solved site joins by itself: when a pass ends without blockers, `score.mjs`
+adds it to the pass's corpus (`LOOP_CORPUS`), unless it is there already. A
+failure to join is logged and never fails the pass. An unsolved site can be added
+by hand: a head is compared with trunk, so its existing defects are no
+regressions.
+
+`record`, `replay`, `recapture`, confirm, `corpus-pr.mjs` and the tools gate
+take these sites wherever they take one from `sites.json`: all of them by
+default, or by id in `--sites` and `LOOP_CORPUS_SITES`. Each adds an import and
+three cells per route to every head's check, so set the list when the corpus
+outgrows the time budget. The next check of a trunk that is already recorded
+records only the site that joined.
+
+Reports name the site by its id and its routes by their place in `site.json`
+(`page-2@390` is the second route at 390 pixels). Statuses, comments and
+summaries do not include the site's URL, host or name.
+Look the page up in `site.json` on the corpus machine. Baselines and kept replay
+directories stay on that machine and hold the real routes.
 
 #### Recapture
 
@@ -1629,14 +1678,15 @@ For product changes both consumers use `corpus-check.mjs`. Each records
 one baseline per Blocks Engine trunk and importer release under
 `<corpus>/.baselines/`, and replays a candidate head against it. Before
 replaying, it records again any site whose baseline names another capture
-than the corpus holds (a recapture since it was recorded), or another
+than the corpus holds (a recapture since it was recorded), other routes, or another
 WordPress version than the pass's (a rebaseline). A site that cannot
 be recorded again loses its stale baseline and is listed in `.recorded.json`
 `unmeasured` with the reason; re-recorded sites are listed under `rerecorded`,
 and rebaselined ones also under `rebaselined` beside the `wordpress` version.
 A site listed there because the recording's own setup failed (the capture client
 or its browser could not be installed, or the run died before reporting the site)
-is recorded again on the next run; one listed for any other reason is not.
+is recorded again on the next run, and so is a site added to the corpus since;
+one listed for any other reason is not.
 Sites without a baseline are not replayed, and a `success` or `failure` status names them:
 `no regression on 1 of 4 corpus sites; not measured: bizcasual, bolt-lumen, sdnunca`
 (`+N more` when the names do not fit GitHub's 140 characters).
@@ -1894,6 +1944,36 @@ counts the `pages` and presses (`pressed`), and lists controls something covers
 (`not_pressed`) and those past the limit (`over_limit`), which are not findings.
 A page that is not served or a press that fails is `measured: false`. The time
 is `timings_ms.dead_controls`.
+
+`content_on_source_platform` (`source-platform.mjs`, owned by
+`data-liberation-agent`, which decides what is copied into the portable site)
+reports what an imported page still loads from the source site or from the
+platform that hosts it. That content disappears when the owner closes the old
+account. It reads each served page and the stylesheets the import serves:
+frames, images (`srcset` and posters too), video, audio, stylesheets, scripts,
+fonts and CSS `url()`. Links, connection hints and other third parties, such as
+a map, a video service or a font service, are not reported. It is a blocker,
+except for fonts, which are advisory because the text still shows without them.
+
+The hosts it looks for, with their subdomains, come from:
+
+- the source's own host;
+- the platform in the capture receipt (`source.platform`): the hosts in
+  `PLATFORM_HOSTS`, the one table, plus every host in the capture's
+  `source-request-attribution.json` whose domain starts with the platform's id.
+  The attribution lists third parties too, so it cannot name the others.
+
+When the capture detected no platform, the table entry that holds the source's
+host is used; without one, only the source's own host is checked. The check's
+coverage lists the `platform` and `hosts` it used.
+
+There is one finding per kind and domain (`frame on filesusr.com`). Each route's
+occurrence has the `count` of resources (an image with several candidates counts
+once) and up to ten `urls`. It needs no reference, so it also reads the derived
+pages the import holds. CSS counts when a stylesheet the page links names the
+file, whether or not a rule uses it. What a script loads later is not seen. A
+page that is not served, or a stylesheet of the import that cannot be read, is
+`measured: false`.
 
 Owner metadata checks (`site-metadata.mjs`, stage `owner_metadata`) measure
 what an owner sees first in wp-admin. One WP-CLI evaluation reads the Site

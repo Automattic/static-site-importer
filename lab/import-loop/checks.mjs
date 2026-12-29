@@ -15,7 +15,7 @@ import { coreHtmlFindings } from './core-html.mjs';
 import { compareImports, excess, measurementOf, parityClassReports, progressSummary, sameView } from './progress.mjs';
 import { wrapperWeight, repeatedStructures, QUALITY } from './quality.mjs';
 import { canonicalSiteUrl, findingSignature, routeDocument } from './lib.mjs';
-import { importedSourceRoutes, mediaLibraryFindings, pageIdentityFindings, receiptRoute, siteIdentityFindings, sitePlanPages, wordpressSnapshot } from './site-metadata.mjs';
+import { importedSourceRoutes, mediaLibraryFindings, pageIdentityFindings, receiptRoute, siteIdentityFindings, sitePlanPages, sourceKey, wordpressSnapshot } from './site-metadata.mjs';
 import { wordpressRunner } from './wordpress.mjs';
 import { captureProvenance } from './provenance.mjs';
 import { captureDir } from './capture-dir.mjs';
@@ -25,6 +25,7 @@ import { purchaseFlow, purchaseFlowFinding } from './commerce.mjs';
 import { capturedPopupsFindings } from './captured-popups.mjs';
 import { capturedTabsFindings } from './captured-tabs.mjs';
 import { deadControlsFindings } from './dead-controls.mjs';
+import { sourcePlatformFindings } from './source-platform.mjs';
 import { remeasureTemplateEconomy } from './template-economy.mjs';
 
 import { SOURCE_UNOBSERVED, WIDTHS, compareInvocation, visualCells } from './visual.mjs';
@@ -331,13 +332,6 @@ const readReceipt = (captureRoot) => JSON.parse(fs.readFileSync(path.join(captur
 const portableRoutes = (routes) => [...new Set(routes.map(({ path: file }) => receiptRoute(file)))].sort();
 export const captureRoutes = (captureRoot) => portableRoutes(readReceipt(captureRoot).routes || []);
 
-// Match DLA's document identity for slash variants, without conflating query routes.
-const sourceKey = (url) => {
-  const parsed = new URL(url);
-  parsed.hash = '';
-  parsed.pathname = parsed.pathname.replace(/\/$/, '') || '/';
-  return parsed.href;
-};
 const diagnosticRoutes = (receipt, ...codes) => (receipt.discoveryDiagnostics || []).filter(({ code }) => codes.includes(code));
 const derivedKeys = (receipt) => new Set(diagnosticRoutes(receipt, 'route_template_derived').map(({ url }) => sourceKey(url)));
 const missingRouteCodes = new Set([
@@ -1122,15 +1116,27 @@ async function measureImport(args, getClient, freezeReference) {
     for (const finding of controls.findings) report(finding);
     if (controls.measured) cover({ check: 'control_does_nothing', status: 'measured', ...controls.coverage });
   }, { browser: true });
-  timings.dead_controls = Date.now() - mark;
+  timings.dead_controls = Date.now() - mark; mark = Date.now();
+  // Content still loaded from the source platform (source-platform.mjs). It
+  // needs no reference, so it reads the derived pages the import holds too.
+  const heldDerived = () => derivedRoutes.filter((route) => importedRoutes.has(route) || ownerRoutes.includes(route));
+  let platformRoutes = [];
+  await runCheck({ stage: 'materialization', check: 'content_on_source_platform', subject: 'source_platform' }, 'source_platform', async (report, cover) => {
+    const selected = [...routes, ...heldDerived().filter((route) => scopedCell(route, route, null, { check: 'content_on_source_platform' }))];
+    const platform = await sourcePlatformFindings({ url: args.url, wpUrl: args['wp-url'], captureRoot, receipt, routes: selected, importedRoutes });
+    for (const finding of platform.findings) report(finding);
+    if (platform.measured) cover({ check: 'content_on_source_platform', status: 'measured', ...platform.coverage });
+    platformRoutes = selected;
+  });
+  timings.source_platform = Date.now() - mark;
   for (const retry of retries) await retry();
 
   // The derived pages the import holds, each with the checks that measured it
   // (progress.mjs derivedPage). The receipt check reads every captured page.
   const authored = new Set(authoring.filter((row) => !notApplicable(row)).flatMap((row) => [row, ...(row.siblings || [])]).filter(({ sibling }) => sibling && onAuthoringRoute(sibling, args['wp-url'], authoringRoutes))
     .map(({ sibling }) => new URL(sibling, args['wp-url']).pathname).map((route) => sourceRoutes.get(route) ?? route));
-  const derivedPages = derivedRoutes.filter((route) => importedRoutes.has(route) || ownerRoutes.includes(route)).map((route) => ({ route,
-    checks: ['source_device_documents', ...(ownerRoutes.includes(route) ? ['owner_metadata'] : []), ...(authored.has(route) ? ['authoring_parity'] : [])] }));
+  const derivedPages = heldDerived().map((route) => ({ route,
+    checks: ['source_device_documents', ...(ownerRoutes.includes(route) ? ['owner_metadata'] : []), ...(authored.has(route) ? ['authoring_parity'] : []), ...(platformRoutes.includes(route) ? ['content_on_source_platform'] : [])] }));
 
   const measuredList = [...findings.values()].sort((a, b) => a.signature.localeCompare(b.signature));
 

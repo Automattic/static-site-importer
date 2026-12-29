@@ -93,7 +93,7 @@ async function main() {
   if (!args.corpus || !args.runs) throw new Error('usage: corpus-pr.mjs --corpus <dir> --runs <dir> [--sites a,b] [--max N] [--concurrency N] [--budget-minutes N] [--wp-version <version>] [--dry-run]');
   // Every replay and baseline runs one WordPress version (empty: the loop's pin).
   useWordPress(args['wp-version']);
-  // The corpus holds only sites.json's public demos.
+  // Results name every other corpus site by its id already (corpus-sites.mjs).
   declareSite({ site: null });
   const concurrency = Number(args.concurrency || 2);
   if (!Number.isInteger(concurrency) || concurrency < 1) throw new Error('--concurrency must be a positive integer');
