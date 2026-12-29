@@ -9,7 +9,7 @@ import { parse } from 'parse5';
 import { editorPages } from './editor.mjs';
 import { authoringListing, authoringParity, frontPageOnly } from './authoring-parity.mjs';
 import { LISTING_CHECK } from './listing-new-post.mjs';
-import { authoringNotJudged, authoringParityFindings, notApplicable } from '../../lib/authoring-parity.mjs';
+import { authoringNotJudged, authoringParityFindings, inAuthoringScope, notApplicable, onAuthoringRoute } from '../../lib/authoring-parity.mjs';
 import { blockShape, blockSubject } from './shape.mjs';
 import { coreHtmlFindings } from './core-html.mjs';
 import { compareImports, excess, measurementOf, parityClassReports, progressSummary, sameView } from './progress.mjs';
@@ -1011,13 +1011,17 @@ async function measureImport(args, getClient, freezeReference) {
   }, { browser: true, measures: editorChecks });
 
   timings.editor = Date.now() - mark; mark = Date.now();
-  let authoring = [];
+  let authoring = [], authoringRoutes;
   await runCheck({ stage: 'editability', check: 'authoring_parity', subject: 'authoring_parity' }, 'authoring_parity', async (report, cover) => {
     // It compares pages of the import with each other, so it needs no
     // reference and opens the derived pages of its scope too.
     const selected = [...routes, ...derivedRoutes.filter((route) => scopedCell(route, route, null, { check: 'authoring_parity' }))];
-    const rows = await authoringParity(args.site, args['wp-cli'], wholeSite('authoring_parity') ? undefined : selected.map((route) => importedRoutes.get(route) ?? route));
-    if (!Array.isArray(rows)) throw new Error('No authoring parity evidence');
+    authoringRoutes = wholeSite('authoring_parity') ? undefined : selected.map((route) => importedRoutes.get(route) ?? route);
+    // Which layouts the import shares depends on all its pages, so a scope
+    // narrows what is reported, not the pages that are read.
+    const all = authoringRoutes?.length === 0 ? [] : await authoringParity(args.site, args['wp-cli']);
+    if (!Array.isArray(all)) throw new Error('No authoring parity evidence');
+    const rows = all.filter((row) => inAuthoringScope(row, args['wp-url'], authoringRoutes));
     // WooCommerce-assigned pages come back as not-applicable rows with their
     // reason; only compared clusters are measured or can fail.
     const compared = rows.filter(row => !notApplicable(row));
@@ -1030,7 +1034,7 @@ async function measureImport(args, getClient, freezeReference) {
       const notJudged = authoringNotJudged(compared, args['wp-url']);
       cover({ check: 'authoring_parity', status: 'measured', ...(notJudged.length ? { not_judged: notJudged } : {}) });
     } else cover({ check: 'authoring_parity', status: 'unmeasured', reason: 'No imported layout cluster on the selected routes' });
-    for (const finding of authoringParityFindings(compared, args['wp-url'])) report(withSourceRoute({ stage: 'editability', check: 'authoring_parity', owner_repo: 'blocks-engine', ...finding }));
+    for (const finding of authoringParityFindings(all, args['wp-url'], authoringRoutes)) report(withSourceRoute({ stage: 'editability', check: 'authoring_parity', owner_repo: 'blocks-engine', ...finding }));
     authoring = rows;
   }, { browser: true });
   timings.authoring_parity = Date.now() - mark; mark = Date.now();
@@ -1076,7 +1080,7 @@ async function measureImport(args, getClient, freezeReference) {
 
   // The derived pages the import holds, each with the checks that measured it
   // (progress.mjs derivedPage). The receipt check reads every captured page.
-  const authored = new Set(authoring.filter((row) => !notApplicable(row)).flatMap((row) => [row, ...(row.siblings || [])]).filter(({ sibling }) => sibling)
+  const authored = new Set(authoring.filter((row) => !notApplicable(row)).flatMap((row) => [row, ...(row.siblings || [])]).filter(({ sibling }) => sibling && onAuthoringRoute(sibling, args['wp-url'], authoringRoutes))
     .map(({ sibling }) => new URL(sibling, args['wp-url']).pathname).map((route) => sourceRoutes.get(route) ?? route));
   const derivedPages = derivedRoutes.filter((route) => importedRoutes.has(route) || ownerRoutes.includes(route)).map((route) => ({ route,
     checks: ['source_device_documents', ...(ownerRoutes.includes(route) ? ['owner_metadata'] : []), ...(authored.has(route) ? ['authoring_parity'] : [])] }));
