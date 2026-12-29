@@ -2922,9 +2922,12 @@ class Static_Site_Importer_Form_Readable_Substitution {
 		$elements = ( new DOMXPath( $doc ) )->query( "//a | //*[$emphasis or self::span[@style]][not(.//a) and not(ancestor::a) and not(ancestor::*[$emphasis or self::span[@style]])]" );
 		$runs     = array();
 		foreach ( false === $elements ? array() : $elements as $element ) {
+			if ( ! $element instanceof DOMElement ) {
+				continue;
+			}
 			$text = trim( (string) preg_replace( '/\s+/u', ' ', $element->textContent ) ); // phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- DOM API.
 			$tag  = $element->nodeName; // phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- DOM API.
-			if ( '' === $text || ! $element instanceof DOMElement ) {
+			if ( '' === $text ) {
 				continue;
 			}
 			if ( 'a' !== $tag ) {
