@@ -132,4 +132,33 @@ foreach ( $checks as $label => $ok ) {
 		exit( 1 );
 	}
 }
+// One form repeated on a page (a header dialog and content dialogs, say) is
+// styled once. Under a sibling rule the engine marks each copy's button by
+// its place, and a copy may differ in wording; neither changes the form's CSS.
+$quote_form = static fn( string $title, string $padding = '11px' ): string => '<dialog><form class="quote"><h2>' . $title . '</h2><label>Name <input name="name" style="padding:' . $padding . '"></label><button class="send" type="submit">Send</button></form></dialog>';
+$repeated   = '<!doctype html><html><head><style>.quote input{border:1px solid #bbc2c7;border-radius:10px;width:100%}.send{background:#142e43;border:1px solid #142e43}button{border:0}section~dialog{margin:0}</style></head><body><header>'
+	. $quote_form( 'Ask us' ) . '</header><main><h1>Services</h1><section><p>What we do.</p></section>' . $quote_form( 'Ask us' ) . $quote_form( 'Ask us' ) . $quote_form( 'Request a visit' ) . $quote_form( 'Ask us', '23px' ) . '</main></body></html>';
+$plan        = ( new Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler() )->compile( array( 'entrypoint' => 'index.html', 'files' => array( 'index.html' => $repeated ) ) )->toArray()['source_reports']['wordpress_site_plan'];
+$declaration = current( array_filter( $plan['runtime_declarations'], static fn( array $row ): bool => 'forms' === ( $row['type'] ?? null ) ) );
+$entities    = Static_Site_Importer_Entity_Materializer_Registry::with_form_source_html( $declaration['payload']['entities'], $plan );
+$rows        = Static_Site_Importer_Form_Seeder::seed( Static_Site_Importer_Form_Manifest_Validator::validate_forms_manifest( array( 'forms' => $entities ) ) )['forms'];
+$markers = array_map( static fn( array $row ): string => preg_match( '/\bblocks-engine-control-[a-f0-9]{12}-[0-9]+\b/', $row['block_markup'] ?? '', $match ) ? $match[0] : '', $rows );
+$scopes  = array_map( $scope_of, $rows );
+$own     = array_filter( $rows, static fn( array $row ): bool => str_contains( $row['provider_layout_overlay_css']['css'] ?? '', 'padding:23px' ) );
+$writes  = Static_Site_Importer_Stylesheet_Materializer::stylesheet_writes( '/theme', 'Theme', '', array(), array(), array_column( $rows, 'provider_layout_overlay_css' ) );
+$sheets  = array_filter( $writes, static fn( string $path ): bool => str_contains( $path, '/form-overlays-' ), ARRAY_FILTER_USE_KEY );
+$checks  = array(
+	'five forms map with styles'                            => 5 === count( array_filter( $rows, static fn( array $row ): bool => 'mapped' === $row['status'] && '' !== ( $row['provider_layout_overlay_css']['css'] ?? '' ) ) ),
+	'the engine marks each repeated button by its place'    => ! in_array( '', $markers, true ) && 5 === count( array_unique( $markers ) ),
+	'one form has its own styles'                           => 1 === count( $own ),
+	'forms with the same styles share one class'            => 1 === count( array_unique( array_diff_key( $scopes, $own ) ) ),
+	'a form with other styles keeps its own class'          => 1 === count( array_keys( $scopes, current( array_intersect_key( $scopes, $own ) ), true ) ),
+	'each distinct style is delivered in one stylesheet'    => 2 === count( $sheets ),
+);
+foreach ( $checks as $label => $ok ) {
+	if ( ! $ok ) {
+		fwrite( STDERR, "FAIL: {$label} (classes: " . implode( ', ', $scopes ) . '; markers: ' . implode( ', ', $markers ) . '; stylesheets: ' . count( $sheets ) . ")\n" );
+		exit( 1 );
+	}
+}
 echo "OK\n";

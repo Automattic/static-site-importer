@@ -14,6 +14,7 @@
   "tests": [
     { "path": "tests/smoke-deferred-media-stage.php", "environment": "wordpress-runtime" },
     { "path": "tests/blocks-engine-refresh-pr.test.mjs", "environment": "node" },
+    { "path": "tests/push-refreshed-pins.test.mjs", "environment": "node" },
     { "path": "tests/smoke-page-choices.php", "environment": "wordpress-runtime" },
     { "path": "tests/smoke-product-route-twins.php", "environment": "standalone-php" },
     { "path": "tests/smoke-source-route-twins.php", "environment": "standalone-php" },
@@ -192,6 +193,7 @@
     { "path": "tests/smoke-cli-receipt-verdict.php", "environment": "standalone-php" },
     { "path": "tests/smoke-cli-unresolved-links.php", "environment": "standalone-php" },
     { "path": "tests/smoke-client-script-policy.php", "environment": "standalone-php" },
+    { "path": "tests/smoke-inert-script-content-loss.php", "environment": "standalone-php" },
     { "path": "tests/smoke-content-only-policy.php", "environment": "standalone-php" },
     { "path": "tests/smoke-content-policy-double-extension.php", "environment": "standalone-php" },
     { "path": "tests/smoke-inert-active-documents.php", "environment": "standalone-php" },

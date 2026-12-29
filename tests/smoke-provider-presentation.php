@@ -228,14 +228,22 @@ namespace {
 	}
 	unset( $GLOBALS['ssi_test_account_page'], $GLOBALS['_wp_current_template_id'] );
 
-	// WooCommerce puts its own cart template, which adds a page title, before the
-	// theme's. An imported cart page already carries the source's title.
-	function wc_get_page_id( string $page ): int { return 'cart' === $page ? 6 : 7; }
 	function get_queried_object_id(): int { return $GLOBALS['ssi_test_page']; }
 	function get_post_meta( int $id ): string { return $GLOBALS['ssi_test_route']; }
 	function get_stylesheet(): string { return 'imported'; }
 	function get_block_template( string $id ): ?object { return $GLOBALS['ssi_test_templates'][ $id ] ?? null; }
 	$hierarchy = array( 'cart', 'page-cart', 'page-cart.php', 'page-6.php', 'page.php' );
+
+	// Every imported page asks for its template, also on a site without WooCommerce.
+	$GLOBALS['ssi_test_page']  = 6;
+	$GLOBALS['ssi_test_route'] = 'cart/index.html';
+	$assert( $hierarchy === \Static_Site_Importer_Product_Grid_Runtime::imported_store_page_templates( $hierarchy ), 'page-templates-without-woocommerce' );
+
+	// WooCommerce puts its own cart template, which adds a page title, before the
+	// theme's. An imported cart page already carries the source's title.
+	if ( ! function_exists( 'wc_get_page_id' ) ) {
+		function wc_get_page_id( string $page ): int { return 'cart' === $page ? 6 : 7; }
+	}
 	// WooCommerce answers for its own id and for the active theme's.
 	$plugin    = array_fill_keys( array( 'woocommerce/woocommerce//page-cart', 'imported//page-cart' ), (object) array( 'source' => 'plugin' ) );
 	foreach (

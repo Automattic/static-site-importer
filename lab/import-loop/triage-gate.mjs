@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { execFileSync } from 'node:child_process';
 import { acceptanceCells, evidenceArchive, routeDocument, stageGateTools } from './lib.mjs';
 import { wordpressVersion } from './studio.mjs';
 import { completedRun } from './performance.mjs';
@@ -18,6 +19,17 @@ const candidateTree = [
   'parents=(-p HEAD); merge_head=$(git rev-parse --git-path MERGE_HEAD); if [ -f "$merge_head" ]; then while read -r merged; do parents+=(-p "$merged"); done < "$merge_head"; fi',
   'candidate=$(GIT_AUTHOR_NAME=gate GIT_AUTHOR_EMAIL=gate@localhost GIT_COMMITTER_NAME=gate GIT_COMMITTER_EMAIL=gate@localhost git commit-tree "$(GIT_INDEX_FILE="$index" git write-tree)" "${parents[@]}" -m candidate) || exit 1',
 ];
+
+const PAGE_BENCHMARK = 'php-transformer/tools/benchmarks/compile-page-steps.php';
+
+/**
+ * Write the engine measured by a pass, with the benchmark that times a
+ * page_compile finding. Release archives leave the engine's tools out, so their
+ * directory is named on its own (gates/merge-onto.sh).
+ */
+export function exportEngine(clone, commit, out, paths) {
+  execFileSync('bash', [new URL('./gates/merge-onto.sh', import.meta.url).pathname, clone, commit, commit, out, ...paths, path.dirname(PAGE_BENCHMARK)]);
+}
 
 // Cook promotes only when, where the predicates run this repository's code,
 // the defect is gone from every acceptance cell; CI runs the repository's own
@@ -114,7 +126,7 @@ export function cookGateEffects({ here, args, bases, reimport, result, studioIns
     fs.writeFileSync(path.join(dir, 'target.json'), JSON.stringify(target));
     const gate = path.join(args.work, `${item.signature}.performance.sh`);
     const importer = repo.candidate.slot === 'importer';
-    if (target.mode === 'page' && !fs.existsSync(path.join(trunkTransformer, 'php-transformer/tools/benchmarks/compile-page-steps.php'))) {
+    if (target.mode === 'page' && !fs.existsSync(path.join(trunkTransformer, PAGE_BENCHMARK))) {
       throw new Error('Measured engine does not include the page benchmark');
     }
     fs.writeFileSync(gate, [
@@ -213,7 +225,7 @@ export function cookGateEffects({ here, args, bases, reimport, result, studioIns
         // Pixel scores compare only on one host (#3788). For a client, accept.mjs
         // prepares the release re-export lazily, regardless of the pass's host.
         ...(!client ? [`base=(); if ! node -e 'process.exit(JSON.parse(require("fs").readFileSync(process.argv[1], "utf8")).host === require("os").hostname() ? 0 : 1)' "$IMPORT_LOOP_BASE"; then base_url=$(${reimportLine('"$IMPORT_LOOP_TRANSFORMER/php-transformer"', '"$base_site"')}) || exit 1; base=(--base-site "$base_site" --base-url "$(tail -n1 <<<"$base_url")"); phase "base_reimport reason=other_host"; fi`] : []),
-        `${client ? 'IMPORT_LOOP_CLIENT_PACKAGE="$scratch/capture/.client.tgz" ' : ''}IMPORT_LOOP_STREAM_PHASES=1 SSI_ZIP="$IMPORT_LOOP_SSI_ZIP" node "$tools/gates/accept.mjs" ${verdictArgs}${client ? ' --client-repo .' : ' "${base[@]}"'} --prepare-base-site "$base_site"${reproArgs} --candidate-url "$url" --candidate-site "$site" --capture "${client ? '$scratch/capture' : '$IMPORT_LOOP_CAPTURE'}" --wp-cli "bash $tools/studio.sh wp" --out "\${IMPORT_LOOP_OUT:-$scratch/checks}" || failed=1; phase accept`,
+        `${client ? 'IMPORT_LOOP_CLIENT_PACKAGE="$scratch/capture/.client.tgz" ' : ''}IMPORT_LOOP_STREAM_PHASES=1 SSI_ZIP="$IMPORT_LOOP_SSI_ZIP" node "$tools/gates/accept.mjs" ${verdictArgs}${client ? ' --client-repo . --client-tests "$scratch/merged-own-tests"' : ' "${base[@]}"'} --prepare-base-site "$base_site"${reproArgs} --candidate-url "$url" --candidate-site "$site" --capture "${client ? '$scratch/capture' : '$IMPORT_LOOP_CAPTURE'}" --wp-cli "bash $tools/studio.sh wp" --out "\${IMPORT_LOOP_OUT:-$scratch/checks}" || failed=1; phase accept`,
       ] : []),
       'exit $failed',
     ].join('\n') + '\n');

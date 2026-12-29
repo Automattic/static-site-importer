@@ -3,7 +3,7 @@
  * An unavailable web font face is a finding (Automattic/static-site-importer#2054, item 5).
  *
  * The font materializer drops a face whose stylesheet, matching source or
- * font binary is unavailable (or keeps the source's remote Google @import) and
+ * font binary is unavailable (or keeps the source's remote Google stylesheet) and
  * reports `font_face_unavailable`; the remaining faces materialize and the
  * import continues. A digest mismatch stays an integrity failure. The finding
  * reaches Receipt_Projection::compose() as an accepted, reported asset loss.
@@ -102,12 +102,14 @@ $assert( array( 400 ) === $weights( $partial['required_faces'] ?? array() ), 'pr
 $embedded = $write( $partial, 'assets/css/embedded-fonts.css' );
 $assert( null !== $embedded && str_contains( $embedded['content'], 'font-weight: 400' ) && ! str_contains( $embedded['content'], 'font-weight: 700' ) && ! str_contains( $embedded['content'], 'fonts.gstatic.com' ), 'producer-partial: embedded-fonts.css carries only the localized face' );
 
-// Producer: the stylesheet is unavailable. Every face is dropped; the theme keeps its fallback fonts.
+// Producer: the stylesheet is unavailable to the import. Visitors may still reach it, so its import is kept.
 $GLOBALS['ssi_font_responses'] = array();
 $unavailable                   = Static_Site_Importer_Font_Materializer::prepare_overlay( $plan, $resolved );
 $assert( ! is_wp_error( $unavailable ), 'producer-stylesheet: an unavailable stylesheet no longer fails the import' );
 $assert( array( 'producer_stylesheet_fetch_failed', 'producer_stylesheet_fetch_failed' ) === array_column( $findings( $unavailable ), 'reason_code' ), 'producer-stylesheet: each face reports font_face_unavailable once' );
-$assert( null === $write( $unavailable, 'assets/css/embedded-fonts.css' ) && ! str_contains( (string) ( $write( $unavailable, 'functions.php' )['content'] ?? '' ), 'embedded-fonts.css' ), 'producer-stylesheet: no empty embedded stylesheet is written or enqueued' );
+$assert( array( 'remote_import_retained', 'remote_import_retained' ) === array_column( $findings( $unavailable ), 'resolution' ), 'producer-stylesheet: each finding says the remote import is kept' );
+$assert( '@import "' . $google_url . '";' === trim( (string) ( $write( $unavailable, 'assets/css/embedded-fonts.css' )['content'] ?? '' ) ) && str_contains( (string) ( $write( $unavailable, 'functions.php' )['content'] ?? '' ), 'embedded-fonts.css' ), 'producer-stylesheet: the remote import is written once and enqueued' );
+$assert( array() === $unavailable['required_faces'], 'producer-stylesheet: the readiness probe requires no remote face' );
 
 // Producer: the stylesheet carries no source for one face, and an untrusted URL for the other.
 $GLOBALS['ssi_font_responses'] = array( $google_url => $face_css( 700, 'http://fonts.example.test/inter-700.woff2' ) );
@@ -116,6 +118,7 @@ $assert( ! is_wp_error( $sourceless ), 'producer-source: missing and untrusted f
 $reasons = array_column( $findings( $sourceless ), 'reason_code' );
 sort( $reasons );
 $assert( array( 'producer_face_source_missing', 'producer_font_url_invalid' ) === $reasons, 'producer-source: the missing source and the invalid URL are each reported' );
+$assert( null === $write( $sourceless, 'assets/css/embedded-fonts.css' ) && ! str_contains( (string) ( $write( $sourceless, 'functions.php' )['content'] ?? '' ), 'embedded-fonts.css' ), 'producer-source: no empty embedded stylesheet is written or enqueued' );
 
 // Digest mismatches stay integrity failures.
 $GLOBALS['ssi_font_responses'] = array(

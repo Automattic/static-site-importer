@@ -74,3 +74,8 @@ test('a select wired to a product listing is advisory; an unwired one still bloc
   const mixed = nonCoreBlockFindings([select('orderby'), select()]).find((f) => f.check === 'non_core_block');
   assert.deepEqual([mixed?.subject, mixed?.evidence.count, severityOf(mixed?.check)], ['authored-select', 1, 'blocker']);
 });
+
+test('a generated description list is advisory while no WordPress release has a core block for it', () => {
+  const found = nonCoreBlockFindings([{ name: 'ssi-example/description-list' }, { name: 'ssi-example/description-card' }]);
+  assert.deepEqual(found.map((f) => [f.subject, severityOf(f.check)]).sort(), [['description-card', 'blocker'], ['description-list', 'advisory']]);
+});

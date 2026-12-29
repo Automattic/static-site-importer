@@ -1208,6 +1208,9 @@ JS;
 	 * @return mixed
 	 */
 	public static function imported_store_page_templates( mixed $templates ): mixed {
+		if ( ! function_exists( 'wc_get_page_id' ) ) {
+			return $templates;
+		}
 		$id = get_queried_object_id();
 		if ( ! is_array( $templates ) || $id <= 0 || '' === (string) get_post_meta( $id, '_static_site_importer_source_route', true ) ) {
 			return $templates;

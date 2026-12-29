@@ -141,24 +141,17 @@ const divergenceReport = (classes, width, scores) => {
 const captureOwner = JSON.parse(readFileSync(new URL('./compare-client.json', import.meta.url), 'utf8')).owner_repo;
 const rectangle = (failure) => failure.match(/^pixel region (-?\d+),(-?\d+) (\d+)x(\d+)\b/)?.slice(1).map(Number);
 const contains = ([x, y, w, h], [left, top, width, height]) => left >= x && top >= y && left + width <= x + w && top + height <= y + h;
-// Compare's detail strings name text with quotes and image geometry with
-// an image key before the source coordinates. The copy's measurements vary.
-const elements = (failure) => {
-  const geometry = failure.match(/^(?:image|background) geometry[^:]*: (.*)$/)?.[1];
-  if (geometry) return geometry.split('; ').flatMap((detail) => {
-    const end = detail.indexOf(' source ');
-    return end > 0 ? [detail.slice(0, end)] : [];
-  });
-  return [...failure.matchAll(/(?:: |; )"((?:[^"\\]|\\.)+)"/g)].map((m) => m[1]);
-};
+// Compare draws pixel regions against the frozen reference, so a region can
+// repeat a difference the export already has. It measures everything else (text,
+// images, page height, motion) against the export itself: the import made that
+// difference, whatever the export's own failures name.
 const fromCapture = (failure, exported) => {
-  if (!exported.length) return false;
-  const { subject } = parityFailureClass(failure);
-  if (PIXEL_LEVEL.test(subject) && exported.some((f) => /^(text position|page height)\b/.test(f))) return true;
   const rect = rectangle(failure);
-  if (rect) return exported.some((f) => { const outer = rectangle(f); return outer && contains(outer, rect); });
-  const named = /^(?:typography|text|image|background)[ _]/.test(subject) && subject !== 'text_content' ? elements(failure) : [];
-  return exported.some((f) => parityFailureClass(f).subject === subject && (subject === 'motion' || (named.length && elements(f).some((name) => named.includes(name)))));
+  return Boolean(rect) && exported.some((f) => {
+    if (/^(text position|page height)\b/.test(f)) return true;
+    const outer = rectangle(f);
+    return outer && contains(outer, rect);
+  });
 };
 
 // Keep the original scores for regression checks; only partition their findings.
