@@ -9,8 +9,7 @@
 // import report.
 import { NAVIGATION_TIMEOUT_MS } from './navigation.mjs';
 import { inlinedSource, themeCss, QUALITY } from './quality.mjs';
-import { captureRoutes } from './checks.mjs';
-import { sourceCssOrLightest, themeCssProvenance, themeCssWeight } from './source-css.mjs';
+import { sourceCss, themeCssProvenance, themeCssWeight } from './source-css.mjs';
 
 export async function themeChecks(page, wpUrl, routes, report, captureRoot, site, sourceRoutes = new Map(), tabs = Number(process.env.IMPORT_LOOP_EDITOR_TABS) || 4) {
   // The Site Editor boots in the editor pages' budget, not the tab's 10 s
@@ -63,7 +62,6 @@ export async function themeChecks(page, wpUrl, routes, report, captureRoot, site
     // changes Global Styles.
     const before = await onRoutes(async (front) => ({
       styles: await snapshot(front),
-      shop: await front.evaluate(() => document.body.classList.contains('post-type-archive-product')),
       css: await front.evaluate(async () => {
         // A loaded site server can drop a connection; that says nothing about
         // the file, so ask again before giving up.
@@ -80,19 +78,8 @@ export async function themeChecks(page, wpUrl, routes, report, captureRoot, site
         ];
       }),
     }));
-    // The source pages that list products, which a generated shop page stands for.
-    const listings = async () => {
-      const pages = [];
-      for (let number = 1, batch = { length: 100 }; batch.length === 100; number++) {
-        batch = await api(`/wp/v2/pages?context=edit&per_page=100&page=${number}&_fields=link,content`).catch((error) => { if (number === 1) throw error; return []; });
-        pages.push(...batch);
-      }
-      return pages.filter((p) => p.content.raw.includes('<!-- wp:woocommerce/product-collection ')).map((p) => new URL(p.link).pathname).map((route) => sourceRoutes.get(route) ?? route);
-    };
-    const productPages = before.some(({ shop }) => shop) ? await listings() : [];
-    const sourcePages = captureRoutes(captureRoot);
     routes.forEach((route, at) => {
-      const evidence = themeCssWeight(themeCss(before[at].css.map(({ css, ...sheet }) => (css === undefined ? sheet : { ...sheet, ...inlinedSource(css, wpUrl), bytes: Buffer.byteLength(css) })), provenance), sourceCssOrLightest(captureRoot, sourceRoutes.get(route) ?? route, sourcePages, before[at].shop ? productPages : []));
+      const evidence = themeCssWeight(themeCss(before[at].css.map(({ css, ...sheet }) => (css === undefined ? sheet : { ...sheet, ...inlinedSource(css, wpUrl), bytes: Buffer.byteLength(css) })), provenance), sourceCss(captureRoot, sourceRoutes.get(route) ?? route));
       if (evidence.kb > evidence.limit_kb) report({ stage: 'theme', check: 'theme_css_weight', owner_repo: evidence.measured_owner ?? 'blocks-engine', subject: 'theme_css_weight', route, evidence });
     });
     const styles = restyledStyles(original.styles);

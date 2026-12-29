@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { unmeasuredFindings } from '../progress.mjs';
 import { purchaseFlow } from '../commerce.mjs';
+import { severityOf } from '../checks.mjs';
 import { classifyToolsDifferences, compareToolsCorpus, toolsHeadRefusal, toolsSiteOutcome, touchesToolsNotCandidate } from '../gates/tools.mjs';
 
 const failure = { check: 'authoring_parity', signature: 'failure', occurrences: [{ route: '/', evidence: { count: 1 } }] };
@@ -69,6 +70,40 @@ for (const [name, target, base, candidate, pass] of [
 ]) test(`tools site, measured target: ${name}`, () => {
   const outcome = toolsSiteOutcome(base, candidate, target.signature);
   assert.equal(outcome.pass, pass, JSON.stringify(outcome));
+});
+
+test('tools gate accepts structural advisory transitions only when the measurements are unchanged', () => {
+  const findings = ['block_wrapper_heavy', 'block_nesting_deep', 'editor_list_view', 'theme_css_weight', 'page_compile'].map((check, i) => ({
+    check, signature: `${i}`.padStart(12, '0'), severity: 'blocker',
+    occurrences: [{ route: '/catalog/', width: 1440, evidence: { measure: { value: 2, limit: 1.1 } } }],
+  }));
+  const coverage = [{ check: 'editor', status: 'measured' }];
+  const base = evaluation(findings, coverage);
+  const [target] = findings;
+  const advisories = findings.map((finding) => ({ ...finding, severity: severityOf(finding.check) }));
+  assert.deepEqual(advisories.map(({ severity }) => severity), ['advisory', 'advisory', 'advisory', 'blocker', 'blocker']);
+  const candidate = evaluation(advisories, coverage);
+  assert.deepEqual(compareToolsCorpus(base, candidate), []);
+  for (const finding of findings.slice(0, 3)) {
+    assert.equal(toolsSiteOutcome(base, candidate, finding.signature).pass, true);
+  }
+  assert.equal(toolsSiteOutcome(candidate, candidate, target.signature).pass, false);
+  assert.notDeepEqual(compareToolsCorpus(candidate, base), [], 'not a general exemption for severity changes');
+  assert.notDeepEqual(compareToolsCorpus(base, evaluation(advisories)), [], 'coverage still has to match');
+
+  for (const occurrence of [
+    { ...target.occurrences[0], width: 390 },
+    { ...target.occurrences[0], evidence: { measure: { value: 2.5, limit: 1.1 } } },
+  ]) {
+    const changed = evaluation([{ ...advisories[0], occurrences: [occurrence] }, ...advisories.slice(1)], coverage);
+    assert.notDeepEqual(compareToolsCorpus(base, changed), []);
+    assert.equal(toolsSiteOutcome(base, changed, target.signature).pass, false);
+  }
+  for (const finding of findings.slice(3)) {
+    const changed = evaluation(advisories.map((f) => f.signature === finding.signature ? { ...f, severity: 'advisory' } : f), coverage);
+    assert.notDeepEqual(compareToolsCorpus(base, changed), []);
+    assert.equal(toolsSiteOutcome(base, changed, target.signature).pass, false);
+  }
 });
 
 // SSI#3641: purchase_flow's not_applicable, as checks.mjs copies it into coverage.

@@ -44,8 +44,8 @@ const covers = (a, b) => (a.route == null || routeOf(a) === routeOf(b)) && (a.wi
 const overlaps = (a, b) => (a.route == null || b.route == null || routeOf(a) === routeOf(b)) && (a.width == null || b.width == null || a.width === b.width);
 
 // A measured target (a finding a design round rerouted to the tools because
-// the check measures it wrongly) may change in one direction: removed, or with
-// fewer occurrences or less excess than the base's finding with its signature.
+// the check measures it wrongly) may be removed, have fewer occurrences or
+// less excess, or receive the structural advisory reclassification below.
 // Returns the corpus comparison, less that allowed change, and whether the
 // target changed so. The site and corpus apply the same target rule.
 export function measuredTargetDifferences(base, candidate, signature) {
@@ -53,7 +53,9 @@ export function measuredTargetDifferences(base, candidate, signature) {
   const was = base.findings.find((f) => f.signature === signature && f.measured !== false);
   if (!was) return { changed: false, differences, newly_measured };
   const now = candidate.findings.find((f) => f.signature === signature);
-  const changed = !now || (now.measured !== false && (occurrences(now) < occurrences(was) || (occurrences(now) === occurrences(was) && excess(now) < excess(was))));
+  const changed = !now || (now.measured !== false && (was.severity === now.severity
+    ? occurrences(now) < occurrences(was) || (occurrences(now) === occurrences(was) && excess(now) < excess(was))
+    : structuralAdvisoryTransition(was, now)));
   const allowed = `${was.check}: changed or removed measured finding ${signature}`;
   return { changed, differences: changed ? differences.filter((reason) => reason !== allowed) : differences, newly_measured };
 }
@@ -121,6 +123,18 @@ const identity = ({ evidence, attempts, occurrences, ...finding }) => ({ ...find
   .sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)
   .map(([, cell]) => cell) });
 
+// #4545: these three checks still report engine-wide structure on every pass.
+// Accept the policy change in one direction only, without hiding a change in
+// finding identity, measured cells, counts or threshold measurements. Other
+// raw evidence (for example wrapper trial diagnostics) can vary between runs.
+const structuralAdvisories = new Set(['block_nesting_deep', 'block_wrapper_heavy', 'editor_list_view']);
+const cellMeasures = (finding) => (finding.occurrences || []).map(({ evidence, source_route, ...cell }) => occurrenceKey({
+  ...cell, route: source_route ?? cell.route, count: evidence?.count ?? 1, measure: evidence?.measure,
+})).sort();
+const structuralAdvisoryTransition = (before, after) => before.severity === 'blocker' && after?.severity === 'advisory'
+  && structuralAdvisories.has(before.check) && isDeepStrictEqual(identity({ ...before, severity: 'advisory' }), identity(after))
+  && isDeepStrictEqual(cellMeasures(before), cellMeasures(after));
+
 // The finding a difference names; reasons without one name their check.
 const signatureOf = (reason) => reason.match(/finding ([0-9a-f]{12})/)?.[1] ?? reason.split(':')[0];
 
@@ -139,7 +153,12 @@ function compareEvaluations(base, candidate) {
   const measured = new Set([...before.values()].flatMap((f) => [f.check, measurement(f)]));
   for (const c of base.coverage || []) if (c.status === 'measured') measured.add(c.check);
   const reasons = [];
-  for (const [signature, finding] of before) if (!after.has(signature) || !isDeepStrictEqual(identity(finding), identity(after.get(signature)))) reasons.push(`${finding.check}: changed or removed measured finding ${signature}`);
+  for (const [signature, finding] of before) {
+    const next = after.get(signature);
+    if (!next || (!isDeepStrictEqual(identity(finding), identity(next)) && !structuralAdvisoryTransition(finding, next))) {
+      reasons.push(`${finding.check}: changed or removed measured finding ${signature}`);
+    }
+  }
   for (const [signature, finding] of after) {
     if (before.has(signature)) continue;
     if (!known.has(measurement(finding))) newly_measured.push(finding);
