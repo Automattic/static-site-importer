@@ -874,6 +874,8 @@ export function refusalFeedback(pr, report) {
   return [
     verdict?.own_proved === false
       ? `${head} does not prove its fix: ${unproved}. Continue on its branch and improve the finding first. ${rest}`
+      : verdict?.own_proof === 'client_regression_test'
+        ? `${head} proves the fix in a regression test, but the re-export checks did not pass. Check for regressions, lost pages or new unmeasured cells. ${rest}`
       : verdict?.confirmation_unmeasured && !regressed ? `${head} improves the finding where it was measured, but acceptance could not measure every flagged cell (\`visual_unmeasured\`, \`confirmation_unmeasured\`) and confirmed no regression. Continue on its branch and check that those cells render and can be measured. Differences listed under \`unconfirmed\` were not compared with trunk again, so they are not known regressions:`
       : `${head} improves the finding but restyles elements outside it on the whole import. Continue on its branch and confine the change to the defect:`,
     untrustedData((verdict ? [JSON.stringify(verdict)] : report).map((line) => line.slice(0, 2000)).join('\n')),
@@ -905,7 +907,7 @@ export function compareRun(item, head, { reimport, base_findings, candidate, url
   const client = candidate.slot === 'client';
   const out = comparisonDir(item, head);
   const argv = [path.join(tools, 'lab/import-loop/gates/accept.mjs'), '--base-findings', base_findings, '--candidate-url', heads.get(head), '--candidate-site', `${head}-site`, '--capture', client ? `${head}-capture` : reimport.capture, '--url', url, '--signature', item.signature, '--cells', JSON.stringify(acceptanceCells(item.cells)), '--wp-cli', STUDIO_WP, '--out', out];
-  if (client && clone && base) argv.push('--client-repo', clone, '--base-pin', base, '--candidate-tree', head);
+  if (client && clone && base) argv.push('--client-repo', clone, '--client-tests', `${head}-own-tests`, '--base-pin', base, '--candidate-tree', head);
   if (candidate.slot === 'transformer' && item.repro) argv.push('--repro', item.repro, '--ssi-zip', reimport.ssi_zip, '--base-transformer', transformer, '--candidate-transformer', path.join(head, candidate.paths[0]));
   if (client || (transformer && reimport.ssi_zip)) argv.push('--prepare-base-transformer', transformer, '--prepare-base-site', `${out}-base-site`, '--base-capture', reimport.capture);
   return [argv, privateGateEnv(path.dirname(head), { ...process.env, SSI_ZIP: reimport.ssi_zip, ...pinned(reimport.plugins), ...(client ? { IMPORT_LOOP_CLIENT_PACKAGE: `${head}-capture/.client.tgz`, IMPORT_LOOP_STUDIO: useStudio(reimport.studio) } : {}) })];

@@ -5,7 +5,7 @@ import { privateGateEnv } from '../gate-env.mjs';
 
 // Overlay exactly the same changed tests on the pinned source. A setup error,
 // missing suite, or a different set of executed cases is not a reproduction.
-export function clientDiscoveryRepro(base, candidate, ownTests, scratch) {
+export function clientRegressionRepro(base, candidate, ownTests, scratch) {
   if (!base || !candidate || !ownTests || !fs.existsSync(ownTests)) return null;
   const tests = fs.readFileSync(ownTests, 'utf8').split('\0').filter((name) => {
     if (!name.endsWith('.test.ts') || path.isAbsolute(name) || name.split('/').includes('..')) return false;
@@ -14,7 +14,7 @@ export function clientDiscoveryRepro(base, candidate, ownTests, scratch) {
   });
   if (!tests.length) return null;
   function run(source, side) {
-    const cwd = path.resolve(scratch, `discovery-${side}`);
+    const cwd = path.resolve(scratch, `regression-${side}`);
     fs.cpSync(source, cwd, { recursive: true });
     for (const name of tests) {
       const file = path.join(cwd, name);
