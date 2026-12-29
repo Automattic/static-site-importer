@@ -11,6 +11,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { compareScope, inheritRoutes, servedDigests } from '../changed-routes.mjs';
+import { renderedDigests } from '../rendered-digests.mjs';
 import { parityCellReports, WIDTHS } from '../checks.mjs';
 import { exceptionDisposition } from '../decide.mjs';
 import { cellsAtHead, checkHeads, collateralAtHead, collateralResult, findingSignature, nearMiss, ownNotCounted, printedVerdict, refusalFeedback } from '../lib.mjs';
@@ -103,6 +104,75 @@ test('Cook acceptance scopes shared changes and accepts local proof without a si
     const verdict = acceptanceVerdict(was, measured, merged, countUnchanged ? 'weight' : own, selected, repro);
     assert.equal(verdict.pass, pass, label);
     if (countUnchanged) assert.deepEqual(verdict.own_site, { before: 2, after: 2, delta: 0 });
+  }
+});
+
+test('acceptance compares only visibly changed cells plus the finding and bounded sample', async (t) => {
+  const held = ['/', '/finding/', '/one/', '/two/', '/three/', '/four/'];
+  const imported = new Map([['/', '/permalink/']]);
+  const ownCells = [{ route: '/finding/', width: 390 }];
+  const groups = { groups: held.slice(2).map((route) => ({ representative: route })) };
+  async function site({ renamed = false, text = 'Demo', target = '/read/', color = 'red', pseudo = 'first', shared = false, fail = false, fadeIn = false } = {}) {
+    const server = http.createServer((request, response) => {
+      const origin = `http://${request.headers.host}`;
+      const name = renamed ? 'renamed' : 'original';
+      if (request.url === '/shared.css') return response.writeHead(200, { 'content-type': 'text/css' }).end(`.local::before { content: '${shared ? 'shared change' : 'first'}' }`);
+      if (request.url === '/' || (fail && request.url === '/permalink/')) return response.writeHead(404).end();
+      const local = request.url === '/permalink/';
+      response.writeHead(200, { 'content-type': 'text/html' }).end(`<!doctype html>
+        <link rel="stylesheet" href="/shared.css"><style>
+        .${name}:not(.local)::before { content: 'first' }
+        ${local && pseudo !== 'first' ? `.local::before { content: '${pseudo}' }` : ''}
+        @media (min-width: 700px) { .${name} { color: ${local ? color : 'red'} } }
+        </style><a class="${name}${local ? ' local' : ''}" href="${origin}${local ? target : '/read/'}?redirect_to=${encodeURIComponent(origin)}&amp;_wpnonce=${randomBytes(5).toString('hex')}">${local ? text : 'Demo'}</a>
+        ${local && fadeIn ? `<script>document.querySelector('a').animate([{ opacity: 0 }, { opacity: 1 }], { delay: 750, duration: 150, fill: 'backwards' });</script>` : ''}`);
+    });
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+    t.after(() => { server.close(); server.closeAllConnections(); });
+    const url = `http://127.0.0.1:${server.address().port}/`;
+
+    return { url, served_digests: await servedDigests(url, held, imported), rendered_digests: await renderedDigests(url, held, WIDTHS, imported) };
+  }
+  const base = { routes: held, ...await site() };
+  assert.ok(held.every((route) => WIDTHS.every((width) => /^[a-f0-9]{64}$/.test(base.rendered_digests[route][width]))));
+  for (const { label, options, changed, sampled = [], missing } of [
+    { label: 'class rename', options: { renamed: true }, changed: [] },
+    { label: 'delayed fade-in settles to the finished state', options: { fadeIn: true }, changed: [] },
+    { label: 'one declaration at two widths', options: { color: 'blue' }, changed: [768, 1440] },
+    { label: 'own text', options: { text: 'Edited' }, changed: WIDTHS },
+    { label: 'link target', options: { target: '/other/' }, changed: WIDTHS },
+    { label: 'pseudo-element', options: { pseudo: 'second' }, changed: WIDTHS },
+    { label: 'shared input changes one render without changing local digests', options: { shared: true }, changed: WIDTHS, sampled: held.slice(2, 5) },
+    { label: 'missing digest', options: { renamed: true }, missing: true, changed: [390] },
+    { label: 'failed render', options: { fail: true }, changed: WIDTHS },
+  ]) {
+    const candidate = await site(options);
+    if (options.fadeIn) {
+      const second = await renderedDigests(candidate.url, ['/'], WIDTHS, imported);
+      assert.deepEqual(second['/'], candidate.rendered_digests['/'], 'both reads of the fade-in agree');
+      assert.deepEqual(second['/'], base.rendered_digests['/'], label);
+    }
+    if (missing) delete candidate.rendered_digests['/'][390];
+    const select = (client = false, capture = false) => compareScope(base, candidate.served_digests, held, groups, ownCells, WIDTHS, (route) => route, client, [], candidate.rendered_digests, capture);
+    const scope = select();
+    assert.deepEqual(scope.rendered_changed_routes, changed.length ? ['/'] : [], label);
+    assert.deepEqual(scope.sampled_routes, sampled, label);
+    if (options.shared) assert.deepEqual(scope.changed_routes, [], label);
+    assert.deepEqual(scope.visual_cells, [...ownCells, ...changed.map((width) => ({ route: '/', width })),
+      ...sampled.flatMap((route) => WIDTHS.map((width) => ({ route, width })))], label);
+    if (options.renamed) assert.equal(scope.cells.length, held.length * WIDTHS.length, 'nonvisual checks keep their scope');
+    if (options.shared) {
+      assert.equal(scope.cells.length, ownCells.length + 4 * WIDTHS.length, 'nonvisual template sample is not capped');
+      for (const full of [select(true), select(false, true)]) assert.equal(full.visual_cells.length, held.length * WIDTHS.length, full.reason);
+    }
+    const state = (visual) => evaluation(visual, { routes: held });
+    const previous = state(held.flatMap((route) => WIDTHS.map((width) => cell(route, width))));
+    const measured = state(scope.visual_cells.map(({ route, width }) => cell(route, width)));
+    const measuredVisual = (route, width) => scope.visual_cells.some((c) => c.route === route && c.width === width);
+    const inherited = inheritRoutes(previous, measured, held, () => true, measuredVisual);
+    assert.equal(inherited.visual.find((c) => c.route === '/' && c.width === 390),
+      (changed.includes(390) ? measured : previous).visual.find((c) => c.route === '/' && c.width === 390), label);
+    assert.deepEqual(acceptanceConfirmation(previous, measured, own, scope).visual, [], label);
   }
 });
 
@@ -213,7 +283,9 @@ async function runAccept(t, { before, measurements, cells, repro, wpCli = 'false
   const file = (name, content, mode) => { const to = path.join(dir, name); fs.mkdirSync(path.dirname(to), { recursive: true }); fs.writeFileSync(to, content, { mode }); return to; };
   const log = file('calls.log', '');
   file('bin/bash', `#!/bin/sh
-if [ "\${1##*/}" = client-candidate.sh ]; then
+if [ "\${1##*/}" = merge-onto.sh ]; then
+  exec /bin/bash "$@"
+elif [ "\${1##*/}" = client-candidate.sh ]; then
   echo "client $2 $3 $4 \${5##*/} \${6##*/} \${7##*/}" >> ${log}
   mkdir -p "$5" "$7"
   printf '%s' '{"producer":{"package":"@demo/client@1.0.0"}}' > "$5/capture-receipt.json"
@@ -226,6 +298,39 @@ echo ${served.url}
   file('bin/node', `#!/bin/sh\necho predicate >> ${log}\nexit "$(basename "$2")"\n`, 0o755);
   // macOS has no flock: a stand-in that runs the command without the lock.
   if (spawnSync('flock', ['--version']).error) file('bin/flock', '#!/bin/sh\n[ "$1" = --version ] && exit\nshift 2\nexec "$@"\n', 0o755);
+  if (client) {
+    file('trunk/capture.txt', client.proof === 'green' ? 'present' : 'omitted');
+    file('merged/capture.txt', 'present');
+    if (client.proof) {
+      file('merged/capture.test.ts', 'present');
+      file('merged-own-tests', 'capture.test.ts\0');
+    }
+    const git = (...args) => spawnSync('git', ['-C', path.join(dir, 'trunk'), '-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { encoding: 'utf8' });
+    for (const args of [['init', '-q'], ['add', '.'], ['commit', '-qm', 'base']]) assert.equal(git(...args).status, 0);
+    // Stand in for npm/Vitest, but execute the same test input against each tree.
+    const vitest = file('fixtures/vitest', `#!/bin/sh
+side=\${PWD##*/}
+side=\${side#regression-}
+echo client-test >> ${log}
+${client.failure === 'timeout' ? `[ "$side" = ${client.side} ] && exec ${process.execPath} -e 'setInterval(() => {}, 1000)'` : ':'}
+${client.failure === 'signal' ? `[ "$side" = ${client.side} ] && kill -KILL "$$"` : ':'}
+${client.proof === 'unloadable' ? '[ "$side" = base ] && exit 1' : ':'}
+while [ "$1" != --outputFile ]; do shift; done
+${process.execPath} -e '
+  const fs = require("node:fs");
+  const test = process.argv[2];
+  const red = fs.readFileSync("capture.txt", "utf8") !== fs.readFileSync(test, "utf8");
+  fs.writeFileSync(process.argv[1], JSON.stringify({ numFailedTests: Number(red), testResults: [{ name: require("node:path").resolve(test), assertionResults: [{ fullName: "captures the expected evidence", status: red ? "failed" : "passed" }] }] }));
+  process.exitCode = Number(red);
+' "$2" "$3"
+`, 0o755);
+    file('bin/npm', `#!/bin/sh
+[ "$1" = ci ] || exit 2
+${client.failure === 'install' ? `[ "\${PWD##*/}" = regression-${client.side} ] && exit 1` : ':'}
+mkdir -p node_modules/.bin
+cp "${vitest}" node_modules/.bin/vitest
+`, 0o755);
+  }
   const checks = file('checks.mjs', `import fs from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import { whileServed } from ${JSON.stringify(new URL('../studio.mjs', import.meta.url).href)};
@@ -235,12 +340,13 @@ export const checkImport = (args, { serve = true } = {}) => whileServed(args, as
   const phase = basename(args.out), scope = args['check-scope'], turns = join(dirname(args.site), 'turns.log');
   fs.appendFileSync(${JSON.stringify(log)}, phase + '\\n');
   if (${Boolean(client)}) {
-    const trunk = phase === 'confirm-before';
+    const trunk = ['confirm-before', 'release-before'].includes(phase);
     const capture = fs.realpathSync(join(args.source, fs.readdirSync(args.source)[0]));
     const receipt = JSON.parse(fs.readFileSync(join(capture, 'capture-receipt.json')));
     if (receipt.producer.package !== (trunk ? '@demo/client@1.0.0' : '@demo/client@2.0.0') || (trunk ? args['client-package'] !== null || capture !== join(${JSON.stringify(dir)}, 'base-site-capture') : args['client-package'] === null)) throw new Error('wrong source or package');
+    if (phase === 'release-before' && args['reuse-visual'] !== join(dirname(args.out), 'confirm-before')) throw new Error('release did not reuse the scoped measurement');
   }
-  const selected = typeof scope !== 'function' ? scope : scope({ digests: { site: 'same', routes: {} }, routes: ['/', '/contact/'], templateReport: null, routeForUrl: (route) => route });
+  const selected = typeof scope !== 'function' ? scope : await scope({ digests: { site: 'same', routes: {} }, routes: ['/', '/contact/'], templateReport: null, routeForUrl: (route) => route });
   if (fs.existsSync(turns)) {
     fs.appendFileSync(turns, 'start ' + process.pid + '\\n');
     await new Promise((resolve) => setTimeout(resolve, 500));
@@ -257,19 +363,30 @@ export const checkImport = (args, { serve = true } = {}) => whileServed(args, as
   fs.writeFileSync(join(args.out, 'scope.json'), JSON.stringify(selected));
   return { measuredResult: measured, result: measured };
 }, serve);`);
-  const stub = file('stub.mjs', `import { registerHooks } from 'node:module';
+  const stub = file('stub.mjs', `import { registerHooks, syncBuiltinESMExports } from 'node:module';
+${client?.failure === 'timeout' ? `
+import child from 'node:child_process';
+const spawn = child.spawn;
+child.spawn = (command, args, options) => spawn(command, args,
+  command.endsWith('/regression-${client.side}/node_modules/.bin/vitest') ? { ...options, timeout: 100 } : options);
+syncBuiltinESMExports();
+` : ''}
 registerHooks({ resolve: (specifier, context, next) => ((specifier === '../checks.mjs' && context.parentURL?.endsWith('/gates/accept.mjs')) || (specifier.startsWith('file:') && specifier.endsWith('/lab/import-loop/checks.mjs'))
   ? { url: ${JSON.stringify(`file://${checks}`)}, shortCircuit: true } : next(specifier, context)) });`);
   const out = path.join(dir, 'out');
-  const child = spawn(process.execPath, [new URL('../gates/accept.mjs', import.meta.url).pathname,
-    '--base-findings', file('base.json', JSON.stringify(before)), '--capture', path.dirname(file('capture/capture-receipt.json', JSON.stringify({ producer: { package: '@demo/client@2.0.0' } }))), '--url', 'https://example.com/',
+  const baseFindings = file('base.json', JSON.stringify(before));
+  const argv = [new URL('../gates/accept.mjs', import.meta.url).pathname,
+    '--base-findings', baseFindings, '--capture', path.dirname(file('capture/capture-receipt.json', JSON.stringify({ producer: { package: '@demo/client@2.0.0' } }))), '--url', 'https://example.com/',
     ...(client ? ['--base-capture', path.dirname(file('frozen/capture-receipt.json', JSON.stringify({ producer: { package: '@demo/client@1.0.0' } })))] : []),
     '--candidate-url', candidate.url, '--candidate-site', candidate.site, '--signature', signature, '--cells', JSON.stringify(cells), '--wp-cli', wpCli, '--out', out,
     '--prepare-base-transformer', path.join(dir, 'trunk'), '--prepare-base-site', path.join(dir, 'base-site'),
     ...(baseSite ? ['--base-site', path.join(dir, 'other-base'), '--base-url', served.url] : []),
+    ...(client ? ['--client-repo', path.join(dir, 'trunk'), '--client-tests', path.join(dir, 'merged-own-tests'), '--candidate-tree', path.join(dir, 'merged'), '--candidate-spec', JSON.stringify({ slot: 'client', paths: ['.'] }), '--base-pin', 'HEAD'] : []),
     // The stand-in predicate exits with its transformer's name.
     ...(repro ? ['--repro', file('repro.json', JSON.stringify({ subject: 'text_content', check: 'visual_parity', cell: cells[0] })), '--base-transformer', `/${repro[0]}`, '--candidate-transformer', `/${repro[1]}`, ...(zip ? ['--ssi-zip', zip] : [])] : []),
-  ], { env: { ...process.env, NODE_OPTIONS: `--import=${stub}`, PATH: `${path.join(dir, 'bin')}${path.delimiter}${process.env.PATH}`, IMPORT_LOOP_STUDIO_HOME: dir, ...(client ? { IMPORT_LOOP_CLIENT_PACKAGE: '@demo/client@2.0.0', IMPORT_LOOP_STUDIO: '/dev/null' } : {}) } });
+  ];
+  const env = { ...process.env, NODE_OPTIONS: `--import=${stub}`, PATH: `${path.join(dir, 'bin')}${path.delimiter}${process.env.PATH}`, IMPORT_LOOP_STUDIO_HOME: dir, ...(client ? { IMPORT_LOOP_CLIENT_PACKAGE: '@demo/client@2.0.0', IMPORT_LOOP_STUDIO: '/dev/null', IMPORT_LOOP_ACCEPTANCE_FINDINGS: baseFindings, SSI_ZIP: file('ssi.zip', '') } : {}) };
+  const child = spawn(process.execPath, argv, { env });
   const run = { stdout: '', stderr: '' };
   for (const stream of ['stdout', 'stderr']) child[stream].on('data', (chunk) => { run[stream] += chunk; });
   run.status = await new Promise((resolve) => child.on('close', resolve));
@@ -278,7 +395,17 @@ registerHooks({ resolve: (specifier, context, next) => ((specifier === '../check
   if (client) for (const name of ['base-site', 'base-site-capture']) assert.equal(fs.existsSync(path.join(dir, name)), false, `${name} was cleaned up`);
   const scopeOf = (name) => { const at = path.join(out, name, 'scope.json'); return fs.existsSync(at) ? JSON.parse(fs.readFileSync(at, 'utf8')) : null; };
   const trunkCells = scopeOf('confirm-before')?.flatMap((entry) => entry.cells.map((c) => `${c.route}@${c.width ?? '*'}`)) ?? null;
-  return { run, trunkCells, ownScope: scopeOf('own'), calls: fs.readFileSync(log, 'utf8').trim().split('\n'), result: fs.existsSync(verdict) ? JSON.parse(fs.readFileSync(verdict, 'utf8')) : null };
+  const calls = () => fs.readFileSync(log, 'utf8').trim().split('\n');
+  const initialCalls = calls();
+  const cached = client?.repeat && spawnSync(process.execPath, [...argv, '--cache-only', '1'], { env, encoding: 'utf8', timeout: 60_000 });
+  if (cached) {
+    assert.match(cached.stdout, /homeboy-gate-verdict final/);
+    file('merged/capture.txt', 'another patch');
+    const miss = spawnSync(process.execPath, [...argv, '--cache-only', '1'], { env, encoding: 'utf8', timeout: 60_000 });
+    assert.equal(miss.status, 3, 'a changed patch does not inherit the refusal');
+  }
+  return { run, trunkCells, ownScope: scopeOf('own'), retryScope: scopeOf('confirm-after'), releaseScope: scopeOf('release-before'),
+    calls: initialCalls, reused: cached && { status: cached.status, calls: calls() }, result: fs.existsSync(verdict) ? JSON.parse(fs.readFileSync(verdict, 'utf8')) : null };
 }
 
 // A pass's own site: its server, and the Studio that starts and stops it.
@@ -347,20 +474,20 @@ test('acceptance confirms on the pass\'s own trunk site, and imports trunk only 
 
 test('client acceptance attributes differences to the candidate only against the release re-export', async (t) => {
   const contact = { route: '/contact/', width: 390 };
-  const state = ({ finding, extra } = {}) => evaluation([cell('/', 390, extra ? [pixelFailure] : []), cell('/contact/', 390, finding ? [textFailure] : [])], { routes: ['/', '/contact/'] });
+  const state = ({ finding, extra } = {}) => evaluation([cell('/', 390, extra ? [pixelFailure] : []), cell('/contact/', 390, finding ? [textFailure] : []), cell('/about/', 390)], { routes: ['/', '/contact/', '/about/'] });
   const pass = await passSite(t);
-  for (const { label, extra = true, base, fail, otherHost, unfixed, exit, regressions = [], shared } of [
+  for (const { label, extra = true, base, fail, otherHost, unfixed, proof, exit, regressions = [], shared } of [
     { label: 'both re-exports show the difference', base: { finding: true, extra: true }, exit: 0 },
     { label: 'only the candidate shows the difference', base: { finding: true }, exit: 1, regressions: ['/@390'] },
-    { label: 'only the candidate clears the own finding, with no flags', extra: false, base: { finding: true }, exit: 0 },
+    { label: 'only the candidate clears the own finding, without running its test', extra: false, base: { finding: true }, proof: 'green', exit: 0 },
     { label: 'the unchanged client also clears the own finding', extra: false, base: {}, exit: 1, shared: true },
     { label: 'the release cannot re-export or import', fail: true, exit: 2 },
     { label: 'the pass ran on another host', otherHost: true, base: { finding: true, extra: true }, exit: 0 },
-    { label: 'the candidate does not improve its own finding', unfixed: true, exit: 1 },
+    { label: 'the candidate does not improve its own finding and its test passes on base', unfixed: true, proof: 'green', exit: 1 },
   ]) await t.test(label, async (t) => {
     const before = { ...state({ finding: true }), host: otherHost ? 'the-controller' : os.hostname(), site: pass.site, wp_url: pass.url };
     const after = state({ extra, finding: unfixed });
-    const { run, calls, trunkCells, result } = await runAccept(t, { client: { fail }, before, cells: [contact], wpCli: pass.wpCli,
+    const { run, calls, trunkCells, ownScope, retryScope, result } = await runAccept(t, { client: { fail, proof }, before, cells: [contact], wpCli: pass.wpCli,
       measurements: { after, 'confirm-after': after, 'confirm-before': state(base) } });
     const { exit: compared, report } = collateralResult(run);
     assert.equal(compared, exit, run.stdout + run.stderr);
@@ -372,18 +499,104 @@ test('client acceptance attributes differences to the candidate only against the
       return;
     }
     assert.deepEqual(result.visual_regressions, regressions);
-    if (unfixed) { assert.deepEqual(calls, ['own']); return; }
+    assert.deepEqual(ownScope, [{ cells: [contact], check: 'visual_parity', signature: own }]);
+    if (unfixed) {
+      assert.deepEqual(calls, ['own', 'client-test', 'client-test']);
+      assert.match(result.own_reason, /regression test/);
+      return;
+    }
     assert.match(run.stdout, /phase=confirmation_trunk trunk=base_client_reexport seconds=\d+/);
     if (otherHost) assert.match(run.stdout, /phase=base_reimport reason=other_host seconds=\d+/);
-    assert.ok(trunkCells.includes('/contact/@390'), 'trunk also measured the own finding');
+    assert.deepEqual(trunkCells, [...(extra ? ['/@390'] : []), '/contact/@390']);
+    assert.deepEqual(retryScope?.map(({ cells }) => cells), extra ? [[{ route: '/', width: 390 }], [contact]] : undefined);
+    assert.ok(!calls.includes('client-test'), 'a re-export proof needs no test');
+    if (result.pass) assert.equal(result.own_proof, 'client_reexport');
     assert.equal(calls.includes('confirm-after'), extra);
     if (extra) assert.ok(calls.indexOf('confirm-after') < calls.indexOf('confirm-before'));
     assert.equal(result.pass, exit === 0);
     assert.equal(result.own_proved, !shared);
     if (shared) {
       const reason = 'the unchanged client also clears the finding when it re-exports the same capture';
-      assert.equal(result.own_reason, reason);
+      assert.match(result.own_reason, new RegExp(`${reason}; .*regression test`));
       assert.match(refusalFeedback({ url: 'https://example.com/pull/1', headRefOid: 'a1b2c3d4e5f6' }, report).join('\n'), new RegExp(reason));
+    }
+  });
+});
+
+test('client regression infrastructure failures stop acceptance without a verdict', async (t) => {
+  const cells = [{ route: '/contact/', width: 390 }];
+  const routes = ['/', '/contact/'];
+  const red = evaluation([cell('/', 390), cell('/contact/', 390, [textFailure])], { routes });
+  const green = evaluation(routes.map((route) => cell(route, 390)), { routes });
+  for (const { side, failure, detail, shared } of [
+    { side: 'base', failure: 'install', detail: 'npm ci exited 1' },
+    { side: 'candidate', failure: 'install', detail: 'npm ci exited 1' },
+    { side: 'base', failure: 'timeout', detail: 'vitest timed out' },
+    { side: 'candidate', failure: 'timeout', detail: 'vitest timed out', shared: true },
+    { side: 'base', failure: 'signal', detail: 'vitest killed by SIGKILL' },
+  ]) await t.test(`${failure} on ${side}`, async (t) => {
+    const after = shared ? green : red;
+    const { run, result } = await runAccept(t, { before: { ...red, host: os.hostname() }, cells,
+      client: { proof: 'red', failure, side }, measurements: { after, 'confirm-after': after, 'confirm-before': after } });
+    assert.equal(run.status, 1, run.stdout + run.stderr);
+    assert.equal(result, null, run.stdout + run.stderr);
+    assert.match(run.stderr, new RegExp(`^Error: gate transport failed: client_regression_test: ${side} ${detail}$`, 'm'));
+    assert.match(run.stdout, new RegExp(`phase=acceptance_stopped reason=client_regression_test side=${side}\\n`));
+  });
+});
+
+test('client acceptance uses a red/green test when re-export cannot prove the fix', async (t) => {
+  const routes = ['/', '/contact/', '/about/'];
+  const green = evaluation(routes.map((route) => cell(route, 390)), { routes });
+  const worse = { ...green, visual: green.visual.map((view) => view.route === '/' ? cell('/', 390, [pixelFailure]) : view) };
+  const blind = { ...green, visual: green.visual.map((view) => view.route === '/contact/' ? { ...view, verified: false, scores: [] } : view) };
+  for (const { label, proof, check = 'capture_routes_omitted', extra = green, release = green, prior = green, pass = false, repeat = false, persists = true } of [
+    { label: 'both exports clear a visual finding but a test proves the fix', check: 'capture_reference_unscoped', proof: 'red', pass: true, persists: false },
+    { label: 'a reference fault persists but a test proves the fix', check: 'capture_reference_unscoped', proof: 'red', pass: true },
+    { label: 'an export fault persists but a test proves the fix', check: 'capture_route_unexported', proof: 'red', pass: true },
+    { label: 'a source cell was already unready on the pass', check: 'capture_source_unready', proof: 'red', prior: blind, extra: blind, release: blind, pass: true },
+    { label: 'there is no changed test' },
+    { label: 'the changed test also passes on base', proof: 'green' },
+    { label: 'the changed test cannot load on base', proof: 'unloadable' },
+    { label: 'both exports clear without a test to distinguish them', repeat: true, persists: false },
+    { label: 'a visual regression still refuses', check: 'capture_reference_unscoped', proof: 'red', extra: worse },
+    { label: 'a regression visible only against the release still refuses', proof: 'red', extra: worse, prior: worse },
+    { label: 'an unmeasured cell still refuses', proof: 'red', extra: lost },
+    { label: 'an unmeasured release cell still refuses', proof: 'red', release: lost },
+    { label: 'a lost page still refuses', proof: 'red', extra: { ...green, routes: ['/'], visual: [cell('/', 390)] } },
+  ]) await t.test(label, async (t) => {
+    const cells = check === 'capture_routes_omitted' ? [{ route: null, width: null }] : [{ route: '/contact/', width: 390 }];
+    const finding = { signature: own, check, stage: 'capture', severity: 'blocker', occurrences: cells,
+      ...(['capture_source_unready', 'capture_reference_unscoped'].includes(check) ? { measurement: 'visual_parity' } : {}) };
+    const before = { ...prior, host: os.hostname(), findings: [finding] };
+    const retained = (state) => persists ? { ...state, findings: [finding] } : state;
+    const { run, result, calls, reused, trunkCells, retryScope, releaseScope } = await runAccept(t, { before, cells, client: { proof, repeat },
+      measurements: { after: retained(extra), 'confirm-after': retained(extra), 'confirm-before': retained(release), 'release-before': retained(release) } });
+    assert.equal(run.status, pass ? 0 : 1, run.stdout + run.stderr);
+    assert.equal(result.pass, pass);
+    if (pass) {
+      assert.equal(result.own_proof, 'client_regression_test');
+      assert.deepEqual(result.own_site, { before: 1, after: 1, delta: 0 });
+      assert.equal(calls.filter((call) => call.startsWith('client ')).length, 1);
+      const order = calls.filter((call) => ['own', 'after', 'client-test', 'confirm-before', 'release-before'].includes(call));
+      assert.deepEqual(order, persists ? ['own', 'client-test', 'client-test', 'after', 'confirm-before']
+        : ['own', 'after', 'confirm-before', 'client-test', 'client-test', 'release-before']);
+      if (persists) assert.deepEqual(trunkCells, ['null@*']);
+      else {
+        assert.deepEqual(trunkCells, ['/contact/@390']);
+        assert.deepEqual(releaseScope, [{ cells: [{ route: null, width: null }] }]);
+      }
+    }
+    if (extra === worse && prior === green) {
+      assert.deepEqual(retryScope?.map(({ cells }) => cells), [[{ route: '/', width: 390 }], cells]);
+      assert.deepEqual(trunkCells, ['null@*']);
+      assert.equal(result.client_regression, 'release_reexport');
+    }
+    if (!proof || proof === 'green' || proof === 'unloadable') assert.match(result.own_reason, /test.*fails on the base.*passes on the candidate/);
+    if (proof === 'unloadable') assert.deepEqual(result.own_repro, { before: null, after: null });
+    if (repeat) {
+      assert.match(result.own_reason, /unchanged client also clears/);
+      assert.deepEqual(reused, { status: 1, calls });
     }
   });
 });
@@ -581,9 +794,9 @@ esac\n`, { mode: 0o755 });
   fs.writeFileSync(path.join(cookTools, 'lab/import-loop/checks.mjs'), `import fs from 'node:fs';
 export const WIDTHS = ${JSON.stringify(WIDTHS)};
 export const captureRoutes = () => [];
-export function checkImport(args) {
+export async function checkImport(args) {
   fs.appendFileSync(${JSON.stringify(calls)}, 'measure\\n');
-  if (typeof args['check-scope'] === 'function') args['check-scope']({ digests: { routes: {} }, routes: ['/'], routeForUrl: (route) => route });
+  if (typeof args['check-scope'] === 'function') await args['check-scope']({ digests: { routes: {} }, routes: ['/'], routeForUrl: (route) => route });
   const result = JSON.parse(fs.readFileSync(${JSON.stringify(sample)}));
   return { result, measuredResult: result };
 }`);
@@ -799,8 +1012,10 @@ test('the gate log names what acceptance could not measure, with the recorded re
   const covered = [{ check: 'editor', status: 'measured' }];
   const many = Array.from({ length: 9 }, (_, i) => `/p${i}/`);
   const line = (measurement, names, reason) => `import-loop-gate unmeasured side=candidate_retry measurement=${measurement} cells=${names} reason=${JSON.stringify(reason)}`;
-  for (const { label, cells = at('/'), findings = [], visual = cells.map((c) => cell(c.route, 1440)), held = cells.map((c) => c.route), coverage = covered, flags = [], expected } of [
+  for (const { label, cells = at('/'), visual_cells, findings = [], visual = cells.map((c) => cell(c.route, 1440)), held = cells.map((c) => c.route), coverage = covered, flags = [], expected } of [
     { label: 'everything measured', expected: [] },
+    { label: 'visual gaps only in visual scope', cells: at('/', '/missing/', '/skipped/'), visual_cells: at('/', '/missing/'), visual: [cell('/', 1440)],
+      findings: [gap('editor', 'block_editor', 'Timeout', at('/skipped/'))], expected: [line('editor', '/skipped/@1440', 'block_editor: Timeout'), line('visual_parity', '/missing/@1440', 'No visual cell recorded')] },
     { label: 'equal reasons share a line', cells: at('/', '/about/'), findings: [gap('editor', 'block_editor', 'Timeout\n  \u001b[2mwaiting\u001b[22m', at('/', '/about/'))], expected: [line('editor', '/@1440,/about/@1440', 'block_editor: Timeout waiting')] },
     { label: 'one error on different pages', cells: at('/', '/about/'), findings: ['', 'about/'].map((page) => gap('visual_parity', 'x', `net::ERR_CONNECTION_REFUSED at http://localhost:8881/${page}`, at(`/${page}`))), expected: [line('visual_parity', '/@1440,/about/@1440', 'x: net::ERR_CONNECTION_REFUSED at http://localhost:8881/…')] },
     { label: 'an asset that failed', findings: [gap('visual_parity', 'x', 'HTTP 404 http://localhost:8881/a/b.woff2?ver=1', at('/'))], expected: [line('visual_parity', '/@1440', 'x: HTTP 404 http://localhost:8881/a/b.woff2?ver=1')] },
@@ -812,7 +1027,7 @@ test('the gate log names what acceptance could not measure, with the recorded re
     { label: 'a check that opened no page', coverage: [{ check: 'editor', status: 'unmeasured', reason: 'No page' }], flags: [{ measurement: 'editor', trunk: 'first', paired: { after: { not_observed: true } } }], expected: [line('editor', '*@*', 'unmeasured: No page')] },
     { label: 'more cells than a line names', cells: at(...many), findings: [gap('editor', 'x', 'y', at(...many))], expected: [line('editor', many.slice(0, 6).map((r) => `${r}@1440`).join(','), 'x: y'), 'import-loop-gate unmeasured left_out=3'] },
     { label: 'more reasons than the log lists', findings: many.concat(many).map((_, i) => gap('editor', 'x', `r${i}`, at('/'))), expected: [...Array.from({ length: 12 }, (_, i) => line('editor', '/@1440', `x: r${i}`)), 'import-loop-gate unmeasured left_out=6'] },
-  ]) assert.deepEqual(unmeasuredLines([{ side: 'candidate_retry', state: { routes: held, findings, visual, coverage }, cells }], { confirmation_unmeasured: flags }), expected, label);
+  ]) assert.deepEqual(unmeasuredLines([{ side: 'candidate_retry', state: { routes: held, findings, visual, coverage }, cells, visual_cells }], { confirmation_unmeasured: flags }), expected, label);
 });
 
 test('the gate log says what got worse, from the comparison that decided the verdict', () => {

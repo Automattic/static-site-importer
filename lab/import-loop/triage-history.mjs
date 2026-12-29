@@ -100,7 +100,7 @@ export function unimprovedMerges(chains) {
   }));
 }
 
-export function stoppedCook(outcome, comments) {
+export function stoppedCook(outcome, comments, rerouteAt) {
   if (!['no_change', 'agent_declined'].includes(outcome?.terminal)) return {};
   const work = `${outcome.pass}-triage`;
   const evidence = readJson(path.join(work, 'decision-evidence.json'))?.[outcome.signature];
@@ -113,7 +113,7 @@ export function stoppedCook(outcome, comments) {
   return {
     stopped: { terminal: outcome.terminal, bases: evidence?.bases ?? prior?.bases,
       ...(evidence || finding ? { measuredOwner: evidence?.measuredOwner ?? finding?.evidence?.measured_owner ?? null } : {}) },
-    guidanceAfterStop: comments.some(({ body, createdAt }) => createdAt > at && !isCookNote(body) && !/^<!-- import-loop:(?!(?:tools-fix|reroute-served) )/.test(body)),
+    guidanceAfterStop: rerouteAt > at || comments.some(({ body, createdAt }) => createdAt > at && !isCookNote(body) && !/^<!-- import-loop:(?!(?:tools-fix|reroute-served) )/.test(body)),
   };
 }
 

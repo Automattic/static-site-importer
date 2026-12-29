@@ -323,26 +323,23 @@ class Static_Site_Importer_Form_Seeder {
 		};
 	}
 
-	/** Fingerprint the rendered presentation for deduplication, never for a CSS class. */
+	/**
+	 * Fingerprint a form's generated CSS for deduplication, never for a CSS class.
+	 *
+	 * The scope only selects these rules, so forms with equal rules can share it
+	 * whatever else their markup holds: other wording, or the classes the engine
+	 * gives a control for its place in the page.
+	 */
 	private static function presentation_identity( array $report, string $scope ): string {
+		$overlay = $report['provider_layout_overlay_css'] ?? null;
+		$overlay = is_array( $overlay ) ? $overlay : array();
 		// Digests and labels are derived from the scoped rules; leave them out.
-		$without_digests = static function ( $value ) use ( &$without_digests ) {
-			if ( ! is_array( $value ) ) {
-				return $value;
+		foreach ( array_keys( $overlay ) as $key ) {
+			if ( preg_match( '/(?:sha256|_hash)$/', (string) $key ) ) {
+				unset( $overlay[ $key ] );
 			}
-			foreach ( $value as $key => $item ) {
-				if ( is_string( $key ) && preg_match( '/(?:sha256|_hash)$/', $key ) ) {
-					unset( $value[ $key ] );
-					continue;
-				}
-				$value[ $key ] = $without_digests( $item );
-			}
-			return $value;
-		};
-
-		$presentation = $without_digests( array( $report['provider_layout_overlay_css'] ?? null, $report['provider_layout_target_map'] ?? null ) );
-		// Block comment JSON escapes the double hyphen in the scope class.
-		$output = str_replace( array( $scope, str_replace( '--', '\u002d\u002d', $scope ) ), 'ssi-form', $report['block_markup'] . "\n" . json_encode( $presentation, JSON_UNESCAPED_SLASHES ) ); // phpcs:ignore WordPress.WP.AlternativeFunctions.json_encode_json_encode -- Deterministic standalone contract.
+		}
+		$output = str_replace( $scope, 'ssi-form', (string) json_encode( $overlay, JSON_UNESCAPED_SLASHES ) ); // phpcs:ignore WordPress.WP.AlternativeFunctions.json_encode_json_encode -- Deterministic standalone contract.
 		$output = (string) preg_replace( '#/\*.*?\*/#s', '', $output );
 
 		return hash( 'sha256', $output );

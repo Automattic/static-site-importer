@@ -12,11 +12,11 @@ import { args, canonicalSiteUrl, waitingLandings, unreleasedFix, cellsAtHead, ch
 import { measuredBases } from './bases.mjs';
 import { captureDir } from './capture-dir.mjs';
 import { studioInstallCommand, useStudio, useWordPress } from './studio.mjs';
-import { measurementPending } from './acceptance.mjs';
+import { clientProofRequired, measurementPending } from './acceptance.mjs';
 import { decide, destination, pendingFix, recordedError, toolsFinding, headPlan, draftClosures, exceptionDisposition, idlePass, TOOLS_LANE } from './decide.mjs';
 import { cookOutcomes, passToolsCommit, stoppedCook, previousRefutations, readJson, scoreboards, unimprovedMerges } from './triage-history.mjs';
 import { blockerMeasures, improvedSignatures, newlyMeasuredOnly, verticalShifts } from './progress.mjs';
-import { cookGateEffects } from './triage-gate.mjs';
+import { cookGateEffects, exportEngine } from './triage-gate.mjs';
 import { agentGateText, agentSessionText, gateMinutes } from './agent-gate.mjs';
 import { replayTarget } from './performance-replay.mjs';
 import { issueEffects, evidenceText, cookChoices, designChoices, toolsChoices } from './triage-issues.mjs';
@@ -27,7 +27,7 @@ import { contentRule, declareSite, namingRule, publicId } from './public-text.mj
 import { keep, keptComments, keptText, reasonFacts, recordFile } from './finding-record.mjs';
 import { corpusRefutation, namesRefutation } from './corpus-check.mjs';
 import { hostPathsAsText, promptComments } from './prompt-comments.mjs';
-import { STRUCTURAL_CHECKS, attemptLines, earlierAttempts, rankTargets, routeCensus, targetPrompt, worstRoute } from './wrapper-census.mjs';
+import { STRUCTURAL_CHECKS, attemptLines, earlierAttempts, targetPrompt, worstCell } from './wrapper-census.mjs';
 
 const here = path.dirname(new URL(import.meta.url).pathname);
 const dryRun = process.argv.includes('--dry-run');
@@ -82,7 +82,7 @@ const clones = replay ? {} : { 'blocks-engine': args['blocks-engine'], 'static-s
 // transformer. Key the archive by SHA so a retried import cannot reuse stale code.
 const trunkTransformer = path.resolve(args.work, `engine-${trunk}`);
 const transformer = path.join(trunkTransformer, 'php-transformer');
-if (!replay && !fs.existsSync(transformer)) execFileSync('bash', [path.join(here, 'gates', 'merge-onto.sh'), args['blocks-engine'], trunk, trunk, trunkTransformer, ...repos['blocks-engine'].candidate.paths]);
+if (!replay && !fs.existsSync(transformer)) exportEngine(args['blocks-engine'], trunk, trunkTransformer, repos['blocks-engine'].candidate.paths);
 
 const log = (...parts) => console.error('[triage]', ...parts);
 
@@ -110,7 +110,29 @@ function issueCandidates(finding) {
     related.push(...relatedIssues(legacyHits, legacy, legacyRepos, allowlist));
   }
   const duplicates = record ? divergenceMatches(hits, finding.signature, result.url, repoNames, allowlist, record).filter((hit) => hit.state === 'open') : [];
-  return { issue, byRepo, related: [...new Set(related)], divergence: record, duplicates };
+  const matches = record ? duplicates : hits.filter((hit) => ownIssue([hit], finding.signature, result.url, repoNames, allowlist, unreleasedOf));
+  const records = [...new Map([issue, ...Object.values(byRepo), ...matches].filter(Boolean).map((hit) => [hit.url, hit])).values()];
+  // Named reroutes can track this site in a comment without putting the
+  // signature in the target's body. The site's finding record remembers them.
+  for (const url of readJson(recordFile(finding.signature))?.issues ?? []) {
+    if (records.some((hit) => hit.url === url)) continue;
+    if (!repoNames.some((repo) => url.startsWith(`https://github.com/${repos[repo].github}/issues/`))) continue;
+    const hit = trackedIssue(url);
+    if (hit) records.push(hit);
+  }
+  return { issue, byRepo, records, related: [...new Set(related)], divergence: record, duplicates };
+}
+const trackedIssues = new Map();
+function trackedIssue(url) {
+  if (!trackedIssues.has(url)) {
+    let issue = null;
+    try {
+      const hit = JSON.parse(gh('issue', 'view', url, '--json', 'url,number,state,body,author,comments'));
+      if (hit.state && trustedAuthor(hit, allowlist)) issue = { ...hit, state: hit.state.toLowerCase(), repository: { name: new URL(url).pathname.split('/')[2] } };
+    } catch { /* The tracked issue is no longer readable. */ }
+    trackedIssues.set(url, issue);
+  }
+  return trackedIssues.get(url);
 }
 const issueComments = new Map();
 // A trusted comment as the loop wrote it: the full text its public one stands for.
@@ -123,7 +145,7 @@ const prComments = (url) => {
 const corpusRefusal = (pr) => corpusRefutation(prComments(pr.url), pr.headRefOid, args.corpus);
 const corpusRefusalChanged = (pr, current) => (current?.length ?? 0) < (corpusRefutation(prComments(pr.url), pr.headRefOid)?.length ?? 0);
 const commentsOf = (url) => {
-  if (!issueComments.has(url)) issueComments.set(url, trustedComments(JSON.parse(gh('issue', 'view', url, '--json', 'comments'))));
+  if (!issueComments.has(url)) issueComments.set(url, trustedComments(trackedIssues.get(url) ?? JSON.parse(gh('issue', 'view', url, '--json', 'comments'))));
   return issueComments.get(url);
 };
 // Only fixes this pass's tools checkout contains (triage.json `tools_base`).
@@ -200,6 +222,7 @@ function boundedTarget(item) {
 
 function queueCook({ item, finding, pr, comments, shared = [], health = { failed: [] }, refuted = [], conflicting, trunkConflict, collateral, corpusRegressed, namesSite, checkable }, action) {
   const tools = action.type === 'tools_cook';
+  const client = !tools && repos[item.repo]?.candidate?.slot === 'client';
   if (action.intermittent && !boundedTarget(item)) item.intermittent = true;
   const repo = repos[item.repo];
   const agentGate = agentGateText(gateMinutes({
@@ -214,18 +237,17 @@ function queueCook({ item, finding, pr, comments, shared = [], health = { failed
   const sharedError = toolsFinding(finding);
   if (sharedError && shared.length) request.shared = item.shared = shared.map(({ item: other }) => ({ signature: other.signature, check: other.check, issue_url: other.issue_url }));
   if (replay) { cook_items.push(request); return; }
-  // A structural editability Cook gets a target: the most repeated
-  // single-child wrapper pairs on the finding's worst route, with every pair
-  // an earlier Cook failed on ranked last, and earlier attempts as one line
-  // each (wrapper-census.mjs). The scoreboard records the pair it targeted.
+  // A structural Cook gets only targets proven redundant on the worst
+  // route while it was served. The scoreboard records the first target.
   const structural = !tools && STRUCTURAL_CHECKS.has(item.check);
   const attempts = structural ? earlierAttempts(scoreboards(runsRoot, args.scoreboard, Number(args.iteration), replayBefore), item.issue_url, merges.filter((merge) => merge.issue === item.issue_url).map((merge) => merge.pr)) : [];
-  let census = null;
-  if (structural) {
-    try { census = routeCensus({ site: result.site, wpCli: args['wp-cli'], route: worstRoute(finding) }); } catch (error) { log(item.signature, `wrapper census unavailable: ${String(error.message || error).split('\n')[0]}`); }
+  const worst = structural ? worstCell(finding) : null;
+  const structuralTarget = structural ? targetPrompt(worst?.route, worst?.evidence?.wrapper_redundancy, attempts, untrustedData) : null;
+  if (structuralTarget?.pair) {
+    request.target = structuralTarget.pair;
+    request.target_route = worst.route;
+    item.target = { pair: structuralTarget.pair, route: worst.route };
   }
-  const ranked = rankTargets(census, attempts);
-  if (ranked.length) { request.target = ranked[0].pair; request.target_route = census.route; item.target = { pair: ranked[0].pair, route: census.route }; }
   let gate;
   try {
     gate = tools ? { ...toolsGateCommand(item, toolsAt, reimport.studio), gate_inputs: [], provider_evidence: [{ id: 'base', source: toolsAt.findings }].map(JSON.stringify) }
@@ -272,7 +294,7 @@ function queueCook({ item, finding, pr, comments, shared = [], health = { failed
       '',
     ] : []),
     ...(structural ? [
-      ...targetPrompt(census, ranked, untrustedData),
+      ...structuralTarget.lines,
       'Earlier attempts and loop records on this issue, one line each, and guidance from allowlisted accounts and repository organization members or owners:',
       ...attemptLines(attempts, comments),
     ] : [
@@ -331,13 +353,15 @@ function queueCook({ item, finding, pr, comments, shared = [], health = { failed
       ...(target.mode === 'compose' ? [`- Install the Studio CLI with \`${studioInstallCommand(studioInstall)}\` and set \`IMPORT_LOOP_STUDIO_CLI\` to \`$TMPDIR/studio-cli\`.`] : []),
       untrustedData(JSON.stringify(target)),
     ] : checkable ? [
-      '- Your change proves itself on the reduced page, or else improves the finding in the cells below by at least a fifth, without regressing changed routes or the template sample. The acceptance gate checks exactly that, and Cook runs it before your change can be published. It is attached as provider evidence `acceptance-gate` so you can read it. ' + (repo.candidate.slot === 'client'
+      (client
+        ? `- Required proof: ${clientProofRequired}. For a test proof, add or edit a self-contained Vitest \`*.test.ts\` file reproducing the fault with synthetic inputs. The gate runs the same cases on both sources; a setup error or a test that passes on both does not count. Do not change what \`--resume\` keeps just to satisfy this gate. The re-exports still check for regressions, lost pages and new unmeasured cells. `
+        : '- Your change proves itself on the reduced page, or else improves the finding in the cells below by at least a fifth, without regressing changed routes or the template sample. The acceptance gate checks exactly that, and Cook runs it before your change can be published. ') + 'It is attached as provider evidence `acceptance-gate` so you can read it. ' + (repo.candidate.slot === 'client'
         ? 'It puts your own change (your difference from the newest trunk commit your branch contains) on `' + bases[item.repo] + '`, the commit of the capture client release this pass captured and compares with (when it does not apply alone, your whole branch is merged; a conflict there fails it), builds and packs that client, re-exports this pass’s frozen capture with it, imports that capture with Blocks Engine trunk `' + trunk + '` (provider evidence `transformer`) and the Static Site Importer release, serves it and measures it with the same packed client. Confirmation uses a re-export of the same capture by the released client.'
         : repo.candidate.slot === 'importer'
         ? 'It puts your own change (your difference from the newest trunk commit your branch contains) on `' + bases[item.repo] + '`, the commit of the Static Site Importer release this pass imported through (when it does not apply alone, your whole branch is merged; a conflict there fails it), lays its `' + repo.candidate.paths.join('`, `') + '` over that release, re-imports the capture with Blocks Engine trunk `' + trunk + '` (provider evidence `transformer`), serves it,'
         : 'It puts your own change (your difference from the newest trunk commit your branch contains) on trunk `' + trunk + '` (when it does not apply alone, your whole branch is merged; a conflict there fails it), re-imports the capture through the Static Site Importer release with that transformer, serves it,') + (repo.candidate.slot === 'client' ? '' : ' and compares it with this pass\'s evaluation of trunk.') + ' Cook runs it from your worktree root with the capture, the route pages, the importer zip, and the loop tools as gate inputs (`IMPORT_LOOP_*`), so it is the gate\'s verdict, not a local run, that decides.',
       '- Put every clone, re-import and scratch file under `$TMPDIR`, which is yours for this attempt and removed when it ends. `/tmp` is shared with every other Cook on the runner.',
-      '- Trunk is already measured: provider evidence `base` is this pass\'s whole-site evaluation of trunk, and the check compares your change against it. Read the finding\'s trunk occurrences there; there is no need to reproduce them. ' + agentGate.run + ' Its inputs are the declared provider evidence under the same ids. A directory input arrives as a `.tgz` archive: extract it into a scratch directory (`mkdir -p "$d" && tar -xzf <evidence path> -C "$d"`) and use that directory. From your worktree root, set each variable to its file or extracted directory: `IMPORT_LOOP_GATE` (acceptance-gate), `IMPORT_LOOP_TOOLS` (import-loop-tools), `IMPORT_LOOP_CAPTURE` (capture), `IMPORT_LOOP_SSI_ZIP` (ssi-zip), `IMPORT_LOOP_BASE` (base, this pass\'s trunk evaluation) and `IMPORT_LOOP_STUDIO_CLI` (the gate\'s Studio CLI: install it with `' + studioInstallCommand(studioInstall) + '` and set the variable to `$TMPDIR/studio-cli`), ' + agentGate.use,
+      '- Trunk is already measured: provider evidence `base` is this pass\'s whole-site evaluation of trunk, and the check compares your change against it. Read the finding\'s trunk occurrences there. ' + (client ? 'Reproduce faults in retained evidence in your regression test, not by recapturing the site. ' : 'There is no need to reproduce them. ') + agentGate.run + ' Its inputs are the declared provider evidence under the same ids. A directory input arrives as a `.tgz` archive: extract it into a scratch directory (`mkdir -p "$d" && tar -xzf <evidence path> -C "$d"`) and use that directory. From your worktree root, set each variable to its file or extracted directory: `IMPORT_LOOP_GATE` (acceptance-gate), `IMPORT_LOOP_TOOLS` (import-loop-tools), `IMPORT_LOOP_CAPTURE` (capture), `IMPORT_LOOP_SSI_ZIP` (ssi-zip), `IMPORT_LOOP_BASE` (base, this pass\'s trunk evaluation) and `IMPORT_LOOP_STUDIO_CLI` (the gate\'s Studio CLI: install it with `' + studioInstallCommand(studioInstall) + '` and set the variable to `$TMPDIR/studio-cli`), ' + agentGate.use,
       ...(gate.compile_routes ? [
         '- To see what your change does to this finding\'s captured pages, use this command instead of writing a compile harness. It needs no WordPress site. Set `IMPORT_LOOP_REPLAY` to the extracted `retained-replay` evidence (this pass\'s own import), and `IMPORT_LOOP_TOOLS` and `IMPORT_LOOP_SSI_ZIP` as above, then run it from your worktree root:',
         '',
@@ -347,7 +371,7 @@ function queueCook({ item, finding, pr, comments, shared = [], health = { failed
       ] : []),
       ...(gate.pixel_evidence ? ['- Provider evidence `pixel-evidence` shows each cell of this finding as the pass measured it: one directory per `<route>@<width>`, with the route\'s exported `source.html` (the page the import was given) and, per profile and state, `source.png` (the frozen reference the import is compared against), `liberated.png` (the import) and `diff.png` (their difference). Extract it like any directory input and look at the regions the cells below name before deciding on a cause.'] : []),
       '- Declare the review form complete when your change fixes the root cause, ' + agentGate.done + ' Run those tests, not the whole repository suite: CI runs it on the pull request and the loop sends any failure back to the next Cook, and every Cook on the runner shares its CPU. Acceptance is the gate\'s verdict: Cook runs it with the pass\'s exact inputs, and confirm re-measures the head before anything merges.' + agentGate.local,
-      '- The finding must improve in its recorded cells on a whole candidate re-import: cleared, at least a fifth (20%) fewer occurrences, or as many with at least a fifth less excess past their limits. A smaller change is refused. Fix the root cause of the whole finding: aim to clear every cell. A sound partial improvement still passes when occurrences remain, and the next pass keeps tracking those. The shared evaluate checks run on the base and candidate, including release Data Liberation parity and browser editor/theme checks. Missing evidence fails closed.',
+      ...(client ? [] : ['- The finding must improve in its recorded cells on a whole candidate re-import: cleared, at least a fifth (20%) fewer occurrences, or as many with at least a fifth less excess past their limits. A smaller change is refused. Fix the root cause of the whole finding: aim to clear every cell. A sound partial improvement still passes when occurrences remain, and the next pass keeps tracking those. The shared evaluate checks run on the base and candidate, including release Data Liberation parity and browser editor/theme checks. Missing evidence fails closed.']),
       '- No other blocker may appear or grow anywhere on the site, and visual parity must not regress on any route or width.',
       ...(item.site ? [] : ['- The site-wide import plans shared template parts and route styles together, which the reduced page alone does not show: reason about the whole import, not only the reduced page.']),
       '',
@@ -452,46 +476,70 @@ const readHistory = (issue, prs) => {
   const comments = issue ? visible(commentsOf(issue.url)) : [];
   const notes = withPullRequestNotes(comments, prs.map((pr) => visible(prComments(pr.url))), issue ? merges.filter((merge) => merge.issue === issue.url) : [], issue ? visible(toolsFixNotes(issue.url, toolsPulls())) : []);
   // A replay sees only what was completed before the pass it replays.
-  const history = cookHistory(notes, result.url, fixInPass, (url, at) => { const served = servedBy(url, at); return served && visible([{ createdAt: served.at }]).length ? served : null; });
+  const history = cookHistory(notes, result.url, fixInPass, (url, at) => { const served = servedBy(url, at); return served && visible([{ createdAt: served.at }]).length ? served : null; }, issue);
   const served = history.rerouted?.served;
   return { issueComments: comments, comments: served ? inOrder([...notes, servedNote(served)]) : notes, history };
 };
 function prepare(finding) {
   const saved = archived.get(finding.signature);
   const archiveIssue = saved?.issue_url ? { url: saved.issue_url, repository: { name: saved.repo }, state: saved.reopened || saved.awaiting_release ? 'closed' : 'open', number: saved.number, ...(saved.lane === 'tools' ? { lane: 'tools' } : {}) } : null;
-  const { related, divergence, duplicates, ...candidates } = replay ? { issue: archiveIssue } : issueCandidates(finding);
+  const { related, divergence, duplicates, records = archiveIssue ? [archiveIssue] : [], ...candidates } = replay ? { issue: archiveIssue } : issueCandidates(finding);
   const measuredOwner = finding.evidence?.measured_owner ?? null;
   // A closed record whose merged fix this pass's measured base does not
   // contain waits for the release instead of reopening (unreleasedFix).
-  const closedRecords = [...new Map([candidates.issue, ...Object.values(candidates.byRepo || {})].filter((issue) => issue?.state === 'closed').map((issue) => [issue.url, issue])).values()];
+  const closedRecords = records.filter((issue) => issue.state === 'closed');
   const unreleased = Object.fromEntries(closedRecords.flatMap((issue) => {
     const pending = replay ? saved?.awaiting_release : unreleasedOf(issue);
     return pending ? [[issue.url, pending]] : [];
   }));
   const facts = { repos: repoNames, ...candidates, measuredOwner, bases, toolsCommit: replay ? replay.tools_commit ?? null : toolsCommit, measurementPending: measurementPending(finding, gaps), cookCap: COOK_CAP, designRounds: DESIGN_ROUNDS, unreleased };
-  const selected = destination(finding, facts);
   const pullRequestsFor = (issue) => issue ? (replay ? (saved?.open_pr ? [{ url: saved.open_pr, headRefOid: saved.refuted?.head ?? saved.head_check?.head ?? saved.tools_check?.head }] : []) : linkedOf(issue.url)) : [];
-  const initial = readHistory(selected.issue, pullRequestsFor(selected.issue));
-  facts.history = initial.history;
+  const histories = new Map(records.map((issue) => [issue.url, readHistory(issue, pullRequestsFor(issue))]));
+  const applyHistory = (active) => {
+    const all = active.map((issue) => histories.get(issue.url).history);
+    const newest = all.toSorted((a, b) => String(b.routingAt ?? '').localeCompare(String(a.routingAt ?? '')))[0];
+    facts.routingAt = newest?.routingAt;
+    facts.history = { rerouted: newest?.rerouted,
+      reroutedFrom: all.flatMap((history) => history.reroutedFrom ?? []),
+      designs: all.reduce((count, history) => count + history.designs, 0),
+      reroutedDesigns: all.reduce((count, history) => count + (history.reroutedDesigns ?? 0), 0),
+    };
+    return newest?.designRecord;
+  };
+  // Closed records stay in the reports but cannot choose another issue's lane
+  // or spend its design rounds. Restore their history only on continuation.
+  const active = records.filter((issue) => issue.state === 'open');
+  facts.records = active;
+  // A design round that replaced an ordinary return without rerouting keeps
+  // cooking at the record that ran the round, not the older decision's target.
+  facts.issue = applyHistory(active) ?? facts.issue;
   const route = destination(finding, facts);
+  // Restore the selected closed issue's history for its disposition, without
+  // sending triage back through destination selection with that history.
+  if (!route.reroute && route.issue?.state === 'closed') {
+    applyHistory([...active, route.issue]);
+    route.record = pendingFix(route.issue, facts) ? 'awaiting_release' : 'reopen';
+  }
   const owned = { ...finding, owner_repo: route.repo, related };
   const record = replay ? () => saved || { status: 'untracked', reason: 'no retained measurement' }
     : route.record === 'file' ? owned
       : () => unresolvedRoute(owned) ?? (repos[route.repo] ? recordEffects[route.record](owned, route.issue, route.reroute ?? pendingFix(route.issue, facts)) : { status: 'untracked', reason: `no repository config for ${route.repo}` });
-  return { finding, facts, owned, route, selected, initial, pullRequestsFor, record, divergence, duplicates };
+  return { finding, facts, owned, route, histories, pullRequestsFor, record, divergence, duplicates };
 }
 
-async function finish({ finding, facts, owned, route, selected, initial, pullRequestsFor, divergence, duplicates }, entry) {
+async function finish({ finding, facts, owned, route, histories, pullRequestsFor, divergence, duplicates }, entry) {
   // A reroute that tracks an existing issue (named by the decision, or filed
   // this pass for the same cause) reads that issue's pull requests and history.
   const recordIssue = !route.reroute ? route.issue
     : entry.tracks_existing && /^https:/.test(entry.issue_url) ? { url: entry.issue_url, number: entry.number, state: 'open', repository: { name: route.repo } } : null;
   const prs = pullRequestsFor(recordIssue);
   const pr = prs[0];
-  const context = recordIssue === selected.issue ? initial : readHistory(recordIssue, prs);
-  // A served check-right goes back to the owner issue, whose Cook reads of the fix too.
-  const { checkRight, served } = initial.history.rerouted ?? {};
-  if (context !== initial && checkRight && served) context.comments = inOrder([...context.comments, servedNote(served)]);
+  const context = histories.get(recordIssue?.url) ?? readHistory(recordIssue, prs);
+  // Active decisions travel with the finding; attempts and open PRs stay with
+  // the destination issue. A served decision is also a new fact on that issue.
+  const { served } = facts.history.rerouted ?? {};
+  const comments = inOrder([...new Set([...context.comments, ...[...histories.values()].flatMap((entry) => entry.comments)])]);
+  const stopContext = served && context.history.rerouted?.served !== served ? [...context.comments, servedNote(served)] : context.comments;
   const lane = route.path ? { lane: 'tools' } : {};
   const item = { signature: finding.signature, stage: finding.stage, check: finding.check, subject: finding.subject, ...entry, ...lane, repo: route.repo };
   // Archived output is evidence, not a decision; remove the old annotations.
@@ -519,14 +567,14 @@ async function finish({ finding, facts, owned, route, selected, initial, pullReq
     }
   }
   Object.assign(facts, { pr, previous: past?.get(pr?.url), recordHistory: context.history, path: route.path,
-    ...stoppedCook(outcomes.get(recordIssue?.url), context.comments), unreproduced: unreproduced.has(item.signature) });
+    ...stoppedCook(outcomes.get(recordIssue?.url), stopContext, facts.history.rerouted && facts.routingAt), unreproduced: unreproduced.has(item.signature) });
   const checkable = Boolean(repos[item.repo]?.candidate && item.cells?.length);
   // Confirm owns the whole-site re-import for bounded performance findings.
   const measurement = headPlan(finding, facts, prs, past, checkable && !boundedTarget(item));
   if (measurement.skipped.length) skippedHeads[item.signature] = measurement.skipped;
   if (item.status === 'tracked') item.open_pr = pr?.url || null;
   evidence[item.signature] = { bases: facts.bases, measuredOwner: facts.measuredOwner };
-  return { ...context, finding, facts, item, pr, prs, checkable, measurement };
+  return { ...context, comments, finding, facts, item, route, pr, prs, checkable, measurement };
 }
 
 async function measureHead(context) {
@@ -583,8 +631,8 @@ const sharing = (context) => keys.get(context).size ? ordered.filter((other) =>
 for (const context of ordered) {
   const { item, facts, finding } = context;
   const shared = sharing(context);
-  const repair = shared.find((other) => cook_items.some((cook) => cook.signature === other.item.signature) || decide(other.finding, other.facts).type === 'confirm_existing');
-  const action = decide(finding, { ...facts, sharedRepair: repair?.item.issue_url, corpusMissing: !args.corpus, alreadyScheduled: scheduled.has(item.issue_url), budgetSpent: cook_items.length >= MAX_COOKS });
+  const repair = shared.find((other) => cook_items.some((cook) => cook.signature === other.item.signature) || decide(other.finding, other.facts, other.route).type === 'confirm_existing');
+  const action = decide(finding, { ...facts, sharedRepair: repair?.item.issue_url, corpusMissing: !args.corpus, alreadyScheduled: scheduled.has(item.issue_url), budgetSpent: cook_items.length >= MAX_COOKS }, context.route);
   decisions.push({ signature: item.signature, issue_url: item.issue_url, ...action });
   if (facts.measurementPending && item.lane !== 'tools') item.measurement_pending = true;
   const count = cook_items.length;

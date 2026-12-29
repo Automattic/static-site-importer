@@ -6,7 +6,8 @@
 # difference does not apply to <onto> alone, all of <rev> is merged, and one line
 # on stderr counts the trunk commits that includes. Exit 3 when that conflicts.
 # IMPORT_LOOP_TRUNK_BRANCH names the trunk branch on origin (repos.json
-# `branch`); it is required unless <rev> is <onto>.
+# `branch`); it is required unless <rev> is <onto>. IMPORT_LOOP_OWN_TESTS_FILE,
+# when set, receives a NUL-separated list of test paths in the own diff.
 # Usage: merge-onto.sh <git dir> <onto> <rev> <out> <path>...
 set -euo pipefail
 # shellcheck source=lab/import-loop/git-network.sh
@@ -30,7 +31,7 @@ trunk_tips() {
   fi
   if [ -n "$tracking" ]; then echo "$tracking"; fi
 }
-merged=
+merged=; base=$onto
 if [ "$rev" != "$onto" ]; then
   tips=$(trunk_tips "${IMPORT_LOOP_TRUNK_BRANCH:?merge-onto needs the trunk branch name}")
   # shellcheck disable=SC2086 # one argument per commit
@@ -57,19 +58,31 @@ if [ -z "$merged" ] && ! merged=$(merge); then
 fi
 tree=${merged%%$'\n'*}
 if [ -n "${IMPORT_LOOP_MERGED_TREE_FILE:-}" ]; then printf '%s\n' "$tree" > "$IMPORT_LOOP_MERGED_TREE_FILE"; fi
+if [ -n "${IMPORT_LOOP_OWN_TESTS_FILE:-}" ]; then
+  mkdir -p "$(dirname "$IMPORT_LOOP_OWN_TESTS_FILE")"
+  if [ -n "$base" ]; then git -C "$repo" diff --no-renames --name-only -z --diff-filter=AM "$base" "$rev" -- '*.test.ts' > "$IMPORT_LOOP_OWN_TESTS_FILE"
+  else : > "$IMPORT_LOOP_OWN_TESTS_FILE"; fi
+fi
 mkdir -p "$out"
-lab=0
-for p in "$@"; do [[ $p == lab || $p == lab/* ]] && lab=1; done
-if [[ $lab == 1 ]]; then
-  # The release archive deliberately export-ignores lab/, so the loop tools
-  # (repos.json tools.paths) are read from the merged tree through a private
-  # index instead, without touching either checkout.
+# A release archive deliberately export-ignores lab/ and a package's tools/. When
+# the caller names either, those are read from the merged tree through a private
+# index instead, without touching either checkout: the loop tools (repos.json
+# tools.paths) with everything named beside them, a package's tools on their own.
+lab=0; archived=(); indexed=()
+for p in "$@"; do
+  case $p in
+    lab | lab/*) lab=1; archived+=("$p") ;;
+    */tools | */tools/*) indexed+=("$p") ;;
+    *) archived+=("$p") ;;
+  esac
+done
+if [ "$lab" = 1 ]; then indexed=("$@"); archived=(); fi
+if [ ${#indexed[@]} -gt 0 ]; then
   prefix=$(cd "$out" && pwd)/
   index=$(mktemp -d)
   trap 'rm -rf "$index"' EXIT
   export GIT_INDEX_FILE="$index/index"
   git -C "$repo" read-tree "$tree"
-  git -C "$repo" ls-files -z -- "$@" | git -C "$repo" checkout-index --prefix="$prefix" --stdin -z
-else
-  git -C "$repo" archive "$tree" "$@" | tar -x -C "$out"
+  git -C "$repo" ls-files -z -- "${indexed[@]}" | git -C "$repo" checkout-index --prefix="$prefix" --stdin -z
 fi
+if [ ${#archived[@]} -gt 0 ]; then git -C "$repo" archive "$tree" "${archived[@]}" | tar -x -C "$out"; fi

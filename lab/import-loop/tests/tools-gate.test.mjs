@@ -178,7 +178,9 @@ export async function checkImport(inputs) {
   fs.appendFileSync(process.env.CALLS, '${name}\\n');
   if (${JSON.stringify(name)} === 'slow') await new Promise((resolve) => setTimeout(resolve, 5000));
   fs.mkdirSync(inputs.out, { recursive: true });
-  fs.writeFileSync(path.join(inputs.out, 'findings.json'), JSON.stringify({ findings: ${JSON.stringify(findings)}, coverage: [] }));
+  const report = path.join(inputs.site ?? inputs.out, 'import-findings.json');
+  const imported = fs.existsSync(report) ? JSON.parse(fs.readFileSync(report, 'utf8')) : [];
+  fs.writeFileSync(path.join(inputs.out, 'findings.json'), JSON.stringify({ findings: [...${JSON.stringify(findings)}, ...imported], coverage: [] }));
 }\n`);
     return path.join(root, dir);
   };
@@ -195,29 +197,42 @@ export async function checkImport(inputs) {
     fs.writeFileSync(file, JSON.stringify({ site: path.join(root, 'pass', 'site'), url: 'https://pass.example', wp_url: 'http://localhost', findings, coverage: [] }));
     return file;
   };
-  const replay = async (mode, args, evaluate) => {
-    const dir = fs.mkdtempSync(path.join(root, 'site-'));
-    return { sites: [{ site: 'agency', unmeasured: [], evaluation: await evaluate({ site: 'agency', capture, wp: path.join(dir, 'wp'), url: 'http://localhost', sourceUrl: 'https://agency.example', dir, env: process.env }) }] };
+  const replay = async (mode, args, evaluate, imported = []) => {
+    const dir = fs.mkdtempSync(path.join(root, 'site-')), wp = path.join(dir, 'wp');
+    fs.mkdirSync(wp);
+    fs.writeFileSync(path.join(wp, 'import-findings.json'), JSON.stringify(imported));
+    return { sites: [{ site: 'agency', unmeasured: [], evaluation: await evaluate({ site: 'agency', capture, wp, url: 'http://localhost', sourceUrl: 'https://agency.example', dir, env: process.env }) }] };
   };
   const calls = () => { const log = fs.existsSync(process.env.CALLS) ? fs.readFileSync(process.env.CALLS, 'utf8').trim().split('\n') : []; fs.rmSync(process.env.CALLS, { force: true }); return log; };
   return { root, tree, corpus, capture, recapture, transformer, passFindings, replay, calls, toolsGate, evaluate, path, fs };
 }
 
-// SSI#3557: every gate shares the base tree's two evaluations of each site.
-test('tools gate: gates share one pair of base evaluations per site and capture', async (t) => {
+// SSI#4508: the first base sample is shared, but a retry uses the current import.
+for (const [name, imported, pass] of [
+  ['a difference between imports is flaky', [other], true],
+  ['a candidate-only difference still fails', [], false],
+]) test(`tools gate: ${name}`, async (t) => {
   const { tree, corpus, recapture, transformer, replay, calls, toolsGate } = await gateFixture(t);
-  const candidate = tree('candidate', 'candidate', [{ check: 'x', signature: 'new', occurrences: [{ route: '/' }] }]);
-  const gate = (base) => toolsGate({ base, candidate, corpus, transformer, replay });
-  const count = (log) => ['base', 'candidate'].map((name) => log.filter((line) => line === name).length);
-  // The second gate runs from another checkout of the same tools.
-  for (const base of [tree('base', 'base', []), tree('base-again', 'base', [])]) {
-    const result = await gate(base);
-    assert.deepEqual(result.corpus[0].differences, ['x: new finding new without a base measurement gap']);
-  }
-  assert.deepEqual(count(calls()), [2, 4]);
+  const reason = `${other.check}: new finding ${other.signature} without a base measurement gap`;
+  const firstBase = tree('base', 'base', []), base = tree('base-again', 'base', []);
+  const regression = tree('regression', 'candidate', [other]), clean = tree('clean', 'clean', []);
+  const gate = (base, candidate, imported) => toolsGate({ base, candidate, corpus, transformer,
+    replay: (mode, args, evaluate) => replay(mode, args, evaluate, imported) });
+  // Prime the cache with an import that does not produce the finding on base.
+  assert.deepEqual((await gate(firstBase, regression)).corpus[0].differences, [reason]);
+  assert.deepEqual(calls(), ['base', 'candidate', 'base', 'candidate']);
+
+  const verdict = await gate(base, imported.length ? clean : regression, imported);
+  assert.deepEqual([verdict.pass, verdict.corpus[0].differences, verdict.corpus[0].flaky],
+    [pass, pass ? [] : [reason], pass ? [reason] : []]);
+  const label = imported.length ? 'clean' : 'candidate';
+  assert.deepEqual(calls(), [label, 'base', label], 'only the second base sample is fresh');
+
+  assert.equal((await gate(base, clean)).pass, true);
+  assert.deepEqual(calls(), ['clean'], 'no retry when the first samples agree');
   recapture(2);
-  await gate(tree('base', 'base', []));
-  assert.deepEqual(count(calls()), [2, 2], 'a recaptured site is measured again');
+  assert.equal((await gate(base, clean)).pass, true);
+  assert.deepEqual(calls(), ['base', 'clean'], 'a recaptured site needs a fresh first sample');
 });
 
 test('tools gate: confirm reuses a passing verdict for the same tools files only', async (t) => {
@@ -381,6 +396,7 @@ export const frontPageOnly = () => ({ pages: 1 });
 export async function authoringListing() { log('listing'); if (state().listing) throw new Error(state().listing); return { findings: [], measured: true, listings: 0 }; }`,
     'commerce.mjs': `export async function purchaseFlow() { log('purchase'); if (state().purchase) throw new Error(state().purchase); return { status: 'not_applicable', reason: { woocommerce_active: false } }; }
 export const purchaseFlowFinding = () => null;`,
+    'rendered-digests.mjs': 'export const renderedDigests = async () => ({});',
     'playwright.mjs': `export const installChromium = () => {}, assertClientBrowser = () => {}, installClient = () => 'client', rethrowMissingBrowser = () => {};
 export const clientCommand = (...args) => [process.execPath, ${JSON.stringify(client)}, ...args];`,
   };
@@ -488,6 +504,14 @@ test('tools gate: an unmeasured target is evaluated on its own check and cells, 
     const ran = calls();
     for (const probe of ['authoring', 'compare /about/@1440', 'editor /about/', 'theme', 'purchase']) assert.ok(ran.includes(probe), `${probe}: ${ran}`);
     assert.ok(!ran.includes('GET /'), String(ran));
+  });
+  await t.test('visual scope does not narrow the editor or other checks', () => {
+    calls();
+    const cells = [{ route: '/about/', width: 768 }, { route: '/about/', width: 1440 }];
+    const result = full({}, [{ cells, visualCells: cells.slice(0, 1) }]);
+    const ran = calls();
+    for (const probe of ['authoring', 'GET /tag/about/', 'compare /about/@768', 'editor /about/', 'theme']) assert.ok(ran.includes(probe), `${probe}: ${ran}`);
+    assert.deepEqual(result.visual.map(({ route, width }) => ({ route, width })), cells.slice(0, 1));
   });
   await t.test('a derived page is recorded apart from the routes, with the checks that measured it', () => {
     const url = 'https://pass.example/derived/', at = { route: '/post/derived/', source_route: '/derived/', width: null };
@@ -718,12 +742,12 @@ test('merge-onto puts only the own change of a candidate on the measured commit'
   git('init', '-q', '-b', 'main');
   const measured = commit({ '.gitattributes': '/lab export-ignore\n', [own]: 'base\n', [shared]: 'base\n', 'includes/rest.php': 'base\n' });
   execFileSync('git', ['clone', '-q', origin, clone]);
-  commit({ [newer]: 'trunk\n' });
+  commit({ [newer]: 'trunk\n', 'trunk.test.ts': 'trunk\n' });
   const tip = commit({ [shared]: 'trunk\n' });
   branch('old', measured);
   const old = commit({ [own]: 'own\n' });
   branch('fresh', tip);
-  const fresh = commit({ [own]: 'own\n' });
+  const fresh = commit({ [own]: 'own\n', 'candidate.test.ts': 'own\n' });
   branch('merged', old);
   git('merge', '-q', '--no-edit', 'main');
   const merged = commit({ 'lab/import-loop/more.mjs': 'own\n' });
@@ -751,8 +775,9 @@ test('merge-onto puts only the own change of a candidate on the measured commit'
   })) await t.test(name, () => {
     before();
     const out = path.join(root, name.replaceAll(' ', '-'));
-    const result = spawnSync('bash', [new URL('../gates/merge-onto.sh', import.meta.url).pathname, clone, onto, rev, out, ...TOOLS_PATHS], { encoding: 'utf8', env: { ...process.env, IMPORT_LOOP_TRUNK_BRANCH: trunk } });
+    const result = spawnSync('bash', [new URL('../gates/merge-onto.sh', import.meta.url).pathname, clone, onto, rev, out, ...TOOLS_PATHS], { encoding: 'utf8', env: { ...process.env, IMPORT_LOOP_TRUNK_BRANCH: trunk, IMPORT_LOOP_OWN_TESTS_FILE: `${out}-own-tests` } });
     assert.equal(result.status, status, result.stderr);
+    if (status === 0) assert.equal(fs.readFileSync(`${out}-own-tests`, 'utf8'), rev === fresh ? 'candidate.test.ts\0' : '');
     assert.match(result.stderr, log);
     assert.equal(result.stdout, '', 'callers parse their own stdout');
     for (const [file, text] of Object.entries(files)) assert.equal(fs.existsSync(path.join(out, file)) ? fs.readFileSync(path.join(out, file), 'utf8') : null, text, file);

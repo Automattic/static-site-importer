@@ -36,6 +36,7 @@ Degrade codes SSI and Blocks Engine own are classified by code, before any expli
 | `static_site_importer_non_static_file_skipped` | `omitted_unit` | `file` | `static-site-importer` |
 | `static_site_importer_non_static_page_dropped` | `omitted_unit` | `page` | `static-site-importer` |
 | `static_site_importer_svg_active_content_removed` | `degraded_unit` | `file` | `static-site-importer` |
+| `static_site_importer_script_content_dropped` | `degraded_unit` | `block` | `static-site-importer` |
 | `static_site_importer_archive_entry_skipped` | `omitted_unit` | `file` | `static-site-importer` |
 | `static_site_importer_url_route_omitted` | `omitted_unit` | `route` | `static-site-importer` |
 | `font_face_unavailable` | `omitted_unit` | `asset` | `static-site-importer` |
@@ -78,6 +79,8 @@ Single compiler diagnostics keep `unit`, `owning_layer`, `reason_code`, `source_
 The host-facing `import_report_summary` keeps `quality_pass` and the ordered `failure_reasons` list unchanged. `quality_errors` is the ordered subset of `failure_reasons` that the quality gate classifies as errors (`Static_Site_Importer_Quality_Gates::REASON_SEVERITIES`), a verdict on the whole import rather than on one diagnostic row: a nonempty list indicates likely broken output, while `quality_pass: false` with `quality_errors: []` indicates warning-only quality findings. The finalized `quality` and `import_validation_result` also carry this subset. Severity does not change whether a materialized import succeeds.
 
 `compact_summary` (`static-site-importer/import-metrics/v1`) carries `loss_class_summary` (every class), `loss_count` and `loss_counts` (classes whose acceptability is `accepted_reported_loss` or `unacceptable_imported_output_defect`), and `omitted_page_count`. Its `diagnostics` list keeps `code`, `location`, `url`, `path`, `value` and `metrics` along with the classification fields.
+
+`removed_script_count` counts `<script>` elements removed by the client script policy, so two pages loading the same script count as two removals. It includes `unproven_dynamic` rows, even those typed as `asset`, but excludes removed script files, preload and modulepreload links, quarantined JSON data scripts, and unreadable documents. The value is `0` when a policy result records no script removals and `null` when there is no policy result.
 
 The list holds at most 50 rows. When the report has more, rows are kept by tier: imported-output defects, then accepted reported losses, then acceptable conversions and preservations, in report order within each tier. Kept rows are emitted in report order.
 

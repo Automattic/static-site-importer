@@ -74,6 +74,7 @@ function listingTargets({ captureRoot, receipt, sourceUrl, wpUrl, importedRoutes
   const covered = new Set();
   const listing = {};
   const archiveRoutes = new Map(Object.entries(inventory.archives).flatMap(([kind, archives]) => archives.map(({ id, url }) => [routeKey(new URL(url)), { kind, id }])));
+  const pastDates = new Set(inventory.past_dates.map((url) => routeKey(new URL(url))));
   const entry = receipt.entrypoint || 'website/index.html';
   for (const row of receipt.routes || []) {
     if (!row.path || row.accessGate) continue;
@@ -83,6 +84,7 @@ function listingTargets({ captureRoot, receipt, sourceUrl, wpUrl, importedRoutes
     if (laterPage(source)) continue;
     const served = new URL(importedRoutes.get(sourceRoute) ?? sourceRoute, wpUrl);
     const key = routeKey(served);
+    if (pastDates.has(key)) continue;
     const archive = archiveRoutes.get(key) ?? archiveRoutes.get(routeKey(source));
     if (archive) {
       if (covered.has(archive.kind)) continue;
@@ -133,12 +135,31 @@ async function observe(page, url, title) {
     const own = element.textContent.trim();
     const texts = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
     const range = document.createRange();
+    // The part of a text box its scrolling or clipping ancestors paint: links
+    // in a collapsed menu keep their boxes below it, where nothing is drawn.
+    // An ancestor clips only what it contains, so a positioned box escapes
+    // the ones below its containing block.
+    const painted = (rect, node) => {
+      let { left, top, right, bottom } = rect;
+      let position = 'static';
+      for (; node && node !== document.body && position !== 'fixed'; node = node.parentElement) {
+        const style = getComputedStyle(node);
+        if (position === 'absolute' && style.position === 'static' && style.transform === 'none') continue;
+        if (!['inline', 'contents'].includes(style.display)) {
+          const clip = node.getBoundingClientRect();
+          if (style.overflowX !== 'visible') [left, right] = [Math.max(left, clip.left), Math.min(right, clip.right)];
+          if (style.overflowY !== 'visible') [top, bottom] = [Math.max(top, clip.top), Math.min(bottom, clip.bottom)];
+        }
+        position = style.position;
+      }
+      return { left, top, right, bottom, width: right - left, height: bottom - top };
+    };
     for (let text = texts.nextNode(); text; text = texts.nextNode()) {
       const parent = text.parentElement;
       if (!text.data.trim() || text.data.trim() === own || element.contains(text) ||
         !parent.checkVisibility({ opacityProperty: true, visibilityProperty: true })) continue;
       range.selectNodeContents(text);
-      const covers = [...range.getClientRects()].some((rect) => rect.width > 1 && rect.height > 1 &&
+      const covers = [...range.getClientRects()].map((rect) => painted(rect, parent)).some((rect) => rect.width > 1 && rect.height > 1 &&
         Math.min(rect.right, box.right) - Math.max(rect.left, box.left) > 1 &&
         Math.min(rect.bottom, box.bottom) - Math.max(rect.top, box.top) > Math.min(rect.height, box.height) / 2);
       if (!covers) continue;

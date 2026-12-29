@@ -551,18 +551,23 @@ const instanceOf = (body) => { const found = body.match(/<!-- import-loop:pass-i
 // after the decision was written (triage-issues.mjs), as `{ url, at, fixes,
 // unreleased }` or null. Such a decision carries the answer as `rerouted.served`:
 // decide.mjs keeps the finding with its owner, and neither the Cook nor the
-// design round that reported it counts.
-export const cookHistory = (comments, site, contains = null, servedBy = () => null) => {
+// design round that reported it counts. Triage supplies the issue so it can
+// compare surviving decisions (and design resets) across records, while
+// applying guidance and tools fixes to the record they were posted on.
+export const cookHistory = (comments, site, contains = null, servedBy = () => null, issue = null) => {
   const canonical = canonicalSiteUrl(site);
   let failed = 0, designs = 0, accepted = false, rerouted = null, reopened = false;
   const scopes = [], reroutedFrom = [];
+  let routingAt;
+  const resetRouting = (at) => { rerouted = null; routingAt = at; };
   let pending = [];
   const stale = (instance) => pending.length > 0 && pending.some((commit) => !instance || !contains || contains(instance, commit) !== true);
   // A decision from a pass with every pending fix consumes them.
   const decides = (instance) => { if (stale(instance)) return false; pending = []; return true; };
   const decision = (target, body, at) => {
     const served = target.issue ? servedBy(target.issue, at) : null;
-    return { ...target, note: body, ...(served ? { served } : {}) };
+    routingAt = at;
+    return { ...target, note: body, ...(issue ? { source: issue } : {}), ...(served ? { served } : {}) };
   };
   for (const [index, { body = '', via, commit, createdAt }] of comments.entries()) {
     if (isCookNote(body)) {
@@ -591,6 +596,7 @@ export const cookHistory = (comments, site, contains = null, servedBy = () => nu
       if (designs && ownScope) {
         reopened = false;
         if (/Decision:\W*accept/i.test(body)) accepted = true;
+        scope.rerouted = Boolean(decided);
         if (decided) rerouted = decided;
       }
       // A tools-lane Cook (no design round) that found the check right hands
@@ -599,14 +605,19 @@ export const cookHistory = (comments, site, contains = null, servedBy = () => nu
     }
     else if (body.startsWith(UNIMPROVED_MERGE)) failed++;
     // A merged tools change linking the issue reopens its design decision.
-    else if (body.startsWith(TOOLS_FIX)) { failed = 0; accepted = false; rerouted = null; reopened = designs > 0; if (commit) pending.push(commit); }
+    else if (body.startsWith(TOOLS_FIX)) { failed = 0; accepted = false; resetRouting(); reopened = designs > 0; if (commit) pending.push(commit); }
     else if (body.startsWith(REWORK_NOTE) || body.startsWith(UNREPRODUCED_NOTE)) { const from = body.match(/ on (\S+) (?:refuted|did not reproduce) /)?.[1]; if (!designs || !from || sameSite(from, canonical)) failed++; }
     else if (body.startsWith(DESIGN_NOTICE)) {
       const scope = designOf(body);
       const ownScope = sameSite(scope?.site, canonical);
       if (!scope || (ownScope && unrunDesign(comments, index, canonical))) continue;
       scopes.push(scope);
-      if (ownScope && decides(scope.instance)) { failed = 0; designs++; reopened = false; if (rerouted?.ordinary && !rerouted.served) rerouted = null; }
+      if (ownScope && decides(scope.instance)) {
+        failed = 0; designs++; scope.counted = true; reopened = false;
+        if (rerouted?.ordinary && !rerouted.served) {
+          resetRouting(createdAt);
+        }
+      }
     }
     else if (body.startsWith(CAP_NOTICE)) { if (sameSite(capSite(body), canonical) && decides(instanceOf(body))) { accepted = true; reopened = false; } }
     else if (body.startsWith(REROUTE_NOTICE)) {
@@ -615,14 +626,16 @@ export const cookHistory = (comments, site, contains = null, servedBy = () => nu
     }
     // Older issues still carry the loop's own `regressed-by` comments: not guidance.
     else if (!body.startsWith('<!-- import-loop:regressed-by -->') && !body.startsWith('<!-- import-loop:reopened -->')) {
-      failed = 0; designs = 0; accepted = false; rerouted = null; reopened = false; pending = [];
+      failed = 0; designs = 0; accepted = false; resetRouting(); reopened = false; pending = [];
+      for (const scope of scopes) scope.counted = false;
       // Guidance that names this site and decides a reroute is that decision.
       const target = rerouteOf(body);
       const urls = target && body.match(/https?:\/\/[^\s<>"'`()]+|\bsite-[0-9a-f]{12}\b/gi);
       if (urls?.some((url) => sameSite(url, canonical) || sameSite(url.replace(/[.,:;!]+$/, ''), canonical))) rerouted = decision(target, body, createdAt);
     }
   }
-  return { failed, designs, accepted, ...(rerouted ? { rerouted } : {}), ...(reroutedFrom.length ? { reroutedFrom } : {}), ...(reopened ? { reopened } : {}) };
+  const reroutedDesigns = scopes.filter((scope) => scope.counted && scope.rerouted && !scope.served).length;
+  return { failed, designs, accepted, ...(issue ? { routingAt, reroutedDesigns, ...(!rerouted && routingAt ? { designRecord: issue } : {}) } : {}), ...(rerouted ? { rerouted } : {}), ...(reroutedFrom.length ? { reroutedFrom } : {}), ...(reopened ? { reopened } : {}) };
 };
 
 export const predicateEnv = (subject, cell, site) => ({
@@ -761,9 +774,10 @@ const repos = JSON.parse(fs.readFileSync(new URL('./repos.json', import.meta.url
 export const headDir = (item, pr, { base, work }) => `${work}/heads/${item.repo}-${pr.number}-${pr.headRefOid.slice(0, 8)}-own-on-${base.slice(0, 8)}`;
 export function mergedHead(item, pr, { clone, candidate, base, work }) {
   const dir = headDir(item, pr, { base, work });
-  if (!heads.has(dir) && !fs.existsSync(dir)) {
+  const ownTests = candidate.slot === 'client' ? `${dir}-own-tests` : '';
+  if (!heads.has(dir) && (!fs.existsSync(dir) || (ownTests && !fs.existsSync(ownTests)))) {
     gitNetwork(['-C', clone, 'fetch', '-q', 'origin', base, `pull/${pr.number}/head`]);
-    const merge = spawnSync('bash', [new URL('./gates/merge-onto.sh', import.meta.url).pathname, clone, base, pr.headRefOid, dir, ...candidate.paths], { encoding: 'utf8', env: { ...process.env, IMPORT_LOOP_TRUNK_BRANCH: repos[item.repo].branch } });
+    const merge = spawnSync('bash', [new URL('./gates/merge-onto.sh', import.meta.url).pathname, clone, base, pr.headRefOid, dir, ...candidate.paths], { encoding: 'utf8', env: { ...process.env, IMPORT_LOOP_TRUNK_BRANCH: repos[item.repo].branch, IMPORT_LOOP_OWN_TESTS_FILE: ownTests } });
     // The log says when a whole merge includes newer trunk commits.
     if (merge.stderr) process.stderr.write(merge.stderr);
     const reason = merge.stderr?.trim().split('\n').pop() || `merge_onto_exit_${merge.status}`;
@@ -860,6 +874,8 @@ export function refusalFeedback(pr, report) {
   return [
     verdict?.own_proved === false
       ? `${head} does not prove its fix: ${unproved}. Continue on its branch and improve the finding first. ${rest}`
+      : verdict?.own_proof === 'client_regression_test'
+        ? `${head} proves the fix in a regression test, but the re-export checks did not pass. Check for regressions, lost pages or new unmeasured cells. ${rest}`
       : verdict?.confirmation_unmeasured && !regressed ? `${head} improves the finding where it was measured, but acceptance could not measure every flagged cell (\`visual_unmeasured\`, \`confirmation_unmeasured\`) and confirmed no regression. Continue on its branch and check that those cells render and can be measured. Differences listed under \`unconfirmed\` were not compared with trunk again, so they are not known regressions:`
       : `${head} improves the finding but restyles elements outside it on the whole import. Continue on its branch and confine the change to the defect:`,
     untrustedData((verdict ? [JSON.stringify(verdict)] : report).map((line) => line.slice(0, 2000)).join('\n')),
@@ -887,10 +903,11 @@ function reuseAcceptance(item, head, { reimport, base_findings, candidate, base,
 
 // The candidate's scoped acceptance against the pass's evaluation (gates/accept.mjs).
 // Each client side compares on its own re-export with its own package.
-export function compareRun(item, head, { reimport, base_findings, candidate, url, transformer, tools = defaultTools }) {
+export function compareRun(item, head, { reimport, base_findings, candidate, url, transformer, clone, base, tools = defaultTools }) {
   const client = candidate.slot === 'client';
   const out = comparisonDir(item, head);
   const argv = [path.join(tools, 'lab/import-loop/gates/accept.mjs'), '--base-findings', base_findings, '--candidate-url', heads.get(head), '--candidate-site', `${head}-site`, '--capture', client ? `${head}-capture` : reimport.capture, '--url', url, '--signature', item.signature, '--cells', JSON.stringify(acceptanceCells(item.cells)), '--wp-cli', STUDIO_WP, '--out', out];
+  if (client && clone && base) argv.push('--client-repo', clone, '--client-tests', `${head}-own-tests`, '--base-pin', base, '--candidate-tree', head);
   if (candidate.slot === 'transformer' && item.repro) argv.push('--repro', item.repro, '--ssi-zip', reimport.ssi_zip, '--base-transformer', transformer, '--candidate-transformer', path.join(head, candidate.paths[0]));
   if (client || (transformer && reimport.ssi_zip)) argv.push('--prepare-base-transformer', transformer, '--prepare-base-site', `${out}-base-site`, '--base-capture', reimport.capture);
   return [argv, privateGateEnv(path.dirname(head), { ...process.env, SSI_ZIP: reimport.ssi_zip, ...pinned(reimport.plugins), ...(client ? { IMPORT_LOOP_CLIENT_PACKAGE: `${head}-capture/.client.tgz`, IMPORT_LOOP_STUDIO: useStudio(reimport.studio) } : {}) })];
