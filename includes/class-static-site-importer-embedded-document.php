@@ -19,13 +19,8 @@ if ( ! defined( 'ABSPATH' ) ) {
  */
 final class Static_Site_Importer_Embedded_Document {
 
-	/** Blocks Engine's storage type for these documents; absent before it isolated them. */
-	private const ENGINE_CONTRACT = 'Automattic\\BlocksEngine\\PhpTransformer\\Contract\\EmbeddedDocument';
-
 	/**
-	 * Whether a path names a frame document the installed Blocks Engine isolates.
-	 *
-	 * With an engine that does not, the file is ordinary HTML to every caller.
+	 * Whether a path names a captured frame document.
 	 *
 	 * @param string $path Artifact path, with or without the `website/` root.
 	 */
@@ -49,7 +44,6 @@ final class Static_Site_Importer_Embedded_Document {
 		if ( 1 !== preg_match( '~\A(?:website/)?embedded-documents/([a-f0-9]{64})\.html\z~', $path, $match ) ) {
 			return null;
 		}
-		$stored_as = self::ENGINE_CONTRACT . '::TARGET_MIME';
-		return class_exists( self::ENGINE_CONTRACT ) && defined( $stored_as ) && 'text/plain' === constant( $stored_as ) ? $match[1] : null;
+		return $match[1];
 	}
 }
