@@ -9,6 +9,11 @@ const references = new Set(['core/template-part', 'core/pattern', 'core/block', 
 const containers = new Set(['core/group', 'core/columns', 'core/column']);
 const escapes = { '\\\\': '\\u005c', '--': '\\u002d\\u002d', '<': '\\u003c', '>': '\\u003e', '&': '\\u0026', '\\"': '\\u0022' };
 
+// As the scorecard's shows_content(): text, media, a control, an image or a
+// block the server renders.
+const showsHtml = (html) => /<(?:img|svg|picture|video|audio|canvas|iframe|embed|object|input|select|textarea|button|hr)\b|url\(/i.test(html)
+  || /[^\s\p{Z}\p{Cf}]/u.test(html.replace(/<[^>]*>/g, '').replace(/&(?:nbsp|zwnj|zwj|shy|ensp|emsp|thinsp|#0*(?:160|173|820[0-7]|65279)|#x0*(?:a0|ad|200[0-f]|feff));/gi, ''));
+
 function describe(block) {
   const name = block.blockName;
   const attrs = block.attrs ?? {};
@@ -20,10 +25,15 @@ function describe(block) {
   // Match WordPress's comment delimiters, including the empty-content form.
   let markup = body;
   if (name) markup = !body || body === '0' ? `<!-- wp:${delimiter} ${settings}/-->` : `<!-- wp:${delimiter} ${settings}-->${body}<!-- /wp:${delimiter} -->`;
+  let nextHtml = 0;
+  const html = block.innerContent.map((part) => part ?? children[nextHtml++].html).join('');
+  const rendered = Boolean(name) && !children.length && !block.innerContent.join('').trim();
+  const isRendered = rendered || children.some((child) => child.isRendered);
   const hasContent = name === 'core/post-content' || children.some((child) => child.hasContent);
   const shareable = name && !references.has(name) && (settings || children.length || block.innerHTML.trim())
+    && (isRendered || showsHtml(html))
     && !(containers.has(name) && hasContent);
-  return { name, markup, children, hasContent, shareable, shape: [name, attrs.layout?.type ?? '', attrs.tagName ?? '', children.filter((b) => b.name).map((b) => b.shape)] };
+  return { name, markup, html, children, isRendered, hasContent, shareable, shape: [name, attrs.layout?.type ?? '', attrs.tagName ?? '', children.filter((b) => b.name).map((b) => b.shape)] };
 }
 
 function collect(block, slug, chunks, queryIsUnit) {
