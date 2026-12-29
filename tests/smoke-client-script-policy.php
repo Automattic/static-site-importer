@@ -14,6 +14,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 
 require_once dirname( __DIR__ ) . '/vendor/autoload.php';
 require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-client-script-policy.php';
+require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-diagnostic-projection.php';
 
 $assertions = 0;
 $failures   = array();
@@ -219,6 +220,11 @@ $assert( ! str_contains( $filtered_html, 'runtime.js' ) && ! str_contains( $filt
 $assert( 1 === count( $asset_rows ) && 'website/js/runtime.js' === $asset_rows[0]['path'] && 'website/index.html' === $asset_rows[0]['source_document'] && 'js/runtime.js' === $asset_rows[0]['src'] && hash( 'sha256', $dynamic_script ) === $asset_rows[0]['sha256'], 'loss-pass-reports-the-unproven-asset-row' );
 $assert( 1 === count( $inline_rows ) && 'website/index.html' === $inline_rows[0]['path'] && 'inline' === $inline_rows[0]['type'], 'loss-pass-reports-the-unproven-inline-row' );
 $assert( array( 'path', 'class', 'type', 'source_document', 'sha256' ) === array_keys( $inline_rows[0] ), 'loss-rows-keep-the-closed-report-row-shape' );
+$dynamic_summary = Static_Site_Importer_Diagnostic_Projection::import_report_summary(
+	array( 'client_script_policy' => array( 'dropped' => $loss_rows ) ),
+	array()
+);
+$assert( 2 === ( $dynamic_summary['removed_script_count'] ?? null ), 'summary-counts-unproven-dynamic-asset-and-inline-rows' );
 
 $proven_plan       = array( 'reference_semantics' => array( 'dynamic_client_assets' => array( 'status' => 'proven' ) ) );
 $proven_plan_input = Static_Site_Importer_Client_Script_Policy::drop_unproven_dynamic_scripts( $dynamic_artifact, $proven_plan );

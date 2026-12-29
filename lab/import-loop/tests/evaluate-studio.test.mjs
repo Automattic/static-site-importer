@@ -139,6 +139,50 @@ registerHooks({ resolve(specifier, context, next) {
   });
 });
 
+test('checkImport widens a release comparison without scoring its first cells again', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'evaluate-widen-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const source = path.join(dir, 'source'), capture = path.join(source, 'example.test');
+  fs.mkdirSync(capture, { recursive: true });
+  fs.writeFileSync(path.join(capture, 'capture-receipt.json'), JSON.stringify({
+    producer: { name: 'data-liberation', version: '1.0.0' }, routes: [{ path: 'website/index.html' }],
+  }));
+  const compare = path.join(dir, 'compare.mjs'), calls = path.join(dir, 'cells.jsonl');
+  fs.writeFileSync(compare, `import fs from 'node:fs';
+import path from 'node:path';
+const [capture, scope] = process.argv.slice(-2);
+const cells = JSON.parse(fs.readFileSync(scope)).flatMap(({ cells }) => cells);
+fs.appendFileSync(${JSON.stringify(calls)}, JSON.stringify(cells.map(({ width }) => width)) + '\\n');
+const out = path.join(capture, 'compare', 'materialization');
+fs.mkdirSync(out, { recursive: true });
+fs.writeFileSync(path.join(out, 'report.json'), JSON.stringify({ scores: cells.map(({ route, width }) => ({ route, viewport: width, state: 'baseline', profile: 'desktop', pass: true, failures: [] })) }));
+`);
+  const stub = path.join(dir, 'stubs.mjs');
+  const probes = {
+    './playwright.mjs': `export function installChromium() {} export function assertClientBrowser() {} export function rethrowMissingBrowser() {} export function installClient() { return null; }
+export function clientCommand(entry, mode, capture, url, scope) { return [process.execPath, ${JSON.stringify(compare)}, capture, scope]; }`,
+    './editor.mjs': 'export async function editorPages() { return []; }',
+    './authoring-parity.mjs': 'export async function authoringParity() { return []; } export function frontPageOnly() { return true; } export async function authoringListing() { return { findings: [], measured: true, listings: 0 }; }',
+    './commerce.mjs': 'export async function purchaseFlow() { return { status: "not_applicable" }; } export function purchaseFlowFinding() {}',
+  };
+  fs.writeFileSync(stub, `import { registerHooks } from 'node:module';
+const probes = ${JSON.stringify(probes)};
+registerHooks({ resolve(specifier, context, next) {
+  if (/\\/(visual|checks)\\.mjs$/.test(context.parentURL ?? '') && Object.hasOwn(probes, specifier)) return { url: 'data:text/javascript,' + encodeURIComponent(probes[specifier]), shortCircuit: true };
+  return next(specifier, context);
+} });`);
+  const script = `import assert from 'node:assert/strict';
+import { checkImport } from ${JSON.stringify(new URL('../checks.mjs', import.meta.url).href)};
+const common = { url: 'https://example.test/', 'wp-url': 'http://127.0.0.1:1', site: ${JSON.stringify(dir)}, source: ${JSON.stringify(source)}, 'wp-cli': 'false' };
+const out = ${JSON.stringify(path.join(dir, 'narrow'))};
+await checkImport({ ...common, out, 'check-scope': [{ check: 'visual_parity', cells: [{ route: '/', width: 390 }] }] }, { serve: false });
+const { measuredResult } = await checkImport({ ...common, out: out + '-full', 'check-scope': [{ cells: [{ route: null }] }], 'reuse-visual': out }, { serve: false });
+assert.deepEqual(measuredResult.visual.map(({ width, verified }) => [width, verified]), [[390, true], [768, true], [1440, true]]);`;
+  const run = spawnSync(process.execPath, ['--import', stub, '--input-type=module', '-e', script], { encoding: 'utf8', timeout: 15_000 });
+  assert.equal(run.status, 0, run.stderr);
+  assert.deepEqual(fs.readFileSync(calls, 'utf8').trim().split('\n').map(JSON.parse), [[390], [768, 1440]]);
+});
+
 // The tools gate re-evaluates a served pass through checkImport, not
 // evaluate.mjs: a pass site whose server stopped (a runner restart) left every
 // HTTP check unmeasured. checkImport serves a site that does not answer, and

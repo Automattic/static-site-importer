@@ -17,7 +17,8 @@
 # The user-space instructions the import's PHP ran are recorded in
 # <site>/.studio-import/instructions.json (`studio.sh count`).
 # Pages over the compile limit are compiled again one at a time, heaviest by
-# import CPU time first, until one is still over or all clear. Their CPU times
+# import CPU time first, until one is still over or all clear. A page over it on
+# a busy host is timed again once the host is quiet (quiet-host.mjs). Their CPU times
 # are recorded in <site>/.studio-import/page-compile-alone.json.
 # The plugins the import leaves on the site, with their versions, are recorded
 # in <site>/.studio-import/plugins.json ([{name, version}]). Given a base
