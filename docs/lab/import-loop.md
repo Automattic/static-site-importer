@@ -457,10 +457,14 @@ failed before are listed last. The Cook item carries the first key as `target`
 The tools lane always uses Static Site Importer. For a measured finding, a
 measured owner wins. Otherwise the
 existing issue owns the default route; with no issue, the finding's declared
-owner is the fallback. Triage reads the finding's records for this site and
-uses the newest surviving reroute decision, regardless of which issue or
-linked pull request carries it. Guidance and tools fixes still reset the
-history of the issue they apply to. A
+owner is the fallback. Triage uses the newest surviving reroute decision
+across the finding's open records for this site, regardless of which issue or
+linked pull request carries it. A closed record's decisions, earlier reroutes
+and design rounds count only when triage continues on that same issue by
+reopening it or waiting for its fix to be released. They don't set the lane or
+mode of a Cook on another issue, even if it shares the signature, but the Cook
+can still read its reports as background. Guidance and tools fixes still reset
+the history of the issue they apply to. A
 trusted guidance comment can redirect a site by naming its URL and including
 `Decision: reroute <repo>`. The design prompt asks for that exact line;
 `Decision: reroute static-site-importer/lab/import-loop` (or `lab/import-loop`)

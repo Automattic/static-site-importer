@@ -198,8 +198,7 @@ export function destination(finding, facts) {
   return { repo, issue, ...(returned ? { returned } : {}), ...(path ? { path } : {}), reroute, record: reroute ? 'reroute' : !issue ? 'file' : pendingFix(issue, facts) ? 'awaiting_release' : issue.state === 'open' ? 'track' : 'reopen' };
 }
 
-export function decide(finding, facts) {
-  const route = destination(finding, facts);
+export function decide(finding, facts, route = destination(finding, facts)) {
   const { issue, returned, ...record } = route;
   const history = { ...facts.history, ...facts.recordHistory,
     designs: facts.history?.designs ?? facts.recordHistory?.designs,
