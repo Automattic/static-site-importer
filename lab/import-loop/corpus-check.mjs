@@ -222,8 +222,17 @@ function rerecordStale({ root, baseline, recorded, sites, recordRun, triage, log
 // report; tests replay fixtures through it. Recording the baseline runs alone;
 // head replays then run `concurrency` at a time, each corpus.mjs run in its own
 // scratch directory, and summary.heads keeps the order heads were given in.
-export async function corpusCheck({ corpus, sites, triage, here, log, heads, runCorpus, concurrency = 1, replayOut, onKept = () => {} }) {
+export async function corpusCheck({ corpus, heads, concurrency = 1, ...options }) {
   if (!corpus) return { summary: { status: 'not_configured' } };
+  const summary = { status: 'checked', heads: heads.filter((h) => h.skip).map((h) => ({ pr: h.key, skipped: h.skip })) };
+  const measured = heads.filter((h) => !h.skip);
+  if (measured.length) await prepareCorpusCheck({ corpus, summary, ...options })(measured, concurrency);
+  return { summary };
+}
+
+// Share the baseline and base rechecks even when a tools head comes between
+// groups of product heads. The caller prepares the check only once, on admission.
+export function prepareCorpusCheck({ corpus, sites, triage, here, log, summary, runCorpus, replayOut, onKept = () => {} }) {
   const root = path.resolve(corpus);
   // Every replay and recording runs one WordPress version: the pass's, else the loop's pin.
   const wordpress = triage.reimport.wordpress || wordpressVersion();
@@ -236,9 +245,6 @@ export async function corpusCheck({ corpus, sites, triage, here, log, heads, run
   };
   const recordRun = (mode, extra) => kept(runCorpus ? runCorpus(mode, extra) : parsed(spawnSync('node', argv(mode, extra), { env, encoding: 'utf8', maxBuffer: 256 << 20 }), known));
   const corpusRun = async (mode, extra) => kept(runCorpus ? await runCorpus(mode, extra) : parsed(await running('node', argv(mode, extra), { env }), known));
-  const measured = heads.filter((h) => !h.skip);
-  const summary = { status: 'checked', heads: heads.filter((h) => h.skip).map((h) => ({ pr: h.key, skipped: h.skip })) };
-  if (!measured.length) return { summary };
   const baseline = baselineDir(root, triage.trunk, triage.bases['static-site-importer']);
   const recorded = path.join(baseline, '.recorded.json');
   fs.mkdirSync(path.dirname(baseline), { recursive: true });
@@ -283,8 +289,13 @@ export async function corpusCheck({ corpus, sites, triage, here, log, heads, run
     const results = await Promise.all(on.map((site) => baseRechecked.get(key(site))));
     return corpusOutcome({ sites: on.flatMap((site, i) => (results[i].sites || []).filter((s) => s.site === site)) });
   };
-  const replayed = new Map();
-  await pooled(measured.map((head) => async () => {
+  return async (heads, concurrency) => {
+    const replayed = new Map();
+    await pooled(heads.map((head) => async () => { replayed.set(head, await replayHead(head)); }), Math.max(1, Number(concurrency) || 1));
+    for (const head of heads) if (replayed.get(head)) summary.heads.push(replayed.get(head));
+  };
+
+  async function replayHead(head) {
     if (!baselined.length) { head.verdict.reasons.push(`the corpus has no measured baseline at ${path.basename(baseline)}`); return; }
     head.verdict.unbaselined = unbaselined;
     const start = Date.now();
@@ -311,7 +322,6 @@ export async function corpusCheck({ corpus, sites, triage, here, log, heads, run
     }
     const seconds = (Date.now() - start) / 1000;
     log(head.key, `corpus: ${outcome.regressed.length} regressed, ${outcome.flaky.length} flaky, ${outcome.preexisting.length} pre-existing on trunk, ${outcome.improved.length} improved, ${outcome.rebaseline.length} to rebaseline, ${outcome.unmeasured.length} unmeasured in ${seconds}s`);
-    replayed.set(head, { pr: head.key, seconds, ...outcome });
     head.verdict.structure = outcome.structure;
     head.verdict.flaky = outcome.flaky;
     head.verdict.preexisting = outcome.preexisting;
@@ -325,7 +335,6 @@ export async function corpusCheck({ corpus, sites, triage, here, log, heads, run
       head.verdict.failing.push({ corpus, baseline });
     } else if (outcome.rebaseline.length) head.verdict.reasons.push(`corpus baseline needs a rebaseline: ${outcome.rebaseline.map((r) => `${r.site} (measured on ${r.baseline}, now ${r.measured})`).join(', ')}`.slice(0, 500));
     else if (outcome.unmeasured.length) head.verdict.reasons.push(`corpus replay could not measure: ${outcome.unmeasured.join('; ').slice(0, 500)}`);
-  }), Math.max(1, Number(concurrency) || 1));
-  for (const head of measured) if (replayed.has(head)) summary.heads.push(replayed.get(head));
-  return { summary };
+    return { pr: head.key, seconds, ...outcome };
+  }
 }

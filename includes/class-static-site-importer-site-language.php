@@ -583,11 +583,49 @@ final class Static_Site_Importer_Site_Language {
 		if ( ! function_exists( 'wp_download_language_pack' ) || ! function_exists( 'wp_is_file_mod_allowed' ) ) {
 			return new WP_Error( 'language_pack_runtime_unavailable' );
 		}
-		$installed = wp_download_language_pack( $locale );
-		if ( is_string( $installed ) && '' !== $installed ) {
-			return $installed;
+		if ( ! wp_is_file_mod_allowed( 'download_language_pack' ) ) {
+			return new WP_Error( 'language_pack_not_installed' );
 		}
-		return new WP_Error( 'language_pack_not_installed' );
+
+		// Observe Core's lookup before it collapses API errors to an empty list.
+		// On a cache hit the hook does not fire, so use Core's cached list instead.
+		$catalog = null;
+		$capture = static function ( mixed $result, string $type ) use ( &$catalog ): mixed {
+			if ( 'core' === $type ) {
+				$catalog = $result;
+			}
+			return $result;
+		};
+		for ( $attempt = 1; $attempt <= 3; ++$attempt ) {
+			$catalog = null;
+			add_filter( 'translations_api_result', $capture, PHP_INT_MAX, 2 );
+			try {
+				$installed = wp_download_language_pack( $locale );
+			} finally {
+				remove_filter( 'translations_api_result', $capture, PHP_INT_MAX );
+			}
+			if ( is_string( $installed ) && '' !== $installed ) {
+				return $installed;
+			}
+
+			// Core's filter callback can replace the value captured by reference.
+			/** @var mixed $result */
+			$result       = $catalog;
+			$translations = is_array( $result ) ? ( $result['translations'] ?? false ) : false;
+			if ( null === $result ) {
+				$translations = get_site_transient( 'available_translations' );
+			}
+			if ( is_array( $translations ) && ! in_array( $locale, array_column( $translations, 'language' ), true ) ) {
+				return new WP_Error( 'language_pack_not_available' );
+			}
+			if ( $attempt < 3 ) {
+				$delay = (int) apply_filters( 'static_site_importer_language_pack_retry_delay_us', 250000 );
+				if ( $delay > 0 ) {
+					usleep( $delay );
+				}
+			}
+		}
+		return new WP_Error( 'language_pack_download_failed' );
 	}
 
 	/**

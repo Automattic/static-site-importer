@@ -179,6 +179,55 @@ test('corpus-pr shares one pinned install and reports retained diagnostics only 
   for (const passed of ['agency', 'bolt-lumen']) assert.equal(fs.existsSync(path.join(kept, passed)), false, result.stderr);
 });
 
+test('corpus-pr measures a waiting tools head before three transformer heads', t => {
+  const { root, env, script, run } = fixture(t);
+  const corpus = path.join(root, 'corpus'), runs = path.join(root, 'runs');
+  fs.mkdirSync(corpus);
+  const makePr = (repo, number, sha, file) => ({ number, headRefOid: sha.repeat(40), url: `https://github.com/Automattic/${repo}/pull/${number}`,
+    author: { login: 'fixture' }, isCrossRepository: false, headRepositoryOwner: { login: 'Automattic' }, files: [{ path: file }] });
+  const tools = makePr('static-site-importer', 4, 'd', 'lab/import-loop/corpus-pr.mjs');
+  const transformers = ['a', 'b', 'c'].map((sha, i) => makePr('blocks-engine', i + 1, sha, 'php-transformer/example.php'));
+  fs.mkdirSync(path.join(runs, 'landings'), { recursive: true });
+  fs.writeFileSync(path.join(runs, 'landings', 'waiting.json'), JSON.stringify({ repo: 'Automattic/static-site-importer', head: tools.headRefOid, recorded_at: new Date().toISOString() }));
+  script('gh', `case "$*" in
+    'api --hostname github.com user --jq .login') echo fixture ;;
+    'pr list -R Automattic/blocks-engine '*) echo '${JSON.stringify(transformers)}' ;;
+    'pr list -R Automattic/static-site-importer '*) echo '${JSON.stringify([tools])}' ;;
+    'api '*'/statuses?per_page=100') echo '[]' ;;
+    'api repos/Automattic/blocks-engine/commits/'*) echo '{"commit":{"committer":{"date":"2026-01-01T00:00:00Z"}}}' ;;
+    'api repos/Automattic/static-site-importer/commits/'*) echo '{"commit":{"committer":{"date":"2026-01-02T00:00:00Z"}}}' ;;
+    'api '*'/statuses/'*'state=pending '*) echo "$2" >> "$CALLS" ;;
+    'api '*'/statuses/'*) exit 0 ;;
+    *) exit 1 ;;
+  esac`);
+  script('git', `case "$*" in
+    *'rev-parse FETCH_HEAD') echo '${'e'.repeat(40)}' ;;
+    *' fetch '*|'clone '*) exit 0 ;;
+    *) exit 1 ;;
+  esac`);
+  script('bash', `case "$1" in
+    */merge-onto.sh) mkdir -p "$5/php-transformer" ;;
+    */ssi-release.sh) touch "$2"; echo v1.0.0 ;;
+    *) exec /bin/bash "$@" ;;
+  esac`);
+  script('homeboy', 'exit 1'); // Standalone run without Homeboy timing history.
+  // The empty corpus keeps the checks short; pending statuses record which
+  // measurement paths actually started, independent of the output's sort order.
+  for (const [budget, started, waiting] of [
+    [70, [tools, ...transformers], []], // The old 75-minute estimate defers tools.
+    [25, [tools], transformers],
+  ]) {
+    fs.rmSync(env.CALLS, { force: true });
+    const result = run('corpus-pr.mjs', ['--corpus', corpus, '--runs', runs, '--budget-minutes', String(budget)]);
+    assert.equal(result.status, 0, result.error?.message || result.stderr);
+    const { measured, deferred } = JSON.parse(fs.readFileSync(env.HOMEBOY_STEP_OUTPUT, 'utf8'));
+    assert.deepEqual(deferred, waiting.map(({ url }) => url));
+    assert.deepEqual(measured.map(({ pr }) => pr), started.map(({ url }) => url));
+    assert.deepEqual(fs.readFileSync(env.CALLS, 'utf8').trim().split('\n').map((line) => line.split('/').at(-1)), started.map(({ headRefOid }) => headRefOid));
+    for (const { url } of waiting) assert.ok(result.stderr.includes(`${url} deferred:`));
+  }
+});
+
 for (const { name, deferred } of [
   { name: 'evaluate freezes the deferred reference and compares using the same installed client', deferred: true },
   { name: 'evaluate fails and stops Studio when compare reports a missing Chromium', deferred: false },

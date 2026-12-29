@@ -23,6 +23,10 @@ if ( ! class_exists( 'Static_Site_Importer_Box_Tree_Binding' ) ) {
 	require_once __DIR__ . '/class-static-site-importer-box-tree-binding.php';
 }
 
+if ( ! class_exists( 'Static_Site_Importer_Embedded_Document' ) ) {
+	require_once __DIR__ . '/class-static-site-importer-embedded-document.php';
+}
+
 /** Applies an explicit, provenance-bound client-script policy before compilation. */
 class Static_Site_Importer_Client_Script_Policy {
 	/**
@@ -57,6 +61,10 @@ class Static_Site_Importer_Client_Script_Policy {
 				continue;
 			}
 			$path = isset( $file['path'] ) && is_scalar( $file['path'] ) ? (string) $file['path'] : '';
+			if ( self::is_isolated_document( $file, $payload_reader ) ) {
+				$filtered[] = $file;
+				continue;
+			}
 			if ( self::is_script_file( $file ) ) {
 				self::record( $report, $preserve ? 'preserved' : 'dropped', self::file_row( $path, $file ) );
 				if ( ! $preserve ) {
@@ -345,6 +353,16 @@ class Static_Site_Importer_Client_Script_Policy {
 			return trim( (string) $provenance['ref'] );
 		}
 		return '';
+	}
+
+	/** Whether a file is an intact captured frame document, which Blocks Engine isolates. */
+	private static function is_isolated_document( array $file, ?object $payload_reader ): bool {
+		$path = is_string( $file['path'] ?? null ) ? $file['path'] : '';
+		if ( ! Static_Site_Importer_Embedded_Document::is_isolated_path( $path ) ) {
+			return false;
+		}
+		$content = self::is_reference_backed( $file ) ? self::referenced_content( $file, $payload_reader ) : self::file_content( $file );
+		return null !== $content && Static_Site_Importer_Embedded_Document::is_intact( $path, $content );
 	}
 
 	private static function is_html_file( array $file ): bool {
