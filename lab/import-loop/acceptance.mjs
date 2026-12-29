@@ -362,9 +362,10 @@ export function acceptanceVerdict(before, measured, inherited, signature, scope,
   const checked = pair?.after ?? measured;
   const release = discovery && clientBase && compareCandidate(clientBase, checked, signature, scope.finding_cells);
   // A gap the pass itself had is not the candidate's, as in the scoped checks.
-  const uncheckedOnBase = new Set((before.coverage ?? []).filter(({ status }) => status === 'unmeasured').map(({ check }) => check));
+  const coverageGaps = (state) => (state.coverage ?? []).filter(({ status, informational }) => status === 'unmeasured' && !informational);
+  const uncheckedOnBase = new Set(coverageGaps(before).map(({ check }) => check));
   const hasGap = (state) => unmeasuredFindings(state.findings).some((gap) => gap.occurrences.some((o) => !onBase(gap, o)))
-    || (state.coverage ?? []).some(({ check, status }) => status === 'unmeasured' && !uncheckedOnBase.has(check))
+    || coverageGaps(state).some(({ check }) => !uncheckedOnBase.has(check))
     || visualCellsOf(scope).some((cell) => state.routes.includes(routeOf(cell)) && !visualFor(state, cell)?.verified && !shared.visual(asCell(cell)));
   const discoveryGap = discovery && (hasGap(checked) || (release && (release.visual_unmeasured.length || hasGap(clientBase))));
   const releaseRegression = release && (release.visual_regressions.length || release.visual_dropped.length

@@ -335,7 +335,7 @@ const missingRouteCodes = new Set([
 // a page the import can hold: it is a source limit, reported as an advisory.
 const absentRoutes = (receipt) => diagnosticRoutes(receipt, 'route_not_found');
 
-export function captureCoverageFindings(receipt, templateReport) {
+export function captureCoverageFindings(receipt, templateReport, measuredCheck = () => {}) {
   const { summary, captureOptions, templateGroups } = receipt;
   const derived = derivedKeys(receipt);
   const missing = (receipt.discoveryDiagnostics || []).filter(({ code }) => missingRouteCodes.has(code));
@@ -364,28 +364,27 @@ export function captureCoverageFindings(receipt, templateReport) {
     }
   }
   const findings = [];
-  const add = (check, subject, evidence) => findings.push({ stage: 'capture', check, owner_repo: compareClient.owner_repo, subject, evidence });
+  const add = (check, subject, evidence, failed) => {
+    measuredCheck(check);
+    if (failed) findings.push({ stage: 'capture', check, owner_repo: compareClient.owner_repo, subject, evidence });
+  };
   const omitted = uncompared.filter(({ status }) => status === 'omitted').length;
   const derivedCount = uncompared.length - omitted;
-  if (uncompared.length) add('capture_routes_uncompared', 'template_coverage', { routes_derived: derivedCount, routes_omitted: omitted, routes: uncompared });
+  add('capture_routes_uncompared', 'template_coverage', { routes_derived: derivedCount, routes_omitted: omitted, routes: uncompared }, uncompared.length);
   const routesOmitted = Math.max(omissions.length, Number(summary?.routesOmitted) || 0) - omitted;
   const uncovered = groups.filter(({ id }) => !represented.has(id)).map(({ id }) => id);
   const groupsOmitted = Math.max(uncovered.length, templateGroups?.selection?.groupsOmitted || 0);
-  if (routesOmitted || groupsOmitted || unmatched.length || (summary?.routesDerived || 0) > derived.size) {
-    add('capture_routes_omitted', 'route_budget', {
-      routes_omitted: routesOmitted, groups_unrepresented: groupsOmitted, template_groups: uncovered,
-      route_limit: captureOptions?.routeLimit ?? null, time_budget_ms: captureOptions?.timeBudgetMs ?? null, routes: unmatched,
-    });
-  }
-  if (missing.length || summary?.routesFailed > 0) {
-    add('capture_routes_missing', 'source_routes', { routes_failed: summary?.routesFailed ?? 0, routes: missing });
-  }
+  add('capture_routes_omitted', 'route_budget', {
+    routes_omitted: routesOmitted, groups_unrepresented: groupsOmitted, template_groups: uncovered,
+    route_limit: captureOptions?.routeLimit ?? null, time_budget_ms: captureOptions?.timeBudgetMs ?? null, routes: unmatched,
+  }, routesOmitted || groupsOmitted || unmatched.length || (summary?.routesDerived || 0) > derived.size);
+  add('capture_routes_missing', 'source_routes', { routes_failed: summary?.routesFailed ?? 0, routes: missing }, missing.length || summary?.routesFailed > 0);
   const absent = absentRoutes(receipt);
-  if (absent.length) add('capture_routes_absent', 'source_routes', { routes: absent });
+  add('capture_routes_absent', 'source_routes', { routes: absent }, absent.length);
   // A popup or choice group the capture lacks: the import ships its control
   // without it. Advisory, because a dead source control reads the same.
   const interactions = diagnosticRoutes(receipt, 'interaction_unreplayable').map(({ url, reason }) => ({ url, reason }));
-  if (interactions.length) add('capture_interactions_incomplete', 'source_interactions', { interactions });
+  add('capture_interactions_incomplete', 'source_interactions', { interactions }, interactions.length);
   return findings;
 }
 
@@ -519,7 +518,7 @@ const shownDeviceDocument = (html, device) => {
   const shown = new Map([...html.matchAll(/html\[data-blocks-engine-capture-selected-document="([^"]+)"\]\s+\[data-blocks-engine-capture-device-document="([^"]+)"\]\{display:contents/g)].map(([, selected, document]) => [selected, document]));
   return shown.get(device) ?? html.match(/html:not\(\[data-blocks-engine-capture-selected-document\]\)\s+\[data-blocks-engine-capture-device-document="([^"]+)"\]/)?.[1] ?? null;
 };
-export const referenceDrift = (captureRoot, url) => {
+export const referenceDrift = (captureRoot, url, observed = () => {}) => {
   const file = path.join(captureRoot, 'fidelity-reference.json');
   if (!fs.existsSync(file)) return [];
   const held = new Map(captureRoutes(captureRoot).map((route) => [routeKey(route, url), route]));
@@ -530,6 +529,7 @@ export const referenceDrift = (captureRoot, url) => {
     const reference = entry.document?.path && path.join(captureRoot, entry.document.path);
     const exported = route && routeDocument(website, route);
     if (!reference || !exported || !fs.existsSync(reference)) continue;
+    observed(route, entry.viewport);
     const referenceHtml = fs.readFileSync(reference, 'utf8'), exportedHtml = readCaptureHtml(website, exported);
     const want = formControls(referenceHtml), have = formControls(exportedHtml, shownDeviceDocument(exportedHtml, entry.profile ?? entry.device), entry);
     const diff = (a, b) => Object.fromEntries([...a].filter(([key, n]) => n > (b.get(key) || 0)).map(([key, n]) => [key, n - (b.get(key) || 0)]));
@@ -706,7 +706,11 @@ async function measureImport(args, getClient, freezeReference) {
   let routes = allRoutes.filter((route) => !scope || scope.some((s) => s.cells.some((c) => routeOf(c) === route || routeOf(c) == null)));
   const findings = new Map();
   const coverage = [];
-  const measuredCheck = (check) => coverage.push({ check, status: 'measured' });
+  const cover = (entry) => coverage.push(entry);
+  const measuredCheck = (check) => cover({ check, status: 'measured' });
+  // Record a missing measurement without creating a new acceptance gap. The
+  // existing findings and verdict-bearing coverage still decide acceptance.
+  const unavailable = (check, record = cover) => record({ check, status: 'unmeasured', informational: true });
   const checkAttempts = {};
   const retries = [];
   // Wall time per stage, so a slow evaluation names its stage.
@@ -756,7 +760,10 @@ async function measureImport(args, getClient, freezeReference) {
     if ((!firstError && await attempt()) || !selected) return;
     retries.push(async () => {
       const started = Date.now();
-      if (!await attempt()) report({ ...target, measured: false, evidence: attempts[1].error, attempts });
+      if (!await attempt()) {
+        report({ ...target, measured: false, evidence: attempts[1].error, attempts });
+        for (const check of measures) if (runs(check)) unavailable(check);
+      }
       timings[timing] += Date.now() - started;
       checkAttempts[target.check] = attempts;
     });
@@ -765,7 +772,9 @@ async function measureImport(args, getClient, freezeReference) {
   const groupFile = path.join(captureRoot, 'template-groups.json');
   const templateReport = receipt.templateGroups?.report === 'template-groups.json' && fs.existsSync(groupFile)
     ? JSON.parse(fs.readFileSync(groupFile, 'utf8')) : null;
-  const captureCoverage = captureCoverageFindings(receipt, templateReport);
+  const captureCoverage = captureCoverageFindings(receipt, templateReport, measuredCheck);
+  measuredCheck('route_folded');
+  measuredCheck('source_device_documents');
   for (const finding of captureCoverage) report(finding);
   for (const folded of foldedRoutes(captureRoot)) report({ stage: 'capture', check: 'route_folded', owner_repo: compareClient.owner_repo, subject: 'route_folded', evidence: folded, route: folded.route });
   for (const { route, severity, subject, evidence } of sourceDeviceDocuments(captureRoot)) report({ stage: 'capture', check: 'source_device_documents', owner_repo: compareClient.owner_repo, subject, evidence, route, severity });
@@ -780,8 +789,11 @@ async function measureImport(args, getClient, freezeReference) {
   const withSourceRoute = (finding) => ({ ...finding, source_route: sourceRoutes.get(finding.route) ?? finding.route });
   const reportFile = findReport(path.join(args.site, 'wp-content', 'static-site-importer'));
   let importReport;
-  if (!reportFile) report({ stage: 'import', check: 'import_report', measured: false, subject: 'import-report.json', evidence: 'No import-report.json in the imported site' });
-  else {
+  if (!reportFile) {
+    report({ stage: 'import', check: 'import_report', measured: false, subject: 'import-report.json', evidence: 'No import-report.json in the imported site' });
+    unavailable('import_report');
+    unavailable('owner_metadata');
+  } else {
     const imported = importReport = JSON.parse(fs.readFileSync(reportFile, 'utf8'));
     measuredCheck('import_report');
     const receiptFile = path.join(path.dirname(reportFile), 'materialization-receipt.json');
@@ -890,12 +902,17 @@ async function measureImport(args, getClient, freezeReference) {
   // import with a page it was not given: its pixel scores measure the capture,
   // which this drift finding owns, not the materializer.
   const measured = visualCells(capture, visualRoutes, parity, args.url);
-  const drift = referenceDrift(capture, args.url).filter(({ route }) => !measured.gated.includes(route));
+  let driftObserved = false;
+  const drift = referenceDrift(capture, args.url, (route, width) => {
+    if (!measured.gated.includes(route) && scopedVisual(route, width)) driftObserved = true;
+  }).filter(({ route }) => !measured.gated.includes(route));
+  if (driftObserved) measuredCheck('capture_reference_drift');
+  else unavailable('capture_reference_drift');
   const drifted = new Set(drift.map(({ route, width }) => `${route}@${width}`));
   for (const { route, width, subject, evidence } of drift) report({ stage: 'capture', check: 'capture_reference_drift', owner_repo: compareClient.owner_repo, subject, evidence, route, width });
   const unexported = !wholeVisual ? [] : unexportedRoutes(captureRoutes(captureRoot), parity, args.url, captureCoverage, measured.reference);
-  if (parity && !unexported.length && wholeVisual) measuredCheck('capture_route_unexported');
-  if (!wholeVisual && args.inherit) coverage.push(...(args.inherit.coverage || []).filter(({ check }) => check === 'capture_route_unexported'));
+  if (wholeVisual && parity && !unexported.length) measuredCheck('capture_route_unexported');
+  else unavailable('capture_route_unexported');
   if (unexported.length) report({ stage: 'capture', check: 'capture_route_unexported', measured: false, subject: 'portable_site', evidence: { routes: unexported, held: captureRoutes(captureRoot).length } });
   // A capture freezes reference evidence for a sample of its routes (the
   // capture's --reference-sample; default 1, the homepage, as Studio
@@ -909,6 +926,7 @@ async function measureImport(args, getClient, freezeReference) {
   }
 
   if (visual.length && visual.every((cell) => cell.verified && !drifted.has(`${cell.route}@${cell.width}`))) measuredCheck('visual_parity');
+  else unavailable('visual_parity');
   if (measured.reference) {
     const identity = createHash('sha256').update(JSON.stringify([receipt, measured.reference])).digest('hex');
     for (const cell of visual) cell.capture_identity = identity;
@@ -946,19 +964,17 @@ async function measureImport(args, getClient, freezeReference) {
     performance.routes = weight.routes;
     for (const finding of weight.findings) report(finding);
     if (!weight.findings.some((f) => f.measured === false)) cover({ check: 'page_weight', status: 'measured' });
+    else unavailable('page_weight', cover);
   });
   const time = importTimeFindings(args.site);
   performance.import = time.time;
   for (const finding of time.findings) report(finding);
-  // A run from an importer before #3824 skips page_compile and peak_memory
-  // (noted in performance.import.skipped); they are not measured, nor unmeasured.
-  if (time.time) {
-    measuredCheck('import_wall');
-    measuredCheck('compose_step');
-    if (time.time.run.step_timings.materialize.length) measuredCheck('materialize_step');
-    if (time.time.page_compile) measuredCheck('page_compile');
-    if (time.time.peak_memory_bytes) measuredCheck('peak_memory');
-  }
+  // Older receipts can lack step, page compile or peak memory observations.
+  for (const [check, observed] of [
+    ['import_wall', time.time], ['compose_step', time.time],
+    ['materialize_step', time.time?.run.step_timings.materialize.length],
+    ['page_compile', time.time?.page_compile], ['peak_memory', time.time?.peak_memory_bytes],
+  ]) (observed ? measuredCheck : unavailable)(check);
   timings.performance = Date.now() - mark; mark = Date.now();
   const editorNotApplicable = [];
   const editorInputs = [args['wp-url'], args.site, args['wp-cli']];
@@ -976,8 +992,10 @@ async function measureImport(args, getClient, freezeReference) {
       onThemeError: (error, routes) => { themeFailure = { error, routes }; },
     });
     if (inspect && pages.length) cover({ check: 'editor', status: 'measured' });
-    else if (inspect && wholeSite('editor', 'block_duplicated_content')) report({ stage: 'editability', check: 'editor', measured: false, subject: 'block_editor', evidence: 'No published pages to inspect' });
-    else if (inspect) cover({ check: 'editor', status: 'unmeasured', reason: 'No published page among the selected cells at 1440px' });
+    else if (inspect && wholeSite('editor', 'block_duplicated_content')) {
+      report({ stage: 'editability', check: 'editor', measured: false, subject: 'block_editor', evidence: 'No published pages to inspect' });
+      unavailable('editor', cover);
+    } else if (inspect) cover({ check: 'editor', status: 'unmeasured', reason: 'No published page among the selected cells at 1440px' });
     if (!themeFailure && runs('theme_checks')) cover({ check: 'theme_checks', status: 'measured' });
     const tally = (list, key) => list.reduce((m, b) => m.set(key(b), (m.get(key(b)) || 0) + 1), new Map());
     for (const { route, blocks, duplicates, wrapperRedundancy, not_applicable: skipped } of inspect ? pages : []) {
@@ -1003,7 +1021,10 @@ async function measureImport(args, getClient, freezeReference) {
       for (const finding of duplicatedContentFindings(duplicates, sourceRoute, [...findings.values()])) report({ ...finding, ...cell });
     }
     if (inspect) for (const finding of templateInvalidBlockFindings(pages)) report(finding);
-    if (inspect && pages.length && pages.every(({ duplicates }) => duplicates && !duplicates.error)) cover({ check: 'block_duplicated_content', status: 'measured' });
+    if (inspect) {
+      if (pages.length && pages.every(({ duplicates }) => duplicates && !duplicates.error)) cover({ check: 'block_duplicated_content', status: 'measured' });
+      else unavailable('block_duplicated_content', cover);
+    }
     if (themeFailure) await runCheck({ stage: 'theme', check: 'theme_checks', subject: 'site_editor' }, 'editor', async (report, cover) => {
       await editorPages(...editorInputs, (finding) => report(withSourceRoute({ measurement: 'theme_checks', ...finding })), ...editorScope, { themeOnlyRoutes: themeFailure.routes });
       cover({ check: 'theme_checks', status: 'measured' });
@@ -1066,6 +1087,7 @@ async function measureImport(args, getClient, freezeReference) {
     const tabs = await capturedTabsFindings({ wpUrl: args['wp-url'], captureRoot, receipt, routes, routeForUrl, importedRoutes });
     for (const finding of tabs.findings) report(finding);
     if (tabs.measured) cover({ check: 'tabs_do_not_switch', status: 'measured', ...(tabs.notJudged.length ? { not_judged: tabs.notJudged } : {}) });
+    else unavailable('tabs_do_not_switch', cover);
   }, { browser: true });
   timings.captured_tabs = Date.now() - mark; mark = Date.now();
   // Captured popups and menus (captured-popups.mjs), clicked for the same reason.
@@ -1074,6 +1096,7 @@ async function measureImport(args, getClient, freezeReference) {
     const popups = await capturedPopupsFindings({ wpUrl: args['wp-url'], captureRoot, routes, importedRoutes, inScope });
     for (const finding of popups.findings) report(finding);
     if (popups.measured) cover({ check: 'popup_does_not_open', status: 'measured', ...popups.coverage });
+    else unavailable('popup_does_not_open', cover);
   }, { browser: true });
   timings.captured_popups = Date.now() - mark;
   for (const retry of retries) await retry();
@@ -1085,13 +1108,25 @@ async function measureImport(args, getClient, freezeReference) {
   const derivedPages = derivedRoutes.filter((route) => importedRoutes.has(route) || ownerRoutes.includes(route)).map((route) => ({ route,
     checks: ['source_device_documents', ...(ownerRoutes.includes(route) ? ['owner_metadata'] : []), ...(authored.has(route) ? ['authoring_parity'] : [])] }));
 
+  // Scope resolution and shared probes can read inputs for other checks. Only
+  // the selected checks may claim coverage for this evaluation.
+  const selectedCoverage = coverage.filter(({ check }) => runs(check));
   const measuredList = [...findings.values()].sort((a, b) => a.signature.localeCompare(b.signature));
 
   // `host`: pixel scores are comparable only between evaluations on one host;
   // an acceptance gate elsewhere re-measures its base beside the candidate.
-  let result = { timings_ms: timings, ...(retries.length ? { check_attempts: checkAttempts } : {}), authoring_parity_evidence: authoring, editor_not_applicable: editorNotApplicable, purchase_flow_evidence: purchase, schema: 'import-loop/findings/v2', capture_digest: captureDigest, rendered_digests: renderedDigests, host: os.hostname(), url: args.url, site: args.site, wp_url: args['wp-url'], routes: [...new Set([...routes, ...visualRoutes])], derived_routes: derivedPages, widths: WIDTHS, import_report: reportFile, performance, verdict: measuredList.some((f) => f.severity === 'blocker') ? 'findings' : 'accepted', findings: measuredList, coverage, visual, parity_command: compareCommand, compare_routes: compareRoutes, served_digests: servedDigests };
+  let result = { timings_ms: timings, ...(retries.length ? { check_attempts: checkAttempts } : {}), authoring_parity_evidence: authoring, editor_not_applicable: editorNotApplicable, purchase_flow_evidence: purchase, schema: 'import-loop/findings/v2', capture_digest: captureDigest, rendered_digests: renderedDigests, host: os.hostname(), url: args.url, site: args.site, wp_url: args['wp-url'], routes: [...new Set([...routes, ...visualRoutes])], derived_routes: derivedPages, widths: WIDTHS, import_report: reportFile, performance, verdict: measuredList.some((f) => f.severity === 'blocker') ? 'findings' : 'accepted', findings: measuredList, coverage: selectedCoverage, visual, parity_command: compareCommand, compare_routes: compareRoutes, served_digests: servedDigests };
   const measuredResult = result;
-  if (args.inherit && scope) result = inheritRoutes(args.inherit, result, allRoutes, scopedCell, scopedVisual);
+  if (args.inherit && scope) {
+    result = inheritRoutes(args.inherit, result, allRoutes, scopedCell, scopedVisual);
+    if (!wholeVisual) {
+      const held = (args.inherit.coverage || []).filter(({ check }) => check === 'capture_route_unexported');
+      if (held.length) result.coverage = [...result.coverage.filter(({ check }) => check !== 'capture_route_unexported'), ...held];
+    }
+    if (runs('visual_parity') && !result.coverage.some(({ check }) => check === 'visual_parity')) {
+      unavailable('visual_parity', (entry) => result.coverage.push(entry));
+    }
+  }
   const list = result.findings;
   result.progress = compareImports(previous, result).blockers;
   const findingsPath = path.join(args.out, 'findings.json');

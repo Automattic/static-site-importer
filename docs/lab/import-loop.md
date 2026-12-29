@@ -1548,8 +1548,11 @@ from the target exception. A new finding is allowed where the base had a
 measurement gap, or when its measurement (`measurement` or, if absent,
 `check`) appears in neither base findings nor base coverage of any status.
 The tools gate lists findings from previously unknown measurements as
-`newly_measured` in its verdict. New measurement gaps still fail, including
-for previously unknown measurements, and measured coverage cannot be lost.
+`newly_measured` in its verdict. Evaluations record coverage for selected
+measurements even when they have no findings. Supplemental `unmeasured`
+entries identify known checks without adding acceptance gaps to older baselines.
+New gap findings still fail, including for previously unknown measurements,
+and measured coverage cannot be lost.
 A candidate cannot replace a base measurement
 with not-applicable coverage; it may replace a base not-applicable entry whose
 reason is not structural (a legacy string) with a structural one for the same

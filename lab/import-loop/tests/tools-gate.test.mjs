@@ -212,6 +212,7 @@ for (const [name, before, after, differences, newlyMeasured, signature] of [
   ['an unknown measurement is reported, even under a known finding check', evaluation([failure]), evaluation([failure, grouped]), [], [grouped]],
   ['measured coverage makes a measurement known', evaluation([], [{ check: fresh.check, status: 'measured' }]), evaluation([fresh], [{ check: fresh.check, status: 'measured' }]), [knownNew], []],
   ['not-applicable coverage makes a measurement known', evaluation([], [{ ...na, check: fresh.check }]), evaluation([fresh]), [knownNew], []],
+  ['unmeasured coverage makes a measurement known without granting a gap', evaluation([], [{ check: fresh.check, status: 'unmeasured' }]), evaluation([fresh]), [knownNew], []],
   ['a measured finding makes its measurement known', evaluation([{ ...grouped, signature: 'existing' }]), evaluation([{ ...grouped, signature: 'existing' }, fresh]), [knownNew], []],
   ['an unmeasured finding makes its measurement known outside its cells', evaluation([{ ...gap, measurement: fresh.check, occurrences: [{ route: '/other' }] }]), evaluation([fresh]), [knownNew], []],
   ['new measurements do not excuse lost coverage', evaluation([], [{ check: failure.check, status: 'measured' }]), evaluation([fresh]), [`${failure.check}: lost measured coverage`], [fresh]],
@@ -407,6 +408,7 @@ export const frontPageOnly = () => ({ pages: 1 });
 export async function authoringListing() { log('listing'); if (state().listing) throw new Error(state().listing); return { findings: [], measured: true, listings: 0 }; }`,
     'commerce.mjs': `export async function purchaseFlow() { log('purchase'); if (state().purchase) throw new Error(state().purchase); return { status: 'not_applicable', reason: { woocommerce_active: false } }; }
 export const purchaseFlowFinding = () => null;`,
+    'wordpress.mjs': `export const wordpressRunner = () => () => JSON.stringify({ blogname: 'Page' });`,
     'rendered-digests.mjs': 'export const renderedDigests = async () => ({});',
     'playwright.mjs': `export const installChromium = () => {}, assertClientBrowser = () => {}, installClient = () => 'client', rethrowMissingBrowser = () => {};
 export const clientCommand = (...args) => [process.execPath, ${JSON.stringify(client)}, ...args];`,
@@ -544,6 +546,45 @@ test('tools gate: an unmeasured target is evaluated on its own check and cells, 
     imported(about);
     assert.deepEqual(held({ authoring: 'siblings' }), [['/', '/about/'], []], 'the import does not hold it');
   });
+});
+
+test('a clean evaluation records coverage even when checks report nothing', async (t) => {
+  const { full, write } = await servedPass(t);
+  write('pass/site/.studio-import/receipt.log', JSON.stringify({
+    schema: 'static-site-importer/import-cli-receipt/v1', status: 'completed', response: { success: true, artifact_run: {
+      state: 'completed', progress: { phase: 'completed', page_count: 2 }, phase_timings: { compose_seconds: 0.1 },
+    } },
+  }) + '\n');
+  const clean = full({});
+  assert.deepEqual(clean.findings, []);
+  // Inventory of measurement IDs, not the individual findings they can emit.
+  const expected = {
+    authoring_parity: 'measured', block_duplicated_content: 'measured',
+    capture_interactions_incomplete: 'measured', capture_reference_drift: 'unmeasured',
+    capture_route_unexported: 'measured', capture_routes_absent: 'measured',
+    capture_routes_missing: 'measured', capture_routes_omitted: 'measured', capture_routes_uncompared: 'measured',
+    commerce_scorecard_purchase_flow: 'not_applicable', compose_step: 'measured', editor: 'measured',
+    import_report: 'measured', import_wall: 'measured', listing_new_post: 'measured', materialize_step: 'unmeasured',
+    owner_metadata: 'measured', page_compile: 'unmeasured', page_weight: 'measured', peak_memory: 'unmeasured',
+    popup_does_not_open: 'measured', route_folded: 'measured', source_device_documents: 'measured',
+    tabs_do_not_switch: 'unmeasured', theme_checks: 'measured', visual_parity: 'measured',
+  };
+  assert.deepEqual(Object.fromEntries(clean.coverage.map(({ check, status }) => [check, status])), expected);
+  assert.equal(clean.coverage.length, Object.keys(expected).length);
+  const legacy = { ...clean, coverage: clean.coverage.filter(({ check }) => check === 'commerce_scorecard_purchase_flow') };
+  assert.deepEqual(compareToolsCorpus(legacy, clean), []);
+  for (const check of ['capture_routes_omitted', 'capture_routes_uncompared']) {
+    assert.match(compareToolsCorpus(clean, { ...clean, findings: [{ ...fresh, check }] })[0], /without a base measurement gap/);
+  }
+  const scoped = full({}, [{ check: 'page_weight', cells: [{ route: '/about/', width: 1440 }] }]);
+  assert.deepEqual(scoped.coverage, [{ check: 'page_weight', status: 'measured' }]);
+  const failed = full({ listing: 'publish failed' });
+  assert.equal(failed.coverage.find(({ check }) => check === 'listing_new_post')?.status, 'unmeasured');
+  assert.ok(failed.findings.some(({ check, measured }) => check === 'listing_new_post' && measured === false));
+  // Findings exercised by the fixture must have a corresponding clean entry.
+  for (const state of [failed, full({ authoring: 'fails', purchase: 'no store', down: '/tag/about/', compare: '/about/@768', editor: '/tag/about/', theme: 'no Site Editor' })]) {
+    for (const finding of state.findings) assert.ok(Object.hasOwn(expected, finding.measurement || finding.check), finding.check);
+  }
 });
 
 test('route export coverage measures past discovery-only template omissions', async (t) => {
