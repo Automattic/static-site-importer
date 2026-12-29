@@ -65,6 +65,7 @@ $static_site_importer_includes = array(
 	'class-static-site-importer-classic-theme-projection.php',
 	'class-static-site-importer-capture-evidence.php',
 	'class-static-site-importer-client-script-policy-report.php',
+	'class-static-site-importer-embedded-document.php',
 	'class-static-site-importer-client-script-policy.php',
 	'class-static-site-importer-document.php',
 	'class-static-site-importer-ip-classifier.php',

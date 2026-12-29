@@ -109,6 +109,8 @@ A producer that captures one document per device keeps each device stylesheet in
 
 The client-script policy keeps exactly these two scripts when their bodies match an accepted producer template in `Static_Site_Importer_Client_Script_Policy` byte for byte (a stylesheet's `data-blocks-engine-capture-device-style` marker is the space-separated list of device keys it serves) and the embedded data passes its allowlist (the body script's default document key must be one of its roots); every other script, including any other body under these markers, is dropped like any imported code.
 
+It also keeps `website/embedded-documents/<sha256>.html` untouched when the name is the hash of the bytes and the installed Blocks Engine stores these documents as plain text, serving them only under a `Content-Security-Policy: sandbox` header. Their scripts then never run on the site's origin. Any other file is filtered as usual.
+
 Two template forms are accepted:
 
 | Form | Producer | Selection script activation | Body script |
