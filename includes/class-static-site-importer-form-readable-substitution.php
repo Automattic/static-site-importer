@@ -2910,7 +2910,7 @@ class Static_Site_Importer_Form_Readable_Substitution {
 	 * @param string              $html  Source label content.
 	 */
 	private static function with_label_markup( array $field, string $html ): array {
-		if ( ( false === stripos( $html, '<a ' ) && false === stripos( $html, '<span ' ) ) || ! class_exists( 'DOMDocument' ) ) {
+		if ( ! str_contains( $html, '<' ) || ! class_exists( 'DOMDocument' ) ) {
 			return $field;
 		}
 		$doc      = new DOMDocument();
@@ -2991,7 +2991,7 @@ class Static_Site_Importer_Form_Readable_Substitution {
 	}
 
 	/**
-	 * The provider rich-text format of a source link or styled span.
+	 * The provider rich-text format of a source link, emphasis or styled span.
 	 *
 	 * RichText keeps a `<mark>` but no bare span. The producer states a styled
 	 * span's own paint, and the marker its stylesheet rules select, inline.
@@ -3008,7 +3008,13 @@ class Static_Site_Importer_Form_Readable_Substitution {
 			return array( '<a href="' . esc_attr( $href ) . '"' . ( '_blank' === $element->getAttribute( 'target' ) ? ' target="_blank"' : '' ) . '>', '</a>' );
 		}
 		$style = trim( $element->getAttribute( 'style' ) );
-		if ( 'span' !== $tag || ! str_contains( $style, '--blocks-engine-richtext-marker:' ) ) {
+		if ( ! str_contains( $style, '--blocks-engine-richtext-marker:' ) ) {
+			$style = self::label_text_style( $style );
+		}
+		if ( in_array( $tag, array( 'em', 'strong', 'i', 'b', 'small', 'sub', 'sup' ), true ) ) {
+			return array( '<' . $tag . ( '' === $style ? '' : ' style="' . esc_attr( $style ) . '"' ) . '>', '</' . $tag . '>' );
+		}
+		if ( 'span' !== $tag || '' === $style ) {
 			return null;
 		}
 		$class = trim( $element->getAttribute( 'class' ) . ( 1 === preg_match( '/(?:^|;)\s*color\s*:/i', $style ) ? ' has-inline-color' : '' ) );
@@ -3023,6 +3029,18 @@ class Static_Site_Importer_Form_Readable_Substitution {
 	/** Label text as RichText saves it: the provider stores quotes as written with each submission. */
 	private static function label_html( string $text ): string {
 		return htmlspecialchars( $text, ENT_NOQUOTES | ENT_HTML5, 'UTF-8' );
+	}
+
+	/** The text paint of a label's inline style; layout and markers stay out. */
+	private static function label_text_style( string $style ): string {
+		$kept = array();
+		foreach ( explode( ';', $style ) as $declaration ) {
+			list( $property, $value ) = array_map( 'trim', explode( ':', $declaration, 2 ) + array( 1 => '' ) );
+			if ( in_array( strtolower( $property ), array( 'color', 'font-size', 'font-style', 'font-weight', 'letter-spacing', 'text-decoration', 'text-transform' ), true ) && 1 === preg_match( '/^[\w\s#%.,()+*\/-]+$/D', $value ) && 1 !== preg_match( '/url\s*\(/i', $value ) ) {
+				$kept[] = strtolower( $property ) . ':' . $value;
+			}
+		}
+		return implode( ';', $kept );
 	}
 
 	/** Insert visible description copy immediately after the provider caption. */

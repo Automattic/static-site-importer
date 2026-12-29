@@ -22,6 +22,7 @@ $html  = '<!doctype html><html><head>' . $style . '</head><body><form method="po
 	. '<label for="c"><span class="all">City</span></label><input id="c" name="c">'
 	. '<label for="z">Postcode <span>(plain)</span></label><input id="z" name="z">'
 	. '<label for="s">Street <span class="hint">(home)</span> <span aria-hidden="true">*</span></label><input id="s" name="s">'
+	. '<label for="t">Town <em>or city</em></label><input id="t" name="t">'
 	. '<button type="submit">Send</button></form></body></html>';
 
 $compiled  = ( new ArtifactCompiler() )->compile( array( 'entrypoint' => 'index.html', 'files' => array( 'index.html' => $html ) ) )->toArray();
@@ -41,6 +42,7 @@ $expected = array(
 	'City',
 	'Postcode (plain)',
 	'Street <mark>(home)</mark> <span class="grunion-label-required" aria-hidden="true">*</span>',
+	'Town <em>or city</em>',
 );
 // Each styled run is a native inline colour format that states the source paint.
 $labels = preg_replace_callback(

@@ -178,7 +178,7 @@ class Static_Site_Importer_Form_Presentation_Overlay {
 				'destinations' => array(),
 			);
 			foreach ( $destinations as $destination ) {
-				if ( ! is_array( $destination ) || ! self::has_only_keys( $destination, array( 'role', 'selector', 'checked', 'properties', 'aliases', 'resets', 'priority' ) ) || ( isset( $destination['checked'] ) && ( ! is_string( $destination['checked'] ) || ! self::safe_selector( $destination['checked'], $map['scope'] ) ) ) || ! in_array( $destination['priority'] ?? '', array( '', 'important' ), true ) || ! in_array( $destination['role'] ?? null, array( 'control', 'control_box', 'label', 'required_marker', 'control_container' ), true ) || ! is_string( $destination['selector'] ?? null ) || ! self::safe_selector( $destination['selector'], $map['scope'] ) || ! is_array( $destination['properties'] ?? null ) || ! array_is_list( $destination['properties'] ) || ( empty( $destination['properties'] ) && empty( $destination['resets'] ) ) || count( $destination['properties'] ) > count( self::presentation_property_map() ) || array_diff( $destination['properties'], array_keys( self::presentation_property_map() ) ) || ! self::safe_presentation_aliases( $destination['aliases'] ?? array(), $destination['properties'] ) || ! self::safe_presentation_resets( $destination['resets'] ?? array() ) ) {
+				if ( ! is_array( $destination ) || ! self::has_only_keys( $destination, array( 'role', 'selector', 'checked', 'properties', 'aliases', 'resets', 'priority', 'dropdown' ) ) || ! in_array( $destination['dropdown'] ?? true, array( true ), true ) || ( isset( $destination['checked'] ) && ( ! is_string( $destination['checked'] ) || ! self::safe_selector( $destination['checked'], $map['scope'] ) ) ) || ! in_array( $destination['priority'] ?? '', array( '', 'important' ), true ) || ! in_array( $destination['role'] ?? null, array( 'control', 'control_box', 'label', 'required_marker', 'control_container' ), true ) || ! is_string( $destination['selector'] ?? null ) || ! self::safe_selector( $destination['selector'], $map['scope'] ) || ! is_array( $destination['properties'] ?? null ) || ! array_is_list( $destination['properties'] ) || ( empty( $destination['properties'] ) && empty( $destination['resets'] ) ) || count( $destination['properties'] ) > count( self::presentation_property_map() ) || array_diff( $destination['properties'], array_keys( self::presentation_property_map() ) ) || ! self::safe_presentation_aliases( $destination['aliases'] ?? array(), $destination['properties'] ) || ! self::safe_presentation_resets( $destination['resets'] ?? array() ) ) {
 					return array( 'error' => 'provider presentation target map contains an unsafe destination.' );
 				}
 				$clean['destinations'][] = array_filter( array(
@@ -189,6 +189,7 @@ class Static_Site_Importer_Form_Presentation_Overlay {
 					'aliases'    => empty( $destination['aliases'] ) ? null : $destination['aliases'],
 					'resets'     => empty( $destination['resets'] ) ? null : $destination['resets'],
 					'priority'   => $destination['priority'] ?? null,
+					'dropdown'   => $destination['dropdown'] ?? null,
 				), static fn( $value ): bool => null !== $value );
 			}
 			$seen_presentations[ $target['index'] ] = true;
@@ -2012,11 +2013,14 @@ class Static_Site_Importer_Form_Presentation_Overlay {
 				$rules[] = null === $condition || $state ? $rule : self::conditional_rule( $condition, $rule );
 			}
 			$operations[] = self::presentation_operation( $index, $role, $destination['selector'], null !== $condition && ! $state );
-			// A select restored to its native appearance draws its own chevron;
-			// the provider's decorative chevron inside the same hook then hides.
+			// A select that draws its own arrow, native or painted, replaces the
+			// provider's decorative chevron inside the same hook. The editor's
+			// toggle is not a select, so only a painted arrow shows there.
 			$dropdown_reset = self::grammar()['dropdown_icon_rule'] ?? '';
-			if ( '' !== $dropdown_reset && str_ends_with( $destination['selector'], ' select' ) && preg_grep( '/^appearance:auto(?:!important)?$/', $declarations ) ) {
-				$icon    = self::surface_selector( $prefix, self::authoritative_presentation_selector( substr( $destination['selector'], 0, -strlen( ' select' ) ) ) ) . $dropdown_reset;
+			$is_select      = str_ends_with( $destination['selector'], ' select' );
+			if ( '' !== $dropdown_reset && ( ( $is_select && preg_grep( '/^appearance:auto(?:!important)?$/', $declarations ) ) || ( isset( $destination['dropdown'] ) && self::paints_own_arrow( $source_declarations ) ) ) ) {
+				$hook    = $is_select ? substr( $destination['selector'], 0, -strlen( ' select' ) ) : $destination['selector'];
+				$icon    = self::surface_selector( $prefix, self::authoritative_presentation_selector( $hook ) ) . $dropdown_reset;
 				$rules[] = null === $condition || $state ? $icon : self::conditional_rule( $condition, $icon );
 			}
 		}
@@ -2045,6 +2049,20 @@ class Static_Site_Importer_Form_Presentation_Overlay {
 		if ( array_diff( array_keys( $styles ), $represented, self::positioned_control_only_presentation_property_keys() ) ) {
 			$losses[] = self::presentation_loss( 'provider_structure_mismatch', $index, $role );
 		}
+	}
+
+	/**
+	 * Whether a select hides its native arrow and paints an image once in its place.
+	 *
+	 * An image that repeats fills the box, so it is no arrow.
+	 *
+	 * @param array<int,string> $declarations Emitted source declarations.
+	 */
+	private static function paints_own_arrow( array $declarations ): bool {
+		$paint = implode( ';', array_filter( $declarations, static fn( string $declaration ): bool => str_starts_with( $declaration, 'background' ) ) );
+		return in_array( 'appearance:none', $declarations, true )
+			&& 1 === preg_match( '/(?:url|gradient)\(/i', $paint )
+			&& str_contains( $paint, 'no-repeat' );
 	}
 
 	/** The blockified inner display type a submit link takes from its source button. */

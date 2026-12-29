@@ -262,7 +262,7 @@ const corpusCaptures = (corpus) => fs.readdirSync(corpus).sort().flatMap((site) 
 
 // Compare both evaluations of each single materialization before deleting it.
 // Use the same output path on both runs: it is part of some check evidence.
-// The base tree's evaluations of a corpus site are shared by every gate with
+// The base tree's first evaluation of a corpus site is shared by gates with
 // the same base tools, transformer, importer release and capture, as each one
 // imports the same frozen capture the same way (evaluation-cache.mjs). A
 // passing verdict on a pass (`findings`) is kept beside its evaluation, and a
@@ -340,16 +340,12 @@ export async function toolsGate({ base, candidate, corpus, sites, transformer, z
     const replayed = await replay('tools', { corpus, sites, 'blocks-engine': transformer, 'ssi-zip': zip, jobs: '1', ...(replayOut ? { out: replayOut, 'keep-failures': true } : {}) }, ({ site: name, capture, wp, url, sourceUrl, dir, env, clientEntry }) => {
       const args = inputs({ capture, site: wp, url, sourceUrl, dir, wp: STUDIO_WP });
       const shared = baseEvaluations(corpus, cacheKey([imports, captureIdentity(capture)]));
-      // The base tree's nth evaluation of this site, once per shared key.
-      const baseRun = (n) => {
-        const file = path.join(shared, `${name}.${n}.json`);
-        const known = readCached(file);
-        if (known) return known;
-        const result = evaluate(pinned, args, env, { clientEntry });
-        writeCached(file, result);
-        return result;
-      };
-      const before = baseRun(1);
+      const file = path.join(shared, `${name}.1.json`);
+      let before = readCached(file);
+      if (!before) {
+        before = evaluate(pinned, args, env, { clientEntry });
+        writeCached(file, before);
+      }
       const after = evaluate(tree, args, env, { clientEntry });
       const differences = allowed.reduce((left, target) => {
         const kept = measuredTargetDifferences(before, after, target).differences;
@@ -359,7 +355,8 @@ export async function toolsGate({ base, candidate, corpus, sites, transformer, z
       // A finding near its threshold can appear in one evaluation and not the next.
       // Evaluate each side again: a difference counts only when it holds for
       // both candidate runs against both base runs (classifyToolsDifferences).
-      const again = baseRun(2);
+      // The cached base may have measured a different import; retry on this one.
+      const again = evaluate(pinned, args, env, { clientEntry });
       const afterAgain = evaluate(tree, args, env, { clientEntry });
       return classifyToolsDifferences(differences, { before, again, after, afterAgain });
     });

@@ -43,6 +43,27 @@ foreach ( $cases as $name => list( $image, $painted ) ) {
 	$checks[ $name . ( $painted ? ' is painted' : ' is left out' ) ] = $painted ? $matched : ! str_contains( $styled['css'], 'url(' );
 	$checks[ $name . ' overlay validates' ] = null !== Static_Site_Importer_Form_Presentation_Overlay::validate_overlay( $styled );
 }
+// A select's own arrow, whatever paints it, replaces the provider's chevron on
+// the page and on the editor's dropdown toggle. Where the select paints none,
+// or only fills its box, the provider's chevron stays.
+$chevron_reset = '/\.ssi-form__[a-z][a-z0-9-]*_[0-9]+__control-1 \.jetpack-field-dropdown__icon\{display:none\}/';
+$gradients     = 'linear-gradient(45deg,transparent 50%,#456 50%) right 16px center/5px 5px no-repeat,linear-gradient(135deg,#456 50%,transparent 50%) right 11px center/5px 5px no-repeat,#fff';
+$cases         = array(
+	'gradient arrow'        => array( 'appearance:none; background:' . $gradients . ';', 1, 1 ),
+	'image arrow'           => array( 'appearance:none; background-image:url("data:image/svg+xml,' . rawurlencode( $arrow ) . '"); background-repeat:no-repeat;', 1, 1 ),
+	'unsafe image arrow'    => array( 'appearance:none; background-image:' . $cases['script arrow'][0] . '; background-repeat:no-repeat;', 0, 0 ),
+	'native arrow'          => array( 'appearance:auto;', 1, 0 ),
+	'native arrow and icon' => array( 'appearance:auto; background:' . $gradients . ';', 1, 0 ),
+	'no arrow'              => array( 'appearance:none; background:#fff;', 0, 0 ),
+	'gradient fill'         => array( 'appearance:none; background:linear-gradient(#fff,#eee);', 0, 0 ),
+);
+foreach ( $cases as $name => list( $style, $front, $editor ) ) {
+	$styled = $seed( str_replace( 'appearance:auto;', $style, $fixture ) )[1]['provider_layout_overlay_css'];
+
+	$checks[ $name . ' on the page' ]      = $front === preg_match_all( $chevron_reset, $styled['css'] );
+	$checks[ $name . ' in the editor' ]    = $editor === preg_match_all( $chevron_reset, $styled['editor_css'] );
+	$checks[ $name . ' overlay validates' ] = null !== Static_Site_Importer_Form_Presentation_Overlay::validate_overlay( $styled );
+}
 // A flex or grid select fills its field: Jetpack's box around it holds one
 // child, which the source's own display would shrink to the longest option.
 foreach ( array( 'flex' => 'block', 'inline-flex' => 'inline-block', 'grid' => 'block' ) as $display => $box ) {
