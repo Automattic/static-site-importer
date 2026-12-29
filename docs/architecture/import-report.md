@@ -80,6 +80,8 @@ The host-facing `import_report_summary` keeps `quality_pass` and the ordered `fa
 
 `compact_summary` (`static-site-importer/import-metrics/v1`) carries `loss_class_summary` (every class), `loss_count` and `loss_counts` (classes whose acceptability is `accepted_reported_loss` or `unacceptable_imported_output_defect`), and `omitted_page_count`. Its `diagnostics` list keeps `code`, `location`, `url`, `path`, `value` and `metrics` along with the classification fields.
 
+`removed_script_count` counts `<script>` elements removed by the client script policy, so two pages loading the same script count as two removals. It includes `unproven_dynamic` rows, even those typed as `asset`, but excludes removed script files, preload and modulepreload links, quarantined JSON data scripts, and unreadable documents. The value is `0` when a policy result records no script removals and `null` when there is no policy result.
+
 The list holds at most 50 rows. When the report has more, rows are kept by tier: imported-output defects, then accepted reported losses, then acceptable conversions and preservations, in report order within each tier. Kept rows are emitted in report order.
 
 `php tests/smoke-site-plan-materializer-admission.php` runs outside WordPress and verifies that Blocks Engine's direct `ArtifactCompiler` output is consumed through `source_reports.wordpress_site_plan` and materialized into the stable receipt contract.

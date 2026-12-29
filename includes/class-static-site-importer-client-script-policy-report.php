@@ -80,6 +80,28 @@ final class Static_Site_Importer_Client_Script_Policy_Report {
 	}
 
 	/**
+	 * Count removed script elements, or return null when no policy result was recorded.
+	 *
+	 * @param mixed $report Persisted client-script policy section, if present.
+	 */
+	public static function removed_script_count( mixed $report ): ?int {
+		if ( ! is_array( $report ) || array() === $report ) {
+			return null;
+		}
+
+		$count = 0;
+		foreach ( $report['dropped'] ?? array() as $row ) {
+			// Local file rows have no src; local script elements always do.
+			$count += match ( $row['class'] ?? null ) {
+				'unproven_dynamic', 'inline', 'remote', 'module', 'telemetry' => 1,
+				'local'                                                       => isset( $row['src'] ) ? 1 : 0,
+				default                                                       => 0,
+			};
+		}
+		return $count;
+	}
+
+	/**
 	 * Persistable array form.
 	 *
 	 * @return array<string,mixed>
