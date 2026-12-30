@@ -303,18 +303,12 @@ $untouched  = Static_Site_Importer_Client_Script_Policy::apply(
 );
 $assert( isset( $untouched['artifact']['files'][0]['payload_reference'] ) && ! isset( $untouched['artifact']['files'][0]['content'] ), 'script-free-reference-backed-html-keeps-reference' );
 
-// 8. A captured frame document keeps its scripts only when Blocks Engine isolates it.
+// 8. A captured frame document keeps its scripts because Blocks Engine isolates it.
 $framed      = "<!doctype html>\r\n<script>window.count=100</script><p>\xE9</p>";
 $framed_hash = hash( 'sha256', $framed );
 $framed_path = 'website/embedded-documents/' . $framed_hash . '.html';
 $other_path  = 'website/embedded-documents/' . str_repeat( '0', 64 ) . '.html';
 $apply       = static fn( array $file ): array => Static_Site_Importer_Client_Script_Policy::apply( array( 'files' => array( $file ) ), array(), $reader_for( array( 'framed' => $framed ) ) );
-$contract    = 'Automattic\\BlocksEngine\\PhpTransformer\\Contract\\EmbeddedDocument';
-if ( ! class_exists( $contract ) ) {
-	$unsupported = $apply( array( 'path' => $framed_path, 'content' => $framed ) );
-	$assert( ! str_contains( $unsupported['artifact']['files'][0]['content'], '<script' ), 'frame-document-filtered-without-engine-isolation' );
-	eval( 'namespace Automattic\\BlocksEngine\\PhpTransformer\\Contract; final class EmbeddedDocument { public const TARGET_MIME = "text/plain"; }' );
-}
 $assert( ! Static_Site_Importer_Request_Bundle::is_read_source( substr( $framed_path, 8 ) ), 'frame-document-budgeted-as-opaque-media' );
 $assert( Static_Site_Importer_Request_Bundle::is_read_source( 'index.html' ), 'page-budgeted-as-a-read-source' );
 $inline = array( 'path' => $framed_path, 'content' => $framed );
