@@ -52,7 +52,7 @@ final class Static_Site_Importer_Jetpack_Form_DOM {
 				'/ \.ssi-source-choice-label--[A-Za-z_][A-Za-z0-9_-]* > \.jetpack-field-option__label-wrapper > \.rich-text$/D' => array( 'div', 'option_label' ),
 				'/ \.ssi-source-choice-label--[A-Za-z_][A-Za-z0-9_-]* > \.jetpack-field-option__label-wrapper > \.required$/D' => array( 'span', 'option_required' ),
 			),
-			'node_selector'      => '/^(?:\.editor-styles-wrapper )?\.' . self::SCOPE . '(?:\.' . self::SCOPE . ')? (?:input)?\.(' . self::NODE . ')(?:-(?:wrap|destination-[a-z][a-z0-9-]{0,31})| > \.wp-block-button__link| > label(?: > \.grunion-label-required)?| > \.grunion-label-required| > input(?:\.jetpack-option__type)?(?::checked|::before)?|:has\(> input:(?:checked|focus-visible)\))?(?:::placeholder)?$/D',
+			'node_selector'      => '/^(?:\.editor-styles-wrapper )?\.' . self::SCOPE . '(?:\.' . self::SCOPE . ')? (?:input)?\.(' . self::NODE . ')(?:-(?:wrap|destination-[a-z][a-z0-9-]{0,31})| > \.wp-block-button__link| > label(?: > \.grunion-label-required)?| > \.grunion-label-required| > input(?:\.jetpack-option__type)?(?::checked|::before)?|:has\(> input:(?:checked|focus-visible)\)| select| \.jetpack-field-dropdown__icon)?(?:::placeholder)?$/D',
 			'dropdown_icon_rule' => ' .jetpack-field-dropdown__icon{display:none}',
 			'reset_properties'   => array( '--jetpack--contact-form--input-height' ),
 			'native_passthrough' => array( ' .ssi-native-control-shell-wrap', ' .wp-block-button.form-button-submit' ),

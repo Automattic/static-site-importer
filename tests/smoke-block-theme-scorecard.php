@@ -109,6 +109,26 @@ try {
 	$sectioned_routes[] = array( 'route' => 'three/index.html', 'post_type' => 'page', 'slug' => 'three', 'post_content' => $own_header( 'Brand' ) );
 	$shell = Static_Site_Importer_Block_Theme_Scorecard::measure( $dir, $sectioned_routes, $sectioned_context )['checks']['shared_shell'];
 	scorecard_assert( 1 === $shell['measured']['retained_shell_areas'], 'Retained headers the bare template renders at top level still count: ' . json_encode( $shell['measured'] ) );
+	// A header built from plain boxes has no landmark tag. The plan names the
+	// pages it kept that header on, and the pages render the same saved menu.
+	$box_header = static fn( string $current, string $attrs = '{"ref":7}', string $tag = 'div' ): string => '<!-- wp:group {"tagName":"' . $tag . '"} --><' . $tag . ' class="wp-block-group"><!-- wp:paragraph {"className":"' . $current . '"} --><p class="' . $current . '"><a href="/">Example</a></p><!-- /wp:paragraph --><!-- wp:navigation ' . $attrs . ' /--></' . $tag . '><!-- /wp:group -->';
+	foreach ( array(
+		'the same menu on two pages' => array( array( $box_header( 'current' ), $box_header( '' ) ), array( 'one.html', 'two.html' ), 'footer-only referenced', 1 ),
+		'one page' => array( array( $box_header( '' ) ), array( 'one.html' ), 'footer-only referenced', 0 ),
+		'a different menu on each page' => array( array( $box_header( '' ), $box_header( '', '{"ref":8}' ) ), array( 'one.html', 'two.html' ), 'footer-only referenced', 0 ),
+		'links that name no saved menu' => array( array( $box_header( '', '{}' ), $box_header( '', '{}' ) ), array( 'one.html', 'two.html' ), 'footer-only referenced', 0 ),
+		'a menu the plan ties to no header' => array( array( $box_header( '' ), $box_header( '' ) ), array(), 'footer-only referenced', 0 ),
+		'a menu in a side column' => array( array( $box_header( '', '{"ref":7}', 'aside' ), $box_header( '', '{"ref":7}', 'aside' ) ), array( 'one.html', 'two.html' ), 'footer-only referenced', 0 ),
+		'a menu beside a shared header part' => array( array( $box_header( '' ), $box_header( '' ) ), array( 'one.html', 'two.html' ), 'good', 0 ),
+	) as $name => list( $contents, $sources, $theme, $retained ) ) {
+		$menu_routes = array();
+		foreach ( $contents as $index => $content ) {
+			$menu_routes[] = array( 'route' => array( 'one.html', 'two.html' )[ $index ], 'post_content' => $content . '<!-- wp:paragraph --><p>Body</p><!-- /wp:paragraph -->' );
+		}
+		$diagnostic = array( 'code' => 'wordpress_site_plan_shell_retained_ambiguous', 'area' => 'header', 'provenance' => array( 'sources' => array_fill_keys( $sources, 'hash' ) ) );
+		$shell      = Static_Site_Importer_Block_Theme_Scorecard::measure( $root . '/' . $theme, $menu_routes, $context + array( 'diagnostics' => array( $diagnostic ) ) )['checks']['shared_shell'];
+		scorecard_assert( $retained === $shell['measured']['retained_shell_areas'] && ( $retained ? 'fail' : 'pass' ) === $shell['status'], 'Retained header, ' . $name . ': ' . json_encode( $shell['measured'] ) );
+	}
 	// Plan evidence exempts only the listed templates and shell areas.
 	$dir = $root . '/shell exclusions'; mkdir( $dir . '/templates', 0777, true ); mkdir( $dir . '/parts' );
 	file_put_contents( $dir . '/templates/index.html', $template );

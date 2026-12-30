@@ -26,6 +26,9 @@ final class Static_Site_Importer_Provider_Form_Runtime_V1 {
 	/** Whether hooks have already been registered in this request. */
 	private static bool $registered = false;
 
+	/** Marks a control, or the label of a choice, that the source disables. */
+	public const DISABLED_CLASS = 'ssi-disabled-control';
+
 	/** Marks a source group framing one provider control and its decoration. */
 	public const CONTROL_FRAME_CLASS = Static_Site_Importer_Form_Fallback_Contract::CONTROL_FRAME_CLASS;
 
@@ -162,6 +165,7 @@ final class Static_Site_Importer_Provider_Form_Runtime_V1 {
 		self::$registered = true;
 		add_filter( 'grunion_contact_form_field_html', array( __CLASS__, 'project_wrapper_classes' ) );
 		add_filter( 'grunion_contact_form_field_html', array( __CLASS__, 'project_choice_values' ), 30 );
+		add_filter( 'grunion_contact_form_field_html', array( __CLASS__, 'project_disabled_controls' ), 30 );
 		add_filter( 'jetpack_contact_form_html', array( __CLASS__, 'project_form_container_scope' ) );
 		add_filter( 'jetpack_contact_form_html', array( __CLASS__, 'project_source_submit_controls' ) );
 		add_filter( 'jetpack_contact_form_html', array( __CLASS__, 'project_control_frames' ) );
@@ -372,7 +376,7 @@ final class Static_Site_Importer_Provider_Form_Runtime_V1 {
 			if ( $selected_count > 1 ) {
 				return '';
 			}
-			$values[] = array( $option['label'], $option['value'], ! empty( $option['selected'] ) );
+			$values[] = array_merge( array( $option['label'], $option['value'], ! empty( $option['selected'] ) ), empty( $option['disabled'] ) ? array() : array( true ) );
 		}
 		if ( array() === $values ) {
 			return '';
@@ -392,6 +396,27 @@ final class Static_Site_Importer_Provider_Form_Runtime_V1 {
 		}
 		// Do not claim preservation if persistence failed.
 		return get_option( $key ) === $values ? 'ssi-choice-ref-' . $hash : '';
+	}
+
+	/** Disable the control of a field, or of one choice, that carries the disabled class. */
+	public static function project_disabled_controls( string $html ): string {
+		if ( ! str_contains( $html, self::DISABLED_CLASS ) ) {
+			return $html;
+		}
+		// Jetpack repeats a field's input and checkbox classes on its wrapper, each with `-wrap`.
+		$tags     = new WP_HTML_Tag_Processor( $html );
+		$field    = false;
+		$in_label = false;
+		while ( $tags->next_tag() ) {
+			if ( true === $tags->has_class( self::DISABLED_CLASS . '-wrap' ) ) {
+				$field = true;
+			} elseif ( 'LABEL' === $tags->get_tag() ) {
+				$in_label = true === $tags->has_class( self::DISABLED_CLASS );
+			} elseif ( ( $field || $in_label ) && in_array( $tags->get_tag(), array( 'BUTTON', 'INPUT', 'SELECT', 'TEXTAREA' ), true ) ) {
+				$tags->set_attribute( 'disabled', true );
+			}
+		}
+		return $tags->get_updated_html();
 	}
 
 	/** Apply the captured native option values and selected state to Jetpack's select. */
@@ -451,8 +476,9 @@ final class Static_Site_Importer_Provider_Form_Runtime_V1 {
 			$opening->remove_with_space( 'value' );
 			$opening->remove_with_space( 'selected' );
 			// Keep the provider's other attributes first and the source pair last.
-			$attrs   = ' value="' . htmlspecialchars( $value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8' ) . '"' . ( $selected ? ' selected="selected"' : '' );
-			$edits[] = array( $start, $length, substr( $opening->get_updated_html(), 0, -1 ) . $attrs . '>' );
+			$disabled = isset( $data[ $ordinal - 1 ][3] ) ? ' disabled="disabled"' : '';
+			$attrs    = ' value="' . htmlspecialchars( $value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8' ) . '"' . ( $selected ? ' selected="selected"' : '' ) . $disabled;
+			$edits[]  = array( $start, $length, substr( $opening->get_updated_html(), 0, -1 ) . $attrs . '>' );
 		}
 		if ( count( $data ) !== $ordinal ) {
 			return $html;
@@ -463,7 +489,7 @@ final class Static_Site_Importer_Provider_Form_Runtime_V1 {
 		return $html;
 	}
 
-	/** Validate both legacy inline and stored choice triples before projection. */
+	/** Validate inline and stored choices before projection: label, value, selected and, on a disabled one, true. */
 	private static function valid_choice_data( mixed $data, int $limit ): bool {
 		if ( ! is_array( $data ) || ! array_is_list( $data ) || empty( $data ) || count( $data ) > $limit ) {
 			return false;
@@ -471,7 +497,7 @@ final class Static_Site_Importer_Provider_Form_Runtime_V1 {
 		$labels   = array();
 		$selected = 0;
 		foreach ( $data as $option ) {
-			if ( ! is_array( $option ) || ! array_is_list( $option ) || count( $option ) !== 3 || ! is_string( $option[0] ) || ! is_string( $option[1] ) || ! is_bool( $option[2] ) || '' === trim( $option[0] ) || strlen( $option[0] ) > 200 || strlen( $option[1] ) > 200 || isset( $labels[ $option[0] ] ) ) {
+			if ( ! is_array( $option ) || ! array_is_list( $option ) || ! in_array( count( $option ), array( 3, 4 ), true ) || true !== ( $option[3] ?? true ) || ! is_string( $option[0] ) || ! is_string( $option[1] ) || ! is_bool( $option[2] ) || '' === trim( $option[0] ) || strlen( $option[0] ) > 200 || strlen( $option[1] ) > 200 || isset( $labels[ $option[0] ] ) ) {
 				return false;
 			}
 			$labels[ $option[0] ] = true;
