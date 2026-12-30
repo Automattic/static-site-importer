@@ -149,6 +149,9 @@ $assert( $id === $state['source_ids'][ $row['source_path'] ], 'Product is the pa
 $assert( in_array( 'products/mug', get_post_meta( $id, Static_Site_Importer_Source_Route::META_KEY ), true ), 'Source route becomes a redirect alias.' );
 $template = $state['theme_dir'] . '/templates/single-product.html';
 $bound_markup = Static_Site_Importer_Product_Field_Blocks::bind_document( $bound_markup, $row );
+// WooCommerce answers "Add to cart" beside the purchase form.
+$assert( 1 === substr_count( file_get_contents( $template ), '<!-- wp:woocommerce/store-notices /-->' ), 'The product page has one place for WooCommerce messages.' );
+$bound_markup = str_replace( '<!-- wp:woocommerce/single-product', '<!-- wp:woocommerce/store-notices /--><!-- wp:woocommerce/single-product', $bound_markup );
 $expected_template = str_replace( '<!-- wp:post-content /-->', $bound_markup, $route_template );
 $assert( $expected_template === file_get_contents( $template ), 'Product single template keeps header/footer parts and frame around the final page document, replacing post-content.' );
 $assert( $expected_template === Static_Site_Importer_Site_Plan_Persistence::served_document( $state, $state['ordered_pages'][0] ), 'Served-document proof reads the composed template.' );
@@ -216,6 +219,24 @@ $assert( false === $state['rollback']['files'][ $template ]['exists'], 'Template
 $assert( 'publish' === $state['rollback']['posts'][10]['post']['post_status'], 'Rollback retains the captured page publication state.' );
 $binding = Static_Site_Importer_Woo_Product_Seeder::binding_block_markup( array( 'entity_kind' => 'add_to_cart_form' ), array( 'id' => $id ) );
 $assert( str_contains( $binding, '"productId":' . $id ) && str_contains( $binding, 'woocommerce/add-to-cart-form' ), 'Bound form explicitly retains Woo product context.' );
+// A page drawn once per screen size prints a message above every drawing, inside
+// its main region when it has one. Nothing else in the document changes.
+$notices  = '<!-- wp:woocommerce/store-notices /-->';
+$purchase = '<!-- wp:woocommerce/single-product --><div class="wp-block-woocommerce-single-product"><!-- wp:woocommerce/add-to-cart-form /--></div><!-- /wp:woocommerce/single-product -->';
+$box      = static fn( string $name, string $body, string $tag = 'div' ) => '<!-- wp:group {"tagName":"' . $tag . '","className":"' . $name . '"} --><' . $tag . ' class="wp-block-group ' . $name . '">' . $body . '</' . $tag . '><!-- /wp:group -->';
+$drawings = $box( 'phone', $purchase ) . "\n" . $box( 'desk', $purchase );
+foreach ( array(
+	'main region'       => array( $box( 'shell', $box( 'top', '' ) . $box( 'body', '%s' . $box( 'frame', $drawings ), 'main' ) ) ),
+	'no main region'    => array( $box( 'shell', $box( 'top', '' ) . $box( 'frame', '%s' . $drawings ) ) ),
+	'top-level drawing' => array( $box( 'top', '' ) . '%s' . $drawings ),
+	'one form'          => array( $box( 'details', $box( 'copy', '' ) . '%s' . $purchase ) ),
+	'its own messages'  => array( $box( 'details', $notices . $purchase ) ),
+	'nothing to buy'    => array( $box( 'details', '', 'main' ) ),
+) as $case => $fixture ) {
+	$served = Static_Site_Importer_Product_Layout::with_store_notices( str_replace( '%s', '', $fixture[0] ) );
+	$assert( str_replace( '%s', $notices, $fixture[0] ) === $served, 'Store messages, ' . $case . ': ' . $served );
+	$assert( $served === Static_Site_Importer_Product_Layout::with_store_notices( $served ), 'Store messages, ' . $case . ': placed once' );
+}
 // Data matching is independent of source platform hooks; unsupported fields survive.
 foreach ( array(
 	'description' => array( '<!-- wp:paragraph {"className":"copy","style":{"color":{"text":"#123456"}}} --><p>A sturdy mug.</p><!-- /wp:paragraph -->', 'wp:post-content' ),
