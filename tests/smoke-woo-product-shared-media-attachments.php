@@ -216,4 +216,17 @@ $assert( $page_ids['tablet.jpg'] === $mug->data['set_image_id'], 'The product ph
 $assert( $page_ids['tablet.jpg'] === $set->data['set_image_id'], 'A product that names only a file no page shows takes the photo of its own page.', array( $page_ids, $set->data ) );
 $assert( array( $page_ids['back.jpg'] ) === $mug->data['set_gallery_image_ids'], 'Other sizes of the photo are not gallery slides; another photo is.', array( $page_ids, $mug->data ) );
 $assert( array( 'phone.jpg', 'desktop.jpg', 'tablet.jpg' ) === array_map( 'basename', array_keys( $images['media/share.jpg']['renditions'] ) ), 'The photo knows every size its page shows.', array_keys( $images['media/share.jpg']['renditions'] ?? array() ) );
+// The page's own product data spells the same file from the site root and names a route no page has.
+$twice = $lifecycle;
+foreach ( $twice['entities'] as $index => $entity ) {
+	$collection = $entity['adapter']['entity_collection'] ?? '';
+	if ( isset( $entity['manifest'][ $collection ] ) ) {
+		$twice['entities'][ $index ]['manifest'][ $collection ][] = array(
+			'image'        => '/media/share.jpg',
+			'source_route' => '/no-such-page',
+		);
+	}
+}
+$twice = $resolver->invoke( null, $twice, $prepared );
+$assert( isset( $twice['/media/share.jpg'] ) && $twice['/media/share.jpg'] === $twice['media/share.jpg'], 'One file named two ways is one photo.', array_map( static fn( array $image ): string => $image['target_path'], $twice ) );
 echo "Woo product shared media attachments smoke passed.\n";
