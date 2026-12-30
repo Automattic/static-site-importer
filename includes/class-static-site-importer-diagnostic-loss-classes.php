@@ -126,7 +126,10 @@ class Static_Site_Importer_Diagnostic_Loss_Classes {
 	 *
 	 * `unit` is the default when the producer row names none.
 	 *
-	 * @var array<string,array{loss_class:string,unit:string,owning_layer:string}>
+	 * Set affects_page to false only for losses that don't affect the imported
+	 * page as seen by a visitor or editor. This does not change classification.
+	 *
+	 * @var array<string,array{loss_class:string,unit:string,owning_layer:string,affects_page?:bool}>
 	 */
 	private const REPORTED_LOSS_CODES = array(
 		'page_compile_omitted'                            => array(
@@ -203,10 +206,12 @@ class Static_Site_Importer_Diagnostic_Loss_Classes {
 			'unit'         => 'item',
 			'owning_layer' => self::OWNING_LAYER_BLOCKS_ENGINE,
 		),
+		// Unrendered head declarations are ledger losses, not damage to the page content.
 		'document_head_element_dropped'                   => array(
 			'loss_class'   => self::OMITTED_UNIT,
 			'unit'         => 'item',
 			'owning_layer' => self::OWNING_LAYER_BLOCKS_ENGINE,
+			'affects_page' => false,
 		),
 		// Static-content admission: an asset skipped or a non-entry page
 		// dropped because it is not static content.
@@ -615,6 +620,10 @@ class Static_Site_Importer_Diagnostic_Loss_Classes {
 		$affected     = array();
 		$unattributed = 0;
 		foreach ( $diagnostics as $diagnostic ) {
+			if ( false === ( self::reported_loss( $diagnostic )['affects_page'] ?? true ) ) {
+				continue;
+			}
+
 			$loss_class = $diagnostic['loss_class'] ?? self::classify( $diagnostic );
 			if ( in_array( self::finding_acceptability( $loss_class, $diagnostic ), array( self::ACCEPTABLE_CONVERSION, self::ACCEPTABLE_PRESERVATION ), true ) ) {
 				continue;
@@ -640,7 +649,7 @@ class Static_Site_Importer_Diagnostic_Loss_Classes {
 	 * The reported-loss registry entry for a degrade code.
 	 *
 	 * @param array<string,mixed> $diagnostic Diagnostic row.
-	 * @return array{loss_class:string,unit:string,owning_layer:string}|array{}
+	 * @return array{loss_class:string,unit:string,owning_layer:string,affects_page?:bool}|array{}
 	 */
 	public static function reported_loss( array $diagnostic ): array {
 		// Some report sections carry the producer code as `type`.
@@ -656,7 +665,7 @@ class Static_Site_Importer_Diagnostic_Loss_Classes {
 	/**
 	 * Degrade codes classified as accepted, reported losses.
 	 *
-	 * @return array<string,array{loss_class:string,unit:string,owning_layer:string}>
+	 * @return array<string,array{loss_class:string,unit:string,owning_layer:string,affects_page?:bool}>
 	 */
 	public static function reported_loss_codes(): array {
 		return self::REPORTED_LOSS_CODES;
