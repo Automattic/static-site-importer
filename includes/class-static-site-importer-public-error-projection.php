@@ -45,9 +45,11 @@ final class Static_Site_Importer_Public_Error_Projection {
 	public static function project_public_error_data( array $data, string $code = '' ): array {
 		$projected = array();
 		if ( 'image_resource_unresolved' === $code ) {
-			$reason = self::project_public_token( $data['reason'] ?? null, 128 );
-			if ( '' !== $reason ) {
-				$projected['reason'] = $reason;
+			foreach ( array( 'reason', 'field' ) as $key ) {
+				$token = self::project_public_token( $data[ $key ] ?? null, 128 );
+				if ( '' !== $token ) {
+					$projected[ $key ] = $token;
+				}
 			}
 			$source_path = self::project_public_source_path( $data['source_path'] ?? null );
 			if ( '' !== $source_path ) {
