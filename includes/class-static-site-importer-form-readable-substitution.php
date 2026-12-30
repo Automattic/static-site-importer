@@ -1299,12 +1299,30 @@ class Static_Site_Importer_Form_Readable_Substitution {
 
 	/**
 	 * The producer's captions of the choice groups that became one field, by
-	 * the group's first control.
+	 * the group's first control, with the spacing their source legends state.
 	 *
 	 * @return array<int,array<string,mixed>>
 	 */
 	private static function group_caption_rows( Static_Site_Importer_Form_Plan_State $state ): array {
-		return array_intersect_key( array_column( $state->form['presentation_graph']['group_captions'] ?? array(), null, 'index' ), $state->radio_groups['groups'] ?? array() );
+		$rows = array_column( $state->form['presentation_graph']['group_captions'] ?? array(), null, 'index' );
+		foreach ( $state->radio_option_groups as $group ) {
+			$index   = $group['controls'][0];
+			$spacing = self::legend_spacing( $state->form, $group['fieldset'] );
+			if ( null !== $group['row'] && Static_Site_Importer_Form_Presentation::fills_its_box( $state->form['layout_graph'] ?? null, $group['row'] ) ) {
+				// The caption carries the classes of its text's frame, whose own share
+				// of the legend's height would be a share of the whole field here.
+				$spacing['height'] = 'auto';
+			}
+			if ( array() !== $spacing ) {
+				$rows[ $index ]            = $rows[ $index ] ?? array(
+					'index'      => $index,
+					'styles'     => array(),
+					'provenance' => array(),
+				);
+				$rows[ $index ]['styles'] += $spacing;
+			}
+		}
+		return array_intersect_key( $rows, $state->radio_groups['groups'] ?? array() );
 	}
 
 	/** The hook a choice group's provider caption carries for its source caption's presentation. */
@@ -1380,6 +1398,31 @@ class Static_Site_Importer_Form_Readable_Substitution {
 			);
 		}
 		return $result;
+	}
+
+	/**
+	 * The padding a source fieldset's legend states, which sets its distance to
+	 * the choices. The provider clears its own legend's padding, so the browser's
+	 * inline default is stated too where the source leaves it. Empty when the
+	 * legend states no padding.
+	 *
+	 * @param array<string,mixed> $form     Producer form.
+	 * @param string|null         $fieldset Layout node id of the source fieldset.
+	 * @return array<string,string>
+	 */
+	public static function legend_spacing( array $form, ?string $fieldset ): array {
+		foreach ( null === $fieldset ? array() : $form['layout_graph']['nodes'] ?? array() as $node ) {
+			if ( ( $node['parent'] ?? null ) !== $fieldset || 'legend' !== ( $node['source']['tag'] ?? null ) ) {
+				continue;
+			}
+			$styles  = $node['presentation']['styles'] ?? $node['layout'] ?? array();
+			$padding = array_filter( $styles, static fn( string $property ): bool => 1 === preg_match( '/^padding(?:_|$)/', $property ), ARRAY_FILTER_USE_KEY );
+			if ( array() === $padding ) {
+				return array();
+			}
+			return array() === preg_grep( '/^padding(?:$|_inline|_left|_right)/', array_keys( $padding ) ) ? $padding + array( 'padding_inline' => '2px' ) : $padding;
+		}
+		return array();
 	}
 
 	/**
@@ -2249,7 +2292,7 @@ class Static_Site_Importer_Form_Readable_Substitution {
 			return null;
 		}
 		$source_children = is_array( $block['innerBlocks'] ?? null ) ? $block['innerBlocks'] : array();
-		if ( 1 === count( $children ) && self::is_option_box( $block, $state ) ) {
+		if ( 1 === count( $children ) && ( self::is_option_box( $block, $state ) || ( isset( $consumed['legend'] ) && self::is_bare_legend_group( $block ) ) ) ) {
 			return $children[0];
 		}
 		$block['innerBlocks']  = $children;
@@ -2272,6 +2315,19 @@ class Static_Site_Importer_Form_Readable_Substitution {
 			}
 		}
 		return false;
+	}
+
+	/**
+	 * Whether a group is only the producer's holder of a fieldset's legend. The
+	 * provider field shows the legend, and the source has no such element: left
+	 * in place, it would keep the source fieldset inside it from filling its row.
+	 *
+	 * @param array<string,mixed> $block Readable group.
+	 */
+	private static function is_bare_legend_group( array $block ): bool {
+		$classes = preg_split( '/\s+/', (string) ( $block['attrs']['className'] ?? '' ), -1, PREG_SPLIT_NO_EMPTY );
+		return 'core/group' === ( $block['blockName'] ?? '' ) && array() === array_diff_key( $block['attrs'] ?? array(), array( 'className' => true ) )
+			&& array() === array_diff( false === $classes ? array() : $classes, array( 'blocks-engine-css-owned-layout', 'blocks-engine-css-owned-flow' ) );
 	}
 
 	/** Whether a readable slot is a source `<input type="hidden">`. */

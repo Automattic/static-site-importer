@@ -562,6 +562,22 @@ final class Static_Site_Importer_Form_Field_Markup {
 	}
 
 	/**
+	 * Name a control its source gives no label. Browsers read a placeholder as
+	 * the control's name; the `name` attribute is only its submission key.
+	 *
+	 * @param array<string, mixed> $control Source control.
+	 */
+	private static function unlabelled_control_name( array $control ): string {
+		foreach ( array( 'placeholder', 'name' ) as $key ) {
+			$name = isset( $control[ $key ] ) && is_scalar( $control[ $key ] ) ? trim( (string) $control[ $key ] ) : '';
+			if ( '' !== $name ) {
+				return $name;
+			}
+		}
+		return '';
+	}
+
+	/**
 	 * Build a Jetpack field block definition from a source control.
 	 *
 	 * @param string               $tag     Source control tag.
@@ -707,18 +723,6 @@ final class Static_Site_Importer_Form_Field_Markup {
 		}
 
 		$inner_blocks = array();
-		// An omitted label child makes Jetpack synthesize its type's default
-		// visible label. Preserve source controls named only by name/placeholder
-		// through Jetpack's own hidden-label/accessible-name contract instead.
-		if ( '' === $label && ! in_array( $lookup, array( 'checkbox', 'radio', 'select' ), true ) ) {
-			$inner_blocks[] = array(
-				'name'  => 'jetpack/label',
-				'attrs' => array(
-					'label'    => trim( (string) ( $control['name'] ?? $control['placeholder'] ?? '' ) ),
-					'metadata' => array( 'blockVisibility' => false ),
-				),
-			);
-		}
 		if ( 'checkbox' === $lookup && empty( $attrs['options'] ) ) {
 			if ( ! empty( $control['checked'] ) ) {
 				$attrs['defaultValue'] = true;
@@ -736,19 +740,27 @@ final class Static_Site_Importer_Form_Field_Markup {
 					array( 'className' => trim( $control_class . ' ' . $label_class . $disabled_class ) )
 				) ),
 			);
-		} elseif ( '' !== $label ) {
-			$label_attrs = array( 'label' => $label );
+		} elseif ( '' !== $label || ! in_array( $lookup, array( 'checkbox', 'radio', 'select' ), true ) ) {
+			// An omitted label child makes Jetpack synthesize its type's default
+			// visible label. A source control without a label keeps its placeholder
+			// or name, in that order, as the text of a hidden label instead.
+			$label_attrs = array( 'label' => '' !== $label ? $label : self::unlabelled_control_name( $control ) );
+			// Jetpack's editor copies this attribute from the field to its label on
+			// mount. A label saved with another value, hidden or not, opens the page
+			// with unsaved changes.
 			if ( isset( $attrs['requiredIndicator'] ) ) {
 				$label_attrs['requiredIndicator'] = $attrs['requiredIndicator'];
 			}
-			$label_attrs = array_merge( $label_attrs, self::required_marker_attrs( $control, $label, ! empty( $attrs['required'] ) ) );
+			if ( '' !== $label ) {
+				$label_attrs = array_merge( $label_attrs, self::required_marker_attrs( $control, $label, ! empty( $attrs['required'] ) ) );
 
-			$source_label_class = isset( $control['label_class'] ) && is_scalar( $control['label_class'] ) ? trim( (string) $control['label_class'] ) : '';
-			$label_class        = trim( $source_label_class . ' ' . $label_class );
-			if ( '' !== $label_class ) {
-				$label_attrs['className'] = $label_class;
+				$source_label_class = isset( $control['label_class'] ) && is_scalar( $control['label_class'] ) ? trim( (string) $control['label_class'] ) : '';
+				$label_class        = trim( $source_label_class . ' ' . $label_class );
+				if ( '' !== $label_class ) {
+					$label_attrs['className'] = $label_class;
+				}
 			}
-			if ( false === ( $control['label_visible'] ?? null ) ) {
+			if ( '' === $label || false === ( $control['label_visible'] ?? null ) ) {
 				// The source names this control without a rendered label box. Jetpack's
 				// own label visibility keeps the name as the control's accessible name
 				// without adding a label line the source never had.

@@ -513,7 +513,7 @@ class Static_Site_Importer_Form_Seeder {
 		// Native radio groups paint their options, and their row lays out the option list.
 		$radios                                  = self::radio_group_presentation( $state );
 		$state->presentation_descriptors         = array_replace( $state->presentation_descriptors, $radios['descriptors'] );
-		$presentation_form['presentation_graph'] = self::with_option_boxes( $presentation_form['presentation_graph'], array_merge( array(), ...array_column( $state->radio_option_groups, 'controls' ) ) );
+		$presentation_form['presentation_graph'] = self::with_option_boxes( $presentation_form['presentation_graph'], array_merge( array(), ...array_column( $state->radio_option_groups, 'controls' ) ), $state->form['layout_graph'] ?? array() );
 		$presentation_form['presentation_graph']['controls']           = array_merge(
 			array_values( array_filter( $presentation_form['presentation_graph']['controls'], static fn( array $control ): bool => ! isset( $radios['descriptors'][ $control['index'] ] ) ) ),
 			$radios['controls']
@@ -553,7 +553,8 @@ class Static_Site_Importer_Form_Seeder {
 			// so only the front end leaves class-owned submit colours to the live source rules.
 			Static_Site_Importer_Form_Presentation_Overlay::compile_surfaces( $presentation_form['layout_graph'], $maps['target'], $maps['editor'], Static_Site_Importer_Form_Readable_Substitution::with_editor_control_box_margins( $presentation_form['presentation_graph'], $state->presentation_descriptors ), Static_Site_Importer_Form_Presentation::without_class_carried_submit_colors( $presentation_form['presentation_graph'], $state->controls ) ),
 			$state->scope,
-			$is_steps
+			$is_steps,
+			! $is_steps && ( '' !== $slot_hook || Static_Site_Importer_Form_Presentation::fills_its_box( $state->form['layout_graph'] ?? null, 'form' ) )
 		);
 		foreach ( $state->phone_country_icons as $hook => $source ) {
 			$drawn = Static_Site_Importer_Jetpack_Form_Presentation::with_phone_country_icon( $overlay, $state->scope, $hook, $source['icon'] );
@@ -1347,13 +1348,37 @@ class Static_Site_Importer_Form_Seeder {
 	 * control's container, at every width. The provider field stands for the
 	 * whole group, and its option is the one element around a radio and its
 	 * text, so the box and its responsive patches present the option. A fact the
-	 * label states itself stands.
+	 * label states itself stands, except how a flex box arranges the pair: the
+	 * label's own display only concerned its text.
 	 *
 	 * @param array<string,mixed> $graph   Presentation graph.
 	 * @param array<int,int>      $members Radio control indexes of every provider radio group.
+	 * @param array<string,mixed> $layout  Producer layout graph.
 	 * @return array<string,mixed>
 	 */
-	private static function with_option_boxes( array $graph, array $members ): array {
+	private static function with_option_boxes( array $graph, array $members, array $layout ): array {
+		$nodes    = array_column( $layout['nodes'] ?? array(), null, 'id' );
+		$arranged = array();
+		foreach ( array_intersect( array_column( $graph['control_containers'] ?? array(), 'index' ), $members ) as $index ) {
+			$box   = $nodes[ $nodes[ 'control-' . $index ]['parent'] ?? '' ] ?? array();
+			$facts = $box['layout'] ?? array();
+			if ( 'label' !== ( $box['source']['tag'] ?? 'label' ) && 'flex' === ( $facts['display'] ?? null ) ) {
+				$arranged[ $index ] = array(
+					'display'        => 'flex',
+					'flex_direction' => $facts['direction'] ?? 'row',
+				) + array_intersect_key( $facts, array_flip( array( 'align_items', 'justify_content', 'gap' ) ) );
+			}
+		}
+		foreach ( $graph['controls'] ?? array() as $key => $control ) {
+			if ( isset( $arranged[ $control['index'] ] ) ) {
+				$graph['controls'][ $key ]['label']['styles'] = $arranged[ $control['index'] ] + ( $control['label']['styles'] ?? array() );
+			}
+		}
+		foreach ( $graph['variants'] ?? array() as $key => $variant ) {
+			if ( 'label' === ( $variant['role'] ?? null ) && isset( $arranged[ $variant['index'] ] ) ) {
+				$graph['variants'][ $key ]['style_patch'] = array_diff_key( $variant['style_patch'], $arranged[ $variant['index'] ] );
+			}
+		}
 		$own = array();
 		foreach ( $graph['controls'] ?? array() as $control ) {
 			$own[ $control['index'] ] = $control['label']['styles'] ?? array();
@@ -1420,7 +1445,7 @@ class Static_Site_Importer_Form_Seeder {
 		);
 		$rows    = array();
 		$proxied = self::proxied_options( $state );
-		$graph   = self::with_option_boxes( $state->form['presentation_graph'] ?? array(), array_merge( array(), ...array_column( $state->radio_option_groups, 'controls' ) ) );
+		$graph   = self::with_option_boxes( $state->form['presentation_graph'] ?? array(), array_merge( array(), ...array_column( $state->radio_option_groups, 'controls' ) ), $state->form['layout_graph'] ?? array() );
 		$graph   = Static_Site_Importer_Form_Readable_Substitution::choice_proxy_presentation( $graph, $proxied );
 		foreach ( $graph['controls'] ?? array() as $row ) {
 			if ( is_array( $row ) && is_int( $row['index'] ?? null ) ) {
@@ -1448,10 +1473,14 @@ class Static_Site_Importer_Form_Seeder {
 			'destinations'       => array(),
 		);
 		foreach ( $state->radio_option_groups as $group ) {
-			$first     = $group['controls'][0];
-			$source    = null === $group['row'] ? null : self::radio_control_row( $state->form, $group['controls'] );
-			$list      = null === $group['row'] ? null : Static_Site_Importer_Form_Readable_Substitution::choice_row_presentation( $state, $layouts[ $group['row'] ] ?? null, $group['row'], $source );
-			$box       = $group['fieldset_box'];
+			$first  = $group['controls'][0];
+			$source = null === $group['row'] ? null : self::radio_control_row( $state->form, $group['controls'] );
+			$list   = null === $group['row'] ? null : Static_Site_Importer_Form_Readable_Substitution::choice_row_presentation( $state, $layouts[ $group['row'] ] ?? null, $group['row'], $source );
+			$box    = $group['fieldset_box'];
+			if ( array() === preg_grep( '/^padding/', array_keys( $box ) ) && array() !== Static_Site_Importer_Form_Readable_Substitution::legend_spacing( $state->form, $group['fieldset'] ?? null ) ) {
+				// The source legend's own padding stands for the provider's space under its legend.
+				$box['padding_top'] = '0';
+			}
 			$container = array_merge( null === $list ? array() : $list['styles'], $box );
 			foreach ( null === $source || null === $list ? array() : $graph['variants'] ?? array() as $variant ) {
 				$patch = 'control_row' === ( $variant['role'] ?? null ) && $source['index'] === $variant['index'] ? array_intersect_key( $variant['style_patch'], array_flip( $list['destination']['properties'] ) ) : array();
@@ -1490,6 +1519,32 @@ class Static_Site_Importer_Form_Seeder {
 				);
 			}
 			if ( null !== $list ) {
+				// Choices that fill their box in the source fill it through the
+				// provider field, which puts its own elements in between.
+				$fills  = ! empty( $group['wrapper'] ) && Static_Site_Importer_Form_Presentation::fills_its_box( $state->form['layout_graph'] ?? null, $group['row'] );
+				$column = array(
+					'display'        => 'flex',
+					'flex-direction' => 'column',
+				);
+				if ( $fills ) {
+					$list['destination']['resets'] = array( 'flex' => '1 1 auto' );
+
+					$field = Static_Site_Importer_Form_Presentation::layout_node_class( $state->scope, 'control-' . $first );
+					foreach ( array(
+						' .' . $field . '-wrap' => array( 'selector' => '{scope} .' . $field . '.jetpack-field-multiple' ),
+						' .' . $field . '-wrap > .jetpack-field-multiple__fieldset' => array( 'drop' => true ),
+					) as $selector => $editor ) {
+						$out['descriptors'][ $first ]['destinations'][] = array(
+							'part'       => 'choice_row_fill',
+							'role'       => 'control_container',
+							'selector'   => '.' . $state->scope . $selector,
+							'properties' => array(),
+							'resets'     => $column + array( 'flex' => '1 1 auto' ),
+							'priority'   => 'important',
+							'editor'     => $editor,
+						);
+					}
+				}
 				$out['descriptors'][ $first ]['destinations'][] = $list['destination'];
 				if ( ! empty( $group['wrapper'] ) ) {
 					// The preserved row wrapper now holds the whole field: its source
@@ -1501,7 +1556,7 @@ class Static_Site_Importer_Form_Seeder {
 						'role'       => 'control_container',
 						'selector'   => '.' . $state->scope . ' .' . $wrapper,
 						'properties' => array(),
-						'resets'     => array( 'display' => 'block' ),
+						'resets'     => $fills ? $column : array( 'display' => 'block' ),
 						'priority'   => 'important',
 						'editor'     => array( 'selector' => '{scope} .' . $wrapper ),
 					);
