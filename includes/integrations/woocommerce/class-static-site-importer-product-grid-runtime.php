@@ -1084,6 +1084,10 @@ final class Static_Site_Importer_Product_Grid_Runtime {
 	 * WooCommerce prints a product picture's size on the page and leaves it out
 	 * in the editor, where the source's framing rules (`attr(width)`) then do
 	 * not apply.
+	 *
+	 * The page prints no pagination for a list that fits on one page, where the
+	 * editor draws an example of seven. A page of fewer products than it can hold
+	 * is the only one. The block shows once it is selected, in the list view.
 	 */
 	public static function editor_script(): string {
 		$slot_key   = (string) wp_json_encode( self::SLOT_KEY );
@@ -1152,6 +1156,15 @@ final class Static_Site_Importer_Product_Grid_Runtime {
 		}, [ saved, product ] );
 		return state.selected || 'string' !== typeof answer[ 0 ] ? el( props.BlockEdit, props.edit ) : el( Printed, { html: answer[ 0 ] } );
 	}
+	function Pagination( props ) {
+		var id = props.edit.clientId, frame = document.querySelector( 'iframe[name="editor-canvas"]' );
+		var list = wp.data.useSelect( function ( select ) {
+			return select( 'core/block-editor' ).getBlockParentsByBlockName( id, 'woocommerce/product-collection', true )[ 0 ];
+		}, [ id ] );
+		// The card being edited stands beside its own hidden preview.
+		var rule = '[data-block="' + list + '"]:not(:has(li.wc-block-product:nth-child(' + Number( props.edit.context.query.perPage ) + ' of :not([style*="display: none"])))) [data-block="' + id + '"]:not(.is-selected,.has-child-selected){display:none}';
+		return el( wp.element.Fragment, null, el( props.BlockEdit, props.edit ), list ? wp.element.createPortal( el( 'style', null, rule ), ( frame && frame.contentDocument || document ).head ) : null );
+	}
 	wp.hooks.addFilter( 'blocks.registerBlockType', name, function ( settings, type ) {
 		var uses = settings.usesContext || [];
 		return 0 !== type.indexOf( 'core/' ) || uses.includes( 'postId' ) ? settings : Object.assign( {}, settings, { usesContext: uses.concat( 'postId' ) } );
@@ -1174,6 +1187,9 @@ final class Static_Site_Importer_Product_Grid_Runtime {
 	wp.hooks.addFilter( 'editor.BlockEdit', name, function ( BlockEdit ) {
 		return function ( props ) {
 			var slot = ( props.attributes.metadata || {} )[ {$slot_key} ], product = ( props.context || {} ).postId;
+			if ( 'core/query-pagination' === props.name && ( props.context.query || {} ).perPage && ! props.context.query.inherit ) {
+				return el( Pagination, { BlockEdit: BlockEdit, edit: props } );
+			}
 			return slot && product && slot.template && slot.template.product_id !== product ? el( OtherProduct, { BlockEdit: BlockEdit, edit: props } ) : el( BlockEdit, props );
 		};
 	} );
