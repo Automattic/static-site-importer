@@ -580,6 +580,13 @@ merge commit against that base (`containsCommit` and `unreleasedFix` in
 finding takes the `reopen` path, or `file` when the closed issue is
 hand-written.
 
+Triage reads each measured PR's state after preparing its head and about once
+per minute during the check, stopping the check and its sites without a verdict
+when the PR merges or closes and continuing when the read fails. A merge absent
+from the measured base uses `awaiting_release` even if the issue still reads as
+open; a PR closed without merging is dropped and triage plans from the remaining
+linked PRs.
+
 | First applicable condition | Action |
 | --- | --- |
 | No configured owner or no faithful acceptance cells | `wait` |
