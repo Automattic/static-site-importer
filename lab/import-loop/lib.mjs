@@ -1,6 +1,9 @@
 // Shared by the loop steps: arguments, GitHub, and predicate runs.
 
-import { execFileSync, spawn, spawnSync } from 'node:child_process';
+import { execFile, execFileSync, spawn, spawnSync } from 'node:child_process';
+import { setMaxListeners } from 'node:events';
+import { promisify } from 'node:util';
+import { stopProcessGroup } from './process-group.mjs';
 import { createHash, createHmac } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -712,15 +715,21 @@ export function containsCommit(clone, base, commit) {
 // release (or, for Blocks Engine, the trunk the pass measured). Returns the
 // pending fix, or null when the issue is open, has no merged closing pull
 // request, or every merge is contained (the reopen path applies).
-export function unreleasedFix(issue, bases, clones, { run = gh, contains = containsCommit } = {}) {
+export function unreleasedFix(issue, bases, clones, { run = gh, contains = containsCommit, mergedPull } = {}) {
+  const pending = (pr, repo) => {
+    const commit = pr.state === 'MERGED' ? pr.mergeCommit?.oid : null;
+    if (commit && bases[repo] && clones[repo] && contains(clones[repo], bases[repo], commit) === false) return { pr: pr.url, repo, merge_commit: commit, merged_at: pr.mergedAt, base: bases[repo] };
+    return null;
+  };
+  // GitHub can report the PR merged before it closes its linked issue.
+  if (mergedPull) return pending(mergedPull, mergedPull.repo);
   if (issue?.state?.toLowerCase() !== 'closed') return null;
   const { closedByPullRequestsReferences: refs = [] } = issue.closedByPullRequestsReferences ? issue : JSON.parse(run('issue', 'view', issue.url, '--json', 'closedByPullRequestsReferences'));
   for (const ref of refs) {
     const repo = ref.repository?.name;
     if (!bases[repo] || !clones[repo]) continue;
-    const pr = JSON.parse(run('pr', 'view', ref.url, '--json', 'url,state,mergeCommit,mergedAt'));
-    const commit = pr.state === 'MERGED' ? pr.mergeCommit?.oid : null;
-    if (commit && contains(clones[repo], bases[repo], commit) === false) return { pr: pr.url, repo, merge_commit: commit, merged_at: pr.mergedAt, base: bases[repo] };
+    const fix = pending(JSON.parse(run('pr', 'view', ref.url, '--json', 'url,state,mergeCommit,mergedAt')), repo);
+    if (fix) return fix;
   }
   return null;
 }
@@ -733,6 +742,8 @@ export function unreleasedFix(issue, bases, clones, { run = gh, contains = conta
 const pinned = (plugins) => (plugins ? { IMPORT_LOOP_BASE_PLUGINS: plugins } : {});
 const reimportRun = (transformer, { capture, ssi_zip, studio, plugins }, dir, importer) => [new URL('./gates/reimport.sh', import.meta.url).pathname, transformer, capture, dir, { env: privateGateEnv(path.dirname(dir), { ...process.env, SSI_ZIP: ssi_zip, SSI_SOURCE: importer, IMPORT_LOOP_STUDIO: useStudio(studio), ...pinned(plugins) }) }];
 const serving = new Set();
+let servingCleanupInstalled = false;
+let headChecksRunning = 0;
 function reimportUrl({ status, stdout, stderr }, dir) {
   if (status !== 0) {
     // The importer refused the site: name its reasons, keep its output in the log.
@@ -742,9 +753,12 @@ function reimportUrl({ status, stdout, stderr }, dir) {
   }
   // Stop every site this step served when it ends, including when Homeboy
   // terminates it: a Studio site's server outlives the process that started it.
-  if (!serving.size) {
+  if (!servingCleanupInstalled) {
+    servingCleanupInstalled = true;
     process.on('exit', () => { for (const site of serving) stopSite(site); });
-    for (const signal of ['SIGTERM', 'SIGINT']) process.once(signal, () => process.exit(128 + (signal === 'SIGTERM' ? 15 : 2)));
+    for (const signal of ['SIGTERM', 'SIGINT']) process.on(signal, () => {
+      if (!headChecksRunning) process.exit(signal === 'SIGTERM' ? 143 : 130);
+    });
   }
   serving.add(dir);
   return stdout.trim().split('\n').pop();
@@ -918,33 +932,156 @@ export function compareRun(item, head, { reimport, base_findings, candidate, url
 // slowest one, not for their sum. `checks` is [{item, pr, at}]; afterwards
 // cellsAtHead and collateralAtHead answer from what ran here. Merges run first
 // and in order, since they fetch into the shared clone.
-export const running = (command, argv, options = {}) => new Promise((resolve) => {
-  const child = spawn(command, argv, { ...options, stdio: ['ignore', 'pipe', 'pipe'] });
+export const running = (command, argv, options = {}, signal) => new Promise((resolve, reject) => {
+  if (signal?.aborted) { resolve(null); return; }
+  const child = spawn(command, argv, { ...options, detached: Boolean(signal), stdio: ['ignore', 'pipe', 'pipe'] });
+  let stopping;
+  const stop = () => { stopping = stopProcessGroup(child.pid, { descendants: true }); };
+  signal?.addEventListener('abort', stop, { once: true });
   let stdout = '';
   let stderr = '';
   child.stdout.on('data', (chunk) => { stdout += chunk; });
   child.stderr.on('data', (chunk) => { stderr += chunk; });
-  child.on('close', (status) => resolve({ status, stdout, stderr }));
+  child.once('error', reject);
+  child.once('close', (status) => {
+    signal?.removeEventListener('abort', stop);
+    if (stopping) stopping.then(() => resolve(null), reject);
+    else resolve({ status, stdout, stderr });
+  });
 });
 export async function pooled(tasks, width) {
   const queue = [...tasks];
   await Promise.all(Array.from({ length: Math.min(width, queue.length) }, async () => { while (queue.length) await queue.shift()(); }));
 }
-export async function checkHeads(checks, width = Math.max(1, Math.floor(os.availableParallelism() / 4))) {
-  const merged = checks.map((check) => ({ ...check, head: mergedHead(check.item, check.pr, check.at) }))
-    .filter(({ item, head, at }) => !reuseAcceptance(item, head, at));
+// One best-effort read, without blocking other gates or retrying a failed poll.
+const execFileAsync = promisify(execFile);
+async function pullState(url, signal) {
+  const { stdout } = await execFileAsync('gh', ['pr', 'view', url, '--json', 'url,state,mergeCommit,mergedAt'], { signal, timeout: 15_000 });
+  return JSON.parse(stdout);
+}
+
+function watchHead(url, count, interval, readState, onStop) {
+  const gate = new AbortController(), request = new AbortController();
+  const active = new Set();
+  setMaxListeners(0, gate.signal); // One listener per concurrent gate for this PR.
+  let remaining = count;
+  let cleanup;
+  let timer, reading = false;
+  const done = () => { clearInterval(timer); request.abort(); };
+  const stop = (state) => {
+    if (gate.signal.aborted) return;
+    done();
+    gate.abort();
+    cleanup = Promise.allSettled(active).then(() => onStop(state));
+    // Report cleanup errors from close(), not as unhandled rejections mid-batch.
+    cleanup.catch(() => {});
+  };
+  const poll = async () => {
+    if (reading || request.signal.aborted) return;
+    reading = true;
+    try {
+      const state = await readState(url, request.signal);
+      if (!request.signal.aborted && ['MERGED', 'CLOSED'].includes(state?.state)) {
+        stop(state);
+      }
+    } catch { /* A read failure says nothing about the check. */ }
+    finally { reading = false; }
+  };
+  return {
+    async start() {
+      await poll();
+      if (!request.signal.aborted) timer = setInterval(poll, interval);
+    },
+    async run(task) {
+      if (gate.signal.aborted) return;
+      const work = task(gate.signal);
+      active.add(work);
+      try { await work; } finally { active.delete(work); }
+    },
+    finished() { if (--remaining === 0) done(); },
+    stop,
+    async close() { done(); await cleanup; },
+  };
+}
+
+export async function checkHeads(checks, width = Math.max(1, Math.floor(os.availableParallelism() / 4)), { pollInterval = 60_000, readState = pullState } = {}) {
+  const all = checks.map((check) => ({ ...check, head: mergedHead(check.item, check.pr, check.at) }));
+  const stopped = new Map(), watches = new Map(), byPull = new Map();
+  const merged = all.filter(({ item, head, at }) => !reuseAcceptance(item, head, at));
+  const startedComparisons = new Set();
+  for (const check of all) {
+    const url = check.pr.url;
+    if (!byPull.has(url)) byPull.set(url, []);
+    byPull.get(url).push(check);
+  }
+  for (const [url, group] of byPull) {
+    watches.set(url, watchHead(url, group.length, pollInterval, readState, (state) => {
+      if (state) stopped.set(url, state);
+      const sites = new Set();
+      for (const { item, head } of group) {
+        const out = comparisonDir(item, head);
+        collaterals.delete(out);
+        heads.delete(head);
+        sites.add(`${head}-site`);
+        if (startedComparisons.has(out)) {
+          sites.add(`${out}-base-site`);
+          fs.rmSync(path.join(out, 'acceptance.json'), { force: true });
+        }
+        console.error(`[checkHeads] stopped ${url} (${item.signature}): ${state?.state.toLowerCase() ?? 'interrupted'}`);
+      }
+      // Studio's daemon outlives the gate, even if no URL was returned.
+      for (const site of sites) {
+        serving.delete(site);
+        if (fs.existsSync(site)) stopSite(site);
+      }
+    }));
+  }
+  const runFor = (pr, task) => watches.get(pr.url).run(task);
   const serves = new Map(merged.filter(({ head }) => !heads.has(head)).map((check) => [check.head, check]));
-  await pooled([...serves.values()].map(({ head, at }) => async () => {
-    const [gate, ...rest] = servedRun(head, at);
-    const options = rest.pop();
-    const run = await running('bash', [gate, ...rest], options);
-    settle(head, () => reimportUrl(run, `${head}-site`));
-  }), width);
-  const compared = merged.filter(({ head }) => !(heads.get(head) instanceof Error));
-  await pooled(compared.map(({ item, head, at }) => async () => {
-    const [argv, env] = compareRun(item, head, at);
-    collaterals.set(comparisonDir(item, head), collateralResult(await running('node', argv, { env })));
-  }), width);
+  let interrupted;
+  const stopAll = () => { for (const watch of watches.values()) watch.stop(); };
+  const onSignal = (signal) => { interrupted = signal; stopAll(); };
+  headChecksRunning++;
+  process.on('SIGTERM', onSignal);
+  process.on('SIGINT', onSignal);
+  try {
+    await Promise.all([...watches.values()].map((watch) => watch.start()));
+    const measuring = new Set(merged);
+    for (const check of all) if (!measuring.has(check)) watches.get(check.pr.url)?.finished();
+    await pooled([...serves.values()].map(({ head, at, pr }) => () => runFor(pr, async (signal) => {
+      const [gate, ...rest] = servedRun(head, at);
+      const options = rest.pop();
+      const run = await running('bash', [gate, ...rest], options, signal);
+      if (run && !signal?.aborted) settle(head, () => reimportUrl(run, `${head}-site`));
+    })), width);
+    await pooled(merged.map(({ item, head, at, pr }) => async () => {
+      try {
+        await runFor(pr, async (signal) => {
+          if (heads.get(head) instanceof Error) return;
+          const [argv, env] = compareRun(item, head, at);
+          const out = comparisonDir(item, head);
+          startedComparisons.add(out);
+          // A watched gate must not publish a shared verdict before the
+          // caller knows whether its check was stopped.
+          delete env.IMPORT_LOOP_ACCEPTANCE_FINDINGS;
+          const run = await running('node', argv, { env }, signal);
+          if (run && !signal?.aborted) collaterals.set(out, collateralResult(run));
+        });
+      } finally { watches.get(pr.url)?.finished(); }
+    }), width);
+  } catch (error) {
+    stopAll();
+    throw error;
+  } finally {
+    try { await Promise.all([...watches.values()].map((watch) => watch.close())); }
+    finally {
+      headChecksRunning--;
+      process.off('SIGTERM', onSignal);
+      process.off('SIGINT', onSignal);
+      if (interrupted) process.exit(interrupted === 'SIGTERM' ? 143 : 130);
+    }
+  }
+  return stopped;
 }
 
 // 0: the defect reproduces. 1: it does not. Anything else: the predicate failed.
