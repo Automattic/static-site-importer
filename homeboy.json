@@ -466,6 +466,7 @@
           "tests/smoke-content-index-products.php",
           "tests/smoke-woo-commerce-catalog-products.php",
           "tests/smoke-woo-product-shared-media-attachments.php",
+          "tests/smoke-photo-renditions.php",
           "tests/smoke-woo-product-attributes.php",
           "tests/smoke-woo-long-product-attributes.php",
           "tests/smoke-woo-store-visibility.php",

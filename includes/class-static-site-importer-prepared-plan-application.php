@@ -477,7 +477,7 @@ final class Static_Site_Importer_Prepared_Plan_Application {
 	 *
 	 * @param array<string,mixed> $lifecycle Runtime entity lifecycle.
 	 * @param array<string,mixed> $prepared  Prepared plan state (`plan`, `resolved`, `payload_reader`).
-	 * @return array<string,array{bytes:string,mime_type:string,target_path:string,theme_dir:string,record:array|null}> Resolved images keyed by their manifest `image` value.
+	 * @return array<string,array{bytes:string,mime_type:string,target_path:string,theme_dir:string,record:array|null,renditions?:array<string,string>}> Resolved images keyed by their manifest `image` value.
 	 */
 	private static function resolve_product_image_references( array $lifecycle, array $prepared ): array {
 		$plan     = isset( $prepared['plan'] ) && is_array( $prepared['plan'] ) ? $prepared['plan'] : array();
@@ -583,12 +583,12 @@ final class Static_Site_Importer_Prepared_Plan_Application {
 	 * Give each product photo the largest file its pages show of it, and the
 	 * other sizes. Product data often names a small file made for sharing.
 	 *
-	 * @param array<string,array<string,mixed>> $images Resolved images by manifest source.
+	 * @param array<string,array{bytes:string,mime_type:string,target_path:string,theme_dir:string,record:array|null,renditions?:array<string,string>}> $images Resolved images by manifest source.
 	 * @param list<array{sources:list<string>,route:string}> $sets Manifest sources and page of each product.
 	 * @param array<mixed>                      $assets Plan assets.
 	 * @param string                            $root   Artifact directory of the site root.
 	 * @param callable                          $resolve Target path => resolved image or null.
-	 * @return array<string,array<string,mixed>>
+	 * @return array<string,array{bytes:string,mime_type:string,target_path:string,theme_dir:string,record:array|null,renditions?:array<string,string>}>
 	 */
 	private static function with_photo_renditions( array $images, array $sets, array $assets, string $root, callable $resolve ): array {
 		$pages = array();

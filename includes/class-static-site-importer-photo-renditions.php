@@ -25,9 +25,9 @@ final class Static_Site_Importer_Photo_Renditions {
 	/**
 	 * The largest file the page shows of this photo, with every shown size of it.
 	 *
-	 * @param array<string,mixed>       $image Resolved product image (`bytes`, `target_path`, ...).
-	 * @param list<array<string,mixed>> $shown Images the product's page shows, in the same shape.
-	 * @return array<string,mixed> The image, or the larger one, with its `renditions`.
+	 * @param array{bytes:string,mime_type:string,target_path:string,theme_dir:string,record:array|null,renditions?:array<string,string>} $image Resolved product image (`bytes`, `target_path`, ...).
+	 * @param list<array{bytes:string,mime_type:string,target_path:string,theme_dir:string,record:array|null,renditions?:array<string,string>}> $shown Images the product's page shows, in the same shape.
+	 * @return array{bytes:string,mime_type:string,target_path:string,theme_dir:string,record:array|null,renditions?:array<string,string>} The image, or the larger one, with its `renditions`.
 	 */
 	public static function largest( array $image, array $shown ): array {
 		$own = self::size( $image['bytes'] );
@@ -72,7 +72,7 @@ final class Static_Site_Importer_Photo_Renditions {
 			return false;
 		}
 		$differences = array_map( static fn( int $a, int $b ): int => abs( $a - $b ), $one, $two );
-		return max( $differences ) <= self::MAX_DIFFERENCE && array_sum( $differences ) / count( $differences ) <= self::MEAN_DIFFERENCE;
+		return $differences && max( $differences ) <= self::MAX_DIFFERENCE && array_sum( $differences ) / count( $differences ) <= self::MEAN_DIFFERENCE;
 	}
 
 	/** @return list<int>|null Channel values of the picture at the compared size; null when this server cannot read the format. */
@@ -96,7 +96,7 @@ final class Static_Site_Importer_Photo_Renditions {
 			$image = $image->mergeImageLayers( Imagick::LAYERMETHOD_FLATTEN );
 			$image->transformImageColorspace( Imagick::COLORSPACE_SRGB );
 			$image->resizeImage( self::SAMPLE, self::SAMPLE, Imagick::FILTER_BOX, 1 );
-			return array_map( 'intval', array_values( $image->exportImagePixels( 0, 0, self::SAMPLE, self::SAMPLE, 'RGB', Imagick::PIXEL_CHAR ) ) );
+			return array_map( 'intval', $image->exportImagePixels( 0, 0, self::SAMPLE, self::SAMPLE, 'RGB', Imagick::PIXEL_CHAR ) );
 		} catch ( Exception ) {
 			return null;
 		}
