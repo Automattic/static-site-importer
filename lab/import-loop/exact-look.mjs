@@ -177,7 +177,9 @@ export function readLook({ viewport = false, skip = null } = {}) {
 export async function settleLook() {
   const soon = (promise, ms) => Promise.race([Promise.resolve(promise).catch(() => {}), new Promise((resolve) => setTimeout(resolve, ms))]);
   const images = [...document.images];
-  for (const image of images) image.loading = 'eager';
+  // A lazy image that is there already keeps the file it chose: `sizes="auto"`
+  // means nothing to an eager one, which would fetch another.
+  for (const image of images) if (!image.complete) image.loading = 'eager';
   await soon(Promise.all(images.map((image) => image.decode().catch(() => {}))), 10_000);
   await soon(document.fonts.ready, 10_000);
   // The bytes of each picture, so that one file under two names is known.

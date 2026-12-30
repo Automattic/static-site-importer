@@ -21,7 +21,7 @@ p{margin:0 0 20px} .card{margin-top:${20 + shift}px;padding:20px;background:#eee
 
 // A capture whose pages are the reference and a server for the imported ones.
 async function site(t, imported, components = []) {
-  const captureRoot = fs.mkdtempSync(path.join(root, 'capture-')), routes = Object.keys(imported);
+  const captureRoot = fs.mkdtempSync(path.join(root, 'capture-')), routes = Object.keys(imported).filter((route) => route.endsWith('/'));
   for (const route of routes) {
     const directory = path.join(captureRoot, 'website', route);
     fs.mkdirSync(directory, { recursive: true });
@@ -29,8 +29,8 @@ async function site(t, imported, components = []) {
   }
   fs.writeFileSync(path.join(captureRoot, 'interaction-states.json'), JSON.stringify({ sharedComponents: {}, pages: routes.map((route) => ({ sourceUrl: `https://example.com${route}`, components })) }));
   const server = http.createServer((request, response) => {
-    const body = imported[new URL(request.url, 'http://localhost').pathname];
-    response.writeHead(body ? 200 : 404, { 'content-type': 'text/html' }).end(body ?? '');
+    const route = new URL(request.url, 'http://localhost').pathname, body = imported[route];
+    response.writeHead(body ? 200 : 404, { 'content-type': route.endsWith('.svg') ? 'image/svg+xml' : 'text/html' }).end(body ?? '');
   });
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   t.after(() => server.close());
@@ -105,6 +105,15 @@ test('a control that is clipped away is not a difference', async (t) => {
   const options = await site(t, { '/clipped/': page({ color: '#aa2222', extra: over('clip-path:inset(100%)') }), '/shown/': page({ color: '#aa2222', extra: over('clip-path:inset(10%)') }) });
   const { remaining } = await exactVisual({ ...options, widths: [1440] });
   assert.deepEqual(remaining.map(({ route, evidence }) => [route, evidence.kind]).sort(), [['/clipped/', 'text_style'], ['/shown/', 'image_extra'], ['/shown/', 'text_style']]);
+});
+
+// A picture of a page taller than the window makes images choose again.
+test('a lazy image keeps the file it chose for its size', async (t) => {
+  const file = (color, size) => `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}"><rect width="${size}" height="${size}" fill="${color}"/></svg>`;
+  const image = (attributes) => page({ extra: `<img alt="Bed" width="100" height="100" ${attributes}><div style="height:1500px"></div>` });
+  const options = await site(t, { '/lazy/': image('loading="lazy" sizes="auto, 900px" srcset="/small.svg 100w, /large.svg 900w"'), '/small.svg': file('green', 100), '/large.svg': file('red', 900) });
+  fs.writeFileSync(path.join(options.captureRoot, 'website/lazy/index.html'), image(`src="data:image/svg+xml,${encodeURIComponent(file('green', 100))}"`));
+  assert.deepEqual(await exactVisual({ ...options, widths: [1440] }), { remaining: [], unmeasured: [] });
 });
 
 test('an icon that differs only when open is an open state difference', async (t) => {
