@@ -997,8 +997,11 @@ class Static_Site_Importer_Form_Readable_Substitution {
 			$field = $state->field_blocks[ $index ];
 			// A choice group's label is its caption; the first choice's own label is an option.
 			if ( ! isset( $state->radio_groups['groups'][ $index ] ) && 'control' === ( $block['form_field']['kind'] ?? null ) && is_string( $block['form_field']['label'] ?? null ) ) {
-				$field = self::with_label_text_frame( $field, $block['form_field']['label'] );
-				$field = self::with_label_markup( $field, $block['form_field']['label'] );
+				$framed = self::with_label_text_frame( $field, $block['form_field']['label'] );
+				if ( $framed !== $field ) {
+					self::release_label_frame_height( $state, $index );
+				}
+				$field = self::with_label_markup( $framed, $block['form_field']['label'] );
 			}
 			if ( isset( $state->radio_groups['groups'][ $index ], self::group_caption_rows( $state )[ $index ] ) ) {
 				$field = self::with_group_caption_class( $field, self::group_caption_class( $state->scope, $index ) );
@@ -2983,6 +2986,18 @@ class Static_Site_Importer_Form_Readable_Substitution {
 			$field['innerBlocks'][ $key ]['attrs']['className'] = implode( ' ', array_unique( false === $tokens ? array() : $tokens ) );
 		}
 		return $field;
+	}
+
+	/**
+	 * A text frame sized its height by the source label around it. The provider
+	 * label carries the frame's classes itself, and is as tall as its text.
+	 */
+	private static function release_label_frame_height( Static_Site_Importer_Form_Plan_State $state, int $index ): void {
+		foreach ( $state->presentation_descriptors[ $index ]['destinations'] ?? array() as $key => $destination ) {
+			if ( 'label' === ( $destination['part'] ?? null ) ) {
+				$state->presentation_descriptors[ $index ]['destinations'][ $key ]['resets']['height'] = 'auto';
+			}
+		}
 	}
 
 	/**
