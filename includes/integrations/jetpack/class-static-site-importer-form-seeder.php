@@ -1906,14 +1906,16 @@ class Static_Site_Importer_Form_Seeder {
 			}
 			unset( $inner_block );
 		}
-		if ( 'jetpack/field-telephone' === ( $field_block['name'] ?? '' ) && 0 < $control_index && Static_Site_Importer_Form_Field_Markup::is_provider_auxiliary_button( $state->controls, $control_index - 1 ) ) {
-			$field_block['attrs'] = Static_Site_Importer_Form_Field_Markup::with_country_selector( $field_block['attrs'], $state->controls[ $control_index - 1 ] );
+		$country_triggers = 'jetpack/field-telephone' === ( $field_block['name'] ?? '' ) ? Static_Site_Importer_Form_Field_Markup::country_triggers( $state->controls, $control_index ) : array();
+		if ( array() !== $country_triggers ) {
+			$country_trigger      = $country_triggers[0];
+			$field_block['attrs'] = Static_Site_Importer_Form_Field_Markup::with_country_selector( $field_block['attrs'], $state->controls[ $country_trigger ] );
 			// A field with a default country shows its flag from the start.
-			$icon = isset( $field_block['attrs']['default'] ) ? null : Static_Site_Importer_Jetpack_Form_Presentation::phone_country_icon( is_array( $state->form['presentation_graph'] ?? null ) ? $state->form['presentation_graph'] : array(), $control_index - 1 );
+			$icon = isset( $field_block['attrs']['default'] ) ? null : Static_Site_Importer_Jetpack_Form_Presentation::phone_country_icon( is_array( $state->form['presentation_graph'] ?? null ) ? $state->form['presentation_graph'] : array(), $country_trigger );
 			$hook = array_values( array_filter( array_column( $control_phone_destinations, 'class' ), static fn( string $class_name ): bool => str_ends_with( $class_name, '-destination-prefix' ) ) );
 			if ( null !== $icon && array() !== $hook ) {
 				$state->phone_country_icons[ $hook[0] ] = array(
-					'trigger' => $control_index - 1,
+					'trigger' => $country_trigger,
 					'icon'    => $icon,
 				);
 			}
