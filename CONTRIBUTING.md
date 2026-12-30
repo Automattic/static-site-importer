@@ -11,7 +11,7 @@ You need:
 - PHP 8.3 or later (CI runs 8.3, 8.4 and 8.5) and [Composer](https://getcomposer.org/);
 - Node 24 (CI's version) and npm;
 - Playwright Chromium for browser tests;
-- optionally the [Studio CLI](https://developer.wordpress.com/studio/) for the validation harness and the [import loop](docs/lab/import-loop.md), and Docker for disposable acceptance runners.
+- optionally the [Studio CLI](https://developer.wordpress.com/studio/) for the validation harness and the [import loop](docs/lab/import-loop.md), Docker for disposable acceptance runners, and [Homeboy](docs/architecture/stack.md#where-homeboy-fits) for the lint gate, development packages and the fixture-matrix wrapper.
 
 ```bash
 composer install

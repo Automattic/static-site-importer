@@ -4,7 +4,8 @@
  *
  * A product whose images are an SVG and a WebP, both shown on a page, seeds
  * through the real lifecycle before pages materialize. Page media resolution
- * then binds the same attachments, and no image loss is reported.
+ * then binds the same attachments, and no image loss is reported. A photo the
+ * page shows in several sizes is one attachment of its largest file.
  *
  * Run: php tests/smoke-woo-product-shared-media-attachments.php
  *
@@ -37,12 +38,17 @@ function wp_check_filetype( string $file ): array {
 	$types = array(
 		'webp' => 'image/webp',
 		'png'  => 'image/png',
+		'jpg'  => 'image/jpeg',
 	);
 	return array( 'type' => $types[ strtolower( pathinfo( $file, PATHINFO_EXTENSION ) ) ] ?? false ); }
 function _wp_relative_upload_path( string $file ): string {
 	return ltrim( $file, '/' ); }
 function remove_filter( string $hook ): void {
 	array_pop( $GLOBALS['ssi_integration_test_filters'][ $hook ][10] ); }
+function wp_image_matches_ratio( int $width, int $height, int $other_width, int $other_height ): bool {
+	return abs( $height * min( 1, $other_width / $width ) - $other_height * min( 1, $width / $other_width ) ) <= 1; }
+function wp_get_attachment_metadata(): array {
+	return array(); }
 function wp_get_attachment_url( int $id ): string {
 	return 'https://example.test/uploads/' . $id; }
 
@@ -50,7 +56,52 @@ $reset();
 $GLOBALS['saved_products'] = array();
 $svg     = '<svg xmlns="http://www.w3.org/2000/svg" width="20" height="10" viewBox="0 0 20 10"><rect width="20" height="10" fill="#c00"/></svg>';
 $webp    = base64_decode( 'UklGRiQAAABXRUJQVlA4IBgAAAAwAQCdASoBAAEAAwA0JaQAA3AA/vuUAAA=' );
+$photo   = static function ( int $width, int $height, int $quality, bool $other = false ): string {
+	$scene = imagecreatetruecolor( 800, 600 );
+	imagefilledrectangle( $scene, 0, 0, 799, 599, (int) imagecolorallocate( $scene, 210, 200, 180 ) );
+	imagefilledellipse( $scene, $other ? 560 : 300, 320, 380, 300, (int) imagecolorallocate( $scene, 90, 120, 60 ) );
+	imagefilledrectangle( $scene, 500, 60, 700, $other ? 540 : 260, (int) imagecolorallocate( $scene, 160, 40, 50 ) );
+	$file = imagecreatetruecolor( $width, $height );
+	imagecopyresampled( $file, $scene, 0, 0, 0, 0, $width, $height, 800, 600 );
+	ob_start();
+	imagejpeg( $file, null, $quality );
+	return (string) ob_get_clean();
+};
+$photos  = array(
+	'share.jpg'   => $photo( 400, 300, 60 ),
+	'social.jpg'  => $photo( 420, 315, 60 ),
+	'phone.jpg'   => $photo( 480, 360, 80 ),
+	'tablet.jpg'  => $photo( 800, 600, 85 ),
+	'desktop.jpg' => $photo( 498, 374, 80 ),
+	'back.jpg'    => $photo( 640, 480, 85, true ),
+);
 $catalog = array(
+	array(
+		'name'          => 'Clay mug set',
+		'slug'          => 'clay-mug-set',
+		'regular_price' => '40.00',
+		'source_route'  => '/mug',
+		'image'         => 'media/social.jpg',
+		'images'        => array(
+			array(
+				'src' => 'media/social.jpg',
+				'alt' => 'Clay mug',
+			),
+		),
+	),
+	array(
+		'name'          => 'Clay mug',
+		'slug'          => 'clay-mug',
+		'regular_price' => '12.00',
+		'image'         => 'media/share.jpg',
+		'images'        => array_map(
+			static fn( string $name ): array => array(
+				'src' => 'media/' . $name,
+				'alt' => 'Clay mug',
+			),
+			array( 'share.jpg', 'phone.jpg', 'desktop.jpg', 'back.jpg' )
+		),
+	),
 	array(
 		'name'          => 'Tier program',
 		'slug'          => 'tier-program',
@@ -76,6 +127,10 @@ $artifact  = array(
 			'content' => '<main><h1>Store</h1><img src="media/tier.svg" alt="Tier system"><img src="media/hip-2.webp" alt="Hip mobility"></main>',
 		),
 		array(
+			'path'    => 'mug/index.html',
+			'content' => '<main><h1>Clay mug</h1><img src="../media/phone.jpg" alt="Clay mug"><img src="../media/tablet.jpg" alt="Clay mug"><img src="../media/desktop.jpg" alt="Clay mug"><img src="../media/back.jpg" alt="Back"></main>',
+		),
+		array(
 			'path'      => 'media/tier.svg',
 			'content'   => $svg,
 			'mime_type' => 'image/svg+xml',
@@ -96,6 +151,13 @@ $artifact  = array(
 		),
 	),
 );
+foreach ( $photos as $name => $bytes ) {
+	$artifact['files'][] = array(
+		'path'           => 'media/' . $name,
+		'content_base64' => base64_encode( $bytes ),
+		'mime_type'      => 'image/jpeg',
+	);
+}
 $extracted = Static_Site_Importer_Content_Index::extract( $artifact );
 $plan      = ( new ArtifactCompiler() )->compile( $extracted['artifact'] )->toArray()['source_reports']['wordpress_site_plan'];
 $theme_uri = 'https://example.test/theme';
@@ -123,9 +185,15 @@ $images   = $resolver->invoke( null, $lifecycle, $prepared );
 $result   = Static_Site_Importer_Entity_Materializer_Registry::materialize_lifecycle_entities( $lifecycle, array( 'resolved_product_images' => $images ) );
 $assert( null === $result['error'], 'Product materializes.', $result['error'] );
 $product = null;
+$mug     = null;
+$set     = null;
 foreach ( $GLOBALS['saved_products'] as $saved ) {
 	if ( 'tier-program' === ( $saved->data['set_slug'] ?? '' ) ) {
 		$product = $saved;
+	} elseif ( 'clay-mug-set' === ( $saved->data['set_slug'] ?? '' ) ) {
+		$set = $saved;
+	} elseif ( 'clay-mug' === ( $saved->data['set_slug'] ?? '' ) ) {
+		$mug = $saved;
 	}
 }
 $assert( null !== $product, 'Product persists.' );
@@ -144,4 +212,8 @@ foreach ( $plan['assets'] as $asset ) {
 $assert( isset( $page_ids['tier.svg'], $page_ids['hip-2.webp'] ), 'Page content binds both images as attachments.', $page_ids );
 $assert( $page_ids['tier.svg'] === $product->data['set_image_id'], 'The SVG product image is the attachment page content uses.', array( $page_ids, $product->data ) );
 $assert( array( $page_ids['hip-2.webp'] ) === $product->data['set_gallery_image_ids'], 'The WebP gallery image is the attachment page content uses.', array( $page_ids, $product->data ) );
+$assert( $page_ids['tablet.jpg'] === $mug->data['set_image_id'], 'The product photo is the largest file the page shows of it, not the small one its data names.', array( $page_ids, $mug->data ) );
+$assert( $page_ids['tablet.jpg'] === $set->data['set_image_id'], 'A product that names only a file no page shows takes the photo of its own page.', array( $page_ids, $set->data ) );
+$assert( array( $page_ids['back.jpg'] ) === $mug->data['set_gallery_image_ids'], 'Other sizes of the photo are not gallery slides; another photo is.', array( $page_ids, $mug->data ) );
+$assert( array( 'phone.jpg', 'desktop.jpg', 'tablet.jpg' ) === array_map( 'basename', array_keys( $images['media/share.jpg']['renditions'] ) ), 'The photo knows every size its page shows.', array_keys( $images['media/share.jpg']['renditions'] ?? array() ) );
 echo "Woo product shared media attachments smoke passed.\n";

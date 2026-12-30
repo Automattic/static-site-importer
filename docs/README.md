@@ -23,7 +23,7 @@ How to use the importer.
 
 How the importer is built and who owns what.
 
-- [Stack](architecture/stack.md): the capture, Blocks Engine and SSI layers, canonical site plans, runtime package profiles and shared image ownership.
+- [Stack](architecture/stack.md): the capture, Blocks Engine and SSI layers, where Homeboy fits, canonical site plans, runtime package profiles and shared image ownership.
 - [Product handoff contract](architecture/product-handoff-contract.md): the four envelopes from artifact to validated WordPress, owner readiness and current-runtime validation.
 - [Route and metadata ownership](architecture/route-ownership.md): titles, descriptions, social images, language, and provider-owned source-page routes.
 - [Companion blocks and the generated runtime](architecture/companion-blocks.md): when to generate a companion block, theme-owned runtimes, saved-contract protection and external metrics.
@@ -54,7 +54,7 @@ Versioned machine-readable contracts. Schemas here are loaded by tests; do not m
 Measuring and improving import quality.
 
 - [The import loop](lab/import-loop.md): capture, re-import, evaluate, reduce, file, fix and confirm, by hand or automated with Homeboy.
-- [Fixture matrix](lab/fixture-matrix.md): the product-level matrix over generated artifacts and the Blocks Engine corpus.
+- [Fixture matrix](lab/fixture-matrix.md): runs the Blocks Engine corpus through the importer, and decides which fixtures are solved.
 - [Outcome corpus](lab/outcome-corpus.md): the private outcome corpus and its runtime integration.
 - [Runtime acceptance](lab/runtime-acceptance.md): the validation harness, JS block validation and every disposable-runtime acceptance runner.
 - [Existing-runtime acceptance](lab/existing-runtime-acceptance.md): caller-owned acceptance against an existing WordPress runtime.

@@ -501,7 +501,7 @@ foreach ( array(
 ) as $case => list( $id, $sources, $rests ) ) {
 	$GLOBALS['ssi_current_product']    = $id;
 	$GLOBALS['ssi_test_source_images'] = $sources;
-	$rendered                          = apply_filters( 'render_block_woocommerce/product-image-gallery', $gallery );
+	$rendered                          = apply_filters( 'render_block_woocommerce/product-image-gallery', $gallery, array( 'attrs' => array() ) );
 	if ( ( $rests ? str_replace( '<div ', '<div inert ', $gallery ) : $gallery ) !== $rendered ) {
 		fwrite( STDERR, "FAIL: gallery of a product with {$case}: {$rendered}\n" );
 		exit( 1 );

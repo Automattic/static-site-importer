@@ -1,0 +1,381 @@
+[
+  {
+    "schema": "homeboy/command-result/v3",
+    "command": "workload",
+    "operation": "run",
+    "success": true,
+    "exit_code": 0,
+    "status": "succeeded",
+    "data": {
+      "command": "workload.run",
+      "component": "static-site-importer",
+      "exit_code": 0,
+      "extension_id": "nodejs",
+      "kind": "bench",
+      "result": {
+        "artifacts": [],
+        "cases": [
+          {
+            "case_id": "static-site-fixture-matrix",
+            "status": "pass"
+          }
+        ],
+        "findings": [],
+        "kind": "bench",
+        "metrics": {
+          "static-site-fixture-matrix/failed_fixture_count": 0.0,
+          "static-site-fixture-matrix/fixture_count": 1.0,
+          "static-site-fixture-matrix/max_ms": 0.2672149999999931,
+          "static-site-fixture-matrix/mean_ms": 0.2672149999999931,
+          "static-site-fixture-matrix/min_ms": 0.2672149999999931,
+          "static-site-fixture-matrix/not_run_fixture_count": 0.0,
+          "static-site-fixture-matrix/p50_ms": 0.2672149999999931,
+          "static-site-fixture-matrix/p95_ms": 0.2672149999999931,
+          "static-site-fixture-matrix/p99_ms": 0.2672149999999931,
+          "static-site-fixture-matrix/passed_fixture_count": 1.0
+        },
+        "payload": {
+          "component_id": "static-site-importer",
+          "iterations": 1,
+          "scenarios": [
+            {
+              "id": "static-site-fixture-matrix",
+              "iterations": 1,
+              "metadata": {
+                "execution_requested": true,
+                "result_summary": {
+                  "failed": 0,
+                  "finding_count": 0,
+                  "fixture_count": 1,
+                  "not_run": 0,
+                  "succeeded": 1
+                }
+              },
+              "metrics": {
+                "failed_fixture_count": 0,
+                "fixture_count": 1,
+                "max_ms": 0.2672149999999931,
+                "mean_ms": 0.2672149999999931,
+                "min_ms": 0.2672149999999931,
+                "not_run_fixture_count": 0,
+                "p50_ms": 0.2672149999999931,
+                "p95_ms": 0.2672149999999931,
+                "p99_ms": 0.2672149999999931,
+                "passed_fixture_count": 1
+              },
+              "source": "rig"
+            }
+          ]
+        },
+        "schema": "homeboy/workload-result/v1",
+        "status": "pass",
+        "workload_id": "static-site-fixture-matrix"
+      },
+      "run_id": "probe-passed",
+      "runner_exit_code": 0,
+      "runner_timed_out": false,
+      "safety_class": "read_only",
+      "status": "pass",
+      "success": true,
+      "variant": "run"
+    }
+  },
+  {
+    "schema": "homeboy/command-result/v3",
+    "command": "workload",
+    "operation": "run",
+    "success": true,
+    "exit_code": 0,
+    "status": "succeeded",
+    "data": {
+      "command": "workload.run",
+      "component": "static-site-importer",
+      "exit_code": 0,
+      "extension_id": "nodejs",
+      "kind": "bench",
+      "result": {
+        "artifacts": [],
+        "cases": [
+          {
+            "case_id": "static-site-fixture-matrix",
+            "status": "pass"
+          }
+        ],
+        "findings": [],
+        "kind": "bench",
+        "metrics": {
+          "static-site-fixture-matrix/failed_fixture_count": 1.0,
+          "static-site-fixture-matrix/fixture_count": 1.0,
+          "static-site-fixture-matrix/max_ms": 0.3114490000000103,
+          "static-site-fixture-matrix/mean_ms": 0.3114490000000103,
+          "static-site-fixture-matrix/min_ms": 0.3114490000000103,
+          "static-site-fixture-matrix/not_run_fixture_count": 0.0,
+          "static-site-fixture-matrix/p50_ms": 0.3114490000000103,
+          "static-site-fixture-matrix/p95_ms": 0.3114490000000103,
+          "static-site-fixture-matrix/p99_ms": 0.3114490000000103,
+          "static-site-fixture-matrix/passed_fixture_count": 0.0
+        },
+        "payload": {
+          "component_id": "static-site-importer",
+          "iterations": 1,
+          "scenarios": [
+            {
+              "id": "static-site-fixture-matrix",
+              "iterations": 1,
+              "metadata": {
+                "execution_requested": true,
+                "result_summary": {
+                  "failed": 1,
+                  "finding_count": 1,
+                  "fixture_count": 1,
+                  "not_run": 0,
+                  "succeeded": 0
+                }
+              },
+              "metrics": {
+                "failed_fixture_count": 1,
+                "fixture_count": 1,
+                "max_ms": 0.3114490000000103,
+                "mean_ms": 0.3114490000000103,
+                "min_ms": 0.3114490000000103,
+                "not_run_fixture_count": 0,
+                "p50_ms": 0.3114490000000103,
+                "p95_ms": 0.3114490000000103,
+                "p99_ms": 0.3114490000000103,
+                "passed_fixture_count": 0
+              },
+              "source": "rig"
+            }
+          ]
+        },
+        "schema": "homeboy/workload-result/v1",
+        "status": "pass",
+        "workload_id": "static-site-fixture-matrix"
+      },
+      "run_id": "probe-gate-failed",
+      "runner_exit_code": 0,
+      "runner_timed_out": false,
+      "safety_class": "read_only",
+      "status": "pass",
+      "success": true,
+      "variant": "run"
+    }
+  },
+  {
+    "schema": "homeboy/command-result/v3",
+    "command": "workload",
+    "operation": "run",
+    "success": false,
+    "exit_code": 1,
+    "status": "failed",
+    "summary": "`bench` run probe-crashed reported fail: 0 failing case(s), 0 finding(s)",
+    "diagnostics": {
+      "code": "workload.failed",
+      "message": "`bench` run probe-crashed reported fail: 0 failing case(s), 0 finding(s)",
+      "details": {
+        "code": "workload.failed",
+        "exit_code": 1,
+        "message": "`bench` run probe-crashed reported fail: 0 failing case(s), 0 finding(s)",
+        "source_pointer": "/failure"
+      },
+      "failure_digest": {
+        "summary": "`bench` run probe-crashed reported fail: 0 failing case(s), 0 finding(s)"
+      }
+    },
+    "data": {
+      "command": "workload.run",
+      "component": "static-site-importer",
+      "exit_code": 1,
+      "extension_id": "nodejs",
+      "failure": {
+        "code": "workload.failed",
+        "message": "`bench` run probe-crashed reported fail: 0 failing case(s), 0 finding(s)"
+      },
+      "kind": "bench",
+      "result": {
+        "artifacts": [],
+        "cases": [],
+        "findings": [],
+        "kind": "bench",
+        "metrics": {},
+        "payload": {
+          "component_id": "static-site-importer",
+          "iterations": 1,
+          "scenarios": []
+        },
+        "schema": "homeboy/workload-result/v1",
+        "status": "fail",
+        "workload_id": "static-site-fixture-matrix"
+      },
+      "run_id": "probe-crashed",
+      "runner_exit_code": 1,
+      "runner_timed_out": false,
+      "safety_class": "read_only",
+      "status": "fail",
+      "success": false,
+      "variant": "run"
+    }
+  },
+  {
+    "schema": "homeboy/command-result/v3",
+    "command": "workload",
+    "operation": "run",
+    "success": true,
+    "exit_code": 0,
+    "status": "succeeded",
+    "data": {
+      "command": "workload.run",
+      "component": "static-site-importer",
+      "exit_code": 0,
+      "extension_id": "nodejs",
+      "kind": "bench",
+      "result": {
+        "artifacts": [],
+        "cases": [
+          {
+            "case_id": "static-site-fixture-matrix",
+            "status": "pass"
+          }
+        ],
+        "findings": [],
+        "kind": "bench",
+        "metrics": {
+          "static-site-fixture-matrix/failed_fixture_count": 0.0,
+          "static-site-fixture-matrix/fixture_count": 0.0,
+          "static-site-fixture-matrix/max_ms": 0.22368299999999408,
+          "static-site-fixture-matrix/mean_ms": 0.22368299999999408,
+          "static-site-fixture-matrix/min_ms": 0.22368299999999408,
+          "static-site-fixture-matrix/not_run_fixture_count": 0.0,
+          "static-site-fixture-matrix/p50_ms": 0.22368299999999408,
+          "static-site-fixture-matrix/p95_ms": 0.22368299999999408,
+          "static-site-fixture-matrix/p99_ms": 0.22368299999999408,
+          "static-site-fixture-matrix/passed_fixture_count": 0.0
+        },
+        "payload": {
+          "component_id": "static-site-importer",
+          "iterations": 1,
+          "scenarios": [
+            {
+              "id": "static-site-fixture-matrix",
+              "iterations": 1,
+              "metadata": {
+                "execution_requested": true,
+                "result_summary": {
+                  "failed": 0,
+                  "finding_count": 0,
+                  "fixture_count": 0,
+                  "not_run": 0,
+                  "succeeded": 0
+                }
+              },
+              "metrics": {
+                "failed_fixture_count": 0,
+                "fixture_count": 0,
+                "max_ms": 0.22368299999999408,
+                "mean_ms": 0.22368299999999408,
+                "min_ms": 0.22368299999999408,
+                "not_run_fixture_count": 0,
+                "p50_ms": 0.22368299999999408,
+                "p95_ms": 0.22368299999999408,
+                "p99_ms": 0.22368299999999408,
+                "passed_fixture_count": 0
+              },
+              "source": "rig"
+            }
+          ]
+        },
+        "schema": "homeboy/workload-result/v1",
+        "status": "pass",
+        "workload_id": "static-site-fixture-matrix"
+      },
+      "run_id": "probe-empty",
+      "runner_exit_code": 0,
+      "runner_timed_out": false,
+      "safety_class": "read_only",
+      "status": "pass",
+      "success": true,
+      "variant": "run"
+    }
+  },
+  {
+    "schema": "homeboy/command-result/v3",
+    "command": "workload",
+    "operation": "run",
+    "success": true,
+    "exit_code": 0,
+    "status": "succeeded",
+    "data": {
+      "command": "workload.run",
+      "component": "static-site-importer",
+      "exit_code": 0,
+      "extension_id": "nodejs",
+      "kind": "bench",
+      "result": {
+        "artifacts": [],
+        "cases": [
+          {
+            "case_id": "static-site-fixture-matrix",
+            "status": "pass"
+          }
+        ],
+        "findings": [],
+        "kind": "bench",
+        "metrics": {
+          "static-site-fixture-matrix/failed_fixture_count": 0.0,
+          "static-site-fixture-matrix/fixture_count": 1.0,
+          "static-site-fixture-matrix/max_ms": 0.3638490000000161,
+          "static-site-fixture-matrix/mean_ms": 0.3638490000000161,
+          "static-site-fixture-matrix/min_ms": 0.3638490000000161,
+          "static-site-fixture-matrix/not_run_fixture_count": 1.0,
+          "static-site-fixture-matrix/p50_ms": 0.3638490000000161,
+          "static-site-fixture-matrix/p95_ms": 0.3638490000000161,
+          "static-site-fixture-matrix/p99_ms": 0.3638490000000161,
+          "static-site-fixture-matrix/passed_fixture_count": 0.0
+        },
+        "payload": {
+          "component_id": "static-site-importer",
+          "iterations": 1,
+          "scenarios": [
+            {
+              "id": "static-site-fixture-matrix",
+              "iterations": 1,
+              "metadata": {
+                "execution_requested": false,
+                "result_summary": {
+                  "failed": 0,
+                  "finding_count": 0,
+                  "fixture_count": 1,
+                  "not_run": 1,
+                  "succeeded": 0
+                }
+              },
+              "metrics": {
+                "failed_fixture_count": 0,
+                "fixture_count": 1,
+                "max_ms": 0.3638490000000161,
+                "mean_ms": 0.3638490000000161,
+                "min_ms": 0.3638490000000161,
+                "not_run_fixture_count": 1,
+                "p50_ms": 0.3638490000000161,
+                "p95_ms": 0.3638490000000161,
+                "p99_ms": 0.3638490000000161,
+                "passed_fixture_count": 0
+              },
+              "source": "rig"
+            }
+          ]
+        },
+        "schema": "homeboy/workload-result/v1",
+        "status": "pass",
+        "workload_id": "static-site-fixture-matrix"
+      },
+      "run_id": "probe-not-run",
+      "runner_exit_code": 0,
+      "runner_timed_out": false,
+      "safety_class": "read_only",
+      "status": "pass",
+      "success": true,
+      "variant": "run"
+    }
+  }
+]

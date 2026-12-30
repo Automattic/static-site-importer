@@ -28,7 +28,9 @@ export function wpCodeboxCommand(bin = wpCodeboxBin()) {
   if (helper?.wpCodeboxCommand) {
     return helper.wpCodeboxCommand(bin);
   }
-  return { command: bin, args: [] };
+  return /\.(?:js|cjs|mjs)$/.test(bin)
+    ? { command: process.execPath, args: [bin] }
+    : { command: bin, args: [] };
 }
 
 export async function runWpCodeboxRecipe(options = {}) {

@@ -23,6 +23,6 @@ SSI owns this decision and its schema. Homeboy may consume the receipt for gener
 
 Receipt status `accepted` records the solved-site promotion decision. It does not deploy or mark a downstream site as built. Downstream finalization owns setting `status:built` after validating this receipt and the candidate identity chain. Finalization must not reinterpret solved-site policy or replace this receipt with a separate acceptance decision.
 
-## Required branch-protection check
+## Enforcement
 
-The `solved-site-promotion` job must be configured as a required status check on the protected target branch before any post-acceptance push or downstream `status:built` transition. This workflow cannot enforce branch protection itself. Receipt validity depends on repository branch protection requiring this check for the relevant candidate ref.
+The Solved Site Promotion Gate runs on pull requests that touch the importer, the lab, tools or dependencies, but GitHub does not require it: neither `main` here nor `trunk` in Blocks Engine has branch protection. A failing gate therefore does not block a merge. Before a downstream `status:built` transition, check that the receipt exists and was issued for the exact candidate commits.
