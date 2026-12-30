@@ -286,24 +286,12 @@ final class Static_Site_Importer_Site_Plan_Preparation {
 			// Before entity bindings: they pair each template's serializations block by block.
 			$resolved = Static_Site_Importer_Footer_Overlay_Order::apply( $resolved );
 
-			$consent_stylesheet = Static_Site_Importer_Entity_Materializer_Registry::operation( 'consent_banner_stylesheet' );
-			$consent_css        = null !== $consent_stylesheet ? $consent_stylesheet( '', $args['consent_banner'] ?? array() ) : '';
-			if ( '' !== $consent_css ) {
-				foreach ( $resolved['writes'] as &$write ) {
-					if ( in_array( $write['target_path'] ?? '', array( 'style.css', 'assets/css/editor-style.css' ), true ) ) {
-						$data = (string) ( $write['payload']['data'] ?? '' );
-						if ( 'base64' === ( $write['payload']['encoding'] ?? '' ) ) {
-							$data = (string) base64_decode( $data, true ); // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_decode -- Declared stylesheet payload.
-						}
-						$write['payload']      = array(
-							'encoding' => 'utf8',
-							'data'     => $data . $consent_css,
-						);
-						$write['payload_hash'] = hash( 'sha256', $data . $consent_css );
-					}
-				}
-				unset( $write );
-			}
+			$consent_fact = $args['consent_banner'] ?? array();
+			$consent_css  = Static_Site_Importer_Entity_Materializer_Registry::filter( 'consent_banner_stylesheet', '', $consent_fact );
+			$consent_php  = Static_Site_Importer_Entity_Materializer_Registry::filter( 'consent_banner_bootstrap', '', $consent_fact );
+			$resolved     = self::with_appended_payload( $resolved, array( 'style.css', 'assets/css/editor-style.css' ), $consent_css );
+			$resolved     = self::with_appended_payload( $resolved, array( 'functions.php' ), $consent_php );
+
 			$state['base_resolved']                     = $resolved;
 			$state['prepared_resolved_projection_hash'] = self::prepared_resolved_projection_hash( $resolved );
 			$state['resolved']                          = $resolved;
@@ -365,6 +353,29 @@ final class Static_Site_Importer_Site_Plan_Preparation {
 			return true;
 		}
 		return ( Static_Site_Importer_Content_Policy::is_static_path( $target ) || str_ends_with( $target, '.bin' ) ) && ! preg_match( '/\.(?:php\d*|phtml|phar)\./i', basename( $target ) );
+	}
+
+	/** Append generated text to the theme files the plan already writes. */
+	private static function with_appended_payload( array $resolved, array $targets, string $append ): array {
+		if ( '' === $append ) {
+			return $resolved;
+		}
+		foreach ( $resolved['writes'] as &$write ) {
+			if ( ! in_array( $write['target_path'] ?? '', $targets, true ) ) {
+				continue;
+			}
+			$data = (string) ( $write['payload']['data'] ?? '' );
+			if ( 'base64' === ( $write['payload']['encoding'] ?? '' ) ) {
+				$data = (string) base64_decode( $data, true ); // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_decode -- Declared theme file payload.
+			}
+			$write['payload']      = array(
+				'encoding' => 'utf8',
+				'data'     => $data . $append,
+			);
+			$write['payload_hash'] = hash( 'sha256', $data . $append );
+		}
+		unset( $write );
+		return $resolved;
 	}
 
 	/** Add the importer-owned report targets before canonical destination preflight. */
@@ -1176,17 +1187,23 @@ final class Static_Site_Importer_Site_Plan_Preparation {
 				throw new InvalidArgumentException( 'runtime_entity_binding_invalid' );
 			}
 		}
-		usort(
-			$bindings,
-			static function ( array $left, array $right ): int {
-				$group = strcmp( (string) ( $left['source_path'] ?? '' ) . "\n" . (string) ( $left['search_block_markup'] ?? '' ), (string) ( $right['source_path'] ?? '' ) . "\n" . (string) ( $right['search_block_markup'] ?? '' ) );
-				return 0 !== $group ? $group : (int) ( $right['occurrence'] ?? 0 ) <=> (int) ( $left['occurrence'] ?? 0 );
-			}
-		);
+		// Locate replacements in the pristine document. Replacing a larger region
+		// can remove an earlier occurrence of another binding's search markup.
+		$offsets = array();
+		foreach ( $bindings as $index => $binding ) {
+			$source            = $binding['source_path'] ?? null;
+			$document          = is_string( $source ) ? ( $documents[ $source ] ?? null ) : null;
+			$search            = $binding['search_block_markup'] ?? null;
+			$occurrence        = $binding['occurrence'] ?? null;
+			$offsets[ $index ] = null === $document || ! is_string( $search ) || '' === trim( $search ) || ! is_int( $occurrence ) || $occurrence < 1
+				? null
+				: self::binding_occurrence_offset( (string) ( $plan[ $document['group'] ][ $document['index'] ]['resolved_block_markup'] ?? '' ), $search, $occurrence );
+		}
+		uksort( $bindings, static fn( $a, $b ): int => $offsets[ $b ] <=> $offsets[ $a ] );
 		$seen         = array();
 		$part_patches = array();
 		$projection   = array();
-		foreach ( $bindings as $binding ) {
+		foreach ( $bindings as $binding_index => $binding ) {
 			$selectors = $binding['superseded_runtime_selectors'] ?? array();
 			if ( ! is_array( $binding ) || 'static-site-importer/runtime-entity-binding/v1' !== ( $binding['schema'] ?? null ) || ! is_int( $binding['occurrence'] ?? null ) || $binding['occurrence'] < 1 || ! is_string( $binding['source_path'] ?? null ) || ! isset( $documents[ $binding['source_path'] ] ) || ! is_string( $binding['search_block_markup'] ?? null ) || '' === trim( $binding['search_block_markup'] ) || ! is_string( $binding['replacement_block_markup'] ?? null ) || '' === trim( $binding['replacement_block_markup'] ) || ! is_string( $binding['reconciliation_identity'] ?? null ) || ! preg_match( '/^[a-f0-9]{64}$/', $binding['reconciliation_identity'] ) || isset( $seen[ $binding['reconciliation_identity'] ] ) || ! is_array( $selectors ) ) {
 				// ssi-error-class: representability:block
@@ -1210,13 +1227,13 @@ final class Static_Site_Importer_Site_Plan_Preparation {
 			$index    = $documents[ $binding['source_path'] ]['index'];
 			$pristine = (string) ( $plan[ $group ][ $index ]['resolved_block_markup'] ?? '' );
 			$content  = (string) ( $plan[ $group ][ $index ]['materialized_block_markup'] ?? $pristine );
-			$position = self::binding_occurrence_offset( $content, $binding['search_block_markup'], $binding['occurrence'] );
-			if ( null === $position ) {
+			$position = $offsets[ $binding_index ];
+			if ( null === $position || substr( $content, $position, strlen( $binding['search_block_markup'] ) ) !== $binding['search_block_markup'] ) {
 				// ssi-error-class: representability:block
 				throw new InvalidArgumentException( 'runtime_entity_binding_cardinality_mismatch' );
 			}
 			$patch = array(
-				'offset'      => self::binding_occurrence_offset( $pristine, $binding['search_block_markup'], $binding['occurrence'] ),
+				'offset'      => $position,
 				'search'      => $binding['search_block_markup'],
 				'replacement' => $binding['replacement_block_markup'],
 			);

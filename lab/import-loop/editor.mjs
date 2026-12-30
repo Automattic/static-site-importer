@@ -177,7 +177,9 @@ export async function selectImage(page, image) {
 // The image blocks to probe: visible, not inert, and in no transparent layer.
 // Playwright's visible ignores opacity: an image in a transparent layer (a
 // stacked slideshow's inactive slide, as the source shows it) is unseen, and
-// the opaque layer above it takes the click. Each block is held by its client
+// the opaque layer above it takes the click. An image in a closed panel, a box
+// with no width or no height that hides its overflow, is unseen too: nothing
+// of it is drawn, however large its own box is. Each block is held by its client
 // ID, not its place in the list: a replacement can leave an earlier image with
 // no width (a source margin wider than the new picture), and every later place
 // in a list of visible images would then name another block, or none.
@@ -197,7 +199,18 @@ export async function probedImages(frame, limit = SAVED_IMAGE_PROBES) {
     });
     return [...copies].flatMap(([id, shown]) => {
       const { figure, index, live } = shown.find((copy) => copy.live) ?? shown[0];
-      for (let node = figure; node; node = node.parentElement) if (getComputedStyle(node).opacity === '0') return [];
+      // The position of the box that the next ancestor may clip.
+      let position = getComputedStyle(figure).position;
+      for (let node = figure; node; node = node.parentElement) {
+        const style = getComputedStyle(node);
+        if (style.opacity === '0') return [];
+        // An absolute box escapes an ancestor that is not positioned, and a
+        // fixed box escapes them all.
+        if (node === figure || position === 'fixed' || (position === 'absolute' && style.position === 'static')) continue;
+        const clips = !['inline', 'contents'].includes(style.display);
+        if (clips && ((style.overflowX !== 'visible' && !node.clientWidth) || (style.overflowY !== 'visible' && !node.clientHeight))) return [];
+        position = style.position;
+      }
       const looped = figure.ownerDocument.querySelectorAll(`[data-block="${CSS.escape(id)}"]`).length > 1;
       return [{ index, id, live, looped }];
     });
@@ -524,7 +537,10 @@ export async function editorPages(wpUrl, site, wpCli, report = () => {}, cells, 
           // Whether a select is wired to a product listing decides whether any block could sort or filter it (checks.mjs).
           const control = /\/authored-select(-[0-9a-f]{64})?$/.test(b.name) ? b.attributes?.metadata?.staticSiteImporterListingControl : null;
           const listing = typeof control?.param === 'string' && control.param ? { listingParam: control.param } : {};
-          const at = all.push({ name: b.name, valid: b.isValid, depth, parent, ...(className ? { className } : {}), ...(anchor ? { anchor } : {}), ...required, ...inputType, ...carousel, ...listing, wrappers: Array.isArray(b.attributes?.wrappers) ? b.attributes.wrappers.map((w) => ({ tagName: w?.tagName, attributes: Object.fromEntries(Object.keys(w?.attributes || {}).map((n) => [n, ''])) })) : undefined }) - 1;
+          // An icon-only button with an action: core/button's label holds text only (checks.mjs).
+          const { buttonAction, iconHtml, label } = b.attributes || {};
+          const iconAction = /\/copy-to-clipboard(-[0-9a-f]{64})?$/.test(b.name) && buttonAction && iconHtml && !label ? { iconAction: buttonAction } : {};
+          const at = all.push({ name: b.name, valid: b.isValid, depth, parent, ...(className ? { className } : {}), ...(anchor ? { anchor } : {}), ...required, ...inputType, ...carousel, ...listing, ...iconAction, wrappers: Array.isArray(b.attributes?.wrappers) ? b.attributes.wrappers.map((w) => ({ tagName: w?.tagName, attributes: Object.fromEntries(Object.keys(w?.attributes || {}).map((n) => [n, ''])) })) : undefined }) - 1;
           walk(b.innerBlocks, depth + 1, at);
         });
         walk(window.wp.data.select('core/editor').getEditorBlocks(), 1, -1);

@@ -54,6 +54,11 @@ final class Static_Site_Importer_Product_Field_Blocks {
 					return null;
 				}
 				$name = 'core/post-content';
+				// The wrapper takes the place of a text block's own box. A
+				// container's space comes from the blocks inside it instead.
+				if ( in_array( $node['blockName'], array( 'core/paragraph', 'core/preformatted' ), true ) ) {
+					$own['className'] = trim( ( $node['attrs']['className'] ?? '' ) . ' ' . Static_Site_Importer_Product_Grid_Runtime::DESCRIPTION_CLASS );
+				}
 				break;
 			case 'image':
 				$name = $loop ? 'woocommerce/product-image' : 'woocommerce/product-image-gallery';
@@ -716,27 +721,119 @@ final class Static_Site_Importer_Product_Field_Blocks {
 	}
 
 	/**
-	 * A link that embeds the product's own source URL (a share or intent
-	 * link) acts on that one product. No block binds it to the current
-	 * product, so it keeps its content but no longer links.
+	 * A link that names the product's own source URL acts on that one product.
+	 * A share link is kept in product-neutral form for the runtime to fill; any
+	 * other keeps its content but no longer links.
 	 */
-	private static function unlink_product_references( string $html, array $references ): string {
+	private static function bind_product_references( string $html, array $references, callable $share ): string {
 		if ( ! $references || ! str_contains( $html, 'href' ) ) {
 			return $html;
 		}
 		$tags = new WP_HTML_Tag_Processor( $html );
 		while ( $tags->next_tag( array( 'tag_name' => 'a' ) ) ) {
-			$href = (string) $tags->get_attribute( 'href' );
+			$href   = (string) $tags->get_attribute( 'href' );
+			$shared = $share( $href );
 			foreach ( $references as $reference ) {
-				if ( str_contains( $href, $reference ) ) {
+				if ( str_contains( $shared ?? $href, $reference ) ) {
 					foreach ( array( 'href', 'target', 'rel' ) as $attribute ) {
 						$tags->remove_attribute( $attribute );
 					}
-					break;
+					continue 2;
 				}
+			}
+			if ( null !== $shared ) {
+				$tags->set_attribute( 'href', $shared );
 			}
 		}
 		return $tags->get_updated_html();
+	}
+
+	/**
+	 * The product-neutral form of a share link: another site's URL (or a mail
+	 * draft) whose query holds the product's address. The address, the product's
+	 * name and its image become stand-ins the runtime fills. A parameter that
+	 * states another fact of this one product (its price, description, SKU or id)
+	 * has no stand-in: it is left out, or reduced to the address it holds.
+	 *
+	 * @return string|null Null when the link is not a share link.
+	 */
+	private static function share_link( string $href, array $product, array $images, callable $identity ): ?string {
+		if ( ! preg_match( '~^(?:(?:https?:)?//(?<host>[^/?#]+)[^?#]*|mailto:[^?#]*)\?(?<query>[^#]*)(?<fragment>#.*)?$~is', $href, $link ) ) {
+			return null;
+		}
+		$addresses = array();
+		foreach ( array( (string) ( $product['url'] ?? '' ), (string) ( $product['source_route'] ?? '' ) ) as $reference ) {
+			$path = trim( rawurldecode( (string) preg_replace( '~^(?:https?:)?//[^/?#]+|[?#].*$~is', '', $reference ) ), '/' );
+			if ( '' !== $path ) {
+				$addresses[] = preg_quote( $path, '~' );
+			}
+		}
+		if ( ! $addresses ) {
+			return null;
+		}
+		// The whole address, with any query of its own, up to the end of its word.
+		$address = '~https?://([^\s/?#]+)/(?:' . implode( '|', array_unique( $addresses ) ) . ')/?(?:[?#]\S*)?(?=[.,;:!)\]"\x27]*(?:\s|$))~iu';
+		$name    = self::text( (string) ( $product['name'] ?? '' ) );
+		$title   = '/(?<![\p{L}\p{N}])' . str_replace( ' ', '\s+', preg_quote( $name, '/' ) ) . '(?![\p{L}\p{N}])/u';
+		$site    = static fn( string $host ): string => (string) preg_replace( '/^www\./', '', strtolower( $host ) );
+		$query   = array();
+		$shares  = false;
+		foreach ( explode( '&', $link['query'] ) as $parameter ) {
+			list( $key, $value ) = array_pad( explode( '=', $parameter, 2 ), 2, '' );
+			$text                = urldecode( $value );
+			if ( 1 !== preg_match( '//u', $text ) ) {
+				return null; // Undecodable text cannot be checked for product facts.
+			}
+			$holds_address = 1 === preg_match( $address, $text, $match );
+			if ( $holds_address && $site( $match[1] ) === $site( $link['host'] ) ) {
+				return null;
+			}
+			$shares = $shares || $holds_address;
+			$bound  = (string) preg_replace( $address, Static_Site_Importer_Product_Grid_Runtime::SHARE_URL, $text );
+			if ( ! $holds_address && preg_match( '~^(?:https?:)?//\S+$~i', $text ) ) {
+				$pictured = in_array( $identity( $text ), $images, true ) || preg_match( '~\.(?:jpe?g|png|gif|webp|avif)(?:[/?#]|$)~i', $text );
+				$bound    = $pictured ? Static_Site_Importer_Product_Grid_Runtime::SHARE_IMAGE : $text;
+			} elseif ( '' !== $name ) {
+				$bound = (string) preg_replace( $title, Static_Site_Importer_Product_Grid_Runtime::SHARE_TITLE, $bound );
+			}
+			if ( self::states_product_fact( $bound, $product ) ) {
+				if ( ! $holds_address ) {
+					continue;
+				}
+				$bound = Static_Site_Importer_Product_Grid_Runtime::SHARE_URL;
+			}
+			$query[] = $bound === $text ? $parameter : $key . '=' . rawurlencode( $bound );
+		}
+		return $shares ? substr( $href, 0, (int) strpos( $href, '?' ) + 1 ) . implode( '&', $query ) . ( $link['fragment'] ?? '' ) : null;
+	}
+
+	/** Whether text states the product's price, SKU or id, or quotes its description. */
+	private static function states_product_fact( string $text, array $product ): bool {
+		$text = self::text( $text );
+		if ( '' !== $text && in_array( $text, array( (string) ( $product['id'] ?? '' ), (string) ( $product['sku'] ?? '' ) ), true ) ) {
+			return true;
+		}
+		preg_match_all( '/' . Static_Site_Importer_Product_Finding_Materializer::PRICE_FIGURE . '/u', $text, $figures );
+		foreach ( array( 'price', 'regular_price', 'sale_price' ) as $key ) {
+			foreach ( '' === (string) ( $product[ $key ] ?? '' ) ? array() : $figures[0] as $figure ) {
+				if ( (float) Static_Site_Importer_Product_Finding_Materializer::normalize_product_price( $figure ) === (float) $product[ $key ] ) {
+					return true;
+				}
+			}
+		}
+		// Four words in a row are a quote; a shorter description is quoted whole.
+		$words       = static fn( string $value ): array => (array) preg_split( '/[^\p{L}\p{N}]+/u', $value, -1, PREG_SPLIT_NO_EMPTY );
+		$description = $words( self::text( (string) ( $product['description'] ?? '' ) ) );
+		$quote       = min( 4, count( $description ) );
+		$passage     = ' ' . implode( ' ', $description ) . ' ';
+		$spoken      = $words( $text );
+		$last        = count( $spoken ) - $quote;
+		for ( $start = 0; 1 < $quote && $start <= $last; $start++ ) {
+			if ( str_contains( $passage, ' ' . implode( ' ', array_slice( $spoken, $start, $quote ) ) . ' ' ) ) {
+				return true;
+			}
+		}
+		return false;
 	}
 
 	/** Bind only fields backed by the admitted producer row. */
@@ -842,7 +939,8 @@ final class Static_Site_Importer_Product_Field_Blocks {
 			}
 		}
 		$references = array_values( array_filter( array_unique( $references ) ) );
-		$visit      = static function ( array $node, string $path ) use ( &$visit, $product, $gallery_path, $photo_paths, $viewer_paths, $trail_ends, $labels, $references, $has_gallery, &$presentations, $images, $identity ): ?array {
+		$share      = static fn( string $href ): ?string => self::share_link( $href, $product, $images, $identity );
+		$visit      = static function ( array $node, string $path ) use ( &$visit, $product, $gallery_path, $photo_paths, $viewer_paths, $trail_ends, $labels, $references, $share, $has_gallery, &$presentations, $images, $identity ): ?array {
 			if ( isset( $viewer_paths[ $path ] ) ) {
 				return null;
 			}
@@ -906,10 +1004,15 @@ final class Static_Site_Importer_Product_Field_Blocks {
 			$node['innerBlocks'] = array_values( array_filter( $node['innerBlocks'] ?? array() ) );
 			foreach ( $node['innerContent'] ?? array() as $slot => $content ) {
 				if ( is_string( $content ) ) {
-					$node['innerContent'][ $slot ] = self::unlink_product_references( $content, $references );
+					$node['innerContent'][ $slot ] = self::bind_product_references( $content, $references, $share );
 				}
 			}
-			$node['innerHTML'] = self::unlink_product_references( (string) ( $node['innerHTML'] ?? '' ), $references );
+			$node['innerHTML'] = self::bind_product_references( (string) ( $node['innerHTML'] ?? '' ), $references, $share );
+			// A dynamic link block (a social icon) keeps its address as an attribute.
+			$shared = is_string( $node['attrs']['url'] ?? null ) ? $share( $node['attrs']['url'] ) : null;
+			if ( null !== $shared ) {
+				$node['attrs']['url'] = $shared;
+			}
 			// An editor label naming the captured product is not layout.
 			if ( in_array( self::text( (string) ( $node['attrs']['metadata']['name'] ?? '' ) ), $labels, true ) ) {
 				unset( $node['attrs']['metadata']['name'] );

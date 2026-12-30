@@ -6,6 +6,7 @@
  */
 
 require_once __DIR__ . '/class-static-site-importer-url-fetcher.php';
+require_once __DIR__ . '/class-static-site-importer-inert-asset-policy.php';
 
 final class Static_Site_Importer_Font_Materializer {
 	private const PLAN_SCHEMA      = 'blocks-engine/php-transformer/font-materialization-plan/v1';
@@ -590,6 +591,13 @@ final class Static_Site_Importer_Font_Materializer {
 				return new WP_Error( 'static_site_importer_font_materialization_svg_consumer_failed', '', $diagnostics );
 			}
 			$output = self::embed_svg_font_faces( $input, implode( "\n", array_values( array_unique( $faces ) ) ) );
+			if ( $output !== $input ) {
+				// The receipt binds the bytes the theme write publishes, and that write publishes only inert SVG.
+				$output = Static_Site_Importer_Inert_Asset_Policy::published_bytes( $output, $consumer['write']['target_path'] );
+				if ( is_wp_error( $output ) ) {
+					return $output;
+				}
+			}
 			if ( $output === $input || ! str_contains( $output, 'data:font/' ) ) {
 				$diagnostics[] = self::diagnostic( 'producer_svg_consumer_embedding_failed' );
 				return new WP_Error( 'static_site_importer_font_materialization_svg_consumer_failed', '', $diagnostics );

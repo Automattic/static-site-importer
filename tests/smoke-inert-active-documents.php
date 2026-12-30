@@ -155,6 +155,14 @@ foreach ( array( '<linearGradient id="brand"', '<stop offset="1" stop-color="#30
 }
 $assert( $sanitized_logo === Static_Site_Importer_Svg_Sanitizer::sanitized( $sanitized_logo ), 'sanitization-is-idempotent' );
 
+// A drop shadow is artwork: without its effect the filter is empty and the shape is not painted.
+$shadow = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 90"><defs><filter id="s"><feDropShadow in="SourceGraphic" dx="2" dy="4" stdDeviation="3" flood-color="#123" flood-opacity="0.4" result="r"/></filter></defs><rect x="20" y="20" width="120" height="50" fill="#c63" filter="url(#s)"/></svg>';
+$shadow_result = Static_Site_Importer_Svg_Sanitizer::sanitize( $shadow );
+$assert( ! $shadow_result['removed'] && $shadow === $shadow_result['svg'], 'drop-shadow-survives-unchanged' );
+$hostile_shadow = '<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"><filter id="s"><feDropShadow dx="2" flood-color="url(https://example.test/a)" style="flood-color:url(https://example.test/b)" href="https://example.test/c" xlink:href="javascript:window.ran=1" onload="window.ran=2" class="kept"><script>window.ran=3</script><foreignObject/><animate attributeName="href" to="javascript:window.ran=4"/></feDropShadow><feImage href="https://example.test/d"/></filter></svg>';
+$assert( '<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"><filter id="s"><feDropShadow dx="2" class="kept"/></filter></svg>' === Static_Site_Importer_Svg_Sanitizer::sanitized( $hostile_shadow ), 'drop-shadow-carries-nothing-active' );
+$assert( ! $active( (string) Static_Site_Importer_Inert_Asset_Policy::published_bytes( $hostile_shadow, 'assets/shadow.svg' ) ), 'published-drop-shadow-carries-nothing-active' );
+
 // 4. Capture records that name a sanitized SVG's source bytes follow the sanitized file.
 $records = array(
 	'version' => 1,
@@ -303,18 +311,12 @@ $untouched  = Static_Site_Importer_Client_Script_Policy::apply(
 );
 $assert( isset( $untouched['artifact']['files'][0]['payload_reference'] ) && ! isset( $untouched['artifact']['files'][0]['content'] ), 'script-free-reference-backed-html-keeps-reference' );
 
-// 8. A captured frame document keeps its scripts only when Blocks Engine isolates it.
+// 8. A captured frame document keeps its scripts because Blocks Engine isolates it.
 $framed      = "<!doctype html>\r\n<script>window.count=100</script><p>\xE9</p>";
 $framed_hash = hash( 'sha256', $framed );
 $framed_path = 'website/embedded-documents/' . $framed_hash . '.html';
 $other_path  = 'website/embedded-documents/' . str_repeat( '0', 64 ) . '.html';
 $apply       = static fn( array $file ): array => Static_Site_Importer_Client_Script_Policy::apply( array( 'files' => array( $file ) ), array(), $reader_for( array( 'framed' => $framed ) ) );
-$contract    = 'Automattic\\BlocksEngine\\PhpTransformer\\Contract\\EmbeddedDocument';
-if ( ! class_exists( $contract ) ) {
-	$unsupported = $apply( array( 'path' => $framed_path, 'content' => $framed ) );
-	$assert( ! str_contains( $unsupported['artifact']['files'][0]['content'], '<script' ), 'frame-document-filtered-without-engine-isolation' );
-	eval( 'namespace Automattic\\BlocksEngine\\PhpTransformer\\Contract; final class EmbeddedDocument { public const TARGET_MIME = "text/plain"; }' );
-}
 $assert( ! Static_Site_Importer_Request_Bundle::is_read_source( substr( $framed_path, 8 ) ), 'frame-document-budgeted-as-opaque-media' );
 $assert( Static_Site_Importer_Request_Bundle::is_read_source( 'index.html' ), 'page-budgeted-as-a-read-source' );
 $inline = array( 'path' => $framed_path, 'content' => $framed );

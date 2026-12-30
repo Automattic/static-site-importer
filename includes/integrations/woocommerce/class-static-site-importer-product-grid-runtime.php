@@ -36,6 +36,11 @@ final class Static_Site_Importer_Product_Grid_Runtime {
 	/** Metadata on a native cart opener. */
 	public const CART_LINK_KEY = 'staticSiteImporterCartLink';
 
+	/** Stand-ins for the current product's address, title and main image in a share link's query. */
+	public const SHARE_URL   = 'ssi-product-url';
+	public const SHARE_TITLE = 'ssi-product-title';
+	public const SHARE_IMAGE = 'ssi-product-image';
+
 	/** Persistent source badge templates for AJAX requests. */
 	public const CART_BADGES_OPTION = 'static_site_importer_cart_badges';
 
@@ -47,6 +52,9 @@ final class Static_Site_Importer_Product_Grid_Runtime {
 
 	/** Class scoping the imported card image link. */
 	public const CARD_CLASS = 'ssi-item-template-card';
+
+	/** Class of a live description that takes the place of one captured text block. */
+	public const DESCRIPTION_CLASS = 'ssi-live-description';
 
 	/** Block attributes an owner's design edit changes; none of them holds product data. */
 	private const DESIGN_ATTRIBUTES = array( 'className', 'align', 'textAlign', 'textColor', 'backgroundColor', 'gradient', 'borderColor', 'fontSize', 'fontFamily', 'style', 'layout' );
@@ -567,7 +575,7 @@ final class Static_Site_Importer_Product_Grid_Runtime {
 	 * @param array<string,mixed> $block Parsed block.
 	 */
 	public static function render_slot( string $content, array $block ): string {
-		$content = self::render_text_marker( self::render_cart_link( $content, $block ), $block );
+		$content = self::render_share_links( self::render_text_marker( self::render_cart_link( $content, $block ), $block ) );
 		$slot    = $block['attrs']['metadata'][ self::SLOT_KEY ] ?? null;
 		if ( ! is_array( $slot ) ) {
 			return $content;
@@ -618,6 +626,45 @@ final class Static_Site_Importer_Product_Grid_Runtime {
 			}
 		}
 		return $content;
+	}
+
+	/**
+	 * Fill a share link's stand-ins with the current product. Without a product
+	 * there is nothing to share, so the link keeps its content but does not link.
+	 */
+	private static function render_share_links( string $content ): string {
+		if ( ! str_contains( $content, self::SHARE_URL ) ) {
+			return $content;
+		}
+		$product = function_exists( 'wc_get_product' ) ? wc_get_product( get_the_ID() ) : null;
+		$values  = array();
+		if ( $product instanceof WC_Product ) {
+			$values = array(
+				self::SHARE_URL   => rawurlencode( $product->get_permalink() ),
+				self::SHARE_TITLE => rawurlencode( html_entity_decode( wp_strip_all_tags( $product->get_name() ), ENT_QUOTES | ENT_HTML5, 'UTF-8' ) ),
+				self::SHARE_IMAGE => rawurlencode( (string) wp_get_attachment_image_url( (int) $product->get_image_id(), 'full' ) ),
+			);
+		}
+		$tags = new WP_HTML_Tag_Processor( $content );
+		while ( $tags->next_tag( array( 'tag_name' => 'a' ) ) ) {
+			$href = $tags->get_attribute( 'href' );
+			if ( ! is_string( $href ) || ! str_contains( $href, self::SHARE_URL ) ) {
+				continue;
+			}
+			if ( ! $values ) {
+				foreach ( array( 'href', 'target', 'rel' ) as $attribute ) {
+					$tags->remove_attribute( $attribute );
+				}
+				continue;
+			}
+			if ( '' === $values[ self::SHARE_IMAGE ] ) {
+				// A product without an image shares none, rather than an empty address.
+				$href = (string) preg_replace( '/&[^&#]*' . self::SHARE_IMAGE . '[^&#]*|(?<=\?)[^&#]*' . self::SHARE_IMAGE . '[^&#]*&/', '', $href );
+			}
+			// The tag processor escapes the attribute, so the URL is only sanitized here.
+			$tags->set_attribute( 'href', esc_url_raw( strtr( $href, $values ) ) );
+		}
+		return $tags->get_updated_html();
 	}
 
 	/**
@@ -1240,7 +1287,15 @@ JS;
 	 * a browser resets it on form controls, which can select another font face.
 	 */
 	public static function layout_css(): string {
-		return ':where(button,input,select,textarea){font-stretch:inherit;}.ssi-purchase-quantity{display:contents;}.ssi-purchase-quantity-label{display:block;}.ssi-pinned-resting{visibility:hidden;}'
+		// WordPress prints the description as paragraphs inside a wrapper that
+		// carries the captured text's classes. The wrapper keeps that text's
+		// outer space (the browser's own unless the source sets one), and the
+		// line breaks between the paragraphs are markup, not text to draw.
+		$description = str_repeat( '.' . self::DESCRIPTION_CLASS, 3 );
+		return '@layer ssi-live-description{.' . self::DESCRIPTION_CLASS . '{margin-block:1em;}}'
+			. $description . '{white-space-collapse:collapse;}'
+			. $description . '>:first-child{margin-block-start:0;}' . $description . '>:last-child{margin-block-end:0;}'
+			. ':where(button,input,select,textarea){font-stretch:inherit;}.ssi-purchase-quantity{display:contents;}.ssi-purchase-quantity-label{display:block;}.ssi-pinned-resting{visibility:hidden;}'
 			. '.' . self::CARD_CLASS . '.' . self::CARD_CLASS . '.wc-block-components-product-image > a{display:block;width:100%;height:100%;}';
 	}
 }

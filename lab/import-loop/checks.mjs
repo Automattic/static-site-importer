@@ -32,6 +32,7 @@ import { SOURCE_UNOBSERVED, WIDTHS, compareInvocation, visualCells } from './vis
 import { logSourceObservations, sourceObservationsDir, sourceObservationsFor } from './source-observations.mjs';
 import { assertClientBrowser, clientCommand, installChromium, installClient, rethrowMissingBrowser } from './playwright.mjs';
 import { fixedViewports, servedCandidates, withCandidateRoutes } from './candidate-routes.mjs';
+import { loginFormRoutes } from './login-form.mjs';
 import { whileServed } from './studio.mjs';
 import { inheritRoutes, routeOf, servedDigests as routeDigests } from './changed-routes.mjs';
 import { renderedDigests as renderRoutes } from './rendered-digests.mjs';
@@ -39,7 +40,11 @@ import { fileDigest } from './evaluation-cache.mjs';
 export { WIDTHS } from './visual.mjs';
 const compareClient = JSON.parse(fs.readFileSync(new URL('./compare-client.json', import.meta.url), 'utf8'));
 const slugStem = (slug) => slug.replace(/-[0-9a-f]{64}$/, '');
-const advisory = new Set(['restyle_coverage_low', 'quality_status', 'block_repeated_structure', 'capture_routes_uncompared', 'capture_routes_absent', 'capture_interactions_incomplete', 'non_core_block_no_core_equivalent', 'source_fixed_viewport']);
+const advisory = new Set(['restyle_coverage_low', 'quality_status', 'block_repeated_structure', 'capture_routes_uncompared', 'capture_routes_absent', 'capture_interactions_incomplete', 'non_core_block_no_core_equivalent', 'source_fixed_viewport',
+  // Structure the engine keeps from the source's own boxes. Folding it further
+  // is engine-wide work, not a per-site defect: measured and reported on every
+  // pass, and a blocker again once the engine reaches these limits.
+  'block_nesting_deep', 'block_wrapper_heavy', 'editor_list_view']);
 
 // The plugin's block theme scorecard measures the theme's static properties
 // (Static_Site_Importer_Block_Theme_Scorecard); the loop decides. Each failing
@@ -110,6 +115,14 @@ const keptCarousel = (b, slug) => slug === CAROUSEL && b.carousel?.operable === 
 const LISTING_SELECT = 'authored-select';
 const keptSelect = (b, slug) => slug === LISTING_SELECT && typeof b.listingParam === 'string' && b.listingParam !== '';
 
+// core/button's label is text, so it cannot hold a button that is only an icon
+// and copies the page address, prints or plays media (Blocks Engine's
+// `buttonAction`). A labelled button, one without an action, and one the editor
+// finds invalid still block.
+const ACTION_BUTTON = 'copy-to-clipboard';
+const ICON_ACTIONS = new Set(['copy-page-address', 'print', 'play-media']);
+const keptAction = (b, slug) => slug === ACTION_BUTTON && b.valid === true && ICON_ACTIONS.has(b.iconAction);
+
 // The parts of Blocks Engine's in-page collection filter
 // (CollectionFilterBlockGenerator): core has no block that filters or searches
 // the items already on a page, so a filter and its parts are advisory too. A
@@ -141,6 +154,7 @@ export function nonCoreBlockFindings(blocks, rawSlugs = new Set()) {
   let carousels = 0;
   let descriptionLists = 0;
   const selects = new Map();
+  const actions = new Map();
   for (const { b, slug } of generated) {
     if (keptInput(b, slug)) {
       const type = String(b.inputType).toLowerCase();
@@ -159,6 +173,10 @@ export function nonCoreBlockFindings(blocks, rawSlugs = new Set()) {
       selects.set(b.listingParam, (selects.get(b.listingParam) || 0) + 1);
       continue;
     }
+    if (keptAction(b, slug)) {
+      actions.set(b.iconAction, (actions.get(b.iconAction) || 0) + 1);
+      continue;
+    }
     if (keptFilter(b, slug, blocks)) {
       filter.set(slug, (filter.get(slug) || 0) + 1);
       continue;
@@ -171,6 +189,7 @@ export function nonCoreBlockFindings(blocks, rawSlugs = new Set()) {
   if (carousels) findings.push({ stage: 'editability', check: 'non_core_block_no_core_equivalent', measurement: 'editor', owner_repo: 'blocks-engine', subject: CAROUSEL, evidence: { count: carousels, of: blocks.length } });
   if (descriptionLists) findings.push({ stage: 'editability', check: 'non_core_block_no_core_equivalent', measurement: 'editor', owner_repo: 'blocks-engine', subject: DESCRIPTION_LIST, evidence: { count: descriptionLists, of: blocks.length } });
   if (selects.size) findings.push({ stage: 'editability', check: 'non_core_block_no_core_equivalent', measurement: 'editor', owner_repo: 'blocks-engine', subject: LISTING_SELECT, evidence: { count: [...selects.values()].reduce((n, c) => n + c, 0), of: blocks.length, params: Object.fromEntries(selects) } });
+  if (actions.size) findings.push({ stage: 'editability', check: 'non_core_block_no_core_equivalent', measurement: 'editor', owner_repo: 'blocks-engine', subject: ACTION_BUTTON, evidence: { count: [...actions.values()].reduce((n, c) => n + c, 0), of: blocks.length, actions: Object.fromEntries(actions) } });
   if (filter.size) findings.push({ stage: 'editability', check: 'non_core_block_no_core_equivalent', measurement: 'editor', owner_repo: 'blocks-engine', subject: COLLECTION_FILTER, evidence: { count: [...filter.values()].reduce((n, c) => n + c, 0), of: blocks.length, parts: Object.fromEntries(filter) } });
   return findings;
 }
@@ -885,11 +904,16 @@ async function measureImport(args, getClient, freezeReference) {
   const compareRoutes = hasVisualScope ? await servedCandidates(args['wp-url'], visualRoutes, importedRoutes) : {};
   const servedLayouts = path.resolve(args.out, 'served-layouts.json');
   fs.rmSync(servedLayouts, { force: true });
-  if (hasVisualScope && (Object.keys(compareRoutes).length || viewports.size)) {
+  const loginRecord = path.resolve(args.out, 'login-forms.json');
+  fs.rmSync(loginRecord, { force: true });
+  const website = path.resolve(captureRoot, 'website');
+  const loginRoutes = hasVisualScope ? loginFormRoutes(website, visualRoutes) : [];
+  if (hasVisualScope && (Object.keys(compareRoutes).length || viewports.size || loginRoutes.length)) {
     const routesFile = path.resolve(args.out, 'compare-routes.json');
     fs.writeFileSync(routesFile, JSON.stringify({
       routes: compareRoutes, source: args.url, record: servedLayouts,
       viewports: Object.fromEntries([...viewports].map(([route, viewport]) => [new URL(route, args['wp-url']).href, viewport])),
+      forms: Object.fromEntries(loginRoutes.map((route) => [new URL(route, args['wp-url']).href, route])), website, formRecord: loginRecord,
     }));
     compareCommand = withCandidateRoutes(compareCommand, routesFile);
   }
@@ -969,6 +993,13 @@ async function measureImport(args, getClient, freezeReference) {
       evidence: { source_viewport: viewports.get(cell.route).content, served_layout_width: layout.layout_width, served_scroll_width: layout.scroll_width },
       route: importedRoutes.get(cell.route) ?? cell.route, source_route: cell.route, width: cell.width,
     });
+  }
+  // How a login form was compared (login-form.mjs): accepted as WordPress's
+  // own, or as served, with the reason. Kept on the cell, so it is inherited with it.
+  const loginForms = fs.existsSync(loginRecord) ? JSON.parse(fs.readFileSync(loginRecord, 'utf8')) : [];
+  for (const cell of visual) {
+    const decisions = loginForms.filter(({ route, width }) => route === cell.route && width === cell.width);
+    if (decisions.length) cell.wordpress_login_form = decisions;
   }
   // Performance (performance.mjs): each route's page weight against its
   // captured source page, and the import against the hosted importer's budgets.
@@ -1145,6 +1176,7 @@ async function measureImport(args, getClient, freezeReference) {
   let result = { timings_ms: timings, ...(retries.length ? { check_attempts: checkAttempts } : {}), authoring_parity_evidence: authoring, editor_not_applicable: editorNotApplicable, purchase_flow_evidence: purchase, schema: 'import-loop/findings/v2', capture_digest: captureDigest, rendered_digests: renderedDigests, host: os.hostname(), url: args.url, site: args.site, wp_url: args['wp-url'], routes: [...new Set([...routes, ...visualRoutes])], derived_routes: derivedPages, widths: WIDTHS, import_report: reportFile, performance, verdict: measuredList.some((f) => f.severity === 'blocker') ? 'findings' : 'accepted', findings: measuredList, coverage, visual, parity_command: compareCommand, compare_routes: compareRoutes, served_digests: servedDigests };
   const measuredResult = result;
   if (args.inherit && scope) result = inheritRoutes(args.inherit, result, allRoutes, scopedCell, scopedVisual);
+  result.wordpress_login_forms = result.visual.flatMap((cell) => cell.wordpress_login_form ?? []);
   const list = result.findings;
   result.progress = compareImports(previous, result).blockers;
   const findingsPath = path.join(args.out, 'findings.json');

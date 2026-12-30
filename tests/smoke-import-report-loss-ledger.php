@@ -239,11 +239,11 @@ $plan_rows = array(
 		'code'          => 'document_head_element_dropped',
 		'severity'      => 'warning',
 		'unit'          => 'item',
-		'message'       => 'Document head <meta> theme-color is not rendered by WordPress (unrendered); it was dropped.',
+		'message'       => 'Document head <meta> http-equiv=x-ua-compatible is not rendered by WordPress (unrendered); it was dropped.',
 		'source_path'   => 'website/index.html',
 		'reason_code'   => 'unrendered',
 		'tag'           => 'meta',
-		'name'          => 'theme-color',
+		'name'          => 'http-equiv=x-ua-compatible',
 		'omitted_count' => 1,
 	),
 );
@@ -412,6 +412,7 @@ $expected = array(
 	'font_face_unavailable'                          => array( 'omitted_unit', 'asset', 'static-site-importer', 'https://fonts.example.test/inter.woff2' ),
 	'media_library_asset_unavailable'                => array( 'degraded_unit', 'asset', 'static-site-importer', 'website/images/banner.webp' ),
 	'provider_purchase_action_omitted'               => array( 'omitted_unit', 'control', 'static-site-importer', 'website/product/lamp.html' ),
+	'overlapping_provider_binding'                   => array( 'omitted_unit', 'control', 'static-site-importer', 'website/product/lamp.html' ),
 	'omitted_artifact_files'                         => array( 'omitted_unit', 'file', 'blocks-engine', 'artifact_normalization' ),
 	'omitted_artifact_file'                          => array( 'omitted_unit', 'file', 'blocks-engine', 'artifact_normalization' ),
 );
@@ -519,7 +520,26 @@ $args    = array(
 	)['report'],
 );
 
-$projection = Static_Site_Importer_Receipt_Projection::compose( $receipt, $args, array(), array(), array(), 'loss-ledger-run', array(), array() );
+$lifecycle = array(
+	'diagnostics' => array(
+		array(
+			'id'               => 'overlapping-provider-binding-lamp',
+			'code'             => 'overlapping_provider_binding',
+			'type'             => 'static-site-importer',
+			'severity'         => 'error',
+			'stage'            => 'entity_materialization',
+			'source_path'      => 'website/product/lamp.html',
+			'entity_type'      => 'product',
+			'selector'         => '.add-to-cart',
+			'kept_entity_type' => 'form',
+			'kept_selector'    => '.purchase',
+			'reason_code'      => 'overlapping_provider_binding',
+			'message'          => 'Skipped the product binding (.add-to-cart) in website/product/lamp.html because it overlaps the form binding (.purchase).',
+		),
+	),
+);
+
+$projection = Static_Site_Importer_Receipt_Projection::compose( $receipt, $args, $lifecycle, array(), array(), 'loss-ledger-run', array(), array() );
 $report     = $projection['report'];
 $quality    = Static_Site_Importer_Report_Diagnostics::finalize_report( $report, $args );
 $stored     = json_decode( (string) json_encode( $report->to_array() ), true );
@@ -543,12 +563,10 @@ foreach ( $expected as $code => list( $loss_class, $unit, $owning_layer, $locati
 $assert( 'importer_materialization_bug' !== ( $rows['runtime_form_graph_rejected']['loss_class'] ?? '' ), 'form-graph-rejection-is-not-an-importer-bug' );
 $purchase_rows = array_values( array_filter( $stored['diagnostics'] ?? array(), static fn( $row ): bool => 'provider_purchase_action_omitted' === ( $row['code'] ?? '' ) ) );
 $assert( 1 === count( $purchase_rows ) && 4 === ( $purchase_rows[0]['control_index'] ?? null ) && 'Buy Now' === ( $purchase_rows[0]['label'] ?? '' ) && 'woocommerce' === ( $purchase_rows[0]['provider'] ?? '' ) && str_contains( (string) ( $purchase_rows[0]['message'] ?? '' ), '"Buy Now"' ), 'completed-binding-loss-is-reported-once', wp_json_encode_fallback( $purchase_rows ) );
-// Reported losses never fail the import. Omitted files and omitted pages stay
-// quality reasons (dropped_artifact_files, page_compile_omitted) that a
-// quality findings never reject a materialized import.
-$assert( 'completed' === ( $stored['compact_summary']['status'] ?? '' ) && false === $quality['fail_import'] && array( 'dropped_artifact_files', 'page_compile_omitted' ) === $quality['failure_reasons'], 'reported-losses-keep-the-import-passing', wp_json_encode_fallback( $quality['failure_reasons'] ?? array() ) );
+// Quality findings never reject a materialized import, even when the gate fails.
+$assert( 'completed' === ( $stored['compact_summary']['status'] ?? '' ) && false === $quality['fail_import'] && array( 'dropped_artifact_files', 'page_compile_omitted', 'overlapping_provider_binding' ) === $quality['failure_reasons'], 'reported-losses-keep-the-import-passing', wp_json_encode_fallback( $quality['failure_reasons'] ?? array() ) );
 $strict_quality = Static_Site_Importer_Report_Diagnostics::finalize_report( $report, array_merge( $args, array( 'fail_on_quality' => true ) ) );
-$assert( false === $strict_quality['fail_import'], 'omitted-files-remain-report-only' );
+$assert( false === $strict_quality['fail_import'], 'quality-findings-remain-report-only' );
 
 // Item 6: every row carries the canonical finding fields; producer fields survive.
 foreach ( $stored['diagnostics'] ?? array() as $row ) {
@@ -601,12 +619,13 @@ foreach ( $expected as $code => list( $loss_class, $unit, $owning_layer, $locati
 $assert( array( 'bytes' => 70000, 'limit_bytes' => 65536 ) === ( $compact['runtime_entity_dropped']['metrics'] ?? null ), 'compact-row-keeps-metrics' );
 $assert( '/manifest.json' === ( $compact['wordpress_site_plan_omitted_link_declaration']['value'] ?? '' ), 'compact-row-keeps-value' );
 $assert( 1 === ( $summary['omitted_page_count'] ?? null ), 'compact-omitted-page-count' );
-$assert( 37 === ( $summary['loss_count'] ?? null ), 'compact-loss-count', wp_json_encode_fallback( $summary['loss_counts'] ?? null ) );
+$assert( 1 === ( $summary['affected_page_count'] ?? null ) && 36 === ( $summary['unattributed_loss_count'] ?? null ), 'composed-report-counts-omitted-page-and-unattributed-losses' );
+$assert( 38 === ( $summary['loss_count'] ?? null ), 'compact-loss-count', wp_json_encode_fallback( $summary['loss_counts'] ?? null ) );
 $assert(
 	array(
 		'page_compile_omitted'         => 1,
 		'degraded_unit'                => 15,
-		'omitted_unit'                 => 21,
+		'omitted_unit'                 => 22,
 		'unsupported_loss'             => 0,
 		'importer_materialization_bug' => 0,
 	) === ( $summary['loss_counts'] ?? null ),
@@ -682,6 +701,74 @@ $kept_ids = array_column( $capped, 'id' );
 $assert( Static_Site_Importer_Diagnostic_Projection::COMPACT_DIAGNOSTIC_LIMIT === count( $capped ), 'compact-cap-holds' );
 $assert( array( 'loss-page', 'loss-form', 'defect' ) === array_slice( $kept_ids, -3 ), 'compact-cap-keeps-losses-in-report-order', wp_json_encode_fallback( array_slice( $kept_ids, -3 ) ) );
 $assert( 'noise-00' === ( $kept_ids[0] ?? '' ) && ! in_array( 'noise-47', $kept_ids, true ), 'compact-cap-drops-trailing-informational-rows' );
+
+// Use the report's source document identities, not the file suffix or the finding unit.
+$page_report = array(
+	'source_documents' => array(
+		'total_count'             => 4,
+		'blocks_engine_documents' => array(
+			array( 'source_path' => 'website/about.html' ),
+			array( 'source_path' => 'website/contact' ),
+			array( 'source_path' => 'website/index.html' ),
+		),
+		'omitted_documents'       => array( 'website/pricing.html' ),
+	),
+	'diagnostics'      => array(
+		$plan_rows[1], // The producer names the page only in context.
+		array(
+			'code'        => 'html_include_budget_exceeded',
+			'source_path' => 'website/about.html',
+		),
+		$rows['page_compile_omitted'],
+		array_replace( $rows['wordpress_site_plan_colliding_asset_target'], array( 'id' => 'shared-stylesheet' ) ),
+		$rows['media_library_asset_unavailable'],
+		$losses[2],
+		array(
+			'code'        => 'editability_policy_degraded',
+			'source_path' => 'website/tag/news/index.html', // Served by a shared template, not a source document in the report.
+			'unit'        => 'page',
+		),
+	),
+);
+$defect       = array(
+	'id'                  => 'unsupported-on-contact',
+	'source_path'         => 'website/contact',
+	'loss_class'          => 'editable_approximation',
+	'fallback_resolution' => array( 'gate_admission' => 'unsupported' ),
+);
+$preservation = array(
+	'id'                  => 'preserved-on-index',
+	'source_path'         => 'website/index.html',
+	'loss_class'          => 'unsupported_loss',
+	'fallback_resolution' => array( 'gate_admission' => 'accepted_preserved_runtime_island' ),
+);
+$page_report['diagnostics'][] = $defect;
+$page_report['diagnostics'][] = $preservation;
+$page_summary                = Static_Site_Importer_Diagnostic_Projection::import_report_summary( $page_report, array() );
+$assert( 3 === ( $page_summary['affected_page_count'] ?? null ), 'affected-pages-deduplicate-and-include-omissions-and-output-defects' );
+$assert( 4 === ( $page_summary['unattributed_loss_count'] ?? null ), 'unattributed-losses-include-assets-shared-template-routes-and-rows-without-a-location' );
+
+$acceptable_report                                          = $page_report;
+$acceptable_report['source_documents']['omitted_documents'] = array();
+$acceptable_report['diagnostics']                           = array( $noise[0], $preservation );
+$acceptable_summary                                         = Static_Site_Importer_Diagnostic_Projection::import_report_summary( $acceptable_report, array() );
+$assert( 0 === ( $acceptable_summary['affected_page_count'] ?? null ) && 0 === ( $acceptable_summary['unattributed_loss_count'] ?? null ), 'acceptable-findings-do-not-count' );
+
+$head_drop_report                = $acceptable_report;
+$head_drop                       = $rows['document_head_element_dropped'];
+$unattributed_head_drop          = array( 'code' => 'document_head_element_dropped' );
+$head_drop_report['diagnostics'] = array( $head_drop, $unattributed_head_drop );
+$head_drop_summary               = Static_Site_Importer_Diagnostic_Projection::import_report_summary( $head_drop_report, array() );
+$assert( 0 === ( $head_drop_summary['affected_page_count'] ?? null ) && 0 === ( $head_drop_summary['unattributed_loss_count'] ?? null ), 'head-drops-do-not-count-towards-page-impact' );
+$assert( 2 === ( $head_drop_summary['loss_count'] ?? null ) && 2 === ( $head_drop_summary['loss_counts']['omitted_unit'] ?? null ), 'head-drops-still-count-as-reported-losses' );
+
+$page_report['diagnostics'] = array_merge(
+	array_fill( 0, Static_Site_Importer_Diagnostic_Projection::COMPACT_DIAGNOSTIC_LIMIT, $rows['editability_policy_degraded'] ),
+	$page_report['diagnostics']
+);
+$page_summary = Static_Site_Importer_Diagnostic_Projection::import_report_summary( $page_report, array() );
+$assert( array() === array_intersect( array( 'unsupported-on-contact', 'shared-stylesheet' ), array_column( $page_summary['diagnostics'], 'id' ) ), 'row-cap-hides-a-page-finding-and-an-unattributed-finding' );
+$assert( 3 === ( $page_summary['affected_page_count'] ?? null ) && 4 === ( $page_summary['unattributed_loss_count'] ?? null ), 'page-impact-counts-all-findings-before-row-cap' );
 
 // Item 4: Blocks Engine's newer repair lanes are mapped, not drift.
 $contract_class = 'Automattic\\BlocksEngine\\PhpTransformer\\Contract\\ConversionFindingContract';

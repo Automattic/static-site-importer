@@ -98,6 +98,9 @@ class Static_Site_Importer_Diagnostic_Loss_Classes {
 	/** Importer-owned type for files truncated at the compiler's file-count limit. */
 	public const OMITTED_ARTIFACT_FILES_TYPE = 'omitted_artifact_files';
 
+	/** A runtime control omitted because another binding owns its source range. */
+	public const OVERLAPPING_PROVIDER_BINDING = 'overlapping_provider_binding';
+
 	/** Importer-owned type for a single file dropped at a byte limit. */
 	public const OMITTED_ARTIFACT_FILE_TYPE = 'omitted_artifact_file';
 
@@ -126,7 +129,10 @@ class Static_Site_Importer_Diagnostic_Loss_Classes {
 	 *
 	 * `unit` is the default when the producer row names none.
 	 *
-	 * @var array<string,array{loss_class:string,unit:string,owning_layer:string}>
+	 * Set affects_page to false only for losses that don't affect the imported
+	 * page as seen by a visitor or editor. This does not change classification.
+	 *
+	 * @var array<string,array{loss_class:string,unit:string,owning_layer:string,affects_page?:bool}>
 	 */
 	private const REPORTED_LOSS_CODES = array(
 		'page_compile_omitted'                            => array(
@@ -203,10 +209,12 @@ class Static_Site_Importer_Diagnostic_Loss_Classes {
 			'unit'         => 'item',
 			'owning_layer' => self::OWNING_LAYER_BLOCKS_ENGINE,
 		),
+		// Unrendered head declarations are ledger losses, not damage to the page content.
 		'document_head_element_dropped'                   => array(
 			'loss_class'   => self::OMITTED_UNIT,
 			'unit'         => 'item',
 			'owning_layer' => self::OWNING_LAYER_BLOCKS_ENGINE,
+			'affects_page' => false,
 		),
 		// Static-content admission: an asset skipped or a non-entry page
 		// dropped because it is not static content.
@@ -266,6 +274,11 @@ class Static_Site_Importer_Diagnostic_Loss_Classes {
 			'unit'         => 'control',
 			'owning_layer' => self::OWNING_LAYER_STATIC_SITE_IMPORTER,
 		),
+		self::OVERLAPPING_PROVIDER_BINDING                => array(
+			'loss_class'   => self::OMITTED_UNIT,
+			'unit'         => 'control',
+			'owning_layer' => self::OWNING_LAYER_STATIC_SITE_IMPORTER,
+		),
 		// Source files the compiler dropped at a declared file-count or byte
 		// limit, re-owned by {@see reown_compiler_file_drop()}.
 		self::OMITTED_ARTIFACT_FILES_TYPE                 => array(
@@ -292,16 +305,20 @@ class Static_Site_Importer_Diagnostic_Loss_Classes {
 	/**
 	 * Producer spellings that mean a canonical SSI class.
 	 *
-	 * The php-transformer emits `runtime_island_preserved` (FallbackDiagnostic /
-	 * HtmlTransformer). SSI's product vocabulary is `preserved_runtime_island`.
-	 * The fixture matrix already aliases this; classify and ingest must too,
-	 * or an unrecognized explicit value falls through to the contract and is
-	 * counted as an importer materialization bug.
+	 * Blocks Engine's responsive-image fallback keeps the source markup, so
+	 * it is an approximation, not missing content. Unsupported-loss aliases
+	 * indicate content or behavior that did not survive.
 	 *
 	 * @var array<string,string>
 	 */
 	private const CLASS_ALIASES = array(
-		'runtime_island_preserved' => self::PRESERVED_RUNTIME_ISLAND,
+		'runtime_island_preserved'   => self::PRESERVED_RUNTIME_ISLAND,
+		'native_block_gap_preserved' => self::EDITABLE_APPROXIMATION,
+		'capability_gap'             => self::UNSUPPORTED_LOSS,
+		'content_loss'               => self::UNSUPPORTED_LOSS,
+		'interactive_behavior_loss'  => self::UNSUPPORTED_LOSS,
+		'missing_functional_content' => self::UNSUPPORTED_LOSS,
+		'unsupported_element_loss'   => self::UNSUPPORTED_LOSS,
 	);
 
 	/**
@@ -602,10 +619,49 @@ class Static_Site_Importer_Diagnostic_Loss_Classes {
 	}
 
 	/**
+	 * Count distinct affected source pages and findings not attributable to a page.
+	 *
+	 * @param array<int,array<string,mixed>> $diagnostics      Full report findings.
+	 * @param array<string,mixed>           $source_documents Report source document inventory.
+	 * @return array{affected_page_count:int,unattributed_loss_count:int}
+	 */
+	public static function page_impact_counts( array $diagnostics, array $source_documents ): array {
+		$documents    = $source_documents['blocks_engine_documents'] ?? null;
+		$omitted      = $source_documents['omitted_documents'] ?? array();
+		$page_paths   = array_fill_keys( array_merge( array_column( is_array( $documents ) ? $documents : array(), 'source_path' ), is_array( $omitted ) ? $omitted : array() ), true );
+		$affected     = array();
+		$unattributed = 0;
+		foreach ( $diagnostics as $diagnostic ) {
+			if ( false === ( self::reported_loss( $diagnostic )['affects_page'] ?? true ) ) {
+				continue;
+			}
+
+			$loss_class = $diagnostic['loss_class'] ?? self::classify( $diagnostic );
+			if ( in_array( self::finding_acceptability( $loss_class, $diagnostic ), array( self::ACCEPTABLE_CONVERSION, self::ACCEPTABLE_PRESERVATION ), true ) ) {
+				continue;
+			}
+
+			$path = $diagnostic['location'] ?? Static_Site_Importer_Diagnostic_Normalizer::with_canonical_finding_fields( $diagnostic )['location'];
+			// Without a document inventory, use only explicit page evidence.
+			$is_page_finding = 'page' === ( $diagnostic['unit'] ?? '' ) || self::PAGE_COMPILE_OMITTED === $loss_class;
+			if ( is_string( $path ) && '' !== $path && ( isset( $page_paths[ $path ] ) || ( ! is_array( $documents ) && $is_page_finding ) ) ) {
+				$affected[ $path ] = true;
+			} else {
+				++$unattributed;
+			}
+		}
+
+		return array(
+			'affected_page_count'     => count( $affected ),
+			'unattributed_loss_count' => $unattributed,
+		);
+	}
+
+	/**
 	 * The reported-loss registry entry for a degrade code.
 	 *
 	 * @param array<string,mixed> $diagnostic Diagnostic row.
-	 * @return array{loss_class:string,unit:string,owning_layer:string}|array{}
+	 * @return array{loss_class:string,unit:string,owning_layer:string,affects_page?:bool}|array{}
 	 */
 	public static function reported_loss( array $diagnostic ): array {
 		// Some report sections carry the producer code as `type`.
@@ -621,7 +677,7 @@ class Static_Site_Importer_Diagnostic_Loss_Classes {
 	/**
 	 * Degrade codes classified as accepted, reported losses.
 	 *
-	 * @return array<string,array{loss_class:string,unit:string,owning_layer:string}>
+	 * @return array<string,array{loss_class:string,unit:string,owning_layer:string,affects_page?:bool}>
 	 */
 	public static function reported_loss_codes(): array {
 		return self::REPORTED_LOSS_CODES;

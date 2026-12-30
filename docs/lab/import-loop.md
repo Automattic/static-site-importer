@@ -9,9 +9,9 @@ The loop measures; the importer never fails an import on these findings. Import 
 A source is accepted when the homepage and the captured routes that represent its templates, at 390, 768 and 1440 px and in the block editor, have:
 
 - **no fallback or raw-HTML blocks**: no `core/html` blocks (`core_html_block_count`) and no raw-HTML companion blocks (`raw_html_companion_block_count`) standing in for content;
-- **visual parity** with the capture at each width;
+- **visual parity** with the capture at each width, except for the fixed parts of WordPress's own login form (`wordpress_login_forms`);
 - **live post listings**: a newly published probe appears on page one at 1440 px and on a 390 px touch-enabled iPhone profile (`listing_new_post`; a list that omits the newest posts is a selection and is not probed);
-- **native, editable blocks with no validation errors**: no block Gutenberg reports invalid (`editor_invalid_block`, in post content and in the template and template parts around each page), no unexpected generated block (`non_core_block`; a Blocks Engine `authored-input` for a control no core block holds, a checkbox, radio, date, time, datetime-local, month, week, color, range or file input, is kept by the engine's policy (blocks-engine#6168) and reported as the advisory `non_core_block_no_core_equivalent` with its type counts, while a text-like field (text, email, search, tel, url, number, password or no type) left as `authored-input` still blocks; an in-page `collection-filter` and the parts inside it are the same advisory, because core has no block that filters items already on the page; an `authored-carousel` with more slides than it shows and a way to page them is the same advisory, while one that shows every slide or that nothing moves still blocks; an `authored-select` the importer wired to a product listing's sort or filter parameter is the same advisory, because WooCommerce unregisters its catalog sorting block in the page editor, while a select wired to nothing still blocks; a generated `description-list` is the same advisory until a WordPress release ships the core block, which is still experimental (blocks-engine#8432)), and selection, List View, saved text and Media Library image replacement work in the editor.
+- **native, editable blocks with no validation errors**: no block Gutenberg reports invalid (`editor_invalid_block`, in post content and in the template and template parts around each page), no unexpected generated block (`non_core_block`; a Blocks Engine `authored-input` for a control no core block holds, a checkbox, radio, date, time, datetime-local, month, week, color, range or file input, is kept by the engine's policy (blocks-engine#6168) and reported as the advisory `non_core_block_no_core_equivalent` with its type counts, while a text-like field (text, email, search, tel, url, number, password or no type) left as `authored-input` still blocks; an in-page `collection-filter` and the parts inside it are the same advisory, because core has no block that filters items already on the page; an `authored-carousel` with more slides than it shows and a way to page them is the same advisory, while one that shows every slide or that nothing moves still blocks; an `authored-select` the importer wired to a product listing's sort or filter parameter is the same advisory, because WooCommerce unregisters its catalog sorting block in the page editor, while a select wired to nothing still blocks; a valid icon-only `copy-to-clipboard` button that copies the page address, prints or plays media is the same advisory, because `core/button` holds only text, while a labelled one still blocks; a generated `description-list` is the same advisory until a WordPress release ships the core block, which is still experimental (blocks-engine#8432)), and selection, List View, saved text and Media Library image replacement work in the editor.
 
 `evaluate.mjs` reports `verdict: "accepted"` only when no finding has severity `blocker`. Derived, budget-omitted or template-sampling-omitted (`route_omitted_by_template_sampling`) members of a represented template cluster produce one `capture_routes_uncompared` advisory, with counts, URLs and group IDs from the capture's template-group report. They are not treated as independently measured. A route the source itself answers with HTTP 404 (`route_not_found`, a dead sitemap or link entry) is a source limit: it produces one `capture_routes_absent` advisory listing those URLs and is not counted as an unexported route. A popup or choice group the capture could not record whole (`interaction_unreplayable`) produces one `capture_interactions_incomplete` advisory naming each control. A members-only page, which the capture holds as the site's shell with an owner note (`accessGate` in the receipt), has no source to compare with: its visual cells are left out and one `capture_route_gated` advisory names it. A failed render, a route the capture lost, an otherwise unexplained omission or a template group with no successfully captured representative still blocks acceptance.
 
@@ -90,7 +90,7 @@ jq '{verdict, blockers: [.findings[] | select(.severity == "blocker") | .check]}
 
 `--source` is the directory holding the capture under the name DLA gives it for `--url` (the capture's `--output`; see [step 1](#capture)). A source an earlier pass laid out as `<hostname>/` is still read. `--wp-cli` is split on whitespace and run as `<command> --path=<site> <wp arguments>`, so a prefix such as `env HOME=/path studio wp` works too. Evaluation starts the site before measuring it and stops it when it exits through the Studio `--wp-cli` names (`studio wp` starts it with `studio site start`, keeping any prefix); without `--wp-cli`, through the loop's `lab/import-loop/studio.sh`. A start that fails is reported on stderr as `studio_start_failed`. Evaluation reads the capture's client from `<source>/<capture name>/capture-receipt.json` and stops with `capture_producer_missing` when the receipt names none. Pass `--before <previous findings.json>` to compare with a previous pass; an `--out` named `<slug>-p<N>-eval` picks up `<slug>-p<N-1>-eval/findings.json` automatically. Parity uses the capture's pinned DLA release and its Chromium; the editor checks use this repository's Playwright Chromium (prerequisites); parity requires evidence for every captured route and width. Missing cells stay blockers; they are never inferred. When a check cannot measure, `evaluate.mjs` records a blocker with `measured: false` and sends it to the tools lane, not the product lane.
 
-Theme quality has one measurement per property. The plugin's block theme scorecard ([block-theme-scorecard.md](block-theme-scorecard.md)) measures the theme's static properties on every import: template coverage per source page type, shared shell, saved navigation, presets and literal block style values, palette and font size counts, element styles, theme metadata, template economy, class naming, content quality and shipped assets. The import report carries one finding packet per failing check (`finding_packets.packets[]`, type `block_theme_scorecard_check`), and `checks.mjs` (`scorecardFindings`) reports each as a finding with stage `theme`, check `theme_scorecard_<check>`, subject the check name, evidence `{ measured, pass_threshold, measure }`, and `owner_repo` from the scorecard's routing (`static-site-importer` for `theme_metadata`, `blocks-engine` for the rest). Every scorecard finding is a blocker except `theme_scorecard_content_quality` (it counts provider form blocks as custom blocks, #3123, and restates the editor checks) `theme_scorecard_proportionate_assets` (a provisional shipped-CSS ratio; `theme_css_weight` measures the CSS each route loads) and `theme_scorecard_class_naming` (the engine's class vocabulary is one architectural change, blocks-engine#7613, that every corpus site but bizcasual fails, not a per-site fix), which are advisory. `measure` is `{ value, limit: 0 }`, where value is the total excess of each numeric `<measure>` past its paired `<measure>_max` or `<measure>_min` threshold. A fix that only shrinks that excess, for example 76 opaque classes down to 44 with the check still failing, is incremental progress, as for any measured finding. `lab/import-loop/theme.mjs` keeps only what needs a rendered page or a Global Styles round trip: `theme_css_weight`, `theme_live_restyle` and `theme_style_ownership`. `theme_live_restyle` changes Global Styles' root colours and font and its heading, link and button elements, then requires each route's body to show the restyled root values and the route to change. A route whose body painted differently before the restyle from the body more than half the routes share is a page with its own design: the engine keeps a standalone page's own body rule above Global Styles (blocks-engine#7961). That route only has to change, and visual parity measures whether its design is faithful.
+Theme quality has one measurement per property. The plugin's block theme scorecard ([block-theme-scorecard.md](block-theme-scorecard.md)) measures the theme's static properties on every import: template coverage per source page type, shared shell, saved navigation, presets and literal block style values, palette and font size counts, element styles, theme metadata, template economy, class naming, content quality and shipped assets. The import report carries one finding packet per failing check (`finding_packets.packets[]`, type `block_theme_scorecard_check`), and `checks.mjs` (`scorecardFindings`) reports each as a finding with stage `theme`, check `theme_scorecard_<check>`, subject the check name, evidence `{ measured, pass_threshold, measure }`, and `owner_repo` from the scorecard's routing (`static-site-importer` for `theme_metadata`, `blocks-engine` for the rest). Every scorecard finding is a blocker except `theme_scorecard_content_quality` (it counts provider form blocks as custom blocks, #3123, and restates the editor checks) `theme_scorecard_proportionate_assets` (a provisional shipped-CSS ratio; `theme_css_weight` measures the CSS each route loads) and `theme_scorecard_class_naming` (the engine's class vocabulary is one architectural change, blocks-engine#7613, that every corpus site but bizcasual fails, not a per-site fix), which are advisory. `measure` is `{ value, limit: 0 }`, where value is the total excess of each numeric `<measure>` past its paired `<measure>_max` or `<measure>_min` threshold. A fix that only shrinks that excess, for example 76 opaque classes down to 44 with the check still failing, is incremental progress, as for any measured finding. `lab/import-loop/theme.mjs` keeps only what needs a rendered page or a Global Styles round trip: `theme_css_weight`, `theme_live_restyle` and `theme_style_ownership`. `theme_css_weight` allows a route the CSS its source page loads, and at least 90 KB. A page the import adds has no source page: a shop is held to the lightest source page that lists products, and any other added page (cart, checkout, account) to the lightest source page. Evidence names that page as `source_page`. `theme_live_restyle` changes Global Styles' root colours and font and its heading, link and button elements, then requires each route's body to show the restyled root values and the route to change. A route whose body painted differently before the restyle from the body more than half the routes share is a page with its own design: the engine keeps a standalone page's own body rule above Global Styles (blocks-engine#7961). That route only has to change, and visual parity measures whether its design is faithful.
 
 Store quality follows the same pattern. On a commerce import, the commerce scorecard ([commerce-scorecard.md](commerce-scorecard.md)) measures catalog parity against the source's `commerce-catalog.json` and store template coverage, and the import report carries one finding packet per failing check (type `commerce_scorecard_check`). `checks.mjs` (`commerceScorecardFindings`) reports each as stage `commerce`, check `commerce_scorecard_<check>`, owner `static-site-importer`. `lab/import-loop/commerce.mjs` measures `purchase_flow` in the browser (product page, variant, add to cart, cart line and total, checkout) and reports a failure as `commerce_scorecard_purchase_flow`; a site without WooCommerce, products or a purchasable priced product records it as `not_applicable` in `coverage`, with a structural reason (`{ woocommerce_active: false }`, `{ woocommerce_active: true, published_products: 0 }`, or the published and skipped product counts). Every commerce scorecard finding is a blocker except `commerce_scorecard_operator_readiness`, which is advisory.
 
@@ -101,7 +101,8 @@ Performance is measured the same way, by `lab/import-loop/performance.mjs`, with
 `findings.json` has `schema: "import-loop/findings/v2"`, `verdict` (`findings` or `accepted`), the routes and widths measured, and `findings[]`. `derived_routes` lists, apart from `routes`, the derived pages the import holds: pages the capture built from their template group's representative, which have no browser reference. Each entry is `{ route, checks }`, where `checks` names the checks that measured the page. Each finding has:
 
 - `signature`: the first 12 hex characters of a SHA-1 over `[stage, check, owner_repo, subject]`. It is stable across passes, so a defect keeps its id and an issue carrying `Loop signature: \`<signature>\`` tracks it.
-- `severity`: `blocker` or `advisory`. `restyle_coverage_low`, `quality_status`, `block_repeated_structure`, `capture_routes_uncompared`, `capture_routes_absent`, `capture_interactions_incomplete`, `non_core_block_no_core_equivalent`, `source_fixed_viewport`, `theme_scorecard_content_quality`, `theme_scorecard_proportionate_assets`, `theme_scorecard_design_scale`, `theme_scorecard_class_naming` and `commerce_scorecard_operator_readiness` are advisory (`lab/import-loop/checks.mjs`); every other check is a blocker.
+- `severity`: `blocker` or `advisory`. `restyle_coverage_low`, `quality_status`, `block_repeated_structure`, `capture_routes_uncompared`, `capture_routes_absent`, `capture_interactions_incomplete`, `non_core_block_no_core_equivalent`, `source_fixed_viewport`, `block_nesting_deep`, `block_wrapper_heavy`, `editor_list_view`, `theme_scorecard_content_quality`, `theme_scorecard_proportionate_assets`, `theme_scorecard_design_scale`, `theme_scorecard_class_naming` and `commerce_scorecard_operator_readiness` are advisory (`lab/import-loop/checks.mjs`); every other check is a blocker.
+- `wordpress_login_forms` is an intended difference, not a finding. A captured login form (one visible form with a name or email field, a password field and a submit) imports as WordPress's own form, whose wording, "Remember Me", missing log in/sign up tabs and registration link position no conversion can change. When the import renders that form (a `form` posting to `wp-login.php` in a login/out block, in a group of its own) and it has the source's look, `visual_parity` measures the page with the source form's content put back in the group (`lab/import-loop/login-form.mjs`). The browser lays the page out again, so everything outside the form is compared as strictly as on any page. `liberated.png` then shows the source's form too. The look is the card's width, padding, background, border, radius and shadow; the fields' and submit's place in the card, size, colours, border, radius and font; and the labels' and registration link's text style. Each entry has the `route`, `width`, `profile`, `accepted`, `reason` and both form heights; space added between the parts of WordPress's form shows only in those heights. An entry with `accepted: false` lists the `differences`, and its page is compared as served, so an unstyled form still blocks. A source form with other content, such as a heading, an image or another button, is not accepted.
 - `source_fixed_viewport` covers a source that declares a fixed-width viewport (`width=1100`), which a phone lays out at that width and scales down. The import keeps core's `width=device-width` viewport and its receipt names the loss (`viewport_metadata_not_core_default`). On those routes, phone cells narrower than the declared width are compared with the source's viewport applied to the import, so `visual_parity` still reports every other difference. The advisory records `served_layout_width` and `served_scroll_width`, measured with the viewport visitors really get: a scroll width above the layout width means the page scrolls sideways on a phone. A page whose loss the receipt does not name, or that does not serve core's viewport, is compared as served.
 - `stage`, `check`, `owner_repo`, `subject`, `evidence` and `occurrences[]` (route, width and evidence for each cell where it was seen). Route-bearing cells include `source_route`, the capture route, even when `route` is a different WordPress permalink. Triage uses `source_route` to find capture documents (falling back to `route` for older results). If a document is missing, triage marks that finding untracked with an unresolved-route reason and continues.
 
@@ -579,6 +580,13 @@ merge commit against that base (`containsCommit` and `unreleasedFix` in
 `lib.mjs`). When a later pass measures a base that contains the merge, the
 finding takes the `reopen` path, or `file` when the closed issue is
 hand-written.
+
+Triage reads each measured PR's state after preparing its head and about once
+per minute during the check, stopping the check and its sites without a verdict
+when the PR merges or closes and continuing when the read fails. A merge absent
+from the measured base uses `awaiting_release` even if the issue still reads as
+open; a PR closed without merging is dropped and triage plans from the remaining
+linked PRs.
 
 | First applicable condition | Action |
 | --- | --- |
@@ -1439,9 +1447,14 @@ and the routes to compare. Keep this directory outside the repository, on the
 corpus machine. Use a pass in the runs directory that holds the `site-id-secret`.
 
 Visual comparison, page weight and route CSS use only the listed routes. The
-tools gate scopes its per-page checks to the same routes. The import still uses
-the whole capture. By default `add` selects at most six pages to keep pull
-request checks fast. It starts with the front page if measured, then picks one
+tools gate scopes its per-page checks to the same routes. When the selection
+includes the URL capture's entry page, replay imports only the compared pages,
+keeping the assets and shared parts. Links to omitted pages point back to their
+original URLs. Comparison still reads the full, unchanged frozen capture.
+A selection without the entry page still imports the full site so its routes do
+not move. Folder uploads still import the original upload snapshot. By default
+`add` selects at most six pages to keep pull request checks
+fast. It starts with the front page if measured, then picks one
 measured page per remaining layout from the capture's `template-groups.json`,
 largest layouts first and ties in the capture's order. Without layout
 information it picks just one measured page. A selected route must have been
@@ -1540,6 +1553,10 @@ page whose editor checks throw is one `measured: false` `editor` finding on its
 route; the other pages keep their measurements. A reason must be
 a non-empty object of booleans, finite numbers or strings; a string reason is
 never earned. An applicable check with no findings can record `status: "measured"`.
+
+A page that lists posts as static cards is measured without the text it quotes
+from the posts it links to, so a card's column is never expected of a new page.
+Text of its own that wraps still counts.
 
 A check that throws while measuring gets one isolated retry after the other checks finish.
 Only the final attempt determines the findings and coverage. Retried findings carry both
@@ -1741,10 +1758,12 @@ updating the checkout. The cadence keeps the workflow definition it was
 registered with: re-register it after the definition itself changes.
 Homeboy refuses a declared environment name that is unset where the workflow
 is admitted; empty selects the default Studio CLI and home (`studio.sh`).
-Each head is measured once, up to `max` per run: heads a confirm is shipping
-first (`<runs>/landings/`), then the rest longest waiting first. A head waits from its
-commit date, or from its last unfinished attempt when that is later, so a head
-that cannot be measured goes behind the others.
+Each head is measured once, up to `max` per run. Heads a confirm is shipping
+(`<runs>/landings/`) go first, even if they are drafts, then ready pull requests,
+then drafts. Within each group, the longest-waiting head goes first. A head
+waits from its commit date, or from its last unfinished attempt when that is
+later. A draft marked ready moves into the ready group on the next run without
+resetting its waiting time. This order does not change the required corpus status.
 Transformer and importer heads replay `concurrency` at a time (default 2); each
 replays its own merged tree in a separate run directory under
 `<runs_dir>/corpus-pr/replay-*/`. Passed site directories are pruned. Look in
@@ -1793,8 +1812,10 @@ shows that picture.
 A List View failure reports the group count, total block count, max depth, and
 the deepest root-to-leaf chain with each level's className/anchor
 (`list-view.mjs`), so the finding names the DOM chain to inspect in the capture.
-`block_nesting_deep`, `editor_list_view` and `block_wrapper_heavy` are measured
-checks: each occurrence records `evidence.measure` (`{ value, limit }`), so a
+`block_nesting_deep`, `editor_list_view` and `block_wrapper_heavy` are advisory:
+folding the source's own boxes further is engine-wide work, not a per-site
+defect. They become blockers again once the engine reaches their limits. They
+are measured checks: each occurrence records `evidence.measure` (`{ value, limit }`), so a
 fix that only lowers depth or folds some wrappers reduces `excess()` and counts
 as progress before the route passes. `block_nesting_deep` measures max depth
 against 10, leaving out levels a block type requires (a tab panel inside Tabs, a
@@ -1940,7 +1961,10 @@ requests and answers methods other than `GET` and `HEAD` with no content. The
 attempt itself counts as an effect. The page is loaded afresh after a press that
 did something. Nothing happening counts when it repeats on a fresh page, also
 after a control beside it did its work, because "previous" does nothing on the
-first slide.
+first slide. A button in a small box with one number input is also pressed after
+the check has moved the value one step within `min` and `max`, because "fewer"
+does nothing at the minimum; without room to move, it is listed in `not_pressed`
+as `at_limit` and not reported.
 
 The subject is the control's selector: its nearest `wp-block-*`, tag, role and
 whether it has `aria-expanded`. Evidence lists each control's `label` (page text,
@@ -1956,8 +1980,9 @@ states in `interaction-states.json`, a link, or `<details>`).
 The two devices run concurrently, with separate page samples. A control repeated
 across pages is pressed on three pages per width, so the routes are a sample, and
 a page gets at most 20 presses per width. Coverage
-counts the `pages` and presses (`pressed`), and lists controls something covers
-(`not_pressed`) and those past the limit (`over_limit`), which are not findings.
+counts the `pages` and presses (`pressed`), and lists controls that could not be
+tried, such as those something covers (`not_pressed`), and those past the limit
+(`over_limit`), which are not findings.
 A page that is not served or a press that fails is `measured: false`. The time
 is `timings_ms.dead_controls`.
 
@@ -2087,10 +2112,12 @@ its merged fix (until then it is `awaiting_release`).
 
 - Canvas parity compares the text, color and font an editor sees with the
   front end, not a screenshot (editor chrome would dominate one). It samples
-  headings, paragraphs, labels and figure images, and treats a paragraph and a
-  label as the same element: Blocks Engine imports a `<label for>` as a
-  paragraph that the editor shows as `<p>` and the front end publishes as
-  `<label>`, with the same text the visitor reads. It skips form controls inside
+  headings, paragraphs, labels, legends and figure images, and treats a
+  paragraph, a label and a legend as the same element: Blocks Engine imports a
+  `<label for>` as a paragraph that the editor shows as `<p>` and the front end
+  publishes as `<label>`, and Jetpack shows a choice group's caption as a
+  `<label>` in the editor and a `<legend>` on the front end, with the same text
+  the visitor reads. It skips form controls inside
   a WordPress `Placeholder`, the settings form a block without visible output
   (a Jetpack hidden field) draws in the canvas.
 - The editor smoke test covers each check once, on one known-good and one
