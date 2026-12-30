@@ -120,7 +120,7 @@ Performance is measured the same way, by `lab/import-loop/performance.mjs`, with
 
 An entry is `{ check, route, width, subject, evidence }`. `route` and `width` are null when the entry is not about one page or width.
 
-Some measurements count for `solved` only. They never appear in `findings`, so they change neither the verdict nor a comparison between imports. `SOLVED_CHECKS` in `lab/import-loop/solved.mjs` names them. `visual_exact`, `open_state_differs` and `editor_differs_from_front_end` do not exist yet and are always listed as unmeasured, so no site can be solved today.
+Some measurements count for `solved` only. They never appear in `findings`, so they change neither the verdict nor a comparison between imports. `SOLVED_CHECKS` in `lab/import-loop/solved.mjs` names them. `exact_visual`, `open_state_visual` and `editor_visual` come from [`exact-match.mjs`](#exact-match-exact-matchmjs).
 
 `content_stored_per_device` (`lab/import-loop/per-device-content.mjs`) finds text and images a page stores more than once where each device shows only one of the copies. Someone who edits the copy they see leaves the others as they were. It reads the post, its template and the template's parts, and opens the page as a phone (390 px), a tablet (768 px) and a desktop (1440 px). Each duplicated region is one entry, with every copy's block path, the widths that show it and a sample of its text. Repetition shown together at one width is not reported. A copy that shows at no width, such as one in a closed menu, is not reported either.
 
@@ -2133,8 +2133,8 @@ its merged fix (until then it is `awaiting_release`).
 ### Exact match: `exact-match.mjs`
 
 The checks above accept an import that a visitor can use. `exact-match.mjs`
-measures how far it still is from a 1:1 clone. It changes neither `findings` nor
-`accepted`. Each function returns `{ remaining, unmeasured }`, with entries
+measures how far it still is from a 1:1 clone, for `solved`. It changes neither
+`findings` nor `accepted`. Each function returns `{ remaining, unmeasured }`, with entries
 `{ check, route, width, subject, evidence }` and a `reason` on the unmeasured:
 
 - `exactVisual({ wpUrl, captureRoot, routes, importedRoutes, widths })`

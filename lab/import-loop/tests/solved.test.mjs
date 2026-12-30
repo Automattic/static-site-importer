@@ -24,7 +24,7 @@ test('solved needs nothing remaining and nothing unmeasured; owner setup does no
   assert.deepEqual(solvedResult([]).unmeasured.map(({ check }) => check), SOLVED_CHECKS, 'a measurement nobody made is listed');
   for (const left of [
     solvedResult([finding('editor', 'blocker', { measured: false })], { measured }),
-    solvedResult([], { measured, unmeasured: [{ check: 'visual_exact', route: '/' }] }),
+    solvedResult([], { measured, unmeasured: [{ check: 'exact_visual', route: '/' }] }),
     solvedResult([], { measured, coverage: [{ check: 'popup_does_not_open', status: 'measured', not_shown: [{ route: '/', width: 390, label: 'Menu' }] }] }),
   ]) assert.deepEqual([left.pass, left.remaining.length, left.unmeasured.length], [false, 0, 1]);
 });

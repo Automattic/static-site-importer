@@ -9,13 +9,13 @@
 
 // Measurements only `solved` needs. One that no caller names in `measured` is
 // listed in `unmeasured`, so leaving a measurement out can never read as a pass.
-export const SOLVED_CHECKS = ['visual_exact', 'open_state_differs', 'editor_differs_from_front_end', 'content_stored_per_device'];
+export const SOLVED_CHECKS = ['exact_visual', 'open_state_visual', 'editor_visual', 'content_stored_per_device'];
 // Work only the site's owner can do, such as connecting a payment provider.
 const OWNER_SETUP = new Set(['commerce_scorecard_operator_readiness']);
 // Lists in a check's coverage entry that name what the check left out.
 const LEFT_OUT = ['not_judged', 'not_shown', 'not_pressed', 'over_limit'];
 
-const entry = ({ check, route = null, width = null, subject = null, evidence = null }) => ({ check, route, width, subject, evidence });
+const entry = ({ check, route = null, width = null, subject = null, evidence = null, reason = null }) => ({ check, route, width, subject, evidence, ...(reason ? { reason } : {}) });
 const occurrences = (finding) => finding.occurrences.map((o) => entry({ ...o, check: finding.check, subject: finding.subject, evidence: o.evidence ?? finding.evidence ?? null }));
 
 // `findings` are the evaluation's findings, of any severity. `remaining` and

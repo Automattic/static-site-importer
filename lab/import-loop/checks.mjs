@@ -33,6 +33,7 @@ import { logSourceObservations, sourceObservationsDir, sourceObservationsFor } f
 import { assertClientBrowser, clientCommand, installChromium, installClient, rethrowMissingBrowser } from './playwright.mjs';
 import { fixedViewports, servedCandidates, withCandidateRoutes } from './candidate-routes.mjs';
 import { whileServed } from './studio.mjs';
+import { editorVisual, exactVisual, openStateVisual } from './exact-match.mjs';
 import { contentStoredPerDevice } from './per-device-content.mjs';
 import { solvedResult, solvedSummary } from './solved.mjs';
 import { inheritRoutes, routeOf, servedDigests as routeDigests } from './changed-routes.mjs';
@@ -1140,16 +1141,24 @@ async function measureImport(args, getClient, freezeReference) {
   // Measured for `solved` only (solved.mjs): never a finding. A failure is
   // tried once more, as the checks above are, and then listed as unmeasured.
   const forSolved = { remaining: [], unmeasured: [], measured: [] };
-  const perDeviceRoutes = routes.filter((route) => scopedCell(route, route, null, { check: 'content_stored_per_device' }));
-  if (perDeviceRoutes.length) {
-    const measure = () => contentStoredPerDevice({ wpUrl: args['wp-url'], site: args.site, wpCli: args['wp-cli'], routes: perDeviceRoutes, importedRoutes });
+  const served = { wpUrl: args['wp-url'], captureRoot, importedRoutes };
+  const wordpress = { site: args.site, wpCli: args['wp-cli'] };
+  for (const [check, measure] of [
+    ['content_stored_per_device', (selected) => contentStoredPerDevice({ ...served, ...wordpress, routes: selected })],
+    ['exact_visual', (selected) => exactVisual({ ...served, routes: selected })],
+    ['open_state_visual', (selected) => openStateVisual({ ...served, routes: selected, routeForUrl, liveUrl: args.url })],
+    ['editor_visual', (selected) => editorVisual({ ...served, ...wordpress, routes: selected })],
+  ]) {
+    const selected = routes.filter((route) => scopedCell(route, route, null, { check }));
+    if (!selected.length) continue;
+    mark = Date.now();
     try {
-      const { remaining, unmeasured } = await measure().catch(measure);
+      const { remaining, unmeasured } = await measure(selected).catch(() => measure(selected));
       forSolved.remaining.push(...remaining);
       forSolved.unmeasured.push(...unmeasured);
-      forSolved.measured.push('content_stored_per_device');
-    } catch (error) { forSolved.unmeasured.push({ check: 'content_stored_per_device', evidence: String(error.message || error).split('\n')[0] }); }
-    timings.content_stored_per_device = Date.now() - mark;
+      forSolved.measured.push(check);
+    } catch (error) { forSolved.unmeasured.push({ check, reason: String(error.message || error).split('\n')[0] }); }
+    timings[check] = Date.now() - mark;
   }
 
   // The derived pages the import holds, each with the checks that measured it
