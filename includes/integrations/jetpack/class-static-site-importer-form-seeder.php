@@ -1560,21 +1560,34 @@ class Static_Site_Importer_Form_Seeder {
 					// The provider draws its own ring over the radio, on top of the source's.
 					$states[ $option . ' > input::before' ] = array( 'display' => 'none' );
 				}
-				if ( isset( $proxied[ $index ] ) && ! isset( $checked[ $index ] ) ) {
+				$is_proxied = isset( $proxied[ $index ] );
+				$pictured   = $is_proxied && isset( $row['control']['styles']['background_image'] );
+				if ( $pictured && ! isset( $checked[ $index ] ) ) {
+					// The picture is the same in both states, so the option marks the chosen one.
+					$states[ $option . ':has(> input:checked)' ] = array( 'box-shadow' => 'inset 0 0 0 2px currentcolor' );
+				} elseif ( $is_proxied && ! isset( $checked[ $index ] ) ) {
 					$states[ $option . ' > input:checked' ] = array( 'background' => 'currentcolor' );
 				} elseif ( Static_Site_Importer_Form_Readable_Substitution::paints_a_frame( $row['label']['styles'] ?? array() ) && self::hides_choice_input( $row['control']['styles'] ?? array() ) ) {
 					$states[ $option . ':has(> input:checked)' ]       = array( 'box-shadow' => 'inset 0 0 0 2px currentcolor' );
 					$states[ $option . ':has(> input:focus-visible)' ] = array( 'outline' => '2px solid currentcolor' );
 				}
+				if ( $pictured && false === ( $state->form['controls'][ $index ]['choice_text_visible'] ?? null ) ) {
+					// The source shows the picture alone. The text stays the option's name.
+					$states[ $option ] = array( 'font-size' => '0' );
+				}
 				foreach ( $states as $selector => $resets ) {
 					$out['descriptors'][ $index ]['destinations'][] = array(
 						'part'       => 'choice_option_state',
-						'role'       => isset( $proxied[ $index ] ) ? 'control' : 'label',
+						'role'       => $is_proxied ? 'control' : 'label',
 						'selector'   => $selector,
 						'properties' => array(),
 						'resets'     => $resets,
 						'priority'   => 'important',
-						'editor'     => array( 'drop' => true ),
+						// The editor loads this rule too, and shows the text it edits.
+						'editor'     => $selector !== $option ? array( 'drop' => true ) : array(
+							'selector'   => '{scope} .' . $hook,
+							'add_resets' => array( 'font-size' => 'inherit' ),
+						),
 					);
 				}
 				if ( isset( $row['label'] ) ) {

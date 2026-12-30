@@ -431,13 +431,23 @@ class Static_Site_Importer_Form_Readable_Substitution {
 	 */
 	public static function choice_proxy_presentation( array $graph, array $indices ): array {
 		$glyphs = array();
+		$bytes  = 0;
+		foreach ( $graph['controls'] ?? array() as $control ) {
+			$glyph = isset( $indices[ $control['index'] ?? -1 ] ) ? self::choice_proxy_glyph( $control['control_proxy']['glyph'] ?? null ) : null;
+			if ( null !== $glyph ) {
+				$glyphs[ $control['index'] ] = $glyph;
+				$bytes                      += strlen( (string) $glyph['rest'] ) + ( $glyph['checked'] === $glyph['rest'] ? 0 : strlen( (string) $glyph['checked'] ) );
+			}
+		}
+		if ( $bytes > self::MAX_GLYPHS_BYTES ) {
+			$glyphs = array();
+		}
 		foreach ( $graph['controls'] ?? array() as $key => $control ) {
 			if ( isset( $indices[ $control['index'] ?? -1 ] ) ) {
 				$proxy = $control['control_proxy'];
 				unset( $proxy['glyph'] );
-				$glyph = self::choice_proxy_glyph( $control['control_proxy']['glyph'] ?? null );
+				$glyph = $glyphs[ $control['index'] ] ?? null;
 				if ( null !== $glyph ) {
-					$glyphs[ $control['index'] ] = $glyph;
 					// The glyph shows at rest only when the producer says it does.
 					if ( null !== $glyph['rest'] ) {
 						$proxy['styles'] = self::with_glyph_paint( $proxy['styles'], $glyph['rest'], $glyph['size'] );
@@ -464,6 +474,9 @@ class Static_Site_Importer_Form_Readable_Substitution {
 		}
 		// A checkmark whose proxy reports no other checked paint still has a checked state.
 		foreach ( array_diff_key( $glyphs, $checked ) as $index => $glyph ) {
+			if ( $glyph['checked'] === $glyph['rest'] ) {
+				continue;
+			}
 			$variant = self::with_checked_glyph(
 				array(
 					'index'       => $index,
@@ -487,6 +500,12 @@ class Static_Site_Importer_Form_Readable_Substitution {
 		}
 		return $graph;
 	}
+
+	/**
+	 * What the pictures of one form's choices may add to its stylesheet, whose
+	 * size is bounded. Past it the choices show their text instead.
+	 */
+	private const MAX_GLYPHS_BYTES = 12288;
 
 	/** The glyph paint properties: the image, centred once at the reported size. */
 	private const GLYPH_PAINT = array( 'background_image', 'background_position', 'background_repeat', 'background_size' );
