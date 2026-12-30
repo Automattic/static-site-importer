@@ -65,7 +65,8 @@ if ( 'rows' === ( $argv[1] ?? '' ) ) {
 		. '.flex-fieldset{display:flex;gap:20px}.flex{display:flex;gap:20px}.wrap{display:flex;flex-wrap:wrap;gap:8px 20px}.grid{display:grid;grid-template-columns:1fr 1fr}'
 		. '.narrow-column{display:flex;gap:20px}.wide-row label{margin-right:9px}.block label{display:block}.column{display:flex;flex-direction:column;gap:6px}'
 		. '@media (max-width:600px){.narrow-column{flex-direction:column}.narrow-label label{display:block}}.wide-halves label{display:inline-block}@media (min-width:700px){.wide-halves label{width:50%}.wide-grid{display:grid;grid-template-columns:1fr 1fr}}.wide-grid label{display:block}.set-inline label{display:inline}.three{display:flex;flex-wrap:wrap;gap:8px}.three label{min-width:150px}'
-		. '@media only screen and (max-width:5000px){.only-screen label{display:block}}@media screen{.screen label{display:block}.screen-inline label{display:inline-block}}@supports (display:grid){.supports label{display:block}}@media only screen{.screen-grid{display:grid}}';
+		. '@media only screen and (max-width:5000px){.only-screen label{display:block}}@media screen{.screen label{display:block}.screen-inline label{display:inline-block}}@supports (display:grid){.supports label{display:block}}@media only screen{.screen-grid{display:grid}}'
+		. '.screen-column{display:flex}.screen-track{display:grid;grid-template-columns:1fr 1fr}.screen-full label{display:inline-block}@media screen{.screen-column{flex-direction:column}.screen-track{grid-template-columns:1fr}.screen-full label{width:100%}}';
 	$form  = '<form action="" method="post">';
 	$radio = static fn( string $name ): string => '<label><input type="radio" name="' . $name . '" value="room" checked> A room</label><label><input type="radio" name="' . $name . '" value="table"> A table</label>';
 	foreach ( array( 'inline-flex', 'inline-block', 'plain', 'flex-fieldset', 'wide-row', 'narrow-label', 'block' ) as $name ) {
@@ -82,7 +83,7 @@ if ( 'rows' === ( $argv[1] ?? '' ) ) {
 		. '<fieldset class="wide-halves"><legend>What?</legend>' . $radio( 'wide-halves' ) . '</fieldset>'
 		. '<fieldset><legend>What?</legend><div class="three">' . $radio( 'three' ) . '<label><input type="radio" name="three" value="hall"> A hall</label></div></fieldset>';
 	// A condition the importer cannot state: the choices stack rather than share a line the source breaks.
-	foreach ( array( 'only-screen', 'screen', 'supports', 'screen-grid', 'screen-inline' ) as $name ) {
+	foreach ( array( 'only-screen', 'screen', 'supports', 'screen-grid', 'screen-inline', 'screen-column', 'screen-track', 'screen-full' ) as $name ) {
 		$form .= '<fieldset><legend>What?</legend><div class="' . $name . '">' . $radio( $name ) . '</div></fieldset>';
 	}
 	$form .= '<fieldset><legend>What?</legend><div><label><input type="radio" name="own" value="room"> A room</label></div><div><label><input type="radio" name="own" value="table"> A table</label></div></fieldset>'

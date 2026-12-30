@@ -1634,29 +1634,29 @@ class Static_Site_Importer_Form_Seeder {
 	private static function radio_control_row( array $form, array $members ): ?array {
 		foreach ( $form['presentation_graph']['control_rows'] ?? array() as $row ) {
 			if ( array_column( $row['members'], 'index' ) === $members ) {
-				return 'stacked' === ( $row['flow'] ?? null ) || self::row_loses_a_display( $form['presentation_graph']['variants'] ?? array(), $row['index'], $members ) ? null : $row;
+				return 'stacked' === ( $row['flow'] ?? null ) || self::row_loses_a_layout( $form['presentation_graph']['variants'] ?? array(), $row['index'], $members ) ? null : $row;
 			}
 		}
 		return null;
 	}
 
 	/**
-	 * Whether the overlay drops a conditional display of a source row, or one
-	 * that takes a choice of it off the shared line.
+	 * Whether the overlay drops a conditional fact that decides if a source row's
+	 * choices share a line: any the producer reports for the row or its items, or
+	 * a display that takes a choice off the line.
 	 *
 	 * @param array<int,array<string,mixed>> $variants Conditional facts.
 	 * @param int                            $row      Source row index.
 	 * @param array<int,int>                 $members  Source radio control indexes.
 	 */
-	private static function row_loses_a_display( array $variants, int $row, array $members ): bool {
+	private static function row_loses_a_layout( array $variants, int $row, array $members ): bool {
 		foreach ( $variants as $variant ) {
-			$display = $variant['style_patch']['display'] ?? null;
 			$applies = match ( $variant['role'] ?? null ) {
-				'control_row'      => $row === $variant['index'],
-				'label', 'control' => in_array( $variant['index'], $members, true ) && ! str_starts_with( (string) $display, 'inline' ),
-				default            => false,
+				'control_row', 'control_row_item' => $row === $variant['index'],
+				'label', 'control'                => in_array( $variant['index'], $members, true ) && ! str_starts_with( (string) ( $variant['style_patch']['display'] ?? 'inline' ), 'inline' ),
+				default                           => false,
 			};
-			if ( null !== $display && $applies && ! Static_Site_Importer_Form_Presentation_Overlay::emits_condition( $variant['condition'] ?? null ) ) {
+			if ( $applies && ! Static_Site_Importer_Form_Presentation_Overlay::emits_condition( $variant['condition'] ?? null ) ) {
 				return true;
 			}
 		}

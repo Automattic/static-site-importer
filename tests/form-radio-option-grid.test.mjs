@@ -128,7 +128,7 @@ test( 'radio options share a line exactly where the source choices do', async ( 
 		for ( const width of [ 390, 768, 1440 ] ) {
 			await page.setViewportSize( { width, height: 900 } );
 			const source = await read( documents.source, 'fieldset', 'label' );
-			assert.equal( source.length, 25 );
+			assert.equal( source.length, 28 );
 			assert.ok( source.some( ( group ) => group.sideBySide[ 0 ] ) && source.some( ( group ) => ! group.sideBySide[ 0 ] ) );
 			for ( const [ surface, option ] of [ [ 'front', '.wp-block-jetpack-option' ], [ 'editor', '[data-type="jetpack/option"]' ] ] ) {
 				const actual = await read( documents[ surface ], SELECTORS[ surface ].fieldset, option );
