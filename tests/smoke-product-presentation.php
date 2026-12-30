@@ -233,6 +233,17 @@ require_once __DIR__ . '/fixtures/core-html-api.php';
 function wp_get_inline_script_tag( $data ) {
 	return '<script>' . $data . '</script>';
 }
+// WooCommerce states the width of its own image size; the browser must choose a
+// file for the width the imported frame shows the photo at.
+$photo_block = array( 'attrs' => array( 'metadata' => array( 'staticSiteImporterFieldPresentation' => array( 'photoWidth' => 498 ) ) ) );
+$photo_html  = '<img src="a.jpg" data-large_image="a.jpg" sizes="(max-width: 600px) 100vw, 600px"><img src="b.jpg" data-large_image="b.jpg" sizes="auto, (max-width: 600px) 100vw, 600px"><img src="flag.png" sizes="20px">';
+$photo_sizes = Static_Site_Importer_Product_Grid_Runtime::photo_sizes( $photo_html, $photo_block );
+if ( ! str_contains( $photo_sizes, '"a.jpg" sizes="(max-width: 498px) 100vw, 498px"' ) || ! str_contains( $photo_sizes, '"b.jpg" sizes="auto, (max-width: 498px) 100vw, 498px"' ) || ! str_contains( $photo_sizes, 'sizes="20px"' ) ) {
+	throw new RuntimeException( 'Product photos do not name their shown width: ' . $photo_sizes );
+}
+if ( $photo_html !== Static_Site_Importer_Product_Grid_Runtime::photo_sizes( $photo_html, array( 'attrs' => array() ) ) ) {
+	throw new RuntimeException( 'A gallery without a captured width changed.' );
+}
 // SSI #4323: a copy of the purchase button that the source pins to the screen
 // on phones stays, as a second native button in the same WooCommerce form.
 ( static function (): void {

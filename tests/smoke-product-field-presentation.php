@@ -97,6 +97,8 @@ $photo = '<!-- wp:image {"id":22} --><figure class="wp-block-image"><img src="/m
 $slide = '<!-- wp:group {"className":"carousel__slide"} --><div class="wp-block-group carousel__slide">' . $photo . '</div><!-- /wp:group -->';
 $carousel = '<!-- wp:group {"className":"carousel__container can-use-lightbox"} --><div class="wp-block-group carousel__container can-use-lightbox">' . $slide . '</div><!-- /wp:group -->';
 $overlay  = '<!-- wp:group {"className":"lightbox-overlay"} --><div class="wp-block-group lightbox-overlay" hidden>' . $photo . '</div><!-- /wp:group -->';
+$sized = str_replace( array( '{"id":22}', 'class="wp-image-22"' ), array( '{"id":22,"width":"497.5px","height":"400px"}', 'class="wp-image-22" style="width:497.5px;height:400px"' ), $slide );
+$assert( str_contains( Static_Site_Importer_Product_Field_Blocks::bind_document( $sized, $row ), '"photoWidth":498' ), 'The bound gallery knows how wide the source shows its photo' );
 foreach ( array( $carousel, $carousel . $overlay ) as $source ) {
 	$markup = Static_Site_Importer_Product_Field_Blocks::bind_document( $source, $row );
 	$assert( str_contains( $markup, 'wp:woocommerce/product-image-gallery' ) && str_contains( $markup, 'can-use-lightbox' ), 'A lightbox-enabled carousel hosts the bound gallery' );

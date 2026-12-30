@@ -84,6 +84,7 @@ final class Static_Site_Importer_Product_Grid_Runtime {
 		add_filter( 'woocommerce_add_to_cart_fragments', array( self::class, 'cart_fragments' ) );
 		add_filter( 'woocommerce_empty_price_html', array( self::class, 'price_label' ), 10, 2 );
 		add_filter( 'render_block_woocommerce/add-to-cart-form', array( self::class, 'render_bound_layout' ), 20, 2 );
+		add_filter( 'render_block_woocommerce/product-image-gallery', array( self::class, 'photo_sizes' ), 20, 2 );
 		add_filter( 'render_block_woocommerce/cart', array( self::class, 'render_device_view' ), 20, 2 );
 		add_filter( 'render_block_woocommerce/checkout', array( self::class, 'render_device_view' ), 20, 2 );
 		add_filter( 'post_class', array( self::class, 'item_classes' ), 10, 2 );
@@ -394,6 +395,25 @@ final class Static_Site_Importer_Product_Grid_Runtime {
 			}
 		}
 		return self::pin_purchase_button( $tags->get_updated_html(), (string) ( $block['attrs']['className'] ?? '' ) );
+	}
+
+	/**
+	 * Name the width the imported frame shows a photo at. WooCommerce names the
+	 * width of its own image size, and the browser then picks a file for that.
+	 */
+	public static function photo_sizes( string $content, array $block ): string {
+		$width = $block['attrs']['metadata']['staticSiteImporterFieldPresentation']['photoWidth'] ?? 0;
+		if ( ! is_int( $width ) || $width <= 0 ) {
+			return $content;
+		}
+		$tags = new WP_HTML_Tag_Processor( $content );
+		while ( $tags->next_tag( array( 'tag_name' => 'IMG' ) ) ) {
+			$sizes = $tags->get_attribute( 'sizes' );
+			if ( is_string( $sizes ) && null !== $tags->get_attribute( 'data-large_image' ) ) {
+				$tags->set_attribute( 'sizes', ( str_starts_with( $sizes, 'auto' ) ? 'auto, ' : '' ) . sprintf( '(max-width: %1$dpx) 100vw, %1$dpx', $width ) );
+			}
+		}
+		return $tags->get_updated_html();
 	}
 
 	/**
