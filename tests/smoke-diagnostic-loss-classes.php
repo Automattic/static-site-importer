@@ -25,7 +25,7 @@ if ( is_readable( $static_site_importer_autoload ) ) {
 	require_once $static_site_importer_autoload;
 }
 
-require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-diagnostic-loss-classes.php';
+require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-diagnostic-projection.php';
 
 $failures   = array();
 $assertions = 0;
@@ -150,6 +150,114 @@ $assert(
 $aliased_counts = Static_Site_Importer_Diagnostic_Loss_Classes::counts( array( $transformer_runtime_island ) );
 $assert( 1 === ( $aliased_counts['preserved_runtime_island'] ?? 0 ), 'alias-counts-as-preserved-runtime-island' );
 $assert( 0 === ( $aliased_counts['importer_materialization_bug'] ?? -1 ), 'alias-does-not-count-as-importer-bug' );
+
+/*
+ * Audit the installed producer source, including findings that the HTML corpus
+ * never exercises. Scan Composer's runtime source roots, not the unused copy
+ * of php-transformer bundled in the Figma release archive.
+ */
+$engine_roots = array(
+	'automattic/blocks-engine-php-transformer'   => '/src',
+	'automattic/blocks-engine-figma-transformer' => '/figma-transformer/src',
+);
+$loss_assignments = <<<'REGEX'
+~['"]loss_class['"]\s*(?:=>|\]\s*=(?!=))\s*(?=([^;\r\n]+))~
+REGEX;
+$loss_literal = <<<'REGEX'
+~^(['"])([^'"]*)\1\s*(?:[,;]|$)~
+REGEX;
+$producer_classes = array();
+foreach ( $engine_roots as $package => $source_dir ) {
+	$root = dirname( __DIR__ ) . '/vendor/' . $package . $source_dir;
+	$assert( is_dir( $root ), 'installed-blocks-engine-source-' . $package, 'run composer install' );
+	if ( ! is_dir( $root ) ) {
+		continue;
+	}
+	$files = new RecursiveIteratorIterator( new RecursiveDirectoryIterator( $root, FilesystemIterator::SKIP_DOTS ) );
+	foreach ( $files as $file ) {
+		if ( 'php' !== $file->getExtension() ) {
+			continue;
+		}
+		$source = file_get_contents( $file->getPathname() );
+		if ( ! is_string( $source ) ) {
+			$assert( false, 'read-blocks-engine-source-' . $file->getFilename() );
+			continue;
+		}
+		preg_match_all( $loss_assignments, $source, $writes );
+		foreach ( $writes[1] as $expression ) {
+			if ( preg_match( $loss_literal, $expression, $literal ) ) {
+				$producer_classes[ $literal[2] ] = true;
+				continue;
+			}
+			// These projections copy an existing class or leave it empty.
+			if ( in_array( trim( $expression ), array( '$fallback[\'loss_class\'] ?? null,', '$fallback[\'loss_class\'] ?? \'\',' ), true ) ) {
+				continue;
+			}
+			if ( 'CapturedSelectableSetProjector.php' === $file->getFilename() && '$lossClass' === trim( $expression ) ) {
+				// The fifth argument supplies the class; the omitted default is empty.
+				// A recursive group keeps commas in nested context expressions out of the argument split.
+				$diagnostic_calls = <<<'REGEX'
+~\$this->diagnostic\((?:(?&arg),){4}(?<class>(?&arg)),?\)(?(DEFINE)(?<arg>(?:[^()\[\],'"]++|'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*"|\((?:(?&arg)|,)*\)|\[(?:(?&arg)|,)*\])++))~
+REGEX;
+				$assert( preg_match_all( $diagnostic_calls, $source, $calls ) > 0, 'selectable-set-loss-class-arguments' );
+				foreach ( $calls['class'] as $argument ) {
+					$is_literal = preg_match( $loss_literal, trim( $argument ), $literal );
+					$assert( 1 === $is_literal, 'selectable-set-loss-class-is-literal', $argument );
+					if ( $is_literal ) {
+						$producer_classes[ $literal[2] ] = true;
+					}
+				}
+				continue;
+			}
+			$assert( false, 'unhandled-blocks-engine-loss-class-write-' . $file->getFilename(), $expression );
+		}
+	}
+}
+$assert( count( $producer_classes ) > 1, 'blocks-engine-loss-class-inventory-is-not-empty' );
+foreach ( array_keys( $producer_classes ) as $producer_class ) {
+	if ( '' !== $producer_class ) {
+		$assert(
+			in_array( Static_Site_Importer_Diagnostic_Loss_Classes::canonicalize( $producer_class ), Static_Site_Importer_Diagnostic_Loss_Classes::classes(), true ),
+			'blocks-engine-loss-class-' . $producer_class
+		);
+	}
+}
+
+// The current custom-element fallback names both fields. Also cover the
+// missing_functional_content spelling on its own, in either field.
+$content_loss_findings = array(
+	'site-plan'                    => array(
+		'code'       => 'wordpress_site_plan_content_lost',
+		'loss_class' => 'content_loss',
+	),
+	'dropped-html'                 => array(
+		'code'       => 'html_content_dropped',
+		'loss_class' => 'content_loss',
+	),
+	'custom-element'               => array(
+		'code'             => 'html_custom_element_runtime_unproven',
+		'loss_class'       => 'unsupported_element_loss',
+		'diagnostic_class' => 'missing_functional_content',
+	),
+	'custom-element-loss-class'    => array(
+		'code'       => 'html_custom_element_runtime_unproven',
+		'loss_class' => 'missing_functional_content',
+	),
+	'custom-element-diagnostic'    => array(
+		'code'             => 'html_custom_element_runtime_unproven',
+		'diagnostic_class' => 'missing_functional_content',
+	),
+);
+$normalized_losses   = array();
+foreach ( $content_loss_findings as $label => $finding ) {
+	$normalized = Static_Site_Importer_Diagnostic_Normalizer::with_canonical_finding_fields( Static_Site_Importer_Diagnostic_Loss_Classes::apply( $finding ) );
+	$assert( 'unsupported_loss' === $normalized['loss_class'], 'content-loss-class-' . $label );
+	$assert( 'unacceptable_imported_output_defect' === $normalized['acceptability'], 'content-loss-acceptability-' . $label );
+	$normalized_losses[] = $normalized;
+}
+$loss_summary = Static_Site_Importer_Diagnostic_Projection::import_report_summary( array( 'diagnostics' => $normalized_losses ), array() );
+$assert( count( $content_loss_findings ) === $loss_summary['loss_count'], 'content-loss-total-is-unchanged' );
+$assert( $loss_summary['loss_count'] === ( $loss_summary['loss_counts']['unsupported_loss'] ?? 0 ), 'content-loss-total-is-in-unsupported-bucket' );
 
 /*
  * An unrecognized explicit loss_class is vocabulary drift, not an importer
