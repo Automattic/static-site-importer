@@ -105,8 +105,8 @@ class Static_Site_Importer_Client_Script_Policy {
 				foreach ( $startup['classes'][ $path ] ?? array() as $root => $names ) {
 					$content = self::with_root_classes( $content, $root, $names );
 				}
-				if ( $content !== $plain && count( HtmlTagScanner::scan( $content, 'script' ) ) > count( HtmlTagScanner::scan( $plain, 'script' ) ) ) {
-					$content = self::filter_html( $content, $path, $preserve, $report );
+				if ( $content !== $plain ) {
+					$content = self::filter_html( $content, $path, $preserve, clone $report );
 				}
 				if ( ! $preserve && ( ! $referenced || $content !== $source ) ) {
 					$file              = $referenced ? self::with_text_payload( $file, $content ) : self::with_file_content( $file, $content );
