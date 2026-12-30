@@ -31,6 +31,9 @@ $cases    = array(
 	array( array( "$link_a{margin:0}", "$field_b::placeholder{color:red}", "$link_c{margin:0}" ), array( "$link_a, $link_c{margin:0}", "$field_b::placeholder{color:red}" ) ),
 	// A node's unclassed `> label` and required marker are its own boxes too: repeated choice rows merge.
 	array( array( "$field_a{display:flex}", "$field_a > label{color:red}", "$field_b > .grunion-label-required{margin:0}", "$field_c{display:flex}" ), array( "$field_a, $field_c{display:flex}", "$field_a > label{color:red}", "$field_b > .grunion-label-required{margin:0}" ) ),
+	// So are a dropdown's select and icon, but only for that dropdown.
+	array( array( "$field_a select{margin:0}", "$field_b{margin:1px}", "$field_b .jetpack-field-dropdown__icon{margin:2px}", "$field_c select{margin:0}" ), array( "$field_a select, $field_c select{margin:0}", "$field_b{margin:1px}", "$field_b .jetpack-field-dropdown__icon{margin:2px}" ) ),
+	array( array( "$field_a select{margin:0}", "$field_a select{margin:1px}", "$field_a select{margin:0}" ), array( "$field_a select{margin:0}", "$field_a select{margin:1px}", "$field_a select{margin:0}" ) ),
 	// Distinct subject elements never compete; neither do disjoint property families.
 	array( array( '.x input{color:red}', '.y label{color:blue}', '.z input{color:red}' ), array( '.x input, .z input{color:red}', '.y label{color:blue}' ) ),
 	array( array( '.x{display:flex}', '.y{color:blue}', '.z{display:flex}' ), array( '.x, .z{display:flex}', '.y{color:blue}' ) ),
@@ -45,6 +48,7 @@ $cases    = array(
 	array( array( "$node_a{color:red}", "$node_a{color:blue}", "$node_a{color:red}" ), array( "$node_a{color:red}", "$node_a{color:blue}", "$node_a{color:red}" ) ),
 	array( array( "$node_a{color:red}", "$node_c{color:blue}", "$node_c{color:red}" ), array( "$node_a{color:red}", "$node_c{color:blue}", "$node_c{color:red}" ) ),
 	array( array( '.a{color:red}', '.b{color:red}' ), array( '.a, .b{color:red}' ) ),
+	array( array( '.a{color:red}', '.a{color:red}' ), array( '.a{color:red}' ) ),
 	array( array( '.a{color:red}', '.a{color:blue}', '.b{color:red}' ), array( '.a{color:red}', '.a{color:blue}', '.b{color:red}' ) ),
 	array( array( '@media (min-width:1080px){.a{color:red}}', '@media (max-width:1079px){.a{color:red}}' ), array( '@media (min-width:1080px),(max-width:1079px){.a{color:red}}' ) ),
 	array( array( '@media (min-width:1080px),(orientation:portrait){.a{color:rgb(1,2,3)}}', '@media (max-width:500px){.a{color:rgb(1,2,3)}}' ), array( '@media (min-width:1080px),(orientation:portrait),(max-width:500px){.a{color:rgb(1,2,3)}}' ) ),

@@ -1731,12 +1731,14 @@ class Static_Site_Importer_Form_Seeder {
 		$help_classes                      = isset( $field_block['attrs']['helpText'] ) ? Static_Site_Importer_Form_Field_Markup::help_class_markers( $state->form, $control ) : '';
 		$field_block['attrs']['className'] = trim( $field_source_class . ' ' . $layout_hook . ' ' . $help_classes );
 		if ( 'jetpack/field-select' === ( $field_block['name'] ?? '' ) ) {
-			// Every provider select carries the source's own option values and
-			// selected state through the runtime's persisted choice token, so a
-			// submitted choice is the value the source would have submitted.
-			$choice_token = Static_Site_Importer_Provider_Form_Runtime_V1::choice_token( $control['options'] );
-			if ( '' === $choice_token ) {
-				if ( self::options_carry_values( $control['options'] ?? null ) ) {
+			// A provider select whose own options would submit something else
+			// carries the source's option values and selected state through the
+			// runtime's persisted choice token, so a submitted choice is the
+			// value the source would have submitted.
+			$choice_token = '';
+			if ( ! Static_Site_Importer_Form_Field_Markup::provider_renders_choices( $control['options'], $field_block['attrs'] ) ) {
+				$choice_token = Static_Site_Importer_Provider_Form_Runtime_V1::choice_token( $control['options'] );
+				if ( '' === $choice_token && self::options_carry_values( $control['options'] ?? null ) ) {
 					$state->control_attribute_losses[] = array(
 						'dimension'     => 'control',
 						'reason_code'   => 'unsupported_control_attribute',
@@ -1744,7 +1746,8 @@ class Static_Site_Importer_Form_Seeder {
 						'control_index' => $control_index,
 					);
 				}
-			} else {
+			}
+			if ( '' !== $choice_token ) {
 				$field_block['attrs']['className'] .= ' ' . $choice_token;
 			}
 		}

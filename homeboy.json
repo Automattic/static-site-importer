@@ -244,6 +244,7 @@
           "tests/smoke-form-source-boundaries.php",
           "tests/smoke-form-button-visible-caption.php",
           "tests/smoke-form-native-select.php",
+          "tests/smoke-form-repeated-output.php",
           "tests/smoke-form-contract.php",
           "tests/smoke-form-responsive-border.php",
           "tests/smoke-form-responsive-item-sizing.php",
