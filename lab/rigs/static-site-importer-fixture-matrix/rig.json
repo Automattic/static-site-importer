@@ -62,10 +62,6 @@
       }
     ]
   },
-  "bench_profiles": {
-    "smoke": ["static-site-fixture-matrix"],
-    "fixture-matrix": ["static-site-fixture-matrix"]
-  },
   "pipeline": {
     "up": [
       {
@@ -81,7 +77,7 @@
         "file": "${components.static-site-importer.path}/static-site-importer.php",
         "component": "static-site-importer",
         "component_path_contains": "static-site-importer",
-        "remediation": "Pass homeboy bench --path /path/to/static-site-importer or update components.static-site-importer.path before running static-site-importer-fixture-matrix."
+        "remediation": "Pass homeboy workload run --kind bench --path /path/to/static-site-importer or update components.static-site-importer.path before running static-site-importer-fixture-matrix."
       },
       {
         "kind": "requirement",
@@ -99,13 +95,13 @@
         "kind": "requirement",
         "label": "Hydrated pixelmatch entrypoint exists",
         "file": "${components.static-site-importer.path}/node_modules/pixelmatch/index.js",
-        "remediation": "Dependencies are missing. Run `homeboy deps install --path /path/to/static-site-importer` so Homeboy hydrates the checkout, then rerun static-site-importer-fixture-matrix."
+        "remediation": "Dependencies are missing. Run `homeboy component deps install --path /path/to/static-site-importer` so Homeboy hydrates the checkout, then rerun static-site-importer-fixture-matrix."
       },
       {
         "kind": "requirement",
         "label": "Hydrated pngjs entrypoint exists",
         "file": "${components.static-site-importer.path}/node_modules/pngjs/lib/png.js",
-        "remediation": "Dependencies are missing. Run `homeboy deps install --path /path/to/static-site-importer` so Homeboy hydrates the checkout, then rerun static-site-importer-fixture-matrix."
+        "remediation": "Dependencies are missing. Run `homeboy component deps install --path /path/to/static-site-importer` so Homeboy hydrates the checkout, then rerun static-site-importer-fixture-matrix."
       },
       {
         "kind": "requirement",

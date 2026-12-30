@@ -71,7 +71,7 @@ Most improvements start with a real site that imports badly. The [import loop](d
 7. Fix it with a failing test.
 8. Confirm the fix on every route.
 
-A coding agent can run any step. [Homeboy](https://github.com/Extra-Chill/homeboy) can run the whole loop unattended. The acceptance bar has three parts: no fallback blocks, visual parity, and native blocks that edit without validation errors.
+A coding agent can run any step. [Homeboy](https://github.com/Extra-Chill/homeboy) can run the whole loop unattended; see [where Homeboy fits](docs/architecture/stack.md#where-homeboy-fits). The acceptance bar has three parts: no fallback blocks, visual parity, and native blocks that edit without validation errors.
 
 ## Architecture
 

@@ -95,8 +95,8 @@ export function createHandoff(input = {}) {
 /** One SSI-owned matrix boundary for initial URL intake and candidate re-evaluation. */
 export async function runUrlLoopMatrix(input, dependencies = {}) {
   if (!input.staticSiteImporter || !input.blocksEngine) throw new Error('matrix_component_identities_missing');
-  const { buildFixtureMatrixRunPlan, summarizeBenchRun } = await (dependencies.matrixModule || import('../fixture-matrix/run-fixture-matrix.mjs'));
-  const output = path.resolve(input.output || path.join(input.outputRoot, 'homeboy-bench-result.json'));
+  const { buildFixtureMatrixRunPlan, summarizeWorkloadRun } = await (dependencies.matrixModule || import('../fixture-matrix/run-fixture-matrix.mjs'));
+  const output = path.resolve(input.output || path.join(input.outputRoot, 'homeboy-workload-result.json'));
   const matrixInput = {
     ...(input.matrixOptions || {}),
     fixtureRoot: input.fixtureRoot,
@@ -114,7 +114,7 @@ export async function runUrlLoopMatrix(input, dependencies = {}) {
   const result = (dependencies.spawn || spawnSync)(process.execPath, args, { cwd: input.cwd || process.cwd(), stdio: 'inherit' });
   const failures = [];
   let summary = null;
-  try { summary = summarizeBenchRun({ plan, benchStatus: result.status ?? 1 }).summary; } catch { /* A crash has no authoritative result. */ }
+  try { summary = summarizeWorkloadRun({ plan, workloadStatus: result.status ?? 1 }).summary; } catch { /* A crash has no authoritative result. */ }
   if (summary?.matrix_evidence_readiness) {
     matrix.summary = summary;
     matrix.status = summary.status;
@@ -191,7 +191,7 @@ export async function runUrlLoopIntake(input = {}, dependencies = {}) {
   let matrix = null;
   if (!failures.length && input.runMatrix) {
     try {
-      const evaluated = await runUrlLoopMatrix({ fixtureRoot, fixtureId: fixture.id, staticSiteImporter: input.staticSiteImporter, blocksEngine: input.blocksEngine, ssiIdentity: input.ssiIdentity, blocksEngineIdentity: input.blocksEngineIdentity, matrixOptions: input.matrix, matrixArgs: input.matrixArgs, output: path.join(outputRoot, 'matrix', 'homeboy-bench-result.json') }, dependencies);
+      const evaluated = await runUrlLoopMatrix({ fixtureRoot, fixtureId: fixture.id, staticSiteImporter: input.staticSiteImporter, blocksEngine: input.blocksEngine, ssiIdentity: input.ssiIdentity, blocksEngineIdentity: input.blocksEngineIdentity, matrixOptions: input.matrix, matrixArgs: input.matrixArgs, output: path.join(outputRoot, 'matrix', 'homeboy-workload-result.json') }, dependencies);
       matrix = evaluated.matrix;
       failures.push(...evaluated.failures);
       commands.push(...evaluated.commands);
