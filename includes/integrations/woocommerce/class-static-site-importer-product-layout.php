@@ -55,7 +55,7 @@ final class Static_Site_Importer_Product_Layout {
 		}
 		if ( count( $placed ) > $count ) {
 			$slots = array_keys( $block['innerContent'], null, true );
-			array_splice( $block['innerContent'], $slots[ $at ], 0, array( null ) );
+			array_splice( $block['innerContent'], (int) $slots[ $at ], 0, array( null ) );
 		}
 		$block['innerBlocks'] = $placed;
 		$blocks[ $forms[0] ]  = $block;
