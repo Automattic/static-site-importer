@@ -139,23 +139,29 @@ test('a live page that is not ready yet is not taken for one that opened', async
 });
 
 test('the editor canvas is compared with the front end', async (t) => {
-  // A stand-in for the editor: a canvas frame that is narrower than the window.
+  // A stand-in for the editor: a canvas frame that is narrower than the window,
+  // under a header whose shadow falls on it.
   const editor = (canvas) => `<!doctype html><body style="margin:0"><script>window.wp={data:{select:()=>({__unstableIsEditorReady:()=>true,getRenderingMode:()=>'post-only',getCurrentPostType:()=>'page',getEditorSettings:()=>({}),getBlocks:()=>[],getPostType:()=>({}),getDefaultRenderingMode:()=>'post-only'})}};</script>
-<div style="height:60px"></div><iframe name="editor-canvas" style="display:block;border:0;width:calc(100% - 80px);height:calc(100vh - 60px)" srcdoc="${canvas.replace(/&/g, '&amp;').replace(/"/g, '&quot;')}"></iframe></body>`;
-  const options = await site(t, { '/same/': page(), '/wider/': page() });
-  const bodies = { 1: editor(page()), 2: editor(page({ extra: '<p>Only in the editor.</p>' })) };
+<div style="height:60px;position:relative;z-index:1;box-shadow:0 1px 0 rgba(0,0,0,.133)"></div><iframe name="editor-canvas" style="display:block;border:0;width:calc(100% - 80px);height:calc(100vh - 60px)" srcdoc="${canvas.replace(/&/g, '&amp;').replace(/"/g, '&quot;')}"></iframe></body>`;
+  const long = { extra: '<div style="height:1400px"></div><p>At the end.</p>' };
+  const options = await site(t, { '/same/': page(), '/wider/': page(), '/long/': page(long), '/shifted/': page(), '/recolored/': page() });
+  const bodies = { 1: editor(page()), 2: editor(page({ extra: '<p>Only in the editor.</p>' })), 3: editor(page(long)), 4: editor(page({ shift: 2 })), 5: editor(page({ color: '#aa2222' })) };
   const admin = http.createServer((request, response) => {
     const url = new URL(request.url, 'http://localhost');
-    response.writeHead(200, { 'content-type': 'text/html' }).end(bodies[url.searchParams.get('post')] ?? page());
+    response.writeHead(200, { 'content-type': 'text/html' }).end(bodies[url.searchParams.get('post')] ?? page(url.pathname === '/long/' ? long : {}));
   });
   await new Promise((resolve) => admin.listen(0, '127.0.0.1', resolve));
   t.after(() => admin.close());
   const wpUrl = `http://127.0.0.1:${admin.address().port}`;
   const wp = path.join(root, 'wp.mjs');
   fs.writeFileSync(wp, `const [, , , command, action] = process.argv;
-if (command === 'post') console.log(JSON.stringify([{ ID: 1, url: '${wpUrl}/same/' }, { ID: 2, url: '${wpUrl}/wider/' }]));
+if (command === 'post') console.log(JSON.stringify(${JSON.stringify(options.routes)}.map((route, i) => ({ ID: i + 1, url: '${wpUrl}' + route }))));
 else if (command === 'eval') console.log(JSON.stringify({ user: 1, token: 'token', cookies: [{ name: 'session', value: 'value' }] }));`);
   const { remaining, unmeasured } = await editorVisual({ ...options, wpUrl, site: root, wpCli: `node ${wp}` });
   assert.deepEqual(unmeasured, []);
-  assert.deepEqual(remaining.map(({ check, route, width, subject, evidence }) => [check, route, width, subject, evidence.kind]), [['editor_visual', '/wider/', 1440, 'Only in the editor.', 'text_extra']]);
+  assert.deepEqual(remaining.map(({ check, route, width, subject, evidence }) => [check, route, width, subject, evidence.kind]), [
+    ['editor_visual', '/wider/', 1440, 'Only in the editor.', 'text_extra'],
+    ['editor_visual', '/shifted/', 1440, 'Prune in March.', 'position'],
+    ['editor_visual', '/recolored/', 1440, 'Garden notes', 'text_style'],
+  ]);
 });

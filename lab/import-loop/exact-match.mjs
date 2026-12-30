@@ -438,6 +438,9 @@ export async function editorVisual({ wpUrl, site, wpCli, routes, importedRoutes 
       const inner = await frame.evaluate(() => ({ width: innerWidth, height: innerHeight }));
       if (inner.width !== width || inner.height !== height) throw new Error(`canvas_width_differs: ${inner.width}x${inner.height}`);
       await page.waitForLoadState('networkidle', { timeout: 5_000 }).catch(() => {});
+      // The editor's header drops a shadow on the first row of the canvas, which
+      // every window of a scrolled page would show. It is outside the document.
+      await page.addStyleTag({ content: '* { box-shadow: none !important; }' });
       const box = await canvas.boundingBox();
       return await lookInWindows(page, frame, { x: Math.round(box.x), y: Math.round(box.y), width, height });
     } finally { await context.close(); }
