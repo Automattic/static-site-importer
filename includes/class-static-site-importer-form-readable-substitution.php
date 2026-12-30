@@ -1422,7 +1422,7 @@ class Static_Site_Importer_Form_Readable_Substitution {
 			}
 			$triggers = array_merge( $triggers, $indices );
 		}
-		if ( null === $control || array( $control - 1 ) !== $triggers ) {
+		if ( null === $control || array() === $triggers || Static_Site_Importer_Form_Field_Markup::country_triggers( $state->controls, $control ) !== $triggers ) {
 			return null;
 		}
 		$field = $state->field_blocks[ $control ] ?? array();
