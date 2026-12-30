@@ -120,6 +120,7 @@
     { "path": "tests/smoke-form-button-visible-caption.php", "environment": "standalone-php" },
     { "path": "tests/form-context-spacing.test.mjs", "environment": "node" },
     { "path": "tests/smoke-form-native-select.php", "environment": "standalone-php" },
+    { "path": "tests/smoke-form-repeated-output.php", "environment": "standalone-php" },
     { "path": "tests/smoke-form-contract.php", "environment": "standalone-php" },
     { "path": "tests/smoke-form-responsive-border.php", "environment": "standalone-php" },
     { "path": "tests/smoke-form-responsive-item-sizing.php", "environment": "standalone-php" },

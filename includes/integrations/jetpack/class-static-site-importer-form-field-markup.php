@@ -1278,6 +1278,48 @@ final class Static_Site_Importer_Form_Field_Markup {
 	}
 
 	/**
+	 * Whether Jetpack's select renders the source's choices from its own attributes.
+	 *
+	 * Jetpack submits an option's label as its value and selects the option that
+	 * equals the default. A list whose values are its labels therefore needs no
+	 * separate copy of them. Jetpack passes the list through a comma-separated
+	 * shortcode attribute, so a label that transport may change does not count.
+	 *
+	 * @param mixed                $options Source option metadata.
+	 * @param array<string, mixed> $attrs   Provider field attributes.
+	 * @return bool
+	 */
+	public static function provider_renders_choices( mixed $options, array $attrs ): bool {
+		if ( ! is_array( $options ) ) {
+			return false;
+		}
+		$labels   = array();
+		$selected = array();
+		foreach ( array_values( $options ) as $position => $option ) {
+			if ( ! is_array( $option ) || ! is_string( $option['label'] ?? null ) || ! is_string( $option['value'] ?? null ) ) {
+				return false;
+			}
+			$label  = $option['label'];
+			$chosen = ! empty( $option['selected'] );
+			if ( ! empty( $option['placeholder'] ) || ( ! $chosen && self::is_select_prompt( $option, $position ) ) ) {
+				continue;
+			}
+			if ( $option['value'] !== $label || trim( $label ) !== $label || in_array( $label, array( '', '0' ), true ) || 1 === preg_match( '/[,<>\[\]\\\\]|&#?[a-z0-9]+;/i', $label ) ) {
+				return false;
+			}
+			$labels[] = $label;
+			if ( $chosen ) {
+				$selected[] = $label;
+			}
+		}
+		if ( array() === $labels || array_unique( $labels ) !== $labels || ( $attrs['options'] ?? null ) !== $labels || 1 < count( $selected ) ) {
+			return false;
+		}
+		// The default is compared with the escaped option, so quotes and ampersands may miss.
+		return ( $attrs['defaultValue'] ?? null ) === ( $selected[0] ?? null ) && ( array() === $selected || false === strpbrk( $selected[0], '&\'"' ) );
+	}
+
+	/**
 	 * Return whether a source select option is the field's unselected prompt
 	 * rather than a visitor-selectable answer.
 	 *

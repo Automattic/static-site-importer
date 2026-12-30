@@ -978,7 +978,7 @@ class Static_Site_Importer_Form_Presentation_Overlay {
 					break;
 				}
 				if ( $candidate[1] === $parts[1] && $candidate[3] === $parts[3] && $candidate[4] === $parts[4] && substr_count( $candidate[2] . ', ' . $parts[2], ', ' ) < 128 ) {
-					$candidate[2]       .= ', ' . $parts[2];
+					$candidate[2]        = self::selector_union( $candidate[2], $parts[2] );
 					$parsed[ $index ]    = $candidate;
 					$compacted[ $index ] = $candidate[1] . $candidate[2] . '{' . $candidate[3] . '}' . $candidate[4];
 					$previous            = end( $parsed );
@@ -994,7 +994,7 @@ class Static_Site_Importer_Form_Presentation_Overlay {
 			}
 			if ( null !== $previous && $previous[3] === $parts[3] ) {
 				if ( $previous[1] === $parts[1] && $previous[4] === $parts[4] && substr_count( $previous[2] . ', ' . $parts[2], ', ' ) < 128 ) {
-					$previous[2] .= ', ' . $parts[2];
+					$previous[2] = self::selector_union( $previous[2], $parts[2] );
 				} elseif ( $previous[2] === $parts[2] && '}' === $previous[4] && '}' === $parts[4] && str_starts_with( $previous[1], '@media ' ) && str_starts_with( $parts[1], '@media ' ) ) {
 					$queries  = CssValueSplitter::splitTopLevel( substr( $previous[1], 7, -1 ) . ',' . substr( $parts[1], 7, -1 ), array( ',' ) );
 					$previous = count( $queries ) <= 128 ? $previous : null;
@@ -1015,6 +1015,16 @@ class Static_Site_Importer_Form_Presentation_Overlay {
 			$parsed[]    = $parts;
 		}
 		return $compacted;
+	}
+
+	/**
+	 * Two selector lists as one, each selector named once.
+	 *
+	 * @param string $left  First selector list.
+	 * @param string $right Second selector list.
+	 */
+	private static function selector_union( string $left, string $right ): string {
+		return implode( ', ', array_unique( array_merge( explode( ', ', $left ), explode( ', ', $right ) ) ) );
 	}
 
 	/**
@@ -1067,7 +1077,8 @@ class Static_Site_Importer_Form_Presentation_Overlay {
 	 * option holds only its own input, whose state it can also show. Labels
 	 * reached as `> label` are unclassed provider markup (the editor RichText or
 	 * a choice option label) under the node that carries the label class, and
-	 * the provider's required marker is likewise an unclassed span.
+	 * the provider's required marker is likewise an unclassed span. A dropdown's
+	 * `select` and its icon sit inside that dropdown's control.
 	 *
 	 * @param string $left  First selector list.
 	 * @param string $right Second selector list.
