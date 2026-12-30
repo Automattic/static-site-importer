@@ -131,8 +131,10 @@ final class Static_Site_Importer_Form_Field_Markup {
 	 */
 	public static function country_triggers( array $controls, int $field_index ): array {
 		$triggers = array();
-		for ( $index = $field_index - 1; 0 <= $index && self::control_after_trigger_copies( $controls, $index ) === $field_index && self::is_provider_auxiliary_button( $controls, $index ); --$index ) {
+		$index    = $field_index - 1;
+		while ( 0 <= $index && self::control_after_trigger_copies( $controls, $index ) === $field_index && self::is_provider_auxiliary_button( $controls, $index ) ) {
 			array_unshift( $triggers, $index );
+			--$index;
 		}
 		return $triggers;
 	}
