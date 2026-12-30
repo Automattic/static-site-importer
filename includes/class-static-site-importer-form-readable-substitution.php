@@ -2753,8 +2753,9 @@ class Static_Site_Importer_Form_Readable_Substitution {
 			$text  = trim( html_entity_decode( wp_strip_all_tags( $child['innerHTML'] ?? '' ), ENT_QUOTES | ENT_HTML5, 'UTF-8' ) );
 			// A separate group caption becomes the field caption, at this
 			// source position, rather than also surviving as paragraph copy.
+			// A field label nobody sees takes no caption away.
 			$group = $state->radio_groups['groups'][ $index ] ?? null;
-			if ( is_array( $group ) && '' !== $text && ( $group['label'] ?? null ) === $text ) {
+			if ( is_array( $group ) && false !== ( $group['label_visible'] ?? null ) && '' !== $text && ( $group['label'] ?? null ) === $text ) {
 				$state->field_blocks[ $index ] = self::with_legend_caption( $field, $child['innerHTML'] ?? '' );
 				$consumed[ $slot ]             = true;
 				continue;

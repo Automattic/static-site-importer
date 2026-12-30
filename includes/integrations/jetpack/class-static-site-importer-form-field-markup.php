@@ -174,6 +174,10 @@ final class Static_Site_Importer_Form_Field_Markup {
 	 * legend, its ARIA group name, or else the nearest preceding label in the
 	 * wrapper that wraps no control. No provider semantics are inferred.
 	 *
+	 * Radios that no such group names are one group by their shared name, as in
+	 * the browser, whatever wraps them. The question beside them stays content,
+	 * so the field keeps only the name, unseen, as an unlabelled select does.
+	 *
 	 * A group named by reference or ARIA that holds only checkboxes is one field
 	 * (checkbox_group_members()); its membership is the group, not the name,
 	 * since each choice may submit under a name of its own.
@@ -262,6 +266,15 @@ final class Static_Site_Importer_Form_Field_Markup {
 				$groups[] = $node + array( 'radio_members' => $members );
 			}
 		}
+		// Last, so a group with a label of its own keeps it.
+		foreach ( $all_radio_names as $name => $members ) {
+			$groups[] = array(
+				'id'            => 'radio-name-' . $name,
+				'kind'          => 'wrapper',
+				'radio_members' => $members,
+				'radio_name'    => (string) $name,
+			);
+		}
 		foreach ( $groups as $group ) {
 			if ( ! is_array( $group ) || 'wrapper' !== ( $group['kind'] ?? null ) || 'label' === ( $group['tag'] ?? null ) || ! is_string( $group['id'] ?? null ) ) {
 				continue;
@@ -286,7 +299,19 @@ final class Static_Site_Importer_Form_Field_Markup {
 			if ( $explicit_group ) {
 				$members = $group['radio_members'];
 			}
-			if ( ! $unambiguous_shape || count( $members ) < 2 || count( $members ) !== count( array_unique( $members ) ) || isset( $result['groups'][ $members[0] ] ) || isset( $result['suppressed_controls'][ $members[0] ] ) ) {
+			$named_group = null;
+			if ( isset( $group['radio_name'] ) ) {
+				$semantic_nodes = array();
+				$named_groups   = array_intersect_key( $result['groups'], array_flip( $members ) );
+				$named_group    = array_values( $named_groups )[0] ?? null;
+				$members        = array_values( array_filter( $members, static fn( int $index ): bool => ! isset( $result['groups'][ $index ] ) && ! isset( $result['suppressed_controls'][ $index ] ) && ! is_array( $controls[ $index ]['hidden'] ?? null ) ) );
+				// Radios sharing a name are one choice, so the ones outside its
+				// labelled group join that group's field.
+				if ( null !== $named_group && array() !== $members ) {
+					$members = array_merge( $named_group['radio_members'], $members );
+				}
+			}
+			if ( ! $unambiguous_shape || count( $members ) < 2 || count( $members ) !== count( array_unique( $members ) ) || ( null === $named_group && isset( $result['groups'][ $members[0] ] ) ) || isset( $result['suppressed_controls'][ $members[0] ] ) ) {
 				continue;
 			}
 			$choice_type    = $group['choice_type'] ?? 'radio';
@@ -316,7 +341,7 @@ final class Static_Site_Importer_Form_Field_Markup {
 				continue;
 			}
 			$is_fieldset = isset( $legends[ $group['id'] ] );
-			$group_label = self::radio_group_label( $form, $group, (string) ( $first['selector'] ?? '' ) );
+			$group_label = $named_group['label'] ?? $group['radio_name'] ?? self::radio_group_label( $form, $group, (string) ( $first['selector'] ?? '' ) );
 			if ( empty( $group['group_label'] ) && $is_fieldset ) {
 				$group_label = $legends[ $group['id'] ];
 			}
@@ -330,6 +355,9 @@ final class Static_Site_Importer_Form_Field_Markup {
 			$group_control['text']    = $group_label;
 			$group_control['label']   = $group_label;
 			$group_control['options'] = $options;
+			if ( isset( $group['radio_name'] ) && null === $named_group ) {
+				$group_control['label_visible'] = false;
+			}
 			// The one choice the source shows selected is the group's default; more
 			// than one is not a radio state, so it is not carried as one.
 			if ( 1 === count( $checked_labels ) ) {
