@@ -313,6 +313,10 @@ final class Static_Site_Importer_Diagnostic_Normalizer {
 		$reason      = self::first_scalar( $diagnostic, array( 'reason_code', 'reason', 'error_code' ) );
 		$loss_class  = isset( $diagnostic['loss_class'] ) && is_scalar( $diagnostic['loss_class'] ) ? (string) $diagnostic['loss_class'] : '';
 
+		// Multiple declared bindings can lose at the same selector and occurrence.
+		if ( Static_Site_Importer_Diagnostic_Loss_Classes::OVERLAPPING_PROVIDER_BINDING === ( $diagnostic['code'] ?? '' ) ) {
+			return 'binding-omission|' . (string) ( $diagnostic['id'] ?? '' );
+		}
 		if ( '' !== $source_path && '' !== $selector && '' !== $reason ) {
 			return implode( '|', array( 'context', $source_path, $selector, sanitize_key( $reason ), $loss_class ) );
 		}

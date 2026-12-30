@@ -98,6 +98,9 @@ class Static_Site_Importer_Diagnostic_Loss_Classes {
 	/** Importer-owned type for files truncated at the compiler's file-count limit. */
 	public const OMITTED_ARTIFACT_FILES_TYPE = 'omitted_artifact_files';
 
+	/** A runtime control omitted because another binding owns its source range. */
+	public const OVERLAPPING_PROVIDER_BINDING = 'overlapping_provider_binding';
+
 	/** Importer-owned type for a single file dropped at a byte limit. */
 	public const OMITTED_ARTIFACT_FILE_TYPE = 'omitted_artifact_file';
 
@@ -267,6 +270,11 @@ class Static_Site_Importer_Diagnostic_Loss_Classes {
 		// A provider's native block replaced a source region without one of its
 		// controls, such as a direct-checkout button beside the cart action.
 		'provider_purchase_action_omitted'                => array(
+			'loss_class'   => self::OMITTED_UNIT,
+			'unit'         => 'control',
+			'owning_layer' => self::OWNING_LAYER_STATIC_SITE_IMPORTER,
+		),
+		self::OVERLAPPING_PROVIDER_BINDING                => array(
 			'loss_class'   => self::OMITTED_UNIT,
 			'unit'         => 'control',
 			'owning_layer' => self::OWNING_LAYER_STATIC_SITE_IMPORTER,
