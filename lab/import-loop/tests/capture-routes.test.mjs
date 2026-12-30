@@ -451,6 +451,8 @@ test('an export with one document per device counts only the document the refere
   const assembly = (device) => `<div class="data-blocks-engine-capture-${device}-document" data-blocks-engine-capture-document-scope>${search}</div>`;
   const phone = [[390, 'mobile']];
   const contact = '<form><input type="text"></form>';
+  const select = (caption = 'colour') => `<select aria-labelledby="${caption}"><option>Red</option></select>`;
+  const dropdown = (hidden = '', options = '<div role="option">Red</div>') => `<button role="combobox" aria-labelledby="colour" data-blocks-engine-capture-listbox-trigger="0"${hidden}>Choose</button><div hidden data-blocks-engine-capture-listbox-panel="0"><div role="listbox">${options}</div></div>`;
   for (const [name, exported, profiles, reference, drift, parts = {}] of [
     ['one copy per device', visibility + copy('desktop') + copy('mobile'), phone, form(), null],
     ['tablet shown the desktop copy', visibility + copy('desktop') + copy('mobile', '<select></select>'), [[390, 'tablet']], form(), null],
@@ -463,6 +465,12 @@ test('an export with one document per device counts only the document the refere
     ['reconciled document shows a phone-only field on phones alone', `<div data-blocks-engine-capture-device-only="mobile">${search}</div>` + contact, phone, search + contact, null],
     ['reconciled document hides a phone-only field elsewhere', `<div data-blocks-engine-capture-device-only="mobile">${search}</div>` + contact, [[1440, 'desktop'], [768, 'tablet']], contact, null],
     ['a field hidden only on tablets still counts on phones', `<div data-blocks-engine-capture-device-hide="tablet">${search}</div>` + contact, phone, contact, { missing: {}, extra: { 'input[type=search]': 1 } }],
+    ['a dropdown with recorded choices stands in for the phone select', dropdown(), phone, select(), null],
+    ['the same dropdown on desktops is no extra control', dropdown(), [[1440, 'desktop']], '<button role="combobox" aria-labelledby="colour"></button>', null],
+    ['a dropdown hidden on phones leaves the select missing', dropdown(' data-blocks-engine-capture-device-hide="mobile"'), phone, select(), { missing: { select: 1 }, extra: {} }],
+    ['a dropdown without recorded choices leaves the select missing', dropdown('', ''), phone, select(), { missing: { select: 1 }, extra: {} }],
+    ['a dropdown for another field leaves the select missing', dropdown(), phone, select('size'), { missing: { select: 1 }, extra: {} }],
+    ['one dropdown stands in for one select', dropdown(), phone, select() + select('size'), { missing: { select: 1 }, extra: {} }],
     ['shared header contains the search control', '<!--#include virtual="/parts/header.html" -->' + contact, phone, search + contact, null, { 'parts/header.html': search }],
   ]) {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'capture-device-drift-'));
