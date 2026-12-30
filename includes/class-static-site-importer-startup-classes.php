@@ -171,7 +171,7 @@ final class Static_Site_Importer_Startup_Classes {
 	}
 
 	/**
-	 * Elements that hold all the text of the page's main part, or of the page when it has none.
+	 * Elements that hold all the text, pictures and controls of the page's main part, or of the page when it has none.
 	 *
 	 * @return array<int,DOMElement> By object id.
 	 */
@@ -179,9 +179,9 @@ final class Static_Site_Importer_Startup_Classes {
 		$xpath = new DOMXPath( $document );
 		foreach ( array( '//main', '//body' ) as $part ) {
 			$shared = null;
-			$texts  = $xpath->query( $part . '//text()[normalize-space()][not(ancestor::script or ancestor::style or ancestor::template or ancestor::noscript)]' );
-			foreach ( false === $texts ? array() : $texts as $text ) {
-				$ancestors = $text->parentNode instanceof DOMElement ? self::ancestors( $text->parentNode ) : array();
+			$items  = $xpath->query( $part . '//node()[self::text()[normalize-space()] or self::img or self::svg or self::video or self::canvas or self::iframe or self::button or self::a or self::input][not(ancestor::script or ancestor::style or ancestor::template or ancestor::noscript)]' );
+			foreach ( false === $items ? array() : $items as $item ) {
+				$ancestors = $item->parentNode instanceof DOMElement ? self::ancestors( $item->parentNode ) : array();
 				$shared    = null === $shared ? $ancestors : array_intersect_key( $shared, $ancestors );
 			}
 			if ( $shared ) {
