@@ -14,6 +14,8 @@ final class Static_Site_Importer_Product_Presentation {
 		'quantity-button'  => 'form.cart .quantity .wc-block-components-quantity-selector__button',
 		'quantity-minus'   => 'form.cart .quantity .wc-block-components-quantity-selector__button--minus',
 		'quantity-plus'    => 'form.cart .quantity .wc-block-components-quantity-selector__button--plus',
+		'quantity-limit'   => 'form.cart .quantity .wc-block-components-quantity-selector__button--minus:disabled',
+		'quantity-stop'    => 'form.cart .quantity',
 		'quantity-icons'   => 'form.cart .quantity .wc-block-components-quantity-selector__button',
 		'minus-icon'       => 'form.cart .quantity .wc-block-components-quantity-selector__button--minus::before',
 		'plus-icon'        => 'form.cart .quantity .wc-block-components-quantity-selector__button--plus::before',
@@ -853,6 +855,8 @@ final class Static_Site_Importer_Product_Presentation {
 		}
 		$flanks  = array();
 		$borders = array();
+		$padding = array();
+		$colors  = array();
 		foreach ( array(
 			'quantity-minus' => 0,
 			'quantity-plus'  => 2,
@@ -867,6 +871,8 @@ final class Static_Site_Importer_Product_Presentation {
 			}
 			$styles           = is_array( $styles ) ? $styles : array();
 			$borders[ $slot ] = self::border_declarations( $styles );
+			$padding[ $slot ] = array_filter( $styles, static fn( $property ): bool => str_starts_with( (string) $property, 'padding' ), ARRAY_FILTER_USE_KEY );
+			$colors[ $slot ]  = array_filter( array( 'color' => $styles['color'] ?? '' ) );
 			$flanks          += $styles;
 		}
 		// Joined buttons each drop the border the field already draws, so one
@@ -877,13 +883,47 @@ final class Static_Site_Importer_Product_Presentation {
 			$frame['border']         = '0';
 			$rules['quantity-frame'] = self::frame_declarations( $frame );
 		}
+		// Icons can stand off the outer edge only, so each button keeps its own side.
+		$own_padding = $padding['quantity-minus'] !== $padding['quantity-plus'];
+		if ( $own_padding ) {
+			$flanks = array_diff_key( $flanks, $padding['quantity-minus'], $padding['quantity-plus'] );
+		}
 		$flanks  = self::glyph_metrics( $entity, $stepper, $flanks );
 		$buttons = self::button_declarations( $own_borders ? array_filter( $flanks, static fn( $property ): bool => ! str_starts_with( (string) $property, 'border' ), ARRAY_FILTER_USE_KEY ) : $flanks );
 		if ( '' !== $buttons ) {
 			$rules['quantity-button'] = $buttons;
 		}
-		$rules = $own_borders ? array_merge( $rules, array_filter( $borders ) ) : $rules;
-		return array_merge( $rules, self::stepper_icon_rules( $entity['presentation_graph']['visual_parts'] ?? array(), $stepper ) );
+		$icons = self::stepper_icon_rules( $entity['presentation_graph']['visual_parts'] ?? array(), $stepper );
+		// An icon drawn in the text color takes the button's color.
+		$tinted = $icons && str_contains( $icons['minus-icon'], 'background:currentColor' ) && str_contains( $icons['plus-icon'], 'background:currentColor' );
+		if ( $tinted && true === ( $entity['controls'][ $stepper['members'][0]['index'] ]['disabled'] ?? null ) ) {
+			// The capture shows the start value, where the source disables "fewer".
+			// That color belongs to the limit; above it both buttons look alike.
+			$limit = self::flank_declarations( $colors['quantity-minus'] );
+			if ( '' !== $limit ) {
+				$rules['quantity-limit']  = $limit;
+				$rules['quantity-stop']   = self::STOP_AT_LIMIT;
+				$colors['quantity-minus'] = $colors['quantity-plus'];
+			}
+		}
+		foreach ( $borders as $slot => $border ) {
+			$own = ( $own_borders ? $border : '' ) . self::flank_declarations( ( $own_padding ? $padding[ $slot ] : array() ) + ( $tinted ? $colors[ $slot ] : array() ) );
+			if ( '' !== $own ) {
+				$rules[ $slot ] = $own;
+			}
+		}
+		return array_merge( $rules, $icons );
+	}
+
+	/** Tells the page script that "fewer" is disabled at the minimum. */
+	private const STOP_AT_LIMIT = '--ssi-stop-at-limit:1 !important;';
+
+	/** What one stepper button does not share with the other. Woo dims its buttons; a source color is final. */
+	private static function flank_declarations( array $styles ): string {
+		$styles = array_combine( array_map( static fn( $key ) => str_replace( '-', '_', (string) $key ), array_keys( $styles ) ), $styles );
+		$css    = self::border_declarations( $styles ) . self::declarations( array_filter( $styles, static fn( $property ): bool => str_starts_with( $property, 'padding' ), ARRAY_FILTER_USE_KEY ) );
+		$color  = self::declarations( array_intersect_key( $styles, array( 'color' => true ) ) );
+		return $css . ( '' === $color ? '' : $color . 'opacity:1 !important;' );
 	}
 
 	/** Only the border of one button. */
@@ -1641,7 +1681,7 @@ final class Static_Site_Importer_Product_Presentation {
 				continue;
 			}
 			$is_layout = str_starts_with( $slot, 'layout:' ) && isset( self::LAYOUT_SELECTORS[ substr( $base_slot, 7 ) ] );
-			if ( ! is_string( $css ) || ( ! $is_gallery && ! $is_layout && ! $is_conditional && ! preg_match( '/^(?:variation:\d+|quantity|quantity-frame|quantity-button|quantity-minus|quantity-plus|quantity-caption|submit|submit-host|submit-layer)$/D', $slot ) ) ) {
+			if ( ! is_string( $css ) || ( ! $is_gallery && ! $is_layout && ! $is_conditional && ! preg_match( '/^(?:variation:\d+|quantity|quantity-frame|quantity-button|quantity-minus|quantity-plus|quantity-limit|quantity-stop|quantity-caption|submit|submit-host|submit-layer)$/D', $slot ) ) ) {
 				return null;
 			}
 			$styles = array();
@@ -1676,8 +1716,12 @@ final class Static_Site_Importer_Product_Presentation {
 				$frames[ $slot ] = self::button_declarations( $styles );
 				continue;
 			}
-			if ( 'quantity-minus' === $slot || 'quantity-plus' === $slot ) {
-				$frames[ $slot ] = self::border_declarations( $styles );
+			if ( in_array( $slot, array( 'quantity-minus', 'quantity-plus', 'quantity-limit' ), true ) ) {
+				$frames[ $slot ] = self::flank_declarations( $styles );
+				continue;
+			}
+			if ( 'quantity-stop' === $slot ) {
+				$frames[ $slot ] = self::STOP_AT_LIMIT;
 				continue;
 			}
 			if ( 'submit-host' === $slot ) {

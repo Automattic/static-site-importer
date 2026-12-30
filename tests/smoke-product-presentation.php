@@ -1197,6 +1197,41 @@ if ( ! str_contains( $capture['rules']['quantity-button'] ?? '', 'font-size:14px
 if ( $capture !== Static_Site_Importer_Product_Presentation::validate_overlay( $capture ) ) {
 	throw new RuntimeException( 'Marked stepper receipt rejected.' );
 }
+// Each icon stands off its outer edge only, in its own button's color. The
+// capture shows the start value, where the source disables "fewer": that color
+// is the limit's.
+$sided = $marked;
+foreach ( array( 0 => array( 'padding_inline_start', '#c7c7c7' ), 2 => array( 'padding_inline_end', '#40362f' ) ) as $flank => list( $side, $color ) ) {
+	$sided['presentation_graph']['controls'][ $flank ]['control']['styles'] += array( $side => '4px', 'color' => $color );
+	foreach ( $sided['presentation_graph']['visual_parts'] as &$part ) {
+		$part['markup'] = '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M5 12h15"/></svg>';
+	}
+	unset( $part );
+}
+$sided['controls'][0]['disabled'] = true;
+$capture = Static_Site_Importer_Product_Presentation::capture( $sided );
+$paint   = static fn( string $padding, string $color ): string => 'padding:7px 0 !important;' . $padding . ':4px !important;color:' . $color . ' !important;opacity:1 !important;';
+foreach ( array(
+	'quantity-minus' => $paint( 'padding-inline-start', '#40362f' ),
+	'quantity-plus'  => $paint( 'padding-inline-end', '#40362f' ),
+	'quantity-limit' => 'color:#c7c7c7 !important;opacity:1 !important;',
+	'quantity-stop'  => '--ssi-stop-at-limit:1 !important;',
+) as $slot => $expected ) {
+	if ( ( $capture['rules'][ $slot ] ?? '' ) !== $expected ) {
+		throw new RuntimeException( 'Stepper button lost its own look: ' . $slot . ': ' . ( $capture['rules'][ $slot ] ?? '' ) );
+	}
+}
+if ( str_contains( $capture['rules']['quantity-button'], 'padding' ) || ! str_contains( $capture['css'], '__button--minus:disabled{color:#c7c7c7' ) ) {
+	throw new RuntimeException( 'One stepper button gave its padding or limit to the other: ' . $capture['css'] );
+}
+if ( $capture !== Static_Site_Importer_Product_Presentation::validate_overlay( $capture ) ) {
+	throw new RuntimeException( 'Sided stepper receipt rejected.' );
+}
+$bad = $capture;
+$bad['rules']['quantity-limit'] .= 'position:fixed !important;';
+if ( null !== Static_Site_Importer_Product_Presentation::validate_overlay( $bad ) ) {
+	throw new RuntimeException( 'Stepper limit accepted an unsupported declaration.' );
+}
 // A label may wrap a lone input: its padding surrounds both, not the caption.
 unset( $marked['controls'][0], $marked['controls'][2], $marked['presentation_graph']['control_rows'] );
 $marked['controls'][1]['type'] = 'number';
