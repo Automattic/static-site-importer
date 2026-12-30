@@ -37,7 +37,7 @@ final class Static_Site_Importer_Product_Layout {
 		$forms   = array();
 		foreach ( $blocks as $index => $block ) {
 			if ( self::count_field( array( $block ), 'woocommerce/add-to-cart-form' ) ) {
-				$forms[] = $index;
+				$forms[] = (int) $index;
 			}
 		}
 		$block = $blocks[ $forms[0] ];
