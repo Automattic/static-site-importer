@@ -14,7 +14,7 @@ require ABSPATH . WPINC . '/formatting.php';
 require ABSPATH . WPINC . '/functions.php';
 require ABSPATH . WPINC . '/kses.php';
 require_once dirname( __DIR__, 3 ) . '/includes/integrations/jetpack/module.php';
-$bytes = file_get_contents( __DIR__ . ( 'card' === ( $argv[1] ?? '' ) ? '/card.json' : ( isset( $argv[1] ) ? '/presentation.json' : '/consent-banner.json' ) ) );
+$bytes = file_get_contents( __DIR__ . ( in_array( $argv[1] ?? '', array( 'card', 'controls' ), true ) ? '/' . $argv[1] . '.json' : ( isset( $argv[1] ) ? '/presentation.json' : '/consent-banner.json' ) ) );
 $artifact = array( 'files' => array( array( 'path' => 'website/consent-banner.json', 'content_base64' => base64_encode( $bytes ) ), array( 'path' => 'website/index.html', 'content' => '<h1>Example</h1>' ) ) );
 $args = array();
 Static_Site_Importer_Consent_Banner::extract( $artifact, $args );
@@ -50,11 +50,18 @@ if ( 'policy-link' === ( $argv[1] ?? '' ) ) {
 	}
 	final class Static_Site_Importer_Site_Plan_Persistence {
 		public static function write_option( string $name, $value ): bool {
+			$GLOBALS['ssi_written_option'] = $value;
 			return true;
 		}
 	}
-	$state = array( 'args' => array( 'consent_banner' => json_decode( $argv[2], true ) ) );
-	echo json_encode( Static_Site_Importer_Jetpack_Consent_Banner::materialize( $state ) );
+	$fact      = json_decode( $argv[2], true );
+	$theme_dir = sys_get_temp_dir() . '/ssi-consent-' . getmypid();
+	mkdir( $theme_dir );
+	file_put_contents( $theme_dir . '/functions.php', "<?php\n" . ( 'withheld' === ( $argv[3] ?? '' ) ? '' : Static_Site_Importer_Jetpack_Consent_Banner::bootstrap( '', $fact ) ) );
+	$state = array( 'args' => array( 'consent_banner' => $fact ), 'theme_dir' => $theme_dir );
+	echo json_encode( Static_Site_Importer_Jetpack_Consent_Banner::materialize( $state ) + array( 'markup' => $GLOBALS['ssi_written_option'] ) );
+	unlink( $theme_dir . '/functions.php' );
+	rmdir( $theme_dir );
 } elseif ( 'link-color' === ( $argv[1] ?? '' ) ) {
 	$fact = $args['consent_banner'];
 	$fact['colors']['link'] = $argv[2];
@@ -81,6 +88,9 @@ if ( 'policy-link' === ( $argv[1] ?? '' ) ) {
 	echo Static_Site_Importer_Jetpack_Consent_Banner::markup( $fact ) . Static_Site_Importer_Jetpack_Consent_Banner::stylesheet( $fact );
 } elseif ( 'card' === ( $argv[1] ?? '' ) ) {
 	echo Static_Site_Importer_Jetpack_Consent_Banner::markup( $args['consent_banner'] ) . "\n---\n" . Static_Site_Importer_Jetpack_Consent_Banner::stylesheet( $args['consent_banner'] );
+} elseif ( 'controls' === ( $argv[1] ?? '' ) ) {
+	$fact = $args['consent_banner'];
+	echo implode( "\n---\n", array( Static_Site_Importer_Jetpack_Consent_Banner::markup( $fact ), Static_Site_Importer_Jetpack_Consent_Banner::stylesheet( $fact ), "<?php\n" . Static_Site_Importer_Jetpack_Consent_Banner::bootstrap( '', $fact ) ) );
 } elseif ( 'modal' === ( $argv[1] ?? '' ) ) {
 	// A card resting mid-viewport: no edge offset, centered, width not recorded.
 	$fact             = $args['consent_banner'];

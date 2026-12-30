@@ -101,8 +101,13 @@ final class Static_Site_Importer_Image_Assets {
 			}
 		}
 		foreach ( $records as $record ) {
-			if ( ! is_array( $record ) || ! self::record_is_valid( $record, $aliases ) ) {
-				return self::invalid( 'record_invalid', $record );
+			if ( ! is_array( $record ) ) {
+				return self::invalid( 'record_invalid', $record, 'record' );
+			}
+			$field  = null;
+			$detail = null;
+			if ( ! self::record_is_valid( $record, $aliases, $field, $detail ) ) {
+				return self::invalid( 'record_invalid', $record, $field, $detail );
 			}
 			foreach ( $record['source_urls'] as $url ) {
 				$aliases[ $url ] = true;
@@ -117,7 +122,7 @@ final class Static_Site_Importer_Image_Assets {
 			}
 			foreach ( $matches as $path ) {
 				if ( isset( $mapped[ $path ] ) ) {
-					return self::invalid( 'file_claimed_twice', $record );
+					return self::invalid( 'file_claimed_twice', $record + array( 'path' => $path ) );
 				}
 				$mapped[ $path ] = $record;
 				if ( isset( $sanitized[ $path ] ) ) {
@@ -177,10 +182,11 @@ final class Static_Site_Importer_Image_Assets {
 		);
 	}
 
-	/** One validated record: a declared kind whose original, aliases and references agree. */
-	private static function record_is_valid( array $record, array $aliases ): bool {
+	/** Validate a record, reporting the first refused field and any fixed diagnostic detail. */
+	private static function record_is_valid( array $record, array $aliases, ?string &$field, ?string &$detail ): bool {
 		$kind = self::kind( $record );
 		if ( isset( $record['kind'] ) && ! in_array( $kind, self::KINDS, true ) ) {
+			$field = 'kind';
 			return false;
 		}
 		// Ownership is declared, never inferred: a font claiming the Media Library
@@ -188,39 +194,92 @@ final class Static_Site_Importer_Image_Assets {
 		// evidence, and capture owns this decision.
 		$owner = $record['destination_owner'] ?? ( 'font' === $kind ? 'theme' : 'media-library' );
 		if ( self::destination_owner( $record ) !== $owner ) {
+			$field = 'destination_owner';
 			return false;
 		}
 		$original = $record['original'] ?? null;
-		$types    = match ( $kind ) {
+		if ( ! is_array( $original ) ) {
+			$field = 'original';
+			return false;
+		}
+		$types = match ( $kind ) {
 			'font'     => self::FONT_CONTENT_TYPES,
 			'document' => self::DOCUMENT_CONTENT_TYPES,
 			'video'    => self::VIDEO_CONTENT_TYPES,
 			default    => self::IMAGE_CONTENT_TYPES,
 		};
-		$valid = is_array( $original ) && is_string( $original['source_url'] ?? null ) && filter_var( $original['source_url'], FILTER_VALIDATE_URL ) && preg_match( '#^https?://#', $original['source_url'] ) && is_string( $original['sha256'] ?? null ) && preg_match( '/^[a-f0-9]{64}$/', $original['sha256'] ) && in_array( $original['content_type'] ?? null, $types, true );
-		if ( 'image' === $kind ) {
-			$valid = $valid && is_int( $original['width'] ?? null ) && $original['width'] >= 1 && is_int( $original['height'] ?? null ) && $original['height'] >= 1 && is_bool( $original['alpha'] ?? null );
+		if ( ! is_string( $original['source_url'] ?? null ) || ! filter_var( $original['source_url'], FILTER_VALIDATE_URL ) || ! preg_match( '#^https?://#', $original['source_url'] ) ) {
+			$field = 'original_source_url';
+			return false;
 		}
-		if ( ! $valid || ! is_array( $record['source_urls'] ?? null ) || empty( $record['source_urls'] ) || ! is_array( $record['references'] ?? null ) ) {
+		if ( ! is_string( $original['sha256'] ?? null ) || ! preg_match( '/^[a-f0-9]{64}$/', $original['sha256'] ) ) {
+			$field = 'original_sha256';
+			return false;
+		}
+		if ( ! in_array( $original['content_type'] ?? null, $types, true ) ) {
+			$field = 'original_content_type';
+			return false;
+		}
+		if ( 'image' === $kind ) {
+			foreach ( array( 'width', 'height' ) as $dimension ) {
+				if ( ! is_int( $original[ $dimension ] ?? null ) || $original[ $dimension ] < 1 ) {
+					$field = 'original_' . $dimension;
+					return false;
+				}
+			}
+			if ( ! is_bool( $original['alpha'] ?? null ) ) {
+				$field = 'original_alpha';
+				return false;
+			}
+		}
+		if ( ! is_array( $record['source_urls'] ?? null ) || empty( $record['source_urls'] ) ) {
+			$field = 'source_urls';
+			return false;
+		}
+		if ( ! is_array( $record['references'] ?? null ) ) {
+			$field = 'references';
 			return false;
 		}
 		foreach ( $record['source_urls'] as $url ) {
-			if ( ! is_string( $url ) || ! filter_var( $url, FILTER_VALIDATE_URL ) || isset( $aliases[ $url ] ) ) {
+			if ( ! is_string( $url ) || ! filter_var( $url, FILTER_VALIDATE_URL ) ) {
+				$field = 'source_urls';
+				return false;
+			}
+			if ( isset( $aliases[ $url ] ) ) {
+				$field  = 'source_urls';
+				$detail = 'a source URL is already used by another record';
 				return false;
 			}
 		}
 		foreach ( $record['references'] as $reference ) {
-			if ( ! is_array( $reference ) || ! in_array( $reference['kind'] ?? null, array( 'content', 'navigation', 'head', 'CSS' ), true ) || ! is_string( $reference['document_url'] ?? null ) || ! is_string( $reference['location'] ?? null ) || ! in_array( $reference['source_url'] ?? null, $record['source_urls'], true ) ) {
+			if ( ! is_array( $reference ) ) {
+				$field = 'references';
+				return false;
+			}
+			if ( ! in_array( $reference['kind'] ?? null, array( 'content', 'navigation', 'head', 'CSS' ), true ) ) {
+				$field = 'reference_kind';
+				return false;
+			}
+			foreach ( array( 'document_url', 'location' ) as $name ) {
+				if ( ! is_string( $reference[ $name ] ?? null ) ) {
+					$field = 'reference_' . $name;
+					return false;
+				}
+			}
+			if ( ! in_array( $reference['source_url'] ?? null, $record['source_urls'], true ) ) {
+				$field = 'reference_source_url';
 				return false;
 			}
 			// Font uses retain their declared @font-face descriptors.
 			if ( isset( $reference['font_face'] ) ) {
 				$face = $reference['font_face'];
-				if ( ! is_array( $face ) || array_keys( $face ) !== array_filter( array_keys( $face ), static fn( string $field ): bool => in_array( $field, self::FONT_FACE_FIELDS, true ) ) ) {
+				if ( ! is_array( $face ) || array_keys( $face ) !== array_filter( array_keys( $face ), static fn( string $name ): bool => in_array( $name, self::FONT_FACE_FIELDS, true ) ) ) {
+					$field = 'reference_font_face';
 					return false;
 				}
-				foreach ( self::FONT_FACE_FIELDS as $field ) {
-					if ( isset( $face[ $field ] ) && ! is_string( $face[ $field ] ) ) {
+				foreach ( self::FONT_FACE_FIELDS as $name ) {
+					if ( isset( $face[ $name ] ) && ! is_string( $face[ $name ] ) ) {
+						$field = 'reference_font_face_' . $name;
 						return false;
 					}
 				}
@@ -417,8 +476,17 @@ final class Static_Site_Importer_Image_Assets {
 	 * A record is authoritative: never silently fall back to a rendition or placeholder.
 	 * The error names why and, when there is one, which record or file failed.
 	 */
-	private static function invalid( string $reason, mixed $record = null ): WP_Error {
-		$data = array( 'reason' => $reason );
+	private static function invalid( string $reason, mixed $record = null, ?string $field = null, ?string $detail = null ): WP_Error {
+		$data    = array( 'reason' => $reason );
+		$message = 'Capture asset record failed (' . $reason;
+		if ( null !== $field ) {
+			$data['field'] = $field;
+			$message      .= ': ' . $field;
+		}
+		if ( null !== $detail ) {
+			$message .= ' — ' . $detail;
+		}
+		$message .= ')';
 		if ( is_array( $record ) ) {
 			$data['record'] = array_filter(
 				array(
@@ -430,6 +498,11 @@ final class Static_Site_Importer_Image_Assets {
 		} elseif ( is_string( $record ) ) {
 			$data['source_path'] = $record;
 		}
-		return new WP_Error( 'image_resource_unresolved', 'Capture asset records must identify an available, verified original with unambiguous source URLs.', $data );
+		// The report is untrusted: only show path-shaped values, never URLs or query strings.
+		$path = $data['record']['path'] ?? ( 'record_invalid' !== $reason ? ( $data['source_path'] ?? null ) : null );
+		if ( is_string( $path ) && 1 === preg_match( '~\A/?(?!/)[\pL\pN_.% /-]+\z~u', $path ) ) {
+			$message .= ' for ' . ( strlen( $path ) > 256 ? mb_strcut( $path, 0, 253, 'UTF-8' ) . '...' : $path );
+		}
+		return new WP_Error( 'image_resource_unresolved', $message . '.', $data );
 	}
 }

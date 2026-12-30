@@ -13,11 +13,15 @@ require_once dirname( __DIR__ ) . '/vendor/autoload.php';
 require_once __DIR__ . '/fixtures/core-html-api.php';
 require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-content-policy.php';
 require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-image-assets.php';
+require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-public-error-projection.php';
 if ( ! class_exists( 'WP_Error' ) ) {
 	class WP_Error {
 		public function __construct( public string $code, public string $message = '', public mixed $data = null ) {}
 		public function get_error_code(): string {
 			return $this->code;
+		}
+		public function get_error_message(): string {
+			return $this->message;
 		}
 		public function get_error_data(): mixed {
 			return $this->data;
@@ -53,6 +57,40 @@ foreach ( $extracted['records'] as $source => $record ) {
 }
 $image = current( array_filter( $extracted['records'], static fn( array $record ): bool => 'image' === Static_Site_Importer_Image_Assets::kind( $record ) ) );
 $font  = current( $fonts );
+
+// Exercise refusal messages at the same entry point the importer uses.
+$source_url = 'https://source.example/poster.png?token=demo-credential';
+$original   = array_replace( $image['original'], array( 'source_url' => $source_url ) );
+$record     = array_replace( $image, array( 'original' => $original, 'source_urls' => array( $source_url ), 'references' => array() ) );
+$present    = array_values( array_filter( $captured['files'], static fn( array $file ): bool => $file['path'] === $record['path'] ) );
+$long_path  = 'website/media/' . str_repeat( 'a', 512 ) . '.png';
+$bad_type   = array_replace( $original, array( 'content_type' => 'image/unknown' ) );
+$no_size    = array_diff_key( $original, array( 'width' => true, 'height' => true ) );
+foreach ( array(
+	'duplicate source URL'  => array( array( 'path' => 'website/media/duplicate.png' ), 'record_invalid', 'source_urls', 'website/media/duplicate.png' ),
+	'unknown content type'  => array( array( 'original' => $bad_type ), 'record_invalid', 'original_content_type', $record['path'] ),
+	'missing dimensions'    => array( array( 'original' => $no_size ), 'record_invalid', 'original_width', $record['path'] ),
+	'original not captured' => array( array( 'path' => 'website/media/missing.png' ), 'original_not_in_artifact', null, 'website/media/missing.png' ),
+	'URL-shaped path'       => array( array( 'path' => $source_url ), 'original_not_in_artifact', null, null ),
+	'long path'             => array( array( 'path' => $long_path ), 'original_not_in_artifact', null, substr( $long_path, 0, 80 ) ),
+) as $case => [ $overrides, $reason, $field, $path ] ) {
+	$duplicate = 'duplicate source URL' === $case;
+	$invalid   = array_replace( $record, $overrides );
+	$records   = $duplicate ? array( $record, $invalid ) : array( $invalid );
+	$report    = array( 'path' => 'image-assets.json', 'content' => json_encode( array( 'version' => 1, 'images' => $records ) ) );
+	$refused   = Static_Site_Importer_Image_Assets::extract( array( 'files' => array_merge( $present, array( $report ) ) ) );
+	$assert( $refused instanceof WP_Error && 'image_resource_unresolved' === $refused->get_error_code(), $case . ': must fail intake with the existing code.' );
+	$message = $refused->get_error_message();
+	$assert( str_contains( $message, $reason ) && ( null === $path || str_contains( $message, $path ) ), $case . ': the message must name the check and the safe path when known.' );
+	$assert( null === $field || str_contains( $message, $field ), $case . ': the message must identify the refused field.' );
+	$assert( ! $duplicate || str_contains( $message, 'already used' ), $case . ': the message must explain a duplicate alias.' );
+	$assert( ! str_contains( $message, 'source.example' ) && ! str_contains( $message, 'demo-credential' ) && strlen( $message ) < 512, $case . ': the message must be bounded and not disclose URLs.' );
+	$data   = $refused->get_error_data();
+	$public = Static_Site_Importer_Public_Error_Projection::project_public_error_data( $data, $refused->get_error_code() );
+	$assert( $reason === ( $data['reason'] ?? null ) && $field === ( $data['field'] ?? null ) && $field === ( $public['field'] ?? null ), $case . ': error data must retain the reason and expose only a field token.' );
+	$assert( ! isset( $public['record']['source_url'] ), $case . ': public data must not expose the source URL.' );
+}
+
 foreach ( array(
 	array( $image, array( 'destination' => 'none', 'consumers' => array() ), 'none' ),
 	// A resource the compiler refuses to carry, such as an animated SVG, has no plan row.

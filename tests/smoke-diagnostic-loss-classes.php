@@ -25,7 +25,7 @@ if ( is_readable( $static_site_importer_autoload ) ) {
 	require_once $static_site_importer_autoload;
 }
 
-require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-diagnostic-loss-classes.php';
+require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-report-diagnostics.php';
 
 $failures   = array();
 $assertions = 0;
@@ -117,11 +117,8 @@ foreach ( $fixtures as $label => $fixture ) {
 }
 
 /*
- * Producer vocabulary: the php-transformer emits `runtime_island_preserved`
- * (see FallbackDiagnostic). That spelling is not in SSI's product classes, so
- * without aliasing it falls through to the contract. `html_form_fallback`
- * maps to `materialize_form_provider` → importer_materialization_bug — a
- * phantom materialization bug on an otherwise clean run.
+ * Preserve coverage for the legacy runtime-island spelling. An explicit
+ * alias must take precedence over the form finding's materialization lane.
  */
 $transformer_runtime_island = array(
 	'id'               => 'diag-027-import_diagnostic-html_form_fallback-websitecontactindexhtml',
@@ -138,10 +135,28 @@ $assert(
 	'transformer-runtime-island-alias-is-canonical',
 	'got: ' . $aliased['class'] . ' via ' . $aliased['source']
 );
-$assert(
-	'preserved_runtime_island' === Static_Site_Importer_Diagnostic_Loss_Classes::canonicalize( 'runtime_island_preserved' ),
-	'canonicalize-maps-transformer-runtime-island-spelling'
+// Current producer vocabulary, plus the legacy runtime-island spelling.
+// Custom-element fallbacks use missing_functional_content as diagnostic_class.
+$producer_classes = array(
+	'capability_gap'             => 'unsupported_loss',
+	'content_loss'               => 'unsupported_loss',
+	'editable_approximation'    => 'editable_approximation',
+	'interactive_behavior_loss'  => 'unsupported_loss',
+	'missing_functional_content' => 'unsupported_loss',
+	'native_block_gap_preserved' => 'editable_approximation',
+	'native_conversion'         => 'native_conversion',
+	'omitted_unit'               => 'omitted_unit',
+	'preserved_runtime_island'   => 'preserved_runtime_island',
+	'runtime_island_preserved'   => 'preserved_runtime_island',
+	'unsupported_element_loss'  => 'unsupported_loss',
+	'unsupported_loss'           => 'unsupported_loss',
 );
+foreach ( $producer_classes as $producer_class => $expected_class ) {
+	$assert(
+		$expected_class === Static_Site_Importer_Diagnostic_Loss_Classes::canonicalize( $producer_class ),
+		'canonicalize-blocks-engine-class-' . $producer_class
+	);
+}
 $stamped = Static_Site_Importer_Diagnostic_Loss_Classes::apply( $transformer_runtime_island );
 $assert(
 	'preserved_runtime_island' === ( $stamped['loss_class'] ?? '' ) && 'preserved_runtime_island' === ( $stamped['diagnostic_class'] ?? '' ),
@@ -150,6 +165,38 @@ $assert(
 $aliased_counts = Static_Site_Importer_Diagnostic_Loss_Classes::counts( array( $transformer_runtime_island ) );
 $assert( 1 === ( $aliased_counts['preserved_runtime_island'] ?? 0 ), 'alias-counts-as-preserved-runtime-island' );
 $assert( 0 === ( $aliased_counts['importer_materialization_bug'] ?? -1 ), 'alias-does-not-count-as-importer-bug' );
+
+$content_loss_finding = array(
+	'code'       => 'wordpress_site_plan_content_lost',
+	'loss_class' => 'content_loss',
+);
+$report = Static_Site_Importer_Import_Report::from_array( array( 'diagnostics' => array( $content_loss_finding ) ) );
+Static_Site_Importer_Diagnostic_Normalizer::normalize_import_diagnostics( $report );
+$normalized   = $report['diagnostics'][0] ?? array();
+$loss_summary = Static_Site_Importer_Diagnostic_Projection::import_report_summary( $report, array() );
+$assert( 'unsupported_loss' === ( $normalized['loss_class'] ?? '' ), 'content-loss-class' );
+$assert( 'unacceptable_imported_output_defect' === ( $normalized['acceptability'] ?? '' ), 'content-loss-acceptability' );
+$assert( 1 === $loss_summary['loss_count'], 'content-loss-total-is-unchanged' );
+$assert( 1 === ( $loss_summary['loss_counts']['unsupported_loss'] ?? 0 ), 'content-loss-total-is-in-unsupported-bucket' );
+
+$native_gap_cases = array(
+	'preserved'   => array( '', 'acceptable_conversion' ),
+	'unsupported' => array( 'unsupported', 'unacceptable_imported_output_defect' ),
+);
+foreach ( $native_gap_cases as $label => list( $admission, $acceptability ) ) {
+	$finding = array(
+		'code'       => 'html_responsive_image_fallback',
+		'loss_class' => 'native_block_gap_preserved',
+	);
+	if ( '' !== $admission ) {
+		$finding['fallback_resolution'] = array( 'gate_admission' => $admission );
+	}
+	$report = Static_Site_Importer_Import_Report::from_array( array( 'diagnostics' => array( $finding ) ) );
+	Static_Site_Importer_Diagnostic_Normalizer::normalize_import_diagnostics( $report );
+	$normalized = $report['diagnostics'][0] ?? array();
+	$assert( 'editable_approximation' === ( $normalized['loss_class'] ?? '' ), 'native-gap-class-' . $label );
+	$assert( $acceptability === ( $normalized['acceptability'] ?? '' ), 'native-gap-acceptability-' . $label );
+}
 
 /*
  * An unrecognized explicit loss_class is vocabulary drift, not an importer

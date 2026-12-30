@@ -79,3 +79,11 @@ add_filter(
 	},
 	0
 );
+
+add_filter(
+	'static_site_importer_provider_operations',
+	static fn ( array $operations ): array => $operations + array(
+		'consent_banner_bootstrap' => array( Static_Site_Importer_Jetpack_Consent_Banner::class, 'bootstrap' ),
+	),
+	0
+);

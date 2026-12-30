@@ -147,6 +147,44 @@ test('a decline button the block cannot offer is reported', () => {
  assert.match(declined.findings[0].message, /"Only essential"/);
  assert.equal(run({}).findings, undefined);
 });
+test('the close control closes without consenting, and the insets hold per width', () => {
+ const [markup, css, bootstrap] = execFileSync('php', ['tests/fixtures/consent-banner/markup.php', 'controls'], { encoding: 'utf8' }).split('\n---\n');
+ const result = validateMarkup(markup);
+ assert.equal(result.ok, true, JSON.stringify(result.failures));
+ assert.equal(result.blocksChecked, 4);
+ // Jetpack stores consent when the first `.wp-block-button a` is clicked; the close control is a real button.
+ assert.equal((markup.match(/<a class="wp-block-button__link/g) || []).length, 1);
+ assert.match(markup, /<div class="wp-block-button ssi-consent-banner__close"><button type="button"[^>]*>Close<\/button>/);
+ assert.doesNotMatch(markup, /Cookie settings/);
+ assert.match(bootstrap, /\.remove\(\)/);
+ assert.doesNotMatch(bootstrap, /document\.cookie|dispatchEvent/);
+ assert.equal(execFileSync('php', ['-l'], { input: bootstrap, encoding: 'utf8' }).startsWith('No syntax errors'), true);
+ const selector = '.wp-block-jetpack-cookie-consent.ssi-consent-banner.ssi-consent-banner:not([role="document"])';
+ const rules = media => css.split('\n').find(line => line.startsWith(`@media ${media}{`)) ?? '';
+ assert.ok(rules('(max-width:750px)').includes(`${selector}{padding:20px 20px 14px 20px!important;}`), css);
+ assert.ok(rules('(max-width:750px)').includes(`${selector}{gap:22px;}`), css);
+ assert.ok(rules('(max-width:750px)').includes('{top:4px;right:4px;width:24px;height:24px;}'), css);
+ // The full-width button rule has equal specificity, so the control's own size must come later.
+ const stacked = rules('(max-width:750px)');
+ assert.ok(stacked.indexOf('> .wp-block-button{width:100%;}') !== -1 && stacked.indexOf('> .wp-block-button{width:100%;}') < stacked.indexOf('{top:4px;right:4px;'), css);
+ // Stacked text stays clear of the control: it takes 28px of a 20px inset.
+ assert.ok(rules('(max-width:750px)').includes(`${selector} > p{margin-right:8px;}`), css);
+ assert.ok(rules('(min-width:751px)').includes(`${selector}{padding:16px 48px 16px 20px!important;}`), css);
+ assert.ok(rules('(min-width:751px)').includes('{top:50%;transform:translateY(-50%);right:12px;width:24px;height:24px;}'), css);
+});
+test('controls the import cannot keep working are reported, not shipped', () => {
+ const fact = JSON.parse(readFileSync('tests/fixtures/consent-banner/controls.json', 'utf8'));
+ const run = mode => JSON.parse(execFileSync('php', ['tests/fixtures/consent-banner/markup.php', 'materialize', JSON.stringify(fact), mode], { encoding: 'utf8' }));
+ const delivered = run('delivered');
+ assert.deepEqual(delivered.findings.map(({ code }) => code), ['consent_banner_settings_dropped']);
+ assert.match(delivered.findings[0].message, /"Cookie settings"/);
+ assert.match(delivered.markup, /ssi-consent-banner__close/);
+ // A destination that withholds functions.php gets no button that does nothing.
+ const withheld = run('withheld');
+ assert.deepEqual(withheld.findings.map(({ code }) => code), ['consent_banner_close_dropped', 'consent_banner_settings_dropped']);
+ assert.doesNotMatch(withheld.markup, /ssi-consent-banner__close/);
+ assert.equal(validateMarkup(withheld.markup).ok, true);
+});
 test('consent intent serializes against actual Jetpack save and core buttons', () => {
  const markup = execFileSync('php', ['tests/fixtures/consent-banner/markup.php'], { encoding: 'utf8' });
  const result = validateMarkup(markup);

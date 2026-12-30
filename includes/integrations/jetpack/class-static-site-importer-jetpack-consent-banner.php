@@ -10,6 +10,10 @@ if ( ! defined( 'ABSPATH' ) ) {
 }
 
 final class Static_Site_Importer_Jetpack_Consent_Banner {
+	private const CLOSE_CLASS = 'ssi-consent-banner__close';
+
+	private const CLOSE_MARKER = '/* Static Site Importer consent banner close control. */';
+
 	/** Declare the same plugin dependency lifecycle used by native form adapters. */
 	public static function adapter(): array {
 		return array(
@@ -61,7 +65,16 @@ final class Static_Site_Importer_Jetpack_Consent_Banner {
 			return array( 'findings' => array( Static_Site_Importer_Consent_Banner::finding( 'consent_banner_not_materialized', 'The jetpack/cookie-consent block runtime is unavailable.' ) ) );
 		}
 		Static_Site_Importer_Persistence_Journal::journal_option( $state, 'cookie_consent_template' );
-		if ( ! Static_Site_Importer_Site_Plan_Persistence::write_option( 'cookie_consent_template', $state['resolved']['consent_banner_markup'] ?? self::markup( $fact ) ) ) {
+		$markup   = $state['resolved']['consent_banner_markup'] ?? self::markup( $fact );
+		$findings = array();
+		// The theme owns the script that closes the banner. A destination that
+		// withholds the theme's functions.php must not get a button that does nothing.
+		$close = self::close_block( $fact );
+		if ( '' !== $close && ! self::delivers_close( $state ) ) {
+			$markup     = str_replace( $close, '', $markup );
+			$findings[] = Static_Site_Importer_Consent_Banner::finding( 'consent_banner_close_dropped', sprintf( 'The source banner also has the button "%s", which closes it. The generated theme could not deliver the script that closes the banner, so the button is not imported.', trim( $fact['close_label'] ) ) );
+		}
+		if ( ! Static_Site_Importer_Site_Plan_Persistence::write_option( 'cookie_consent_template', $markup ) ) {
 			return array( 'findings' => array( Static_Site_Importer_Consent_Banner::finding( 'consent_banner_not_materialized', 'The cookie_consent_template option could not be written.' ) ) );
 		}
 		$result = array(
@@ -72,9 +85,71 @@ final class Static_Site_Importer_Jetpack_Consent_Banner {
 		// The block has one action, and it stores consent.
 		$decline = trim( is_string( $fact['reject_label'] ?? null ) ? $fact['reject_label'] : '' );
 		if ( '' !== $decline ) {
-			$result['findings'] = array( Static_Site_Importer_Consent_Banner::finding( 'consent_banner_decline_dropped', sprintf( 'The source banner also has the button "%s", which declines. The jetpack/cookie-consent block can only accept, so visitors of the imported site cannot decline.', $decline ) ) );
+			$findings[] = Static_Site_Importer_Consent_Banner::finding( 'consent_banner_decline_dropped', sprintf( 'The source banner also has the button "%s", which declines. The jetpack/cookie-consent block can only accept, so visitors of the imported site cannot decline.', $decline ) );
+		}
+		// The preferences panel belongs to the source platform's consent service.
+		$settings = trim( is_string( $fact['settings_label'] ?? null ) ? $fact['settings_label'] : '' );
+		if ( '' !== $settings ) {
+			$findings[] = Static_Site_Importer_Consent_Banner::finding( 'consent_banner_settings_dropped', sprintf( 'The source banner also has the button "%s", which opens cookie preferences run by the source platform\'s consent service. That service is not part of the imported site, so the button is not imported and visitors cannot choose cookie categories.', $settings ) );
+		}
+		if ( array() !== $findings ) {
+			$result['findings'] = $findings;
 		}
 		return $result;
+	}
+
+	/** Whether the written theme carries the script behind the close control. */
+	private static function delivers_close( array $state ): bool {
+		$path = ( $state['theme_dir'] ?? '' ) . '/functions.php';
+		return is_file( $path ) && str_contains( (string) file_get_contents( $path ), self::CLOSE_MARKER ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Reads the generated theme file.
+	}
+
+	/**
+	 * The source's close control as a native button block. Core saves it as a
+	 * real `<button>`, so Jetpack's view script, which binds the first
+	 * `.wp-block-button a`, never treats it as the accept control.
+	 */
+	private static function close_block( array $fact ): string {
+		$label = trim( is_string( $fact['close_label'] ?? null ) ? $fact['close_label'] : '' );
+		if ( '' === $label || array() === self::presentation( $fact ) ) {
+			return '';
+		}
+		$colors = is_array( $fact['colors'] ?? null ) ? $fact['colors'] : array();
+		$color  = self::color_style( $colors, isset( $colors['close'] ) ? 'close' : 'text', '' );
+		$attrs  = array(
+			'tagName'   => 'button',
+			'className' => self::CLOSE_CLASS,
+		);
+		if ( array() !== $color ) {
+			$attrs['style'] = array( 'color' => $color );
+		}
+		return "\n\n" . '<!-- wp:button ' . wp_json_encode( $attrs ) . ' -->' . "\n" . '<div class="wp-block-button ' . self::CLOSE_CLASS . '"><button type="button" class="wp-block-button__link' . self::color_classes( $color ) . ' wp-element-button"' . self::style_attribute( $color ) . '>' . esc_html( $label ) . '</button></div>' . "\n" . '<!-- /wp:button -->';
+	}
+
+	/**
+	 * Theme code behind the close control. Closing removes the banner from the
+	 * page and nothing else: it stores no consent cookie and does not announce
+	 * Jetpack's `eucookielaw-dismissed`, so the banner returns on the next load.
+	 */
+	public static function bootstrap( string $php, array $fact ): string {
+		if ( '' === self::close_block( $fact ) ) {
+			return $php;
+		}
+		$marker = self::CLOSE_MARKER;
+		$class  = self::CLOSE_CLASS;
+		return $php . <<<PHP
+
+{$marker}
+add_filter( 'render_block_jetpack/cookie-consent', static function ( \$content ) {
+	if ( is_string( \$content ) && str_contains( \$content, '{$class}' ) ) {
+		wp_register_script( 'static-site-importer-consent-close', false, array(), '1', true );
+		wp_enqueue_script( 'static-site-importer-consent-close' );
+		wp_add_inline_script( 'static-site-importer-consent-close', 'document.querySelectorAll(".{$class} button").forEach(function(button){button.addEventListener("click",function(){button.closest(".wp-block-jetpack-cookie-consent").remove();});});' );
+	}
+	return \$content;
+} );
+
+PHP;
 	}
 
 	/** Match Jetpack save.jsx, block.json and its serialized fixture, not builder HTML. */
@@ -121,7 +196,7 @@ final class Static_Site_Importer_Jetpack_Consent_Banner {
 		}
 		$button_attrs = array( 'style' => $button_style );
 		$button_html  = '<div class="wp-block-button"><a class="wp-block-button__link' . self::color_classes( $button ) . ( isset( $button_style['border']['color'] ) ? ' has-border-color' : '' ) . ( isset( $button_style['typography']['fontSize'] ) ? ' has-custom-font-size' : '' ) . ' wp-element-button"' . self::style_attribute( $button, $button_css ) . '>' . esc_html( $fact['accept_label'] ) . '</a></div>';
-		$inner        = '<!-- wp:buttons -->' . "\n" . '<div class="wp-block-buttons"><!-- wp:button ' . wp_json_encode( $button_attrs ) . ' -->' . "\n" . $button_html . "\n" . '<!-- /wp:button --></div>' . "\n" . '<!-- /wp:buttons -->';
+		$inner        = '<!-- wp:buttons -->' . "\n" . '<div class="wp-block-buttons"><!-- wp:button ' . wp_json_encode( $button_attrs ) . ' -->' . "\n" . $button_html . "\n" . '<!-- /wp:button -->' . self::close_block( $fact ) . '</div>' . "\n" . '<!-- /wp:buttons -->';
 		$attrs        = array( 'style' => array( 'color' => $banner ) );
 		$link_color   = self::hex_color( $colors['link'] ?? null );
 		if ( null !== $link_color ) {
@@ -311,9 +386,20 @@ final class Static_Site_Importer_Jetpack_Consent_Banner {
 				return false;
 			}
 		}
-		foreach ( array( 'text_margin', 'edge_offset', 'border_radius' ) as $key ) {
+		foreach ( array( 'text_margin', 'edge_offset', 'border_radius', 'padding', 'gap' ) as $key ) {
 			if ( array_key_exists( $key, $entry ) && ! self::presentation_value( $key, $entry[ $key ] ) ) {
 				return false;
+			}
+		}
+		if ( array_key_exists( 'close', $entry ) ) {
+			$close = $entry['close'];
+			if ( ! is_array( $close ) || ! isset( $close['width'], $close['height'] ) || isset( $close['left'] ) === isset( $close['right'] ) ) {
+				return false;
+			}
+			foreach ( $close as $key => $value ) {
+				if ( ! in_array( $key, array( 'width', 'height', 'top', 'left', 'right' ), true ) || ( ! is_int( $value ) && ! is_float( $value ) ) || ! is_finite( (float) $value ) || $value < 0 ) {
+					return false;
+				}
 			}
 		}
 		return true;
@@ -376,6 +462,10 @@ final class Static_Site_Importer_Jetpack_Consent_Banner {
 		if ( isset( $presentation['button']['min_height'] ) ) {
 			$output .= $selector . ' .wp-block-button__link{display:inline-flex;align-items:center;justify-content:center;min-height:' . $presentation['button']['min_height'] . "}\n";
 		}
+		$has_close = '' !== self::close_block( $fact );
+		if ( $has_close ) {
+			$output .= self::close_stylesheet( $selector );
+		}
 		foreach ( $presentation['layout'] ?? array() as $entry ) {
 			$conditions = array();
 			foreach ( array(
@@ -390,6 +480,7 @@ final class Static_Site_Importer_Jetpack_Consent_Banner {
 			if ( isset( $entry['text_margin'] ) ) {
 				$rules .= $selector . ' > p{margin:' . trim( $entry['text_margin'] ) . ';}';
 			}
+			$rules .= self::panel_insets( $selector, $entry );
 			if ( isset( $entry['edge_offset'] ) && 'center' !== ( $fact['position'] ?? '' ) ) {
 				$rules .= $selector . '{' . ( 'top' === ( $fact['position'] ?? '' ) ? 'top' : 'bottom' ) . ':' . trim( $entry['edge_offset'] ) . ';}';
 			}
@@ -403,9 +494,57 @@ final class Static_Site_Importer_Jetpack_Consent_Banner {
 				$end    = 'end' === $entry['button_align'];
 				$rules .= $selector . ' > .wp-block-buttons{align-self:flex-' . ( $end ? 'end' : 'start' ) . ';margin-left:' . ( $end ? 'auto' : '0' ) . ';margin-right:' . ( $end ? '0' : 'auto' ) . ';}';
 			}
+			// After the stretched button rule, which would otherwise widen the close control.
+			if ( $has_close && isset( $entry['close'] ) ) {
+				$rules .= self::close_placement( $selector, $entry, $entry['padding'] ?? $presentation['padding'] ?? '0' );
+			}
 			$output .= ( $conditions ? '@media ' . implode( ' and ', $conditions ) . '{' . $rules . '}' : $rules ) . "\n";
 		}
 		return $output;
+	}
+
+	/**
+	 * Rendered insets and gap at one layout's widths. They already include the
+	 * text and button margins, and must outrank the block's inline padding.
+	 */
+	private static function panel_insets( string $selector, array $entry ): string {
+		$rules = '';
+		if ( isset( $entry['padding'] ) ) {
+			$rules .= $selector . '{padding:' . trim( $entry['padding'] ) . '!important;}' . $selector . ' > p{margin:0;' . ( 'column' === $entry['direction'] && ! isset( $entry['align_items'] ) ? 'align-self:stretch;' : '' ) . '}' . $selector . ' > .wp-block-buttons{margin:0;}';
+		}
+		if ( isset( $entry['gap'] ) ) {
+			$rules .= $selector . '{gap:' . trim( $entry['gap'] ) . ';}';
+		}
+		return $rules;
+	}
+
+	/** Draw the close control as an icon that keeps its label for assistive technology. */
+	private static function close_stylesheet( string $selector ): string {
+		$close = $selector . ' .wp-block-button.' . self::CLOSE_CLASS;
+		$icon  = 'url("data:image/svg+xml,%3Csvg xmlns=\'http://www.w3.org/2000/svg\' viewBox=\'0 0 24 24\'%3E%3Cpath d=\'M6.35 6.35l11.3 11.3M17.65 6.35l-11.3 11.3\' stroke=\'%23000\'/%3E%3C/svg%3E") center/min(100%,24px) no-repeat';
+		return $close . '{position:absolute;top:4px;right:4px;width:24px;height:24px;margin:0;}'
+			. $close . ' .wp-block-button__link{display:block;box-sizing:border-box;width:100%;height:100%;min-height:0;margin:0;padding:0;border:0;background:none;box-shadow:none;font-size:0;cursor:pointer;}'
+			. $close . ' .wp-block-button__link::before{content:"";display:block;width:100%;height:100%;background:currentColor;-webkit-mask:' . $icon . ';mask:' . $icon . ";}\n";
+	}
+
+	/** Place the close control, and keep the panel's content clear of it. */
+	private static function close_placement( string $selector, array $entry, string $padding ): string {
+		$close = $entry['close'];
+		$side  = isset( $close['right'] ) ? 'right' : 'left';
+		$css   = isset( $close['top'] ) ? 'top:' . $close['top'] . 'px;' : 'top:50%;transform:translateY(-50%);';
+		$css  .= $side . ':' . $close[ $side ] . 'px;' . ( 'left' === $side ? 'right:auto;' : '' );
+		$rules = $selector . ' .wp-block-button.' . self::CLOSE_CLASS . '{' . $css . 'width:' . $close['width'] . 'px;height:' . $close['height'] . 'px;}';
+		$sides = preg_split( '/\s+/', trim( $padding ) );
+		$sides = is_array( $sides ) ? $sides : array( '0' );
+		$inset = 'right' === $side ? ( $sides[1] ?? $sides[0] ) : ( $sides[3] ?? $sides[1] ?? $sides[0] );
+		$taken = $close[ $side ] + $close['width'];
+		if ( ( ! str_ends_with( $inset, 'px' ) && '0' !== $inset ) || (float) $inset >= $taken ) {
+			return $rules;
+		}
+		// Stacked, only the text shares the close control's line; in a row, the whole content does.
+		return $rules . ( 'column' === $entry['direction']
+			? $selector . ' > p{margin-' . $side . ':' . ( $taken - (float) $inset ) . 'px;}'
+			: $selector . '{padding-' . $side . ':' . $taken . 'px!important;}' );
 	}
 
 	/**
