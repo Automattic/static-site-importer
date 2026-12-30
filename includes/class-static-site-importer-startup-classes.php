@@ -93,7 +93,7 @@ final class Static_Site_Importer_Startup_Classes {
 			}
 		}
 		$near = array_values( $near );
-		$with = self::effects( $near, $rules, array( 'over', 'placed', 'opens' ) );
+		$with = self::effects( $near, $rules, array( 'over', 'placed', 'opens', 'covers' ) );
 		$body->setAttribute( 'class', $own );
 		$plain = self::effects( $near, $rules, array( 'hidden' ) );
 		$shows = (bool) array_diff_key( array_intersect_key( $plain['hidden'], $shown ), $all );
@@ -110,7 +110,7 @@ final class Static_Site_Importer_Startup_Classes {
 					$ok = $ok && ! array_intersect_key( $around, $with['over'] );
 				} else {
 					$inside = array_diff_key( $around, $all ) + self::descendants( $element );
-					$ok     = $ok && ! $rule['fades'] && ! $shows && self::is_content( $element ) && ! array_intersect_key( $around + $inside, $with['over'] ) && ! array_intersect_key( $inside, $with['placed'] );
+					$ok     = $ok && ! $rule['fades'] && ! $shows && self::is_content( $element ) && ! array_intersect_key( $around + $inside, $with['over'] ) && ! array_intersect_key( $inside, $with['placed'] ) && ! array_intersect_key( self::descendants( $element ) + array( $id => $element ), $with['covers'] );
 				}
 			}
 			$found[ $rule['key'] ] = $ok && ( $found[ $rule['key'] ] ?? true );
@@ -133,6 +133,7 @@ final class Static_Site_Importer_Startup_Classes {
 			'over'   => array(),
 			'placed' => array(),
 			'opens'  => array(),
+			'covers' => array(),
 		);
 		foreach ( $rules as $rule ) {
 			$effects  = array_intersect( $rule['does'], $wanted );
@@ -249,13 +250,19 @@ final class Static_Site_Importer_Startup_Classes {
 					// What a visitor points at or opens can show content without a script.
 					$plain = (string) preg_replace( '/:(?:hover|focus-within|focus-visible|focus|active|target|checked)\b|\[open\]/i', '', $selector );
 					$does  = self::effects_of( $declarations, $plain !== $selector );
-					if ( $does && ! CssStylesheetTransformer::namesPseudoElement( $selector ) ) {
+					$drawn = CssStylesheetTransformer::namesPseudoElement( $selector );
+					if ( $drawn ) {
+						// A layer drawn with `::before` can lie over the page like an element.
+						$plain = (string) preg_replace( '/::?(?:before|after)\b/i', '', $plain );
+						$does  = in_array( 'over', $does, true ) && ! CssStylesheetTransformer::namesPseudoElement( $plain ) ? array( 'covers' ) : array();
+					}
+					if ( $does ) {
 						$rules[] = array(
 							'key'      => self::key( $selector, $body ),
 							'selector' => $selector,
 							'parsed'   => CssSelectorMatcher::parse( trim( $plain ) ),
 							'does'     => $does,
-							'goes'     => $goes && $plain === $selector,
+							'goes'     => $goes && ! $drawn && $plain === $selector,
 							'fades'    => $fades,
 						);
 					}

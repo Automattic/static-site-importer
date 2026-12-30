@@ -465,6 +465,7 @@ foreach (
 		'a popup'                             => array( '.over{position:fixed;inset:0}.over{background:#fff}.js .over{display:none}', $startup_over ),
 		'a panel laid over the page'          => array( '.over{position:absolute;inset:0;background:#fff}.js .over{display:none}', $startup_over ),
 		'a wrapper around a dialog'           => array( '.js .answer{display:none}.js .answer div{position:fixed;inset:0}', '<main><h1>Cafe</h1><div class="answer"><p>Hi</p><div role="dialog">Open daily</div></div></main>' ),
+		'a dialog with a drawn backdrop'      => array( '.answer::before{content:"";position:fixed;inset:0}.js .answer{display:none}' ),
 		'slides stacked by their start'       => array( '.answer{grid-row-start:1;grid-column-start:1}.js .answer{display:none}' ),
 		'a caption in a stacked slide'        => array( 'section{grid-area:1/1}.js p{display:none}' ),
 		'nothing, for want of overflow'       => array( '.js .answer{max-height:0}' ),
