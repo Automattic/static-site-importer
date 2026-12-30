@@ -7,7 +7,7 @@ SSI consumes optional `image-assets.json` (`version: 1`, `images`) or the
 (`blocks-engine-capture/capture-receipt/v1`). Stage the evidence beside the
 portable website and declare it in `source.metadata.reports`, as with other
 capture reports. Raw capture request bundles already forward receipt-declared
-reports. The capture producer's `docs/image-assets.md` owns the source schema.
+reports. The capture producer owns the source schema; for Data Liberation Agent, that is `docs/image-assets.md` in its repository.
 
 The intake adapter removes the evidence from site content. Original SHA-256
 selects the exported file; receipt `path` disambiguates equal bytes at different
