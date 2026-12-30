@@ -269,14 +269,14 @@ $classic_binding_preflight           = Static_Site_Importer_Prepared_Plan_Applic
 	array(
 		'entities' => array(
 			'first' => array( 'adapter' => array( 'classic_binding_callback' => static fn(): string => '', 'materializer' => static function () use ( &$classic_binding_preflight_callbacks ): array { ++$classic_binding_preflight_callbacks; return array(); } ), 'manifest' => array( 'products' => array( array( 'source_path' => 'index.html', 'selector' => 'h1' ) ) ) ),
-			'second' => array( 'adapter' => array( 'classic_binding_callback' => static fn(): string => '', 'materializer' => static function () use ( &$classic_binding_preflight_callbacks ): array { ++$classic_binding_preflight_callbacks; return array(); } ), 'manifest' => array( 'products' => array( array( 'source_path' => 'index.html', 'selector' => 'h1' ) ) ) ),
+			'second' => array( 'adapter' => array( 'classic_binding_callback' => static fn(): string => '', 'materializer' => static function () use ( &$classic_binding_preflight_callbacks ): array { ++$classic_binding_preflight_callbacks; return array(); } ), 'manifest' => array( 'products' => array( array( 'source_path' => 'index.html', 'selector' => 'h2.missing' ) ) ) ),
 		),
 	),
 	null,
 	array(),
 	array()
 );
-$assert( is_wp_error( $classic_binding_preflight ) && 'static_site_importer_classic_html_binding_duplicate' === $classic_binding_preflight->get_error_code() && 0 === $classic_binding_preflight_callbacks && $classic_binding_preflight_inserts === $GLOBALS['ssi_plan_insert_calls'], 'invalid classic bindings reject before companion, dependency, provider, or WordPress mutation' );
+$assert( is_wp_error( $classic_binding_preflight ) && 'static_site_importer_classic_html_binding_cardinality_mismatch' === $classic_binding_preflight->get_error_code() && 0 === $classic_binding_preflight_callbacks && $classic_binding_preflight_inserts === $GLOBALS['ssi_plan_insert_calls'], 'invalid classic bindings reject before companion, dependency, provider, or WordPress mutation' );
 $woo_late_failure_lifecycle = array(
 	'dependencies' => array(),
 	'entities'     => array(

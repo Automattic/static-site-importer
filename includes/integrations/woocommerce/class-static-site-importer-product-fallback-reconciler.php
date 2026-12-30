@@ -61,8 +61,9 @@ class Static_Site_Importer_Product_Fallback_Reconciler {
 							}
 							$document = $documents[ $anchor['source_path'] ?? '' ] ?? null;
 							$markup   = null === $document ? '' : (string) ( $resolved[ $document['group'] ][ $document['index'] ]['resolved_block_markup'] ?? '' );
-							if ( ! $exists && ! empty( $anchor['search_block_markup'] ) && (int) ( $anchor['occurrence'] ?? 0 ) > 0 && substr_count( $markup, $anchor['search_block_markup'] ) >= $anchor['occurrence'] ) {
-								$anchor['role'] = 'commerce_add_to_cart_form';
+							if ( ! $exists && ! empty( $anchor['search_block_markup'] ) && (int) ( $anchor['occurrence'] ?? 0 ) > 0 && substr_count( $markup, $anchor['search_block_markup'] ) >= $anchor['occurrence'] && ! self::anchor_omitted( $lifecycle, $anchor ) ) {
+								$anchor['role']                          = 'commerce_add_to_cart_form';
+								$anchor['recovered_product_form_anchor'] = true;
 								$lifecycle['entities'][ $declaration_id ]['manifest']['products'][ $product_index ]['bindings'][] = $anchor;
 							}
 						}
@@ -201,13 +202,13 @@ class Static_Site_Importer_Product_Fallback_Reconciler {
 			$anchors = array_values(
 				array_filter(
 					$anchors,
-					static function ( $anchor ) use ( $documents, $resolved ): bool {
+					static function ( $anchor ) use ( $documents, $resolved, $lifecycle ): bool {
 						if ( ! is_array( $anchor ) || ! is_string( $anchor['search_block_markup'] ?? null ) || '' === trim( $anchor['search_block_markup'] ) || ! is_int( $anchor['occurrence'] ?? null ) || $anchor['occurrence'] < 1 ) {
 							return false;
 						}
 						$document = $documents[ $anchor['source_path'] ?? '' ] ?? null;
 						$markup   = null === $document ? '' : (string) ( $resolved[ $document['group'] ][ $document['index'] ]['resolved_block_markup'] ?? '' );
-						return substr_count( $markup, $anchor['search_block_markup'] ) >= $anchor['occurrence'];
+						return substr_count( $markup, $anchor['search_block_markup'] ) >= $anchor['occurrence'] && ! self::anchor_omitted( $lifecycle, $anchor );
 					}
 				)
 			);
@@ -217,7 +218,8 @@ class Static_Site_Importer_Product_Fallback_Reconciler {
 				continue;
 			}
 			foreach ( $anchors as &$anchor ) {
-				$anchor['role'] = 'commerce_add_to_cart_form';
+				$anchor['role']                          = 'commerce_add_to_cart_form';
+				$anchor['recovered_product_form_anchor'] = true;
 			}
 			unset( $anchor );
 			$entity                       = $fallback;
@@ -232,6 +234,11 @@ class Static_Site_Importer_Product_Fallback_Reconciler {
 			$reports[ $id ]               = array( 'products' => array( $result ) );
 		}
 		return $lifecycle;
+	}
+
+	/** Do not recreate an exact anchor that already lost preflight arbitration. */
+	private static function anchor_omitted( array $lifecycle, array $binding ): bool {
+		return ! empty( $lifecycle['omitted_product_anchors'] ) && isset( $lifecycle['omitted_product_anchors'][ Static_Site_Importer_Runtime_Entity_Binding_Validation::block_anchor_key( $binding ) ] );
 	}
 
 	/** Match a source placement, not merely bytes shared by device copies. */
