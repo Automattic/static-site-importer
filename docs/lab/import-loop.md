@@ -1772,8 +1772,10 @@ without a replay. The request stays pending if interrupted or deferred for lack
 of time; `--dry-run` does not post statuses.
 
 By default the cadence measures both. To let releases run without waiting for a
-PR batch, register the same workflow twice with distinct `--instance` names and
-`--input measure=releases` or `--input measure=pull-requests`. Each registration
+PR batch, register the workflow twice: once as it is with
+`--input measure=pull-requests`, and once from a copy of `corpus-pr.json` with
+its own `id` (for example `import-corpus-releases`) and `--input measure=releases`.
+The daemon keeps one registration per `id`. Each registration
 needs its own `IMPORT_LOOP_STUDIO_HOME` so its Studio registry is independent;
 both can use the same `runs_dir` and corpus and should use the same `wp_version`.
 A release-only poll with no request exits before preparing the importer or a
