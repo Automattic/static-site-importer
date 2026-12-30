@@ -13,7 +13,8 @@ import { IMPORTED_THEME_LAYOUT_CSS, editorDocument, frontDocument } from './fixt
 // The provider fieldset stands for the source fieldset (#3624): it takes the
 // source fieldset's box (padding, border, margin, explicit zeros included)
 // over the provider's own fieldset defaults, and the preserved group that kept
-// the source fieldset's classes draws no second box around it.
+// the source fieldset's classes draws no second box around it. That group is a
+// block of its own, so a box its owner gives it in the editor shows.
 const { chromium } = ( await import( 'playwright' ).catch( () => null ) ) ?? {};
 
 const TOLERANCE = 1;
@@ -45,10 +46,18 @@ async function measure( page, html, selectors ) {
 		const fieldset = document.querySelector( s.fieldset );
 		const legend = s.legend ? document.querySelector( s.legend ) : null;
 		const style = fieldset ? getComputedStyle( fieldset ) : null;
+		// The owner's spacing and border, saved on the group around the field.
+		const group = document.querySelector( '.wp-block-group.fs' );
+		const owned = [ 'padding-top', 'margin-top', 'border-top-width' ];
+		const measuredTiles = [ ...document.querySelectorAll( s.tiles ) ].map( rect );
+		const measuredLegend = legend ? rect( legend ) : null;
+		owned.forEach( ( property ) => group?.style.setProperty( property, '23px' ) );
+		group?.style.setProperty( 'border-top-style', 'solid' );
 		return {
 			column: column ? rect( column ) : null,
-			tiles: [ ...document.querySelectorAll( s.tiles ) ].map( rect ),
-			legend: legend ? rect( legend ) : null,
+			tiles: measuredTiles,
+			legend: measuredLegend,
+			owned: group ? owned.map( ( property ) => getComputedStyle( group ).getPropertyValue( property ) ) : null,
 			box: style ? Object.fromEntries( box.map( ( property ) => [ property, style.getPropertyValue( property ) ] ) ) : null,
 		};
 	}, { selectors, box: BOX } );
@@ -75,12 +84,13 @@ test( 'an option-group grid lays out the provider option tiles side by side', as
 						assert.ok( Math.abs( a.width - 283.5 ) <= TOLERANCE, `source tiles fill 1fr tracks: ${ JSON.stringify( measured.source.tiles ) }` );
 					}
 					for ( const surface of [ 'front', 'editor' ] ) {
-						const { tiles: actual, box, column } = measured[ surface ];
+						const { tiles: actual, box, column, owned } = measured[ surface ];
 						assert.equal( actual.length, 2, `${ surface }: two option tiles` );
 						const [ first, second ] = actual;
 						assert.ok( Math.abs( first.top - second.top ) <= TOLERANCE, `${ surface }: tiles sit side by side: ${ JSON.stringify( actual ) }` );
 						assert.ok( Math.abs( first.width - a.width ) <= TOLERANCE && Math.abs( second.width - b.width ) <= TOLERANCE, `${ surface }: each tile fills its 1fr track: ${ JSON.stringify( actual ) } vs ${ JSON.stringify( measured.source.tiles ) }` );
 						assert.ok( Math.abs( ( second.left - ( first.left + first.width ) ) - ( b.left - ( a.left + a.width ) ) ) <= TOLERANCE, `${ surface }: the source gap separates the tiles: ${ JSON.stringify( actual ) }` );
+						assert.deepEqual( owned, [ '23px', '23px', '23px' ], `${ surface }: the group around the field shows the box its owner sets` );
 						assert.deepEqual( box, measured.source.box, `${ surface }: the provider fieldset carries the source fieldset box` );
 						assert.ok( Math.abs( ( first.left - column.left ) - ( a.left - measured.source.column.left ) ) <= TOLERANCE, `${ surface }: the fieldset box insets the tiles once: ${ first.left - column.left } vs ${ a.left - measured.source.column.left }` );
 					}
