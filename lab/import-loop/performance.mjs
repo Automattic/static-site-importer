@@ -69,7 +69,11 @@ export async function withBrowser(task) {
 
 // The font files a page's text makes a browser fetch, at any width the loop
 // compares. Every response comes from `get`, so nothing else is requested;
-// images are a blank pixel, since a broken one would draw its alt text.
+// images are a blank pixel, since a broken one would draw its alt text. The
+// page stays hidden until all its CSS is in: a face declared late replaces an
+// earlier one, which a half-loaded page may or may not have fetched already.
+const HIDDEN = '<style>html{display:none!important}</style>';
+const hidden = (html) => { const doctype = html.match(/^(?:\s|\uFEFF|<!--[\s\S]*?-->|<\?[^>]*>)*<!doctype[^>]*>/i)?.[0] ?? ''; return doctype + HIDDEN + html.slice(doctype.length); };
 const PIXEL = Buffer.from('R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7', 'base64');
 async function usedFonts(browser, url, get) {
   const fonts = new Set();
@@ -83,13 +87,16 @@ async function usedFonts(browser, url, get) {
       if (type === 'document' ? opened : !['stylesheet', 'font'].includes(type)) return route.abort();
       if (type === 'document') opened = true;
       const at = resolve(request.url(), url);
+      if (!at) return route.continue();
       if (type === 'font') fonts.add(at);
-      const body = await get(at);
+      // measurePage reads the same body, and throws what reading it throws.
+      const body = await get(at).catch(() => null);
       if (body == null) return route.abort();
       const contentType = { document: 'text/html; charset=utf-8', stylesheet: 'text/css; charset=utf-8', font: 'application/octet-stream' }[type];
-      return route.fulfill({ contentType, headers: { 'access-control-allow-origin': '*' }, body });
+      return route.fulfill({ contentType, headers: { 'access-control-allow-origin': '*' }, body: type === 'document' ? hidden(body.toString('utf8')) : body });
     });
     await page.goto(url, { waitUntil: 'load', timeout: 60_000 });
+    await page.evaluate(() => document.querySelector('style').remove());
     for (const width of WIDTHS) {
       await page.setViewportSize({ width, height: 900 });
       // Layout is what asks for a face; `ready` then waits for its files.

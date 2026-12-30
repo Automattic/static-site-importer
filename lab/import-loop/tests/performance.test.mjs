@@ -6,7 +6,7 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { aloneRecord, importTimeFindings, measurePage, pageWeight, pageWeightFindings, resourceProducer } from '../performance.mjs';
+import { aloneRecord, importTimeFindings, measurePage, pageWeight, pageWeightFindings, resourceProducer, withBrowser } from '../performance.mjs';
 import { QUALITY } from '../quality.mjs';
 
 const fixture = path.join(path.dirname(fileURLToPath(import.meta.url)), 'fixtures', 'performance');
@@ -31,20 +31,20 @@ test('page_weight fires on a route heavier than its captured source page by more
 
   // Home: the generated theme's CSS and font, core CSS and the upload weigh
   // 1.18 times the source page; the inert script is no request.
-  assert.deepEqual(routes['/'], { bytes: 9111, requests: 5 });
+  assert.deepEqual(routes['/'], { bytes: 9133, requests: 5 });
   assert.ok(!findings.some((f) => f.route === '/'), 'home is within the ratio');
 
   // About: a full-size upload instead of the captured image.
   const about = findings.find((f) => f.route === '/about/');
   assert.equal(about.check, 'page_weight');
   assert.equal(about.stage, 'performance');
-  assert.deepEqual(about.evidence.measure, { value: 5.95, limit: QUALITY.page_weight_ratio });
+  assert.deepEqual(about.evidence.measure, { value: 5.96, limit: QUALITY.page_weight_ratio });
   assert.deepEqual(about.evidence.imported.by_type.image, { bytes: 40000, requests: 1 });
   assert.deepEqual(about.evidence.source.by_type, { document: { bytes: 310, requests: 1 }, css: { bytes: 1936, requests: 1 }, js: { bytes: 1000, requests: 1 }, image: { bytes: 3000, requests: 1 }, font: { bytes: 1500, requests: 1 } });
   assert.deepEqual(about.evidence.largest[0], { type: 'image', path: '/wp-content/uploads/team-full.jpg', bytes: 40000 });
   // The owner is measured from who made the bytes: the importer's Media
   // Library upload outweighs the engine's theme stylesheet and font.
-  assert.deepEqual(about.evidence.by_producer, { unknown: 2618, 'blocks-engine': 3500, 'static-site-importer': 40000 });
+  assert.deepEqual(about.evidence.by_producer, { unknown: 2640, 'blocks-engine': 3500, 'static-site-importer': 40000 });
   assert.equal(about.evidence.plugin_runtime_bytes, 0);
   assert.equal(about.owner_repo, 'static-site-importer');
 
@@ -56,26 +56,52 @@ test('page_weight fires on a route heavier than its captured source page by more
 
 test('page_weight counts a CSS background image the same as the <img> it becomes', async () => {
   const png = Buffer.alloc(30000);
-  const page = (pathname, bodies) => measurePage(`https://site.invalid${pathname}`, async (url) => bodies.get(new URL(url).pathname) ?? null);
+  const font = fs.readFileSync(path.join(fixture, 'capture/website/media/body.woff2'));
+  const page = (pathname, bodies) => withBrowser((browser) => measurePage(`https://site.invalid${pathname}`, async (url) => bodies.get(new URL(url).pathname) ?? null, browser));
   // The source paints its hero with a linked stylesheet's background; the
   // font's fallback url() and an @import are not images.
   const source = await page('/', new Map([
     ['/', Buffer.from('<link rel="stylesheet" href="/hero.css"><section class="hero"><h1>Hello</h1></section><p style="background-image:url(&quot;/media/dot.png&quot;)">x</p>')],
-    ['/hero.css', Buffer.from("@import url('/base.css');/* url(/media/commented.png) */@font-face{font-family:B;src:url(/media/b.woff2) format('woff2'),url(/media/b.woff) format('woff')}.hero{background:#00f url('/media/hero.png') center/cover}")],
-    ['/base.css', Buffer.alloc(100)], ['/media/b.woff2', Buffer.alloc(500)], ['/media/hero.png', png], ['/media/dot.png', Buffer.alloc(10)],
+    ['/hero.css', Buffer.from("@import url('/base.css');/* url(/media/commented.png) */@font-face{font-family:B;src:url(/media/b.woff2) format('woff2'),url(/media/b.woff) format('woff')}h1{font-family:B}.hero{background:#00f url('/media/hero.png') center/cover}")],
+    ['/base.css', Buffer.alloc(100)], ['/media/b.woff2', font], ['/media/hero.png', png], ['/media/dot.png', Buffer.alloc(10)],
   ]));
   assert.deepEqual(source.by_type.image, { bytes: 30010, requests: 2 });
-  assert.deepEqual(source.by_type.font, { bytes: 500, requests: 1 });
+  assert.deepEqual(source.by_type.font, { bytes: 1500, requests: 1 });
   assert.deepEqual(source.missing, []);
 
   // The import paints the same image as a cover block's <img>.
   const imported = await page('/', new Map([
     ['/', Buffer.from('<link rel="stylesheet" href="/hero.css"><div class="wp-block-cover"><img class="wp-block-cover__image-background" src="/uploads/hero.png"><h1>Hello</h1></div><p style="background-image:url(\'/uploads/dot.png\')">x</p>')],
-    ['/hero.css', Buffer.from("@import url('/base.css');@font-face{font-family:B;src:url(/media/b.woff2) format('woff2')}")],
-    ['/base.css', Buffer.alloc(100)], ['/media/b.woff2', Buffer.alloc(500)], ['/uploads/hero.png', png], ['/uploads/dot.png', Buffer.alloc(10)],
+    ['/hero.css', Buffer.from("@import url('/base.css');@font-face{font-family:B;src:url(/media/b.woff2) format('woff2')}h1{font-family:B}")],
+    ['/base.css', Buffer.alloc(100)], ['/media/b.woff2', font], ['/uploads/hero.png', png], ['/uploads/dot.png', Buffer.alloc(10)],
   ]));
   assert.deepEqual(imported.by_type.image, { bytes: 30010, requests: 2 });
   assert.equal(pageWeight(imported, source).heavy, false);
+});
+
+test('page_weight charges the font faces a page uses, not every face its CSS declares', async () => {
+  const font = fs.readFileSync(path.join(fixture, 'capture/website/media/body.woff2'));
+  const face = (family, weight, file) => `@font-face{font-family:${family};font-weight:${weight};src:url(/fonts/${file}.woff2) format('woff2')}`;
+  // Text at 400, bold text only phones show, and a hidden dialog in Heavy.
+  const body = '<body><p>Hello</p><b class="phone">Menu</b><dialog class="heavy">Later</dialog><img src="/gone.png" alt="Alt" class="heavy">';
+  const rules = 'body{font-family:Text}.phone{display:none}@media(max-width:500px){.phone{display:block}}.heavy{font-family:Heavy}';
+  const own = face('Text', 400, 'text') + face('Text', 700, 'bold');
+  // The import prints every face of its theme on every page.
+  const theme = own + face('Text', 300, 'light') + face('Other', 400, 'other') + face('Heavy', 400, 'heavy');
+  const measure = (html) => withBrowser((browser) => measurePage('https://site.invalid/', async (url) => {
+    const { pathname } = new URL(url);
+    return pathname === '/' ? Buffer.from(html) : pathname.startsWith('/fonts/') ? font : null;
+  }, browser));
+  const fonts = ({ resources }) => resources.filter(({ type }) => type === 'font').map(({ url }) => path.basename(url, '.woff2')).sort();
+
+  assert.deepEqual(fonts(await measure(`<!doctype html><style>${own}${rules}</style>${body}`)), ['bold', 'text']);
+  const imported = await measure(`<!doctype html><style>${theme}${rules}</style>${body}`);
+  assert.deepEqual(fonts(imported), ['bold', 'text']);
+  assert.deepEqual(imported.by_type.font, { bytes: 2 * font.length, requests: 2 });
+
+  // A page that draws text in the heavy face, or preloads it, pays for it.
+  assert.deepEqual(fonts(await measure(`<!doctype html><style>${theme}${rules}</style>${body}<p class="heavy">Now</p>`)), ['bold', 'heavy', 'text']);
+  assert.deepEqual(fonts(await measure(`<!doctype html><link rel="preload" as="font" href="/fonts/heavy.woff2" crossorigin><style>${theme}${rules}</style>${body}`)), ['bold', 'heavy', 'text']);
 });
 
 test('page_weight retries a served page the server dropped once, and says why a page stayed unserved', async (t) => {
