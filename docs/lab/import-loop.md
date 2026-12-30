@@ -1439,9 +1439,14 @@ and the routes to compare. Keep this directory outside the repository, on the
 corpus machine. Use a pass in the runs directory that holds the `site-id-secret`.
 
 Visual comparison, page weight and route CSS use only the listed routes. The
-tools gate scopes its per-page checks to the same routes. The import still uses
-the whole capture. By default `add` selects at most six pages to keep pull
-request checks fast. It starts with the front page if measured, then picks one
+tools gate scopes its per-page checks to the same routes. When the selection
+includes the URL capture's entry page, replay imports only the compared pages,
+keeping the assets and shared parts. Links to omitted pages point back to their
+original URLs. Comparison still reads the full, unchanged frozen capture.
+A selection without the entry page still imports the full site so its routes do
+not move. Folder uploads still import the original upload snapshot. By default
+`add` selects at most six pages to keep pull request checks
+fast. It starts with the front page if measured, then picks one
 measured page per remaining layout from the capture's `template-groups.json`,
 largest layouts first and ties in the capture's order. Without layout
 information it picks just one measured page. A selected route must have been
@@ -1741,10 +1746,12 @@ updating the checkout. The cadence keeps the workflow definition it was
 registered with: re-register it after the definition itself changes.
 Homeboy refuses a declared environment name that is unset where the workflow
 is admitted; empty selects the default Studio CLI and home (`studio.sh`).
-Each head is measured once, up to `max` per run: heads a confirm is shipping
-first (`<runs>/landings/`), then the rest longest waiting first. A head waits from its
-commit date, or from its last unfinished attempt when that is later, so a head
-that cannot be measured goes behind the others.
+Each head is measured once, up to `max` per run. Heads a confirm is shipping
+(`<runs>/landings/`) go first, even if they are drafts, then ready pull requests,
+then drafts. Within each group, the longest-waiting head goes first. A head
+waits from its commit date, or from its last unfinished attempt when that is
+later. A draft marked ready moves into the ready group on the next run without
+resetting its waiting time. This order does not change the required corpus status.
 Transformer and importer heads replay `concurrency` at a time (default 2); each
 replays its own merged tree in a separate run directory under
 `<runs_dir>/corpus-pr/replay-*/`. Passed site directories are pruned. Look in

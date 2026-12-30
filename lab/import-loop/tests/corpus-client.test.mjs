@@ -376,11 +376,12 @@ test('a worked site joins the corpus from its pass and reports a lost icon under
   const url = 'https://quillmere-bakery.test/', runs = path.join(root, 'runs'), corpus = path.join(root, 'corpus');
   const pass = path.join(runs, 'site-p3'), capture = path.join(pass, 'source', 'quillmere-bakery.test');
   const layouts = [['news/'], ['gallery/'], ['shop/'], ['team/'], ['contact/'], ['draft/']];
-  const pages = ['recipes/', 'recipes/rye/', 'recipes/oat/', ...layouts.flat().reverse(), ''], routes = pages.map((page) => `/${page}`);
-  const receipted = { ...receipt, title: 'Quillmere Bakery', source: { url }, entrypoint: 'website/index.html',
-    routes: pages.map((page) => ({ url: url + page, path: `website/${page}index.html` })) };
+  const pages = ['recipes/', 'recipes/rye/', 'recipes/oat/', 'café/', ...layouts.flat().reverse(), ''], routes = pages.map((page) => `/${page}`);
+  const receipted = { ...receipt, schema: 'blocks-engine-capture/capture-receipt/v1', title: 'Quillmere Bakery', source: { url }, websiteRoot: 'website', entrypoint: 'website/index.html',
+    reports: ['capture-receipt.json'], routes: pages.map((page) => ({ url: url + encodeURI(page), path: `website/${page}index.html` })) };
   write(path.join(capture, 'capture-receipt.json'), receipted);
-  write(path.join(capture, 'fidelity-reference.json'), {});
+  const reference = { entries: routes.flatMap(route => [390, 768, 1440].map(viewport => ({ route, viewport, profile: 'desktop', state: 'baseline' }))) };
+  write(path.join(capture, 'fidelity-reference.json'), reference);
   // The largest layout wins even though its representative lacks one width;
   // among singletons the capture's order breaks the tie at the cutoff.
   write(path.join(capture, 'template-groups.json'), { groups: [
@@ -391,8 +392,16 @@ test('a worked site joins the corpus from its pass and reports a lost icon under
   ] });
   for (const page of pages) {
     fs.mkdirSync(path.join(capture, 'website', page), { recursive: true });
-    fs.writeFileSync(path.join(capture, 'website', page, 'index.html'), '<title>Quillmere Bakery</title>');
+    fs.writeFileSync(path.join(capture, 'website', page, 'index.html'), '<!doctype html><title>Quillmere Bakery</title><link rel="stylesheet" href="/site.css"><!--#include virtual="/parts/header.html" --><main><a href="/contact/?from=menu#hours">Hours</a></main>');
   }
+  const menu = 'href=\\&quot;/café/index.html?from=menu&amp;lang=en#hours\\&quot;';
+  fs.appendFileSync(path.join(capture, 'website/index.html'), `<nav data-menu="&lt;a ${menu}&gt;Café&lt;/a&gt; &lt;a href=&quot;/news/index.html&quot;&gt;News&lt;/a&gt;"><a href="tel:+15550100">Call</a><a href=/contact/>Hours</a></nav>`);
+  const banner = { links: [{ href: '/contact/index.html' }, { href: '/news/index.html' }] };
+  write(path.join(capture, 'website/consent-banner.json'), banner);
+  fs.mkdirSync(path.join(capture, 'website/parts'));
+  fs.writeFileSync(path.join(capture, 'website/parts/header.html'), '<header><a href="/news/">News</a></header>');
+  fs.writeFileSync(path.join(capture, 'website/site.css'), 'header { background-image: url(./icon.svg) }');
+  fs.writeFileSync(path.join(capture, 'website/icon.svg'), '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1 1"><path d="M0 0h1v1z"/></svg>');
   const { fileDigest } = await import('../evaluation-cache.mjs');
   const digest = fileDigest(path.join(capture, 'capture-receipt.json'));
   const evaluated = { url, site: path.join(pass, 'site'), capture_digest: digest, findings: [],
@@ -412,17 +421,20 @@ test('a worked site joins the corpus from its pass and reports a lost icon under
 
   const explicit = [...selected, '/contact/'];
   const add = (...args) => corpusCli('add', '--corpus', corpus, '--pass', pass, ...args);
-  assert.equal(JSON.parse((await add('--routes', explicit.join(','))).stdout).pages, 7);
+  assert.deepEqual(JSON.parse((await add('--routes', explicit.join(','))).stdout), { site: id, status: 'replaced', pages: 7, layouts_uncovered: 0 });
   assert.deepEqual(readSite().routes, explicit);
 
   write(`${pass}-eval/findings.json`, { ...evaluated, visual: evaluated.visual.filter(({ route }) => route !== '/') });
   assert.equal(JSON.parse((await add()).stdout).layouts_uncovered, 3);
   assert.deepEqual(readSite().routes, [...selected.slice(1), '/contact/']);
   write(`${pass}-eval/findings.json`, evaluated);
-  await add();
-  // The corpus owns its copy: the pass's capture expires.
-  fs.rmSync(runs, { recursive: true });
-
+  assert.equal(JSON.parse((await add()).stdout).status, 'replaced');
+  assert.equal(fileDigest(path.join(capture, 'capture-receipt.json')), digest);
+  assert.ok(fs.existsSync(path.join(capture, 'website/contact/index.html')));
+  const passEntry = fs.readFileSync(path.join(capture, 'website/index.html'), 'utf8');
+  assert.match(passEntry, /href="\/contact\//);
+  assert.ok(passEntry.includes(menu));
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(capture, 'website/consent-banner.json'), 'utf8')), banner);
   // The imported page, by transformer; the client scores the icons it finds.
   // Its own process: recording a baseline blocks this one.
   const server = spawn(process.execPath, ['-e', `const server = require('node:http').createServer((req, res) => res.end('<html>' + (req.url === '/head/recipes/oat/' ? '' : '<i class="icon"></i>') + '</html>'));
@@ -431,7 +443,12 @@ test('a worked site joins the corpus from its pass and reports a lost icon under
   const [port] = await once(server.stdout, 'data');
   const origin = `http://127.0.0.1:${String(port).trim()}`;
   fs.writeFileSync(`${env.CLIENT_FIXTURE}.bundle`, `import fs from 'node:fs';
-export async function checkFidelity({ candidateUrl, routes, widths }) {
+export async function checkFidelity({ directory, candidateUrl, routes, widths }) {
+  const reference = JSON.parse(fs.readFileSync(directory + '/fidelity-reference.json'));
+  for (const route of routes) for (const viewport of widths) {
+    if (!reference.entries.some(entry => entry.route === route && entry.viewport === viewport)) throw Error('missing frozen cell');
+  }
+  if (!fs.existsSync(directory + '/website/contact/index.html')) throw Error('frozen capture was pruned');
   fs.appendFileSync(process.env.CALLS + '.args', JSON.stringify({ routes, widths }) + '\\n');
   const scores = [];
   for (const route of routes) {
@@ -444,7 +461,22 @@ export async function checkFidelity({ candidateUrl, routes, widths }) {
     */ssi-release.sh) touch "$2"; echo v1.0.0 ;;
     */reimport.sh)
       mkdir -p "$4/.studio-import"
-      echo '{"schema":"static-site-importer/import-cli-receipt/v1","response":{"artifact_run":{"progress":{"page_count":${pages.length}},"phase_timings":{"compile_pages_seconds":0.1}}}}' > "$4/.studio-import/receipt.log"
+      pages=$(find "$3/website" -name index.html | wc -l)
+      echo '{"schema":"static-site-importer/import-cli-receipt/v1","response":{"artifact_run":{"progress":{"page_count":'"$pages"'},"phase_timings":{"compile_pages_seconds":0.1}}}}' > "$4/.studio-import/receipt.log"
+      test -f "$3/website/parts/header.html"
+      test -f "$3/website/site.css"
+      test -f "$3/website/icon.svg"
+      if [[ "$pages" == 6 ]]; then
+        diff -u <(printf '%s\\n' ${selected.map(route => `'${route.slice(1)}index.html'`).sort().join(' ')}) <(cd "$3/website" && find . -name index.html | cut -c3- | sort)
+        grep -Fq 'href="${url}contact/?from=menu#hours"' "$3/website/index.html"
+        grep -Fq 'href=\\&quot;${url}caf%C3%A9/?from=menu&amp;lang=en#hours\\&quot;' "$3/website/index.html"
+        grep -Fq 'href=${url}contact/>' "$3/website/index.html"
+        grep -Fq 'href=&quot;/news/index.html&quot;' "$3/website/index.html"
+        grep -Fq 'href="tel:+15550100"' "$3/website/index.html"
+        grep -Fq 'href="/news/"' "$3/website/parts/header.html"
+        jq -e '.links == [{"href":"${url}contact/"},{"href":"/news/index.html"}]' "$3/website/consent-banner.json" > /dev/null
+        jq -e '.routes | length == 6' "$3/capture-receipt.json" > /dev/null
+      fi
       echo '{"instructions":30,"php":"8.4.0 sha256:a"}' > "$4/.studio-import/instructions.json"
       if [[ -f "$2/refuse" ]]; then echo "cannot import ${url}recipes/oat/ of Quillmere Bakery" >&2; exit 1; fi
       echo "${origin}/$(basename "$2")/" ;;
@@ -467,6 +499,10 @@ export async function checkFidelity({ candidateUrl, routes, widths }) {
   const [same, lost, broken] = heads.map(({ verdict }) => corpusStatus(verdict, summary.sites));
 
   assert.deepEqual(summary.sites, [id], JSON.stringify(summary));
+  const recorded = JSON.parse(fs.readFileSync(path.join(summary.baseline, `${id}.json`), 'utf8'));
+  assert.equal(recorded.metrics.import.pages, selected.length);
+  assert.equal(recorded.client_package, pkg);
+  assert.equal(fileDigest(path.join(home, 'capture', 'capture-receipt.json')), digest);
   assert.deepEqual(same, { state: 'success', description: 'no regression on 1 corpus sites' });
   assert.equal(lost.state, 'failure');
   assert.match(lost.description, new RegExp(`^worse on ${id} \\(3\\)`));
@@ -482,14 +518,17 @@ export async function checkFidelity({ candidateUrl, routes, widths }) {
   assert.ok(!published.includes(url) && !published.includes(new URL(url).hostname));
 
   // Other routes make the baseline stale: it is recorded again, not compared.
-  const site = JSON.parse(fs.readFileSync(path.join(home, 'site.json'), 'utf8'));
-  write(path.join(home, 'site.json'), { ...site, routes: ['/'] });
+  assert.deepEqual(JSON.parse((await add('--routes', '/')).stdout), { site: id, status: 'replaced', pages: 1, layouts_uncovered: 0 });
+  // The corpus owns its copy: the pass's capture expires.
+  fs.rmSync(runs, { recursive: true });
   assert.equal(corpusRefutation([{ body: note }], 'b'.repeat(40), corpus), null);
   heads.splice(1);
   heads[0].verdict = { failing: [], reasons: [] };
   await check();
   assert.deepEqual(heads[0].verdict.failing, []);
-  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(summary.baseline, `${id}.json`), 'utf8')).cells.map((cell) => cell.route), ['/', '/', '/']);
+  const replaced = JSON.parse(fs.readFileSync(path.join(summary.baseline, `${id}.json`), 'utf8'));
+  assert.deepEqual(replaced.cells.map((cell) => cell.route), ['/', '/', '/']);
+  assert.equal(replaced.metrics.import.pages, 1);
 
   // A site added after the trunk's recording has no baseline there yet.
   fs.rmSync(path.join(summary.baseline, `${id}.json`));
