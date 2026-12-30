@@ -1473,10 +1473,10 @@ class Static_Site_Importer_Form_Seeder {
 			'destinations'       => array(),
 		);
 		foreach ( $state->radio_option_groups as $group ) {
-			$first     = $group['controls'][0];
-			$source    = null === $group['row'] ? null : self::radio_control_row( $state->form, $group['controls'] );
-			$list      = null === $group['row'] ? null : Static_Site_Importer_Form_Readable_Substitution::choice_row_presentation( $state, $layouts[ $group['row'] ] ?? null, $group['row'], $source );
-			$box       = $group['fieldset_box'];
+			$first  = $group['controls'][0];
+			$source = null === $group['row'] ? null : self::radio_control_row( $state->form, $group['controls'] );
+			$list   = null === $group['row'] ? null : Static_Site_Importer_Form_Readable_Substitution::choice_row_presentation( $state, $layouts[ $group['row'] ] ?? null, $group['row'], $source );
+			$box    = $group['fieldset_box'];
 			if ( array() === preg_grep( '/^padding/', array_keys( $box ) ) && array() !== Static_Site_Importer_Form_Readable_Substitution::legend_spacing( $state->form, $group['fieldset'] ?? null ) ) {
 				// The source legend's own padding stands for the provider's space under its legend.
 				$box['padding_top'] = '0';
