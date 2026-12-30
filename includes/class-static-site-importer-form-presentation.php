@@ -219,7 +219,7 @@ final class Static_Site_Importer_Form_Presentation {
 	 *
 	 * @param array<string,mixed> $graph   Presentation graph.
 	 * @param int                 $index   Control index.
-	 * @param string              $role    Presentation role (`label` or `control`).
+	 * @param string              $role    Presentation role (`label`, `control` or `group_caption`).
 	 * @param array<int,string>   $tokens  Source class tokens the role's element carries.
 	 * @return string|null Lowercase hex colour, or null when the colour stays CSS.
 	 * @internal
@@ -288,6 +288,34 @@ final class Static_Site_Importer_Form_Presentation {
 			}
 		}
 		return $graph;
+	}
+
+	/**
+	 * Save a block's text colour as the planned palette preset that has the
+	 * same value, so the colour follows Global Styles; any other colour stays
+	 * a literal. Core renders the preset class for the same colour.
+	 *
+	 * @param array<int,mixed>    $palette Theme palette (`settings.color.palette`).
+	 * @param array<string,mixed> $attrs   Block attributes.
+	 * @return array<string,mixed>
+	 * @internal
+	 */
+	public static function with_text_color( array $palette, array $attrs, string $color ): array {
+		$slug = self::palette_slug( $palette, $color );
+		if ( null === $slug ) {
+			$attrs['style']['color']['text'] = $color;
+			return $attrs;
+		}
+		// An inline colour the block already states would hide the preset.
+		unset( $attrs['style']['color']['text'] );
+		if ( empty( $attrs['style']['color'] ) ) {
+			unset( $attrs['style']['color'] );
+		}
+		if ( empty( $attrs['style'] ) ) {
+			unset( $attrs['style'] );
+		}
+		$attrs['textColor'] = $slug;
+		return $attrs;
 	}
 
 	/**

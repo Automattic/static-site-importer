@@ -1836,7 +1836,7 @@ class Static_Site_Importer_Form_Seeder {
 			return $attrs;
 		}
 		$state->native_text_colors[ $control_index ][] = 'label';
-		return self::with_text_color( $state, $attrs, $color );
+		return Static_Site_Importer_Form_Presentation::with_text_color( $state->palette, $attrs, $color );
 	}
 
 	/**
@@ -1865,28 +1865,10 @@ class Static_Site_Importer_Form_Seeder {
 			if ( 'jetpack/phone-input' !== ( $inner_block['name'] ?? '' ) ) {
 				continue;
 			}
-			$field_block['innerBlocks'][ $offset ]['attrs'] = self::with_text_color( $state, $inner_block['attrs'] ?? array(), $color );
+			$field_block['innerBlocks'][ $offset ]['attrs'] = Static_Site_Importer_Form_Presentation::with_text_color( $state->palette, $inner_block['attrs'] ?? array(), $color );
 			$state->native_text_colors[ $control_index ][]  = 'control';
 		}
 		return $field_block;
-	}
-
-	/**
-	 * Save a block's text colour as the planned palette preset that has the
-	 * same value, so the colour follows Global Styles; any other colour stays
-	 * a literal. Core renders the preset class for the same colour.
-	 *
-	 * @param array<string,mixed> $attrs Block attributes.
-	 * @return array<string,mixed>
-	 */
-	private static function with_text_color( Static_Site_Importer_Form_Plan_State $state, array $attrs, string $color ): array {
-		$slug = Static_Site_Importer_Form_Presentation::palette_slug( $state->palette, $color );
-		if ( null === $slug ) {
-			$attrs['style']['color']['text'] = $color;
-		} else {
-			$attrs['textColor'] = $slug;
-		}
-		return $attrs;
 	}
 
 	/** Whether a control variant owns any border property, so inline block styles cannot mask it. */

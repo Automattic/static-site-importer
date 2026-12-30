@@ -1041,10 +1041,7 @@ class Static_Site_Importer_Form_Readable_Substitution {
 				$field = self::with_label_markup( $framed, $block['form_field']['label'] );
 			}
 			if ( isset( $state->radio_groups['groups'][ $index ], self::group_caption_rows( $state )[ $index ] ) ) {
-				$field = self::with_group_caption_class( $field, self::group_caption_class( $state->scope, $index ) );
-			}
-			if ( isset( $state->radio_groups['groups'][ $index ], self::group_caption_rows( $state )[ $index ] ) ) {
-				$field = self::with_group_caption_class( $field, self::group_caption_class( $state->scope, $index ) );
+				$field = self::with_group_caption( $field, $state, $index );
 			}
 			if ( 'core/button' === $field['name'] && preg_match_all( '/(?:^|\s)ssi-source-submit--(\S+)/', $field['attrs']['className'] ?? '', $source ) ) {
 				// The wrapper is the source button's box (with_source_box_submit_wrapper()).
@@ -1315,12 +1312,40 @@ class Static_Site_Importer_Form_Readable_Substitution {
 		return Static_Site_Importer_Form_Presentation_Descriptor::presentation_node_class( $scope, $index, 'label' );
 	}
 
-	/** Add the caption hook to a choice field's label block. */
-	private static function with_group_caption_class( array $field, string $class_name ): array {
+	/**
+	 * Hook a choice field's label block for its source caption's presentation,
+	 * and save the caption's unconditional colour on it, so the editor's colour
+	 * control owns it as it does a field label's
+	 * (Form_Presentation::native_text_color()).
+	 *
+	 * @param array<string,mixed> $field Provider choice field.
+	 * @return array<string,mixed>
+	 */
+	private static function with_group_caption( array $field, Static_Site_Importer_Form_Plan_State $state, int $index ): array {
 		foreach ( $field['innerBlocks'] ?? array() as $key => $child ) {
-			if ( self::provider_markup( 'label' ) === ( $child['name'] ?? '' ) ) {
-				$field['innerBlocks'][ $key ]['attrs']['className'] = trim( ( $child['attrs']['className'] ?? '' ) . ' ' . $class_name );
+			if ( self::provider_markup( 'label' ) !== ( $child['name'] ?? '' ) ) {
+				continue;
 			}
+			$attrs  = $child['attrs'] ?? array();
+			$tokens = preg_split( '/\s+/', (string) ( $attrs['className'] ?? '' ), -1, PREG_SPLIT_NO_EMPTY );
+			$graph  = $state->form['presentation_graph'];
+
+			$graph['controls'] = array(
+				array(
+					'index'         => $index,
+					'group_caption' => self::group_caption_rows( $state )[ $index ],
+				),
+			);
+
+			$color = Static_Site_Importer_Form_Presentation::native_text_color( $graph, $index, 'group_caption', false === $tokens ? array() : $tokens );
+			if ( null !== $color ) {
+				$attrs = Static_Site_Importer_Form_Presentation::with_text_color( $state->palette, $attrs, $color );
+
+				$state->native_text_colors[ $index ][] = 'group_caption';
+			}
+			$attrs['className'] = trim( ( $attrs['className'] ?? '' ) . ' ' . self::group_caption_class( $state->scope, $index ) );
+
+			$field['innerBlocks'][ $key ]['attrs'] = $attrs;
 		}
 		return $field;
 	}
