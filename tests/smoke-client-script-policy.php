@@ -391,8 +391,8 @@ $assert( '<main><h1>Bakery</h1><p>Fresh bread.</p></main>' === $large_html, 'lar
 // The class a dropped script gave the root at startup stays, so rules that need it still apply (blocks-engine#10443).
 foreach (
 	array(
-		'added at startup'      => array( '<html lang="en">', "document.documentElement.classList.add('js'); const b=1;", '<html class="js" lang="en">' ),
-		'beside its own class'  => array( '<html class="wide" lang="en">', 'const f=()=>{go()};document.documentElement.classList.add("js","ready")', '<html class="wide js ready" lang="en">' ),
+		'added at startup'      => array( '<html lang="en">', "document.documentElement.classList.add('js'); const b=1;", '<html class="js" data-blocks-engine-capture-script-class="js" lang="en">' ),
+		'beside its own class'  => array( '<html class="wide" lang="en">', 'const f=()=>{go()};document.documentElement.classList.add("js","ready")', '<html class="wide js ready" data-blocks-engine-capture-script-class="js ready" lang="en">' ),
 		'already there'         => array( '<html class="js">', "document.documentElement.classList.add('js')", '<html class="js">' ),
 		'added later'           => array( '<html lang="en">', "b.onclick=()=>{\ndocument.documentElement.classList.add('menu-open')}", '<html lang="en">' ),
 		'added on a condition'  => array( '<html lang="en">', "if(dark)document.documentElement.classList.add('dark')", '<html lang="en">' ),
