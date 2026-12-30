@@ -1277,17 +1277,20 @@ final class Static_Site_Importer_Form_Field_Markup {
 	 * Jetpack prepends a synthetic "Select an option" unless togglelabel or a
 	 * default is set. The source's prompt option is that text: the flagged
 	 * empty-value disabled option, or a leading option whose empty value the
-	 * producer left unflagged.
+	 * producer left unflagged. A prompt with no text is a no-break space: it
+	 * shows nothing, keeps the empty value, and stops Jetpack's own prompt.
 	 *
 	 * @param array<string, mixed> $control Source control metadata.
 	 * @return string
 	 */
 	private static function select_placeholder_label( array $control ): string {
 		$options = isset( $control['options'] ) && is_array( $control['options'] ) ? $control['options'] : array();
+		$blank   = false;
 		foreach ( array_values( $options ) as $position => $option ) {
 			if ( ! is_array( $option ) || ! self::is_select_prompt( $option, $position ) ) {
 				continue;
 			}
+			$blank = $blank || 0 === $position;
 			$label = isset( $option['label'] ) && is_scalar( $option['label'] ) ? trim( (string) $option['label'] ) : '';
 			if ( '' === $label && isset( $option['value'] ) && is_scalar( $option['value'] ) ) {
 				$label = trim( (string) $option['value'] );
@@ -1297,7 +1300,7 @@ final class Static_Site_Importer_Form_Field_Markup {
 			}
 		}
 
-		return '';
+		return $blank ? "\u{00a0}" : '';
 	}
 
 	/**

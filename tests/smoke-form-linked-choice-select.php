@@ -23,6 +23,10 @@ $html  = '<main><form><label for="name">Name</label><input id="name" name="name"
 	. $field( 'b', 'Service', 'Select a service', 'Consultation' )
 	. $field( 'c', 'Referrer', 'Select type', 'Hospital', false )
 	. str_replace( array( '<label>Travel</label>', '<button type="button"' ), array( '<div id="travel">Travel</div>', '<button type="button" aria-label="Travel" aria-labelledby="travel"' ), $field( 'd', 'Travel', 'Choose an option', 'Bus', false ) )
+	. str_replace( '<button type="button"', '<button type="button" aria-label="Meal"', $field( 'e', 'Meal', '', 'Soup', false ) )
+	. str_replace( '<button type="button"', '<button type="button" aria-label="Seat"', $field( 'f', 'Seat', '', 'Aisle' ) )
+	. '<label for="size">Size</label><select id="size" name="size"><option value="" selected></option><option value="s">Small</option></select>'
+	. '<label for="day">Day</label><select id="day" name="day"><option value="mon">Monday</option></select>'
 	. '<button type="submit">Send</button></form></main>';
 
 $compiled = ( new ArtifactCompiler() )->compile( array( 'entrypoint' => 'index.html', 'files' => array( 'index.html' => $html ) ) )->toArray();
@@ -48,6 +52,12 @@ $checks = array(
 		array( array( 'Hospital', 'Phone' ), '', 'Select type' ),
 		// aria-label names this one; it still shows its own text.
 		array( array( 'Bus', 'Phone' ), '', 'Choose an option' ),
+		// These show nothing: a no-break space, or Jetpack prints its own prompt.
+		array( array( 'Soup', 'Phone' ), '', "\u{00a0}" ),
+		array( array( 'Aisle', 'Phone' ), '', "\u{00a0}" ),
+		array( array( 'Small' ), '', "\u{00a0}" ),
+		// A native select with no empty choice has no blank to keep.
+		array( array( 'Monday' ), 'Monday', '' ),
 	) === $selects,
 	'the captured option lists leave the page'                   => '' !== $markup && ! str_contains( $markup, 'popup' ),
 );
