@@ -173,10 +173,10 @@ test('resolves fixture-specific Homeboy artifacts when canonical paths are absen
   fs.writeFileSync(other, 'other fixture');
   input.matrix.fixtures[0].editor_presentation.matched_rendering.frontend_screenshot = expected;
   write(input.paths.matrix, input.matrix);
-  write(path.join(input.root, 'homeboy-bench-result.json'), {
+  write(path.join(input.root, 'homeboy-run-artifacts.json'), {
     data: { payload: { artifacts: [
-      { name: 'editor_canvas_solved_editor-open-screenshots-1', path: selected },
-      { name: 'editor_canvas_other_editor-open-screenshots-1', path: other },
+      { kind: 'workload_artifact', metadata_json: { relative_path: 'editor-canvas/solved/presentation-frontend.png' }, path: selected },
+      { kind: 'workload_artifact', metadata_json: { relative_path: 'editor-canvas/other/presentation-frontend.png' }, path: other },
     ] } },
   });
 

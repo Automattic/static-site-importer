@@ -12,6 +12,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { PNG } from 'pngjs';
+import { chromium } from 'playwright';
 
 /**
  * Internal dependencies
@@ -36,11 +37,9 @@ import {
   buildCodeFreshness,
   buildFixtureMatrixRunPlan,
   FIXTURE_MATRIX_PHASE_PLAN_SCHEMA,
-  phaseFailureDiagnostic,
   SOLVED_ONLY_LANE_ID,
   resolvePathFreshness,
-  summarizeBenchRun,
-  summarizeRun,
+  summarizeWorkloadRun,
 } from '../run-fixture-matrix.mjs';
 import {
   compareFindingPackets,
@@ -81,7 +80,6 @@ import {
   normalizeLossClass,
   stageFixtureSource,
   buildVisualParityEvidenceReport,
-  VISUAL_PARITY_DETERMINISTIC_CSS,
   VISUAL_PARITY_MISMATCH_KIND,
   visualParityCompareStep,
   normalizeVisualAttributionOptions,
@@ -106,7 +104,7 @@ import {
 import { materializeGeneratedArtifactFixtures } from '../artifact-intake.mjs';
 import { collectQualityMetrics } from '../collectors/quality-metrics.mjs';
 import { collectEditorInteraction, collectEditorPresentation, collectSurfaceRecords } from '../collectors/run-intake.mjs';
-import { runWpCodeboxRecipe, wpCodeboxBin } from '../wp-codebox/recipe.mjs';
+import { runWpCodeboxRecipe, wpCodeboxBin, wpCodeboxCommand } from '../wp-codebox/recipe.mjs';
 
 const completeEditorPresentation = {
   schema: 'static-site-importer/editor-presentation-evidence/v3',
@@ -1357,7 +1355,7 @@ test('fixture-matrix rig requires env-backed WP Codebox editor and visual capabi
 test('fixture-matrix rig preflight is declarative and checks hydrated prerequisites deterministically', () => {
   const rig = JSON.parse(readFileSync(path.join(packageRoot, 'lab', 'rigs', 'static-site-importer-fixture-matrix', 'rig.json'), 'utf8'));
   const checks = rig.pipeline.check;
-  const hydrationRemediation = 'Dependencies are missing. Run `homeboy deps install --path /path/to/static-site-importer` so Homeboy hydrates the checkout, then rerun static-site-importer-fixture-matrix.';
+  const hydrationRemediation = 'Dependencies are missing. Run `homeboy component deps install --path /path/to/static-site-importer` so Homeboy hydrates the checkout, then rerun static-site-importer-fixture-matrix.';
   const requiredFiles = [
     'static-site-importer.php',
     'lab/bench/static-site-fixture-matrix.bench.mjs',
@@ -1390,13 +1388,8 @@ test('fixture-matrix rig preflight is declarative and checks hydrated prerequisi
   assert.deepEqual(preflightFailures(path.join(packageRoot, 'missing-hydration')), requiredFiles);
 });
 
-test('fixture-matrix rig requires executed fixtures before transformer evidence can pass', () => {
-  const rig = JSON.parse(readFileSync(path.join(packageRoot, 'lab', 'rigs', 'static-site-importer-fixture-matrix', 'rig.json'), 'utf8'));
-
-  assert.deepEqual(rig.bench.result_gates.not_run_fixture_count, { lte: 0 });
-});
-
-test('fixture-matrix WP Codebox batch runner uses Homeboy declared binary', () => {
+test('fixture-matrix WP Codebox batch runner uses Homeboy declared binary or a Node launcher', () => {
+  assert.deepEqual(wpCodeboxCommand('/runner/wp-codebox.mjs'), { command: process.execPath, args: ['/runner/wp-codebox.mjs'] });
   assert.equal(wpCodeboxBin({
     HOMEBOY_WP_CODEBOX_BIN: '/runner/wp-codebox-current',
     WP_CODEBOX_BIN: '/stale/wp-codebox',
@@ -3639,6 +3632,7 @@ test('editor canvas artifacts are persisted in the matrix artifact root and refs
           { artifact_id: 'editor-open-screenshots-3', kind: 'editor-canvas', path: 'files/browser/presentation-diff.png' },
         ],
         editor_canvas: { screenshot: 'files/browser/editor-screenshot.png' },
+        editor_presentation: { matched_rendering: { frontend_screenshot: 'files/browser/presentation-frontend.png' } },
         editor_open: {
           files: {
             screenshot: 'files/browser/editor-screenshot.png',
@@ -3676,6 +3670,7 @@ test('editor canvas artifacts are persisted in the matrix artifact root and refs
   assert.equal(fixture.editor_open.files.editorState, statePath);
   assert.deepEqual(fixture.editor_open.files.screenshots, [frontendPath, editorPath, diffPath]);
   assert.equal(fixture.editor_open.summary.editorPresentation.matchedRendering.diffScreenshot, diffPath);
+  assert.equal(fixture.editor_presentation.matched_rendering.frontend_screenshot, frontendPath);
   assert.equal(fixture.surfaces[0].editor_open.files.screenshot, screenshotPath);
   assert.deepEqual(fixture.artifact_refs.map((ref) => ref.path), [screenshotPath, statePath, frontendPath, editorPath, diffPath]);
   assert.deepEqual(fixture.artifact_refs.map((ref) => ref.artifact_id), [
@@ -4103,7 +4098,7 @@ test('builds one-command Blocks Engine fixture matrix plan from its derived inve
   assert.equal(plan.fixture_coverage.gate.status, 'passed');
   assert.equal(plan.namespace, 'ssi-matrix-dev-proof');
   assert.equal(plan.temp_root, '/tmp/static-site-importer-fixture-matrix-ssi-matrix-dev-proof');
-  assert.equal(plan.output_file, '/tmp/static-site-importer-fixture-matrix-ssi-matrix-dev-proof/ssi-matrix-dev-proof.homeboy-bench.json');
+  assert.equal(plan.output_file, '/tmp/static-site-importer-fixture-matrix-ssi-matrix-dev-proof/ssi-matrix-dev-proof.homeboy-workload.json');
   assert.equal(plan.shared_state, '');
   assert.equal(plan.artifact_root, '');
   assert.deepEqual(plan.warnings, []);
@@ -4111,7 +4106,12 @@ test('builds one-command Blocks Engine fixture matrix plan from its derived inve
   assert.equal(plan.steps.some((step) => step.args.includes('install')), false);
 
   const benchStep = plan.steps.at(-1);
-  assert.deepEqual(benchStep.args.slice(0, 7), ['bench', '--rig', 'static-site-importer-fixture-matrix', '--profile', 'fixture-matrix', '--iterations', '1']);
+  assert.deepEqual(benchStep.args.slice(0, 11), [
+    'workload', 'run', '--kind', 'bench', '--rig', 'static-site-importer-fixture-matrix',
+    '--extension', 'nodejs', '--workload', 'static-site-fixture-matrix', '--wait',
+  ]);
+  assert.ok(benchStep.args.includes('iterations=1'));
+  assert.ok(benchStep.args.includes('warmup=0'));
   assert.equal(benchStep.command, '/tmp/homeboy-latest');
   assert.ok(benchStep.args.includes('--runner'));
   assert.ok(benchStep.args.includes('homeboy-lab'));
@@ -4121,7 +4121,7 @@ test('builds one-command Blocks Engine fixture matrix plan from its derived inve
   assert.ok(benchStep.args.includes('bench_env.SSI_FIXTURE_MATRIX_RUN=1'));
   assert.ok(benchStep.args.includes('bench_env.SSI_FIXTURE_MATRIX_VISUAL_PARITY_GATE=1'));
   assert.ok(benchStep.args.includes('static_site_importer_fixture_matrix_namespace=ssi-matrix-dev-proof'));
-  assert.equal(benchStep.args.includes('--shared-state'), false);
+  assert.equal(benchStep.args.some((arg) => arg.startsWith('shared_state=')), false);
   assert.equal(benchStep.args.includes('--artifact-root'), false);
   assert.deepEqual(benchStep.args.slice(-3), ['--', '--batch-size', '5']);
 
@@ -4193,10 +4193,15 @@ test('builds one-command Blocks Engine fixture matrix plan from its derived inve
   const emptySolvedRoot = path.join(root, 'empty-solved-fixtures');
   mkdirSync(path.join(emptySolvedRoot, 'websites', 'fixture-01'), { recursive: true });
   writeFileSync(path.join(emptySolvedRoot, 'websites', 'fixture-01', 'index.html'), '<h1>Target</h1>');
-  assert.throws(
-    () => buildFixtureMatrixRunPlan({ staticSiteImporter, fixtureRoot: emptySolvedRoot, solvedOnly: true }),
-    /--solved-only requires at least one valid fixture under .*\/solved/
-  );
+  const emptySolvedPlan = buildFixtureMatrixRunPlan({ staticSiteImporter, fixtureRoot: emptySolvedRoot, solvedOnly: true });
+  assert.equal(emptySolvedPlan.execution_eligible, false);
+  assert.match(emptySolvedPlan.fixture_selection.message, /--solved-only requires at least one valid fixture under .*\/solved/);
+  const emptyRun = spawnSync(process.execPath, [
+    path.join(packageRoot, 'lab/fixture-matrix/run-fixture-matrix.mjs'),
+    '--static-site-importer', staticSiteImporter, '--fixture-root', emptySolvedRoot, '--solved-only',
+  ], { encoding: 'utf8' });
+  assert.equal(emptyRun.status, 1, emptyRun.stderr);
+  assert.equal(JSON.parse(emptyRun.stdout).status, 'failed');
   assert.throws(
     () => buildFixtureMatrixRunPlan({ staticSiteImporter, blocksEngine, solvedOnly: true, targetFixture: 'fixture-01' }),
     /--solved-only selects the complete fixtures\/solved corpus and cannot be combined with --target-fixture/
@@ -4222,7 +4227,7 @@ test('builds one-command Blocks Engine fixture matrix plan from its derived inve
   assert.equal(surfacePlan.surface_coverage.max_browser_surface_count, (syntheticFixtureCount + 1) * (MAX_EXTRA_SURFACE_COUNT + 1));
   assert.ok(surfacePlan.warnings.some((warning) => warning.code === 'surface_coverage_runtime_cost'));
 
-  const explicitOutput = path.join(root, 'custom-output', 'homeboy-bench.json');
+  const explicitOutput = path.join(root, 'custom-output', 'homeboy-workload.json');
   const explicitOutputPlan = buildFixtureMatrixRunPlan({
     staticSiteImporter,
     blocksEngine,
@@ -4689,7 +4694,7 @@ test('fixture matrix deterministic dry-run phase plans route setup locally and w
   assert.equal(labPlan.artifact_root, '');
   assert.match(labPlan.steps.at(-1).label, /lab:homeboy-lab/);
   assert.deepEqual(labArgs.slice(-2), ['--runner', 'homeboy-lab']);
-  assert.equal(labArgs.includes('--shared-state'), false);
+  assert.equal(labArgs.some((arg) => arg.startsWith('shared_state=')), false);
   assert.equal(labArgs.includes('--artifact-root'), false);
 
   const explicitMacTempLabPlan = buildFixtureMatrixRunPlan({
@@ -4700,7 +4705,7 @@ test('fixture matrix deterministic dry-run phase plans route setup locally and w
     artifactRoot: '/private/var/folders/ab/example/artifacts',
     skipInstall: true,
   });
-  assert.ok(explicitMacTempLabPlan.steps.at(-1).args.includes('/var/folders/ab/example/shared-state'));
+  assert.ok(explicitMacTempLabPlan.steps.at(-1).args.includes('shared_state=/var/folders/ab/example/shared-state'));
   assert.ok(explicitMacTempLabPlan.steps.at(-1).args.includes('/private/var/folders/ab/example/artifacts'));
   const explicitMacTempWarningCodes = explicitMacTempLabPlan.warnings.map((warning) => warning.code);
   assert.ok(explicitMacTempWarningCodes.includes('lab_local_shared_state_path'));
@@ -4717,6 +4722,7 @@ test('fixture matrix deterministic dry-run phase plans route setup locally and w
   assert.equal(localPlan.placement, 'local');
   assert.match(localPlan.steps.at(-1).label, /local/);
   assert.deepEqual(localArgs.slice(-2), ['--placement', 'local']);
+  assert.ok(localArgs.includes(`shared_state=${localPlan.shared_state}`));
   assert.equal(localArgs.includes('--runner'), false);
 
   const runnerLocalPlan = buildFixtureMatrixRunPlan({
@@ -4759,47 +4765,6 @@ test('fixture matrix deterministic dry-run phase plans route setup locally and w
   assert.equal(autoPlan.execution_target, 'auto');
   assert.deepEqual(autoPlan.steps.at(-1).args.slice(-2), ['--placement', 'auto']);
   assert.equal(autoPlan.steps.at(-1).resolved_placement, 'auto');
-});
-
-test('fixture matrix phase retries identify setup ownership and the exact command', () => {
-  const setup = {
-    phase: 'controller-setup',
-    label: 'Refresh installed SSI fixture matrix rig (lab:homeboy-lab)',
-    command: 'homeboy',
-    args: ['rig', 'install', '.', '--id', 'static-site-importer-fixture-matrix', '--reinstall'],
-  };
-  assert.equal(
-    phaseFailureDiagnostic(setup, 17),
-    'Refresh installed SSI fixture matrix rig (lab:homeboy-lab) failed with exit 17 during controller-setup. Retry: homeboy rig install . --id static-site-importer-fixture-matrix --reinstall',
-  );
-});
-
-test('fixture matrix operator projects exact Homeboy arguments for every routing mode', () => {
-  const root = mkdtempSync(path.join(tmpdir(), 'ssi-routing-projection-'));
-  const staticSiteImporter = path.join(root, 'static-site-importer');
-  const fixtureRoot = path.join(root, 'fixtures');
-  mkdirSync(staticSiteImporter, { recursive: true });
-  mkdirSync(path.join(fixtureRoot, 'fixture-a'), { recursive: true });
-
-  const cases = [
-    ['auto', {}, ['--placement', 'auto']],
-    ['explicit runner', { runner: 'homeboy-lab' }, ['--runner', 'homeboy-lab']],
-    ['local', { local: true }, ['--placement', 'local']],
-    ['runner local alias', { runner: 'local' }, ['--placement', 'local']],
-    ['lab only', { labOnly: true }, ['--placement', 'lab']],
-    ['local fallback', { allowLocalFallback: true }, ['--placement', 'lab-or-local']],
-  ];
-
-  for (const [name, routing, expected] of cases) {
-    const args = buildFixtureMatrixRunPlan({
-      ...routing,
-      staticSiteImporter,
-      fixtureRoot,
-      skipInstall: true,
-    }).steps.at(-1).args;
-    const start = args.findIndex((arg) => arg === '--placement' || arg === '--runner');
-    assert.deepEqual(args.slice(start), expected, name);
-  }
 });
 
 test('fixture matrix operator plan forwards complexity lane settings', () => {
@@ -5441,161 +5406,98 @@ test('--local selects typed local placement and suppresses the auto-placement wa
   assert.deepEqual(benchStep.args.slice(-2), ['--placement', 'local']);
 });
 
-test('operator summary preserves matrix rollups for fanout agents', () => {
+// Captured from Homeboy v0.575.25 with the Node.js bench adapter and a small
+// rig producer returning SSI's fixture metrics. Host paths and log tails omitted.
+const workloadEnvelopes = JSON.parse(readFileSync(new URL('./fixtures/homeboy-workload-run-envelopes.json', import.meta.url)));
+
+test('operator summary preserves workload rollups and solved-only corpus counts', (t) => {
   const root = mkdtempSync(path.join(tmpdir(), 'ssi-operator-summary-'));
-  const outputFile = path.join(root, 'homeboy-bench.json');
-  writeFileSync(outputFile, JSON.stringify({
-    run_id: 'ssi-matrix-rollup-proof',
-    result_summary: {
-      failed: 71,
-      finding_count: 1126,
-      groups: { runtime_target_gap: 806 },
-      top_pattern_families: [
-        { key: 'runtime_target_gap:runtime_dependency_missing_dom_target:canvas', count: 312, fixture_ids: ['shader-site'] },
-      ],
-      fixture_exemplars: [
-        { fixture_id: 'shader-site', selector: 'canvas', reason: 'Runtime target missing.' },
-      ],
-      diagnostic_blind_spots: [
-        { kind: 'missing_source_context', count: 12 },
-      ],
-    },
-  }));
-
-  const summary = summarizeRun({
-    mode: 'development-override',
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const envelope = structuredClone(workloadEnvelopes[0]);
+  const scenario = envelope.data.result.payload.scenarios[0];
+  Object.assign(scenario.metadata.result_summary, {
+    groups: { runtime_target_gap: 806 },
+    top_pattern_families: [{ key: 'runtime_target_gap:canvas', count: 312 }],
+    fixture_exemplars: [{ fixture_id: 'shader-site', selector: 'canvas' }],
+    diagnostic_blind_spots: [{ kind: 'missing_source_context', count: 12 }],
+  });
+  scenario.artifacts = { report: { path: '/tmp/report.json', url: 'https://example.test/report.json' } };
+  const outputFile = path.join(root, 'homeboy-workload.json');
+  writeFileSync(outputFile, JSON.stringify(envelope));
+  const plan = {
     run_id: 'planned-run',
-    fixture_count: 71,
+    mode: 'release-proof',
+    lane_identity: SOLVED_ONLY_LANE_ID,
+    active_fixture_count: 72,
+    solved_fixture_count: 1,
+    selected_fixture_count: 1,
+    selected_active_fixture_count: 0,
+    selected_solved_fixture_count: 1,
     output_file: outputFile,
-  });
-
-  assert.equal(summary.run_id, 'ssi-matrix-rollup-proof');
+  };
+  const { summary } = summarizeWorkloadRun({ plan, workloadStatus: 0 });
   assert.deepEqual(summary.run_refs, {
-    homeboy_run_id: 'ssi-matrix-rollup-proof',
-    show: 'homeboy runs show ssi-matrix-rollup-proof',
-    artifacts: 'homeboy runs artifacts ssi-matrix-rollup-proof',
+    homeboy_run_id: 'probe-passed',
+    show: 'homeboy runs show probe-passed',
+    artifacts: 'homeboy runs artifacts probe-passed',
   });
+  assert.deepEqual(summary.artifact_urls, ['https://example.test/report.json']);
+  assert.deepEqual(summary.top_buckets[0], { key: 'runtime_target_gap', count: 806 });
   assert.equal(summary.top_pattern_families[0].count, 312);
   assert.equal(summary.fixture_exemplars[0].fixture_id, 'shader-site');
   assert.equal(summary.diagnostic_blind_spots[0].kind, 'missing_source_context');
-  assert.equal(summary.lane_identity, null);
-});
-
-test('summarizeBenchRun emits the operator summary on a gate-FAIL instead of throwing', () => {
-  const root = mkdtempSync(path.join(tmpdir(), 'ssi-bench-gate-fail-'));
-  const outputFile = path.join(root, 'homeboy-bench.json');
-  writeFileSync(outputFile, JSON.stringify({
-    run_id: 'ssi-live-2',
-    result_summary: {
-      succeeded: 0,
-      failed: 2,
-      finding_count: 22,
-      groups: { runtime_target_gap: 18, dropped_images: 4 },
-    },
-    artifacts: { run: 'homeboy-runs:ssi-live-2', report: 'https://example.test/report.json' },
-  }));
-
-  const plan = {
-    mode: 'development-override',
-    run_id: 'planned-run',
-    fixture_count: 2,
-    output_file: outputFile,
-  };
-
-  // The bench exited non-zero (gate-FAIL) but wrote a valid result payload.
-  let result;
-  assert.doesNotThrow(() => {
-    result = summarizeBenchRun({ plan, benchStatus: 1, benchLabel: 'Run SSI fixture matrix bench' });
-  });
-
-  assert.equal(result.gateFailed, true);
-  assert.equal(result.summary.status, 'failed');
-  assert.equal(result.summary.run_id, 'ssi-live-2');
-  assert.equal(result.summary.passed_fixture_count, 0);
-  assert.equal(result.summary.failed_fixture_count, 2);
-  assert.equal(result.summary.finding_count, 22);
-  assert.deepEqual(result.summary.top_buckets[0], { key: 'runtime_target_gap', count: 18 });
-  assert.equal(result.summary.run_refs.show, 'homeboy runs show ssi-live-2');
-  assert.deepEqual(result.summary.artifact_urls, ['homeboy-runs:ssi-live-2', 'https://example.test/report.json']);
-});
-
-test('operator summary preserves solved-only lane identity and corpus counts', () => {
-  const summary = summarizeRun({
-    mode: 'release-proof',
-    run_id: 'solved-only-proof',
-    lane_identity: SOLVED_ONLY_LANE_ID,
-    active_fixture_count: 72,
-    solved_fixture_count: 3,
-    selected_fixture_count: 3,
-    selected_active_fixture_count: 0,
-    selected_solved_fixture_count: 3,
-    fixture_count: 3,
-    output_file: path.join(tmpdir(), 'missing-homeboy-bench.json'),
-  });
-
   assert.equal(summary.lane_identity, SOLVED_ONLY_LANE_ID);
   assert.equal(summary.active_fixture_count, 72);
-  assert.equal(summary.solved_fixture_count, 3);
-  assert.equal(summary.selected_fixture_count, 3);
+  assert.equal(summary.solved_fixture_count, 1);
+  assert.equal(summary.selected_fixture_count, 1);
   assert.equal(summary.selected_active_fixture_count, 0);
-  assert.equal(summary.selected_solved_fixture_count, 3);
+  assert.equal(summary.selected_solved_fixture_count, 1);
 });
 
-test('summarizeBenchRun reports a clean pass when the bench exits zero', () => {
-  const root = mkdtempSync(path.join(tmpdir(), 'ssi-bench-pass-'));
-  const outputFile = path.join(root, 'homeboy-bench.json');
-  writeFileSync(outputFile, JSON.stringify({
-    run_id: 'ssi-pass',
-    result_summary: { succeeded: 2, failed: 0, finding_count: 0 },
-  }));
+test('fixture matrix wrapper gates real Homeboy workload run envelopes', (t) => {
+  const root = mkdtempSync(path.join(tmpdir(), 'ssi-workload-envelope-'));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const launcher = path.join(root, 'homeboy-probe');
+  const capture = path.join(root, 'capture.json');
+  const output = path.join(root, 'output.json');
+  writeFileSync(launcher, `#!${process.execPath}
+const fs = require('node:fs');
+const args = process.argv.slice(2);
+if (args.slice(0, 4).join(' ') !== 'workload run --kind bench') process.exit(2);
+if (!fs.existsSync(${JSON.stringify(capture)})) process.exit(1);
+const envelope = fs.readFileSync(${JSON.stringify(capture)}, 'utf8');
+fs.writeFileSync(args[args.indexOf('--output') + 1], envelope);
+process.exitCode = JSON.parse(envelope).exit_code;
+`, { mode: 0o755 });
 
-  const result = summarizeBenchRun({
-    plan: { mode: 'release-proof', run_id: 'planned-run', fixture_count: 2, output_file: outputFile },
-    benchStatus: 0,
-    benchLabel: 'Run SSI fixture matrix bench',
-  });
-
-  assert.equal(result.gateFailed, false);
-  assert.equal(result.summary.status, 'passed');
-  assert.equal(result.summary.passed_fixture_count, 2);
-  assert.equal(result.summary.failed_fixture_count, 0);
-});
-
-test('summarizeBenchRun still throws when a non-zero bench produced no parseable result', () => {
-  const root = mkdtempSync(path.join(tmpdir(), 'ssi-bench-crash-'));
-  const missingOutput = path.join(root, 'never-written.json');
-
-  // No output file at all -> genuine crash, keep throwing.
-  assert.throws(
-    () => summarizeBenchRun({
-      plan: {
-        mode: 'development-override',
-        run_id: 'planned-run',
-        output_file: missingOutput,
-        steps: [{
-          phase: 'fixture-workload',
-          label: 'Run SSI fixture matrix bench',
-          command: 'homeboy',
-          args: ['bench', '--rig', 'static-site-importer-fixture-matrix'],
-        }],
-      },
-      benchStatus: 1,
-      benchLabel: 'Run SSI fixture matrix bench',
-    }),
-    /Run SSI fixture matrix bench failed with exit 1 during fixture-workload\. Retry: homeboy bench --rig static-site-importer-fixture-matrix/,
-  );
-
-  // Output exists but is unparseable / carries no result payload -> still a crash.
-  const garbageOutput = path.join(root, 'garbage.json');
-  writeFileSync(garbageOutput, 'not json at all');
-  assert.throws(
-    () => summarizeBenchRun({
-      plan: { mode: 'development-override', run_id: 'planned-run', output_file: garbageOutput },
-      benchStatus: 1,
-      benchLabel: 'Run SSI fixture matrix bench',
-    }),
-    /failed with exit 1/,
-  );
+  for (const [envelope, status, counts] of [
+    [workloadEnvelopes[0], 'passed', [1, 1, 0, 0]],
+    [workloadEnvelopes[1], 'failed', [1, 0, 1, 0]],
+    [workloadEnvelopes[2], 'crashed'],
+    [workloadEnvelopes[3], 'failed', [0, 0, 0, 0]],
+    [workloadEnvelopes[4], 'failed', [1, 0, 0, 1]],
+    [null, 'crashed'],
+  ]) {
+    // Seed stale success to ensure a crash without output can't reuse it.
+    writeFileSync(output, JSON.stringify(workloadEnvelopes[0]));
+    if (envelope) writeFileSync(capture, JSON.stringify(envelope));
+    else rmSync(capture, { force: true });
+    const result = spawnSync(process.execPath, [
+      path.join(packageRoot, 'lab/fixture-matrix/run-fixture-matrix.mjs'),
+      '--local', '--skip-install', '--allow-stale-override', '--static-site-importer', packageRoot,
+      '--fixture-root', fixtureRoot, '--homeboy-bin', launcher, '--output', output,
+    ], { encoding: 'utf8' });
+    assert.equal(result.status, status === 'passed' ? 0 : 1, result.stderr);
+    if (status === 'crashed') {
+      assert.equal(result.stdout, '');
+      assert.match(result.stderr, /failed with exit 1 during fixture-workload\. Retry: .*workload run --kind bench/);
+    } else {
+      const summary = JSON.parse(result.stdout);
+      assert.equal(summary.status, status);
+      assert.equal(summary.run_id, envelope.data.run_id);
+      assert.deepEqual([summary.fixture_count, summary.passed_fixture_count, summary.failed_fixture_count, summary.not_run_fixture_count], counts);
+    }
+  }
 });
 
 test('mapWithConcurrency runs bounded N in parallel and preserves input ordering', async () => {
@@ -7754,25 +7656,88 @@ test('stageFixtureSource copies the normalized fixture source into the served so
   // preserving their relative layout so assets resolve.
   assert.ok(existsSync(path.join(sourceDir, 'index.html')), 'staged source index.html should exist');
   assert.ok(existsSync(path.join(sourceDir, 'style.css')), 'staged source style.css should exist');
-  const stagedHtml = readFileSync(path.join(sourceDir, 'index.html'), 'utf8');
-  assert.match(stagedHtml, /data-ssi-visual-parity-deterministic/);
-  assert.match(stagedHtml, /animation-duration: 0\.001ms !important/);
-  assert.ok(stagedHtml.includes(VISUAL_PARITY_DETERMINISTIC_CSS.trim()));
-  assert.match(stagedHtml, /data-ssi-visual-parity-svg-normalization/);
-  assert.match(stagedHtml, /hasDocumentAnimation/);
-  assert.match(stagedHtml, /animationName !== 'none'/);
-  assert.match(stagedHtml, /svg\.getAnimations\(\{ subtree: true \}\)/);
-  assert.match(stagedHtml, /animation\.currentTime = 0/);
-  assert.match(stagedHtml, /animation\.pause\(\)/);
-  assert.match(stagedHtml, /animation\.effect\.getKeyframes\(\)/);
-  assert.match(stagedHtml, /target\.style\.setProperty\('animation', 'none', 'important'\)/);
-  assert.match(stagedHtml, /clone\.style\.setProperty\('color', computed\.color\)/);
-  assert.match(stagedHtml, /new XMLSerializer\(\)\.serializeToString\(clone\)/);
   // The import payload (artifact.json) is still written alongside, unchanged.
   assert.ok(existsSync(path.join(outputDirectory, 'simple-site', 'artifact.json')), 'artifact.json should still be written');
   assert.equal(written.metadata.source_staging.status, 'staged');
   assert.ok(written.metadata.artifact_bytes.staged_source > 0);
   assert.ok(Number.isFinite(written.metadata.performance.artifact_writing_ms));
+});
+
+test('staged visual source preserves SVG pixels and layout at the first frame', { timeout: 30_000 }, async (t) => {
+  const directory = mkdtempSync(path.join(tmpdir(), 'ssi-visual-svg-'));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const original = path.join(directory, 'original');
+  mkdirSync(original);
+
+  const pageHtml = (icons) => `<!doctype html><html><head><style>
+    body { color: #234; font: 16px sans-serif; }
+    main { display: flex; align-items: center; gap: 12px; margin: 24px; }
+    .icon { display: block; width: 32px; height: 32px; }
+    .rotated { transform: rotate(15deg); }
+    .animated { fill: red; animation: pulse 2s infinite forwards; }
+    @keyframes pulse { from { fill: green; } to { fill: blue; } }
+  </style></head><body><main>${icons}<span id="label">Read more</span></main></body></html>`;
+  writeFileSync(path.join(original, 'index.html'), pageHtml(`
+    <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+      <symbol id="arrow" viewBox="0 0 32 32"><path fill="currentColor" d="M2 13h18l-6-6 4-4 12 13-12 13-4-4 6-6H2z"/></symbol>
+    </svg>
+    <svg class="icon" viewBox="0 0 32 32"><use href="#arrow"/></svg>
+    <svg class="icon rotated" viewBox="0 0 32 32"><rect width="32" height="32" fill="orange"/></svg>
+    <svg class="icon" viewBox="0 0 32 32"><rect class="animated" width="32" height="32"/></svg>
+  `));
+  writeFileSync(path.join(original, 'plain.html'), pageHtml(`
+    <span class="icon" style="background:currentColor"></span>
+    <span class="icon rotated" style="background:orange"></span>
+    <span class="icon" style="background:green"></span>
+  `));
+  writeFileSync(path.join(original, 'fixture.json'), JSON.stringify({ fixture_class: 'marketing/static' }));
+  stageFixtureSource({ id: 'svg-stills', directory: original }, directory);
+
+  // Apply the exact CSS the recipe sends to WordPress, without booting WordPress.
+  const matrix = createFixtureMatrix({ fixture_root: fixtureRoot, id: 'svg-stills' });
+  const recipe = buildFixtureMatrixRecipe({ matrix, artifactsDirectory: directory, staticSiteImporterPath: packageRoot });
+  const setup = recipe.workflow.steps.find((step) => step.metadata?.phase === 'visual-setup');
+  const [, encodedCss] = setup.args[0].match(/base64_decode\([^A-Za-z0-9+/=]*([A-Za-z0-9+/=]+)/);
+  const importCss = Buffer.from(encodedCss, 'base64').toString('utf8');
+
+  const browser = await chromium.launch().catch((error) => {
+    if (!error.message.includes("Executable doesn't exist")) throw error;
+    return chromium.launch({ channel: 'chrome' });
+  });
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 320, height: 120 } });
+  await page.route('http://fixture.test/**', (route) => {
+    const { pathname, search } = new URL(route.request().url());
+    if (!/^\/(original|source)\/(index|plain)\.html$/.test(pathname)) {
+      return route.fulfill({ status: 404 });
+    }
+    const file = path.join(directory, pathname);
+    if (!search) return route.fulfill({ path: file });
+    // Spell out the first keyframe independently of the matrix's capture rules.
+    const css = search === '?import' ? importCss : '.animated { animation: none; fill: green; }';
+    const html = readFileSync(file, 'utf8');
+    return route.fulfill({ contentType: 'text/html', body: html.replace('</head>', `<style>${css}</style></head>`) });
+  });
+  const capture = async (file) => {
+    await page.goto(`http://fixture.test/${file}`);
+    const pixels = PNG.sync.read(await page.screenshot()).data;
+    const boxes = await page.locator('.icon, #label').evaluateAll((elements) =>
+      elements.map((element) => element.getBoundingClientRect().toJSON()));
+    return { pixels, boxes };
+  };
+  const assertSameCapture = (actual, expected, label) => {
+    assert.deepEqual(actual.boxes, expected.boxes, `${label}: icon and label boxes`);
+    assert.ok(actual.pixels.equals(expected.pixels), `${label}: screenshot pixels`);
+  };
+
+  const originalSvg = await capture('original/index.html?still');
+  assertSameCapture(await capture('source/index.html'), originalSvg, 'staged SVG page');
+  assert.equal(await page.locator('svg.icon').count(), 3);
+  assertSameCapture(await capture('original/index.html?import'), originalSvg, 'import capture CSS');
+
+  const originalPlain = await capture('original/plain.html');
+  assertSameCapture(await capture('source/plain.html'), originalPlain, 'staged plain page');
+  assertSameCapture(await capture('original/plain.html?import'), originalPlain, 'plain page with import capture CSS');
 });
 
 test('staged visual source rebases site-root assets without changing the import artifact', () => {
@@ -7847,7 +7812,6 @@ test('staged visual source uses the runtime-materialized local font stylesheet',
   assert.doesNotMatch(html, /https:\/\/fonts\.googleapis\.com\/(?:css|css2)\?/);
   assert.match(css, /@import url\("\.\.\/assets\/css\/embedded-fonts\.css"\)/);
   assert.doesNotMatch(css, /https:\/\/fonts\.googleapis\.com\/(?:css|css2)\?/);
-  assert.match(html, /fetch\("\.\/assets\/css\/embedded-fonts\.css"\)/);
   assert.equal(new URL('./assets/css/embedded-fonts.css', pathToFileURL(path.join(fixtureDirectory, 'source', 'index.html'))).pathname, path.join(fixtureDirectory, 'source', 'assets', 'css', 'embedded-fonts.css'));
   assert.equal(new URL('../assets/css/embedded-fonts.css', pathToFileURL(path.join(fixtureDirectory, 'source', 'css', 'style.css'))).pathname, path.join(fixtureDirectory, 'source', 'assets', 'css', 'embedded-fonts.css'));
 });

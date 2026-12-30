@@ -1041,10 +1041,7 @@ class Static_Site_Importer_Form_Readable_Substitution {
 				$field = self::with_label_markup( $framed, $block['form_field']['label'] );
 			}
 			if ( isset( $state->radio_groups['groups'][ $index ], self::group_caption_rows( $state )[ $index ] ) ) {
-				$field = self::with_group_caption_class( $field, self::group_caption_class( $state->scope, $index ) );
-			}
-			if ( isset( $state->radio_groups['groups'][ $index ], self::group_caption_rows( $state )[ $index ] ) ) {
-				$field = self::with_group_caption_class( $field, self::group_caption_class( $state->scope, $index ) );
+				$field = self::with_group_caption( $field, $state, $index );
 			}
 			if ( 'core/button' === $field['name'] && preg_match_all( '/(?:^|\s)ssi-source-submit--(\S+)/', $field['attrs']['className'] ?? '', $source ) ) {
 				// The wrapper is the source button's box (with_source_box_submit_wrapper()).
@@ -1302,12 +1299,30 @@ class Static_Site_Importer_Form_Readable_Substitution {
 
 	/**
 	 * The producer's captions of the choice groups that became one field, by
-	 * the group's first control.
+	 * the group's first control, with the spacing their source legends state.
 	 *
 	 * @return array<int,array<string,mixed>>
 	 */
 	private static function group_caption_rows( Static_Site_Importer_Form_Plan_State $state ): array {
-		return array_intersect_key( array_column( $state->form['presentation_graph']['group_captions'] ?? array(), null, 'index' ), $state->radio_groups['groups'] ?? array() );
+		$rows = array_column( $state->form['presentation_graph']['group_captions'] ?? array(), null, 'index' );
+		foreach ( $state->radio_option_groups as $group ) {
+			$index   = $group['controls'][0];
+			$spacing = self::legend_spacing( $state->form, $group['fieldset'] );
+			if ( null !== $group['row'] && Static_Site_Importer_Form_Presentation::fills_its_box( $state->form['layout_graph'] ?? null, $group['row'] ) ) {
+				// The caption carries the classes of its text's frame, whose own share
+				// of the legend's height would be a share of the whole field here.
+				$spacing['height'] = 'auto';
+			}
+			if ( array() !== $spacing ) {
+				$rows[ $index ]            = $rows[ $index ] ?? array(
+					'index'      => $index,
+					'styles'     => array(),
+					'provenance' => array(),
+				);
+				$rows[ $index ]['styles'] += $spacing;
+			}
+		}
+		return array_intersect_key( $rows, $state->radio_groups['groups'] ?? array() );
 	}
 
 	/** The hook a choice group's provider caption carries for its source caption's presentation. */
@@ -1315,12 +1330,40 @@ class Static_Site_Importer_Form_Readable_Substitution {
 		return Static_Site_Importer_Form_Presentation_Descriptor::presentation_node_class( $scope, $index, 'label' );
 	}
 
-	/** Add the caption hook to a choice field's label block. */
-	private static function with_group_caption_class( array $field, string $class_name ): array {
+	/**
+	 * Hook a choice field's label block for its source caption's presentation,
+	 * and save the caption's unconditional colour on it, so the editor's colour
+	 * control owns it as it does a field label's
+	 * (Form_Presentation::native_text_color()).
+	 *
+	 * @param array<string,mixed> $field Provider choice field.
+	 * @return array<string,mixed>
+	 */
+	private static function with_group_caption( array $field, Static_Site_Importer_Form_Plan_State $state, int $index ): array {
 		foreach ( $field['innerBlocks'] ?? array() as $key => $child ) {
-			if ( self::provider_markup( 'label' ) === ( $child['name'] ?? '' ) ) {
-				$field['innerBlocks'][ $key ]['attrs']['className'] = trim( ( $child['attrs']['className'] ?? '' ) . ' ' . $class_name );
+			if ( self::provider_markup( 'label' ) !== ( $child['name'] ?? '' ) ) {
+				continue;
 			}
+			$attrs  = $child['attrs'] ?? array();
+			$tokens = preg_split( '/\s+/', (string) ( $attrs['className'] ?? '' ), -1, PREG_SPLIT_NO_EMPTY );
+			$graph  = $state->form['presentation_graph'];
+
+			$graph['controls'] = array(
+				array(
+					'index'         => $index,
+					'group_caption' => self::group_caption_rows( $state )[ $index ],
+				),
+			);
+
+			$color = Static_Site_Importer_Form_Presentation::native_text_color( $graph, $index, 'group_caption', false === $tokens ? array() : $tokens );
+			if ( null !== $color ) {
+				$attrs = Static_Site_Importer_Form_Presentation::with_text_color( $state->palette, $attrs, $color );
+
+				$state->native_text_colors[ $index ][] = 'group_caption';
+			}
+			$attrs['className'] = trim( ( $attrs['className'] ?? '' ) . ' ' . self::group_caption_class( $state->scope, $index ) );
+
+			$field['innerBlocks'][ $key ]['attrs'] = $attrs;
 		}
 		return $field;
 	}
@@ -1355,6 +1398,31 @@ class Static_Site_Importer_Form_Readable_Substitution {
 			);
 		}
 		return $result;
+	}
+
+	/**
+	 * The padding a source fieldset's legend states, which sets its distance to
+	 * the choices. The provider clears its own legend's padding, so the browser's
+	 * inline default is stated too where the source leaves it. Empty when the
+	 * legend states no padding.
+	 *
+	 * @param array<string,mixed> $form     Producer form.
+	 * @param string|null         $fieldset Layout node id of the source fieldset.
+	 * @return array<string,string>
+	 */
+	public static function legend_spacing( array $form, ?string $fieldset ): array {
+		foreach ( null === $fieldset ? array() : $form['layout_graph']['nodes'] ?? array() as $node ) {
+			if ( ( $node['parent'] ?? null ) !== $fieldset || 'legend' !== ( $node['source']['tag'] ?? null ) ) {
+				continue;
+			}
+			$styles  = $node['presentation']['styles'] ?? $node['layout'] ?? array();
+			$padding = array_filter( $styles, static fn( string $property ): bool => 1 === preg_match( '/^padding(?:_|$)/', $property ), ARRAY_FILTER_USE_KEY );
+			if ( array() === $padding ) {
+				return array();
+			}
+			return array() === preg_grep( '/^padding(?:$|_inline|_left|_right)/', array_keys( $padding ) ) ? $padding + array( 'padding_inline' => '2px' ) : $padding;
+		}
+		return array();
 	}
 
 	/**
@@ -2224,15 +2292,14 @@ class Static_Site_Importer_Form_Readable_Substitution {
 			return null;
 		}
 		$source_children = is_array( $block['innerBlocks'] ?? null ) ? $block['innerBlocks'] : array();
-		if ( 1 === count( $children ) && self::is_option_box( $block, $state ) ) {
+		if ( 1 === count( $children ) && ( self::is_option_box( $block, $state ) || ( isset( $consumed['legend'] ) && self::is_bare_legend_group( $block ) ) ) ) {
 			return $children[0];
 		}
 		$block['innerBlocks']  = $children;
 		$block['innerContent'] = $slots;
 		$row                   = self::radio_row_wrapper( $block, $state, $source_children );
 		$block                 = null === $row ? $block : self::with_saved_class( $block, self::radio_row_wrapper_class( $state->scope, $row ) );
-		$fieldset              = self::radio_fieldset_wrapper( $block, $state, $source_children );
-		return null === $fieldset ? $block : self::with_saved_class( $block, self::radio_fieldset_wrapper_class( $state->scope, $fieldset ) );
+		return self::is_radio_fieldset_wrapper( $block, $state, $source_children ) ? self::without_saved_box( $block ) : $block;
 	}
 
 	/**
@@ -2250,6 +2317,19 @@ class Static_Site_Importer_Form_Readable_Substitution {
 		return false;
 	}
 
+	/**
+	 * Whether a group is only the producer's holder of a fieldset's legend. The
+	 * provider field shows the legend, and the source has no such element: left
+	 * in place, it would keep the source fieldset inside it from filling its row.
+	 *
+	 * @param array<string,mixed> $block Readable group.
+	 */
+	private static function is_bare_legend_group( array $block ): bool {
+		$classes = preg_split( '/\s+/', (string) ( $block['attrs']['className'] ?? '' ), -1, PREG_SPLIT_NO_EMPTY );
+		return 'core/group' === ( $block['blockName'] ?? '' ) && array() === array_diff_key( $block['attrs'] ?? array(), array( 'className' => true ) )
+			&& array() === array_diff( false === $classes ? array() : $classes, array( 'blocks-engine-css-owned-layout', 'blocks-engine-css-owned-flow' ) );
+	}
+
 	/** Whether a readable slot is a source `<input type="hidden">`. */
 	private static function is_hidden_input( array $block, Static_Site_Importer_Form_Plan_State $state ): bool {
 		$control = $state->controls[ $block['form_control_index'] ?? -1 ] ?? array();
@@ -2257,27 +2337,53 @@ class Static_Site_Importer_Form_Readable_Substitution {
 	}
 
 	/**
-	 * The hook of a preserved group that kept a source fieldset's classes
-	 * around the provider radio field standing for that fieldset. The provider
-	 * fieldset takes the source box, so the group draws none.
+	 * Save a group's box as zero margin, padding and border: its own settings,
+	 * so the source classes it keeps draw none of the box, and a box its owner
+	 * sets in the editor shows. Core saves the same declarations.
+	 *
+	 * @param array<string,mixed> $block Readable group block.
+	 * @return array<string,mixed>
 	 */
-	public static function radio_fieldset_wrapper_class( string $scope, string $fieldset ): string {
-		return Static_Site_Importer_Form_Presentation::layout_node_class( $scope, $fieldset ) . '-destination-fieldset';
+	private static function without_saved_box( array $block ): array {
+		$tag = new WP_HTML_Tag_Processor( (string) $block['innerContent'][0] );
+		if ( ! $tag->next_tag() ) {
+			return $block;
+		}
+		$sides        = array( 'top', 'right', 'bottom', 'left' );
+		$style        = is_array( $block['attrs']['style'] ?? null ) ? $block['attrs']['style'] : array();
+		$declarations = array_filter(
+			array_map( 'trim', explode( ';', (string) $tag->get_attribute( 'style' ) ) ),
+			static fn( string $declaration ): bool => '' !== $declaration && 1 !== preg_match( '/^(?:margin|padding|border-width|border-(?:top|right|bottom|left)-(?:width|style|color))\b/', $declaration )
+		);
+
+		$declarations[] = 'border-width:0px';
+		foreach ( array( 'margin', 'padding' ) as $property ) {
+			$style['spacing'][ $property ] = array_fill_keys( $sides, '0px' );
+			foreach ( $sides as $side ) {
+				$declarations[] = $property . '-' . $side . ':0px';
+			}
+		}
+		$style['border'] = array( 'width' => '0px' ) + array_diff_key( is_array( $style['border'] ?? null ) ? $style['border'] : array(), array_flip( $sides ) );
+		$tag->set_attribute( 'style', implode( ';', $declarations ) );
+		$block['innerContent'][0] = $tag->get_updated_html();
+		$block['attrs']['style']  = $style;
+		return $block;
 	}
 
 	/**
-	 * The source fieldset a preserved group stands for: the lowest readable
-	 * group holding every radio of a provider radio field that stands for that
-	 * fieldset, carrying the fieldset's source classes. A fieldset with no
-	 * classes leaves no group that draws its box.
+	 * Whether a preserved group kept a source fieldset's classes around the
+	 * provider choice field standing for that fieldset: the lowest readable
+	 * group holding every choice of that field. The provider fieldset takes the
+	 * source box, so the group draws none (without_saved_box()). A fieldset with
+	 * no classes or no reported box leaves no such group.
 	 *
 	 * @param array<string,mixed>                  $block           Substituted readable group.
 	 * @param Static_Site_Importer_Form_Plan_State $state           Plan state.
 	 * @param array<int,array<string,mixed>>       $source_children The group's readable children before substitution.
 	 */
-	private static function radio_fieldset_wrapper( array $block, Static_Site_Importer_Form_Plan_State $state, array $source_children ): ?string {
+	private static function is_radio_fieldset_wrapper( array $block, Static_Site_Importer_Form_Plan_State $state, array $source_children ): bool {
 		if ( 'core/group' !== ( $block['blockName'] ?? '' ) || ! is_string( $block['innerContent'][0] ?? null ) ) {
-			return null;
+			return false;
 		}
 		$held = array();
 		foreach ( $source_children as $child ) {
@@ -2285,7 +2391,7 @@ class Static_Site_Importer_Form_Readable_Substitution {
 		}
 		$block_classes = preg_split( '/\s+/', (string) ( $block['attrs']['className'] ?? '' ) );
 		foreach ( $state->radio_option_groups as $position => $group ) {
-			if ( null === ( $group['fieldset'] ?? null ) || ! empty( $group['fieldset_wrapper'] ) || array() !== array_diff( $group['controls'], $held ) ) {
+			if ( array() === $group['fieldset_box'] || ! empty( $group['fieldset_wrapper'] ) || array() !== array_diff( $group['controls'], $held ) ) {
 				continue;
 			}
 			$classes = array();
@@ -2298,9 +2404,9 @@ class Static_Site_Importer_Form_Readable_Substitution {
 				continue;
 			}
 			$state->radio_option_groups[ $position ]['fieldset_wrapper'] = true;
-			return $group['fieldset'];
+			return true;
 		}
-		return null;
+		return false;
 	}
 
 	/**

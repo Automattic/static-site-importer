@@ -186,11 +186,15 @@ export async function sampleCanvas(root) {
 // issue #3649): only the tag differs. So is a legend: Jetpack's editor shows the
 // caption of a checkbox or radio group as a `<label>`, and its front end prints
 // it as the fieldset's `<legend>`. Likewise a figure image and an SVG
-// image in the same color and font are one image. Headings still need their
-// own tag. Text in a control stands only for a control's label, so a link that
-// repeats a lost paragraph's words cannot hide the loss.
+// image in the same color are one image. The font an image inherits is never
+// painted, and the two sides can inherit different ones: when the page sets no
+// body font, a plugin's editor stylesheet can still set one in the canvas. So
+// fonts are compared for text only. Headings still need their own tag. Text in a
+// control stands only for a control's label, so a link that repeats a lost
+// paragraph's words cannot hide the loss.
 const role = (tag) => ({ LABEL: 'P', LEGEND: 'P', SVG: 'IMG' })[tag] ?? tag;
-const same = (a, b) => (b.control ? !!a.controlLabel : role(a.tag) === role(b.tag)) && a.text === b.text && a.color === b.color && a.font === b.font
+const same = (a, b) => (b.control ? !!a.controlLabel : role(a.tag) === role(b.tag)) && a.text === b.text && a.color === b.color
+  && (role(a.tag) === 'IMG' || a.font === b.font)
   && (!b.decorative || a.artwork === b.artwork);
 
 // A heading, paragraph or label with no text shows the visitor no text, so
@@ -205,7 +209,7 @@ const textless = (e) => role(e.tag) !== 'IMG' && !String(e.text ?? '').trim();
 const optional = (e) => !!(e.decorative || e.control);
 
 // Editor elements with no front-end element of the same tag (a paragraph,
-// a label and a legend count as one), text, color and font. An empty editor sample is itself a mismatch: the canvas shows nothing.
+// a label and a legend count as one), text, color and, for text, font. An empty editor sample is itself a mismatch: the canvas shows nothing.
 export function canvasParityMismatches(editor, frontend) {
   if (!editor.some((e) => !optional(e))) return [{ reason: 'empty_editor_canvas' }];
   return editor.filter((e) => !optional(e) && !textless(e) && !frontend.some((f) => same(e, f)));

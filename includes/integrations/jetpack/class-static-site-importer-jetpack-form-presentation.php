@@ -27,15 +27,57 @@ final class Static_Site_Importer_Jetpack_Form_Presentation {
 	 * @param array<string,mixed> $overlay  Compiled provider overlay.
 	 * @param string              $scope    Provider form scope.
 	 * @param bool                $is_steps Whether the form pages through provider steps.
+	 * @param bool                $fills    Whether the source form fills the height of its box.
 	 * @return array<string,mixed>
 	 */
-	public static function collapse_inactive_field_errors( array $overlay, string $scope, bool $is_steps = false ): array {
+	public static function collapse_inactive_field_errors( array $overlay, string $scope, bool $is_steps = false, bool $fills = false ): array {
 		if ( ! isset( $overlay['overlay'] ) || ! is_array( $overlay['overlay'] ) || ! is_string( $overlay['css'] ?? null ) || ! preg_match( '/^' . Static_Site_Importer_Form_Fallback_Contract::SCOPE_PATTERN . '$/D', $scope ) ) {
 			return $overlay;
 		}
-		$overlay['overlay'] = Static_Site_Importer_Form_Presentation_Overlay::with_front_end_rules( $overlay['overlay'], self::provider_base_rules( $scope, $is_steps ) );
-		$overlay['css']     = $overlay['overlay']['css'];
+		$overlay['overlay'] = Static_Site_Importer_Form_Presentation_Overlay::with_rules( $overlay['overlay'], array_merge( self::provider_base_rules( $scope, $is_steps ), $fills ? self::fill_rules( $scope ) : array() ) );
+		if ( $fills ) {
+			$overlay['overlay'] = Static_Site_Importer_Form_Presentation_Overlay::with_rules( $overlay['overlay'], self::editor_fill_rules( $scope ), Static_Site_Importer_Form_Presentation_Overlay::SURFACE_EDITOR );
+		}
+		$overlay['css'] = $overlay['overlay']['css'];
 		return $overlay;
+	}
+
+	/**
+	 * Hand the provider container's height down to the source form's own box.
+	 *
+	 * The container takes the source form's place, so its parent stretches it as
+	 * it stretched the form. The provider's own elements between the container
+	 * and the form's box are plain blocks: as columns they pass the height on.
+	 * A sent form keeps the provider's `display:none`, and a hidden one the
+	 * container's.
+	 *
+	 * @return array<int,string>
+	 */
+	private static function fill_rules( string $scope ): array {
+		$container = '.' . $scope . '.jetpack-contact-form-container';
+		$form      = $container . ' > form:not(.submission-success)';
+		$body      = $form . ' > .wp-block-jetpack-contact-form.' . $scope;
+		return array(
+			$container . '{display:flex;flex-direction:column}',
+			$form . '{display:flex;flex-direction:column;flex:1 1 auto}',
+			$body . '{display:flex;flex-direction:column;flex-wrap:nowrap;align-items:stretch;flex:1 1 auto}',
+			$body . ' > .wp-block-group{flex:1 1 auto}',
+		);
+	}
+
+	/**
+	 * The same in the editor, where the form's block holds one element around its inner blocks.
+	 *
+	 * @return array<int,string>
+	 */
+	private static function editor_fill_rules( string $scope ): array {
+		$block = '.editor-styles-wrapper .' . $scope . '.' . $scope;
+		$body  = $block . ' > div.jetpack-contact-form';
+		return array(
+			$block . '{display:flex;flex-direction:column}',
+			$body . '{display:flex;flex-direction:column;flex-wrap:nowrap;align-items:stretch;flex:1 1 auto}',
+			$body . ' > .wp-block-group{flex:1 1 auto}',
+		);
 	}
 
 	/**
@@ -190,7 +232,7 @@ final class Static_Site_Importer_Jetpack_Form_Presentation {
 			$rules[] = $button . ' > .jetpack-combobox-trigger-arrow > svg{display:none}';
 			$rules[] = $button . ' > .jetpack-combobox-trigger-arrow::before' . $drawing( $icon['arrow_icon'] );
 		}
-		$result = Static_Site_Importer_Form_Presentation_Overlay::with_front_end_rules( $overlay['overlay'], $rules );
+		$result = Static_Site_Importer_Form_Presentation_Overlay::with_rules( $overlay['overlay'], $rules );
 		if ( null === Static_Site_Importer_Form_Presentation_Overlay::validate_overlay( $result ) ) {
 			return null;
 		}

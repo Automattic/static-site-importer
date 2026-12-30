@@ -1538,7 +1538,9 @@ entry without content has no content column, so a new entry is compared with the
 siblings that have one. When none does, the other landmarks are still compared,
 the row lists `not_measured`, and the check's coverage lists the cluster under
 `not_judged` with the reason. The new entry's own text is then judged alone: text
-that reaches both page edges is `textEdgeToEdge`. Content the source shows and
+that reaches both page edges is `textEdgeToEdge`. When every imported page has a
+text column of its own, no column is expected of a new page either; it only has
+to be [usable](../contracts/acceptance-handoff-v1.md#authoring-parity). Content the source shows and
 the import lost is `visual_parity`'s `text_content`. The editor's text
 probes (`editor_canvas_parity`, `editor_real_controls`, `editor_saved_text`)
 do not apply to a WooCommerce-assigned page with no paragraph or heading of its
@@ -1758,6 +1760,26 @@ updating the checkout. The cadence keeps the workflow definition it was
 registered with: re-register it after the definition itself changes.
 Homeboy refuses a declared environment name that is unset where the workflow
 is admitted; empty selects the default Studio CLI and home (`studio.sh`).
+
+A Blocks Engine release can request a check by posting a `pending`
+`import-loop/corpus` status whose description starts with `release:`. The cadence
+checks the latest 50 commits reachable from Blocks Engine trunk and takes the
+newest open request, marking older ones `error` as superseded. It measures the
+requested commit alone before pull requests, against the newest ancestral
+`php-transformer-v*` tag, with the same importer release and WordPress version
+as the PR checks. A commit with no transformer changes since that tag passes
+without a replay. The request stays pending if interrupted or deferred for lack
+of time; `--dry-run` does not post statuses.
+
+By default the cadence measures both. To let releases run without waiting for a
+PR batch, register the same workflow twice with distinct `--instance` names and
+`--input measure=releases` or `--input measure=pull-requests`. Each registration
+needs its own `IMPORT_LOOP_STUDIO_HOME` so its Studio registry is independent;
+both can use the same `runs_dir` and corpus and should use the same `wp_version`.
+A release-only poll with no request exits before preparing the importer or a
+baseline. For manual runs, use
+`corpus-pr.mjs --measure releases` or `--measure pull-requests` with the usual args.
+
 Each head is measured once, up to `max` per run. Heads a confirm is shipping
 (`<runs>/landings/`) go first, even if they are drafts, then ready pull requests,
 then drafts. Within each group, the longest-waiting head goes first. A head
@@ -1870,15 +1892,23 @@ Developer block themes load 1.5-36 KB, and Extendable, the heaviest measured,
 85 KB; larger builder imports are held to no heavier than their source. A structure repeated three or more times on a page stays
 an advisory, because developer pages repeat cards from one pattern too.
 
-`block_duplicated_content` (`duplicated-content.mjs`, a blocker owned by
-`blocks-engine`) catches content a builder put in one document twice and hid
-per breakpoint with CSS. It collects text runs (12 or more characters) and
-images (by upload source) from each page's saved post content, renders the
-frontend at each evaluated width, and reports content saved more than once
-whose copies show at disjoint widths. Evidence lists each duplicate's text or
-src, occurrence count, and each copy's visible widths and block path. Copies
-visible at the same widths are repeated structure, not duplication. A route
-that also has a `source_device_documents` finding carries its signature.
+`block_duplicated_content` catches content saved twice and hidden by device
+or CSS breakpoint. It collects text runs (12 or more characters) and images
+(by upload source) from each page's saved post content. At each evaluated
+width it uses the comparison's frozen baseline browser identities, falling
+back to a phone, tablet, or desktop browser context when none is available.
+It reports a duplicate when two copies each show somewhere but never in the
+same device-and-width sample. Copies that always show together are repeated
+structure, not duplication.
+
+Evidence lists each duplicate's text or source, saved count, and each copy's
+block path, visible widths, and visible devices. A copy marked `device-only`
+by capture (including through an ancestor) routes its duplicate to
+`data-liberation-agent`; otherwise the owner is `blocks-engine`. A route with
+a `source_device_documents` finding carries its signature as a cross-reference.
+Keys whose saved and rendered counts disagree cannot be matched copy to copy.
+The check's coverage lists them as `not_judged`, with the counts for the
+affected widths and devices.
 
 `tabs_do_not_switch` (`captured-tabs.mjs`, a blocker) clicks the source's tabs
 on the imported page, because every other front-end comparison sees a page only
@@ -2120,7 +2150,8 @@ its merged fix (until then it is `awaiting_release`).
   `<label for>` as a paragraph that the editor shows as `<p>` and the front end
   publishes as `<label>`, and Jetpack shows a choice group's caption as a
   `<label>` in the editor and a `<legend>` on the front end, with the same text
-  the visitor reads. It skips form controls inside
+  the visitor reads. An image's inherited font is not compared, because an
+  image never paints it. It skips form controls inside
   a WordPress `Placeholder`, the settings form a block without visible output
   (a Jetpack hidden field) draws in the canvas.
 - The editor smoke test covers each check once, on one known-good and one

@@ -16,7 +16,7 @@ use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler;
 
 $choice = static fn( string $label, string $attributes = '' ): string => '<div><label><input type="checkbox" name="' . $label . '"' . $attributes . '><span>' . $label . '</span></label></div>';
 /** Seed one form whose fieldset is named by `$caption`, or by nothing. */
-$seed = static function ( string $fields, string $caption = 'Which days?*', array $caption_styles = array() ): array {
+$seed = static function ( string $fields, string $caption = 'Which days?*', array $caption_styles = array(), array $palette = array(), array $diagnostics = array() ): array {
 	$html     = '<main><form method="post" action="/book"><label>Name<input type="text" name="visitor" required></label>'
 		. '<div class="cell"><label id="days-caption" class="caption" for="days">Which days?<span aria-hidden="true">*</span></label></div>'
 		. '<div class="cell"><fieldset id="days" class="days" aria-labelledby="days-caption">' . $fields . '</fieldset></div>'
@@ -32,8 +32,9 @@ $seed = static function ( string $fields, string $caption = 'Which days?*', arra
 	if ( $caption_styles ) {
 		$form['presentation_graph']['group_captions'] = array( array( 'index' => 1, 'styles' => $caption_styles, 'provenance' => array() ) );
 	}
+	$form['presentation_graph']['diagnostics'] = array_merge( $form['presentation_graph']['diagnostics'] ?? array(), $diagnostics );
 	$valid = Static_Site_Importer_Form_Manifest_Validator::validate_forms_manifest( array( 'forms' => array( $form ) ) );
-	$row   = Static_Site_Importer_Form_Seeder::seed( array( 'forms' => $valid['forms'] ?? array() ) )['forms'][0] ?? array();
+	$row   = Static_Site_Importer_Form_Seeder::seed( array( 'forms' => $valid['forms'] ?? array() ), array( 'theme_palette' => $palette ) )['forms'][0] ?? array();
 	return array( 'status' => $row['status'] ?? null, 'errors' => $valid['errors'] ?? null, 'markup' => (string) ( $row['block_markup'] ?? '' ), 'css' => (string) ( $row['provider_layout_overlay_css']['css'] ?? '' ), 'editor' => (string) ( $row['provider_layout_overlay_css']['editor_css'] ?? '' ) );
 };
 $groups     = static fn( array $row ): int => substr_count( $row['markup'], '<!-- wp:jetpack/field-checkbox-multiple ' );
@@ -44,6 +45,12 @@ $grouped    = $seed( $options );
 $styled     = $seed( $options, 'Which days?*', array( 'font_family' => 'Georgia, serif', 'font_size' => '14px', 'font_weight' => '400', 'line_height' => '17px' ) );
 $hook       = preg_match( '/<!-- wp:jetpack\/label \{"label":"Which days\?\*","className":"[^"]*?(ssi-form__\S*label-1)\b/', $styled['markup'], $match ) ? $match[1] : 'missing';
 $caption    = static fn( string $css, string $suffix ): bool => 1 === preg_match( '/\.' . $hook . $suffix . '\{[^}]*font-family:Georgia,\s*serif;font-size:14px;font-weight:400;line-height:17px/', $css );
+// The caption's colour, on its block and in the rules that address it.
+$label_attrs = static fn( array $row ): array => preg_match( '/<!-- wp:jetpack\/label (\{"label":"Which days\?\*".*?\}) \/?-->/', $row['markup'], $match ) ? (array) json_decode( $match[1], true ) : array();
+$css_color   = static fn( array $row ): bool => 1 === preg_match( '/__label-1\b[^{}]*\{[^}]*(?<![-\w])color:/', $row['css'] . $row['editor'] );
+$colored     = $seed( $options, 'Which days?*', array( 'color' => 'rgb(34,51,68)', 'font_size' => '14px' ) );
+$preset      = $seed( $options, 'Which days?*', array( 'color' => 'rgb(34,51,68)', 'font_size' => '14px' ), array( array( 'slug' => 'ink', 'color' => '#223344' ) ) );
+$hovered     = $seed( $options, 'Which days?*', array( 'color' => 'rgb(34,51,68)', 'font_size' => '14px' ), array(), array( 'unsupported_selector:.caption:hover' ) );
 $saved_html = (string) preg_replace( '/<!--.*?-->/s', '', $grouped['markup'] );
 
 $checks = array(
@@ -56,6 +63,11 @@ $checks = array(
 	'the caption keeps its source type'                => 'mapped' === $styled['status'] && $caption( $styled['css'], '' ),
 	'the editor caption keeps its source type'         => $caption( $styled['editor'], ' > label' ),
 	'a caption without source facts gets no hook'      => ! str_contains( $grouped['markup'], 'label-1' ),
+	'the caption colour is its block setting'          => '#223344' === ( $label_attrs( $colored )['style']['color']['text'] ?? null ),
+	'a caption colour of the palette is its preset'    => 'ink' === ( $label_attrs( $preset )['textColor'] ?? null ) && ! isset( $label_attrs( $preset )['style'] ),
+	'neither stylesheet restates the caption colour'   => ! $css_color( $colored ) && ! $css_color( $preset ) && str_contains( $colored['css'], 'font-size:14px' ),
+	'a caption colour a state changes stays CSS'       => ! isset( $label_attrs( $hovered )['style'] ) && $css_color( $hovered ),
+	'the caption hook is stated once'                  => 1 === substr_count( $label_attrs( $colored )['className'] ?? '', 'label-1' ),
 	'a consent checkbox outside the group stays alone' => 1 === $singles( $grouped ) && str_contains( $grouped['markup'], 'I accept the terms' ),
 	'an unnamed fieldset keeps its checkboxes apart'   => $separate( $seed( $options, '' ), 4 ),
 	'mixed controls keep their own fields'             => $separate( $seed( '<label>City<input type="text" name="city"></label>' . $options ), 4 ),

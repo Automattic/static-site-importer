@@ -614,15 +614,20 @@ export const foldedRoutes = (captureRoot) => {
   }).map(({ url, canonicalUrl }) => ({ route: new URL(url).pathname, canonical: new URL(canonicalUrl).pathname }));
 };
 
-// Content saved twice and shown at disjoint widths (duplicated-content.mjs):
-// one blocker per route, counted by duplicate. A route whose source shipped
-// separate device documents carries that finding's signature, so triage can
-// route the duplicate to capture.
-export const duplicatedContentFindings = (duplicates, route, findings = []) => {
-  if (duplicates?.error) return [{ stage: 'editability', check: 'block_duplicated_content', measured: false, subject: 'duplicated_content', evidence: duplicates.error }];
-  if (!duplicates?.length) return [];
+// Report confirmed duplicates by owner. Route-level capture evidence is a
+// cross-reference, not proof that a particular duplicate came from capture.
+// Keys whose copies could not be matched are listed in the check's coverage:
+// a page's own text can repeat a template's, which is no gap in the check.
+export const duplicatedContentFindings = (result, route, findings = []) => {
+  const base = { stage: 'editability', check: 'block_duplicated_content', subject: 'duplicated_content' };
+  if (!result) return [];
+  if (result.error) return [{ ...base, measured: false, evidence: result.error }];
+  const { duplicates } = result;
   const device = findings.filter((f) => f.check === 'source_device_documents' && f.occurrences.some((o) => o.route == null || o.route === route)).map((f) => f.signature);
-  return [{ stage: 'editability', check: 'block_duplicated_content', owner_repo: 'blocks-engine', subject: 'duplicated_content', evidence: { count: duplicates.length, duplicates, ...(device.length ? { source_device_documents: device } : {}) } }];
+  return ['blocks-engine', compareClient.owner_repo].flatMap((owner_repo) => {
+    const owned = duplicates.filter((d) => d.copies.some((c) => c.capture_device_only) === (owner_repo === compareClient.owner_repo));
+    return owned.length ? [{ ...base, owner_repo, evidence: { count: owned.length, duplicates: owned, ...(device.length ? { source_device_documents: device } : {}) } }] : [];
+  });
 };
 
 // Compare exits 1 when it has findings, and also when it stops on SIGTERM: a
@@ -1078,7 +1083,10 @@ async function measureImport(args, getClient, freezeReference) {
       for (const finding of duplicatedContentFindings(duplicates, sourceRoute, [...findings.values()])) report({ ...finding, ...cell });
     }
     if (inspect) for (const finding of templateInvalidBlockFindings(pages)) report(finding);
-    if (inspect && pages.length && pages.every(({ duplicates }) => duplicates && !duplicates.error)) cover({ check: 'block_duplicated_content', status: 'measured' });
+    if (inspect && pages.length && pages.every(({ duplicates }) => duplicates && !duplicates.error)) {
+      const notJudged = pages.flatMap((page) => page.duplicates.unmeasured.map((key) => ({ route: page.route, ...key })));
+      cover({ check: 'block_duplicated_content', status: 'measured', ...(notJudged.length ? { not_judged: notJudged } : {}) });
+    }
     if (themeFailure) await runCheck({ stage: 'theme', check: 'theme_checks', subject: 'site_editor' }, 'editor', async (report, cover) => {
       await editorPages(...editorInputs, (finding) => report(withSourceRoute({ measurement: 'theme_checks', ...finding })), ...editorScope, { themeOnlyRoutes: themeFailure.routes });
       cover({ check: 'theme_checks', status: 'measured' });

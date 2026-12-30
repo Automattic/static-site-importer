@@ -391,8 +391,8 @@ $assert( '<main><h1>Bakery</h1><p>Fresh bread.</p></main>' === $large_html, 'lar
 // The class a dropped script gave the root at startup stays, so rules that need it still apply (blocks-engine#10443).
 foreach (
 	array(
-		'added at startup'      => array( '<html lang="en">', "document.documentElement.classList.add('js'); const b=1;", '<html class="js" lang="en">' ),
-		'beside its own class'  => array( '<html class="wide" lang="en">', 'const f=()=>{go()};document.documentElement.classList.add("js","ready")', '<html class="wide js ready" lang="en">' ),
+		'added at startup'      => array( '<html lang="en">', "document.documentElement.classList.add('js'); const b=1;", '<html class="js" data-blocks-engine-capture-script-class="js" lang="en">' ),
+		'beside its own class'  => array( '<html class="wide" lang="en">', 'const f=()=>{go()};document.documentElement.classList.add("js","ready")', '<html class="wide js ready" data-blocks-engine-capture-script-class="js ready" lang="en">' ),
 		'already there'         => array( '<html class="js">', "document.documentElement.classList.add('js')", '<html class="js">' ),
 		'added later'           => array( '<html lang="en">', "b.onclick=()=>{\ndocument.documentElement.classList.add('menu-open')}", '<html lang="en">' ),
 		'on the body'           => array( '<html lang="en">', "document.body.classList.add('enhanced')", '<html lang="en">', '<body class="enhanced">' ),
@@ -486,7 +486,7 @@ foreach (
 }
 $startup_hide = '.js .answer{display:none}';
 $startup_root = "document.documentElement.classList.add('js');";
-$assert( array( 'html class="js"', $startup_hide ) === $startup_pages( array( array( $startup_hide, $startup_main, $startup_root ) ) )[0], 'startup-class: rules for a class on the html tag stay' );
+$assert( array( 'html class="js" data-blocks-engine-capture-script-class="js"', $startup_hide ) === $startup_pages( array( array( $startup_hide, $startup_main, $startup_root ) ) )[0], 'startup-class: rules for a class on the html tag stay' );
 $assert( array( '', $startup_hide ) === $startup_pages( array( array( $startup_hide, $startup_main, $startup_body . "onload=()=>document.body.classList.toggle('js',false)" ) ) )[0], 'startup-class: a class a script takes away is not kept' );
 $startup_page = array( '', $startup_main, $startup_body );
 $assert( '.js nav{display:none}' === $startup_pages( array( $startup_page ), '.js nav{display:none}' . $startup_hide )[1], 'startup-class: a rule goes from a linked stylesheet' );

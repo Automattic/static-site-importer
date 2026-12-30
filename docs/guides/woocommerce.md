@@ -148,30 +148,4 @@ With an enabled usable test gateway and an enabled shipping method (excerpt):
 {"commerce":{"storefront":{"checkout_available":true,"payment_ready":true,"payment":{"api_available":true,"gateways":[{"id":"fixture","available":true,"enabled":true,"usable":true,"test_mode":true}],"ready":true,"inspection_failed":false},"missing_operator_configuration":[]}}}
 ```
 
-### Validation performed
-
-The readiness smoke uses minimal Woo API stand-ins, not a bootstrapped WooCommerce
-installation. It exercises the real conversion-report composition and JSON
-boundary for both readiness states, disabled/unusable gateways, provider errors,
-missing pages, shipping zone 0 and credential exclusion. Against main's receipt
-projection it fails with `conversion report exposes commerce.storefront`.
-
-Commands run successfully:
-
-```sh
-export STATIC_SITE_IMPORTER_WP_ROOT=/tmp/ssi-outcome-wordpress
-composer install --no-interaction --quiet && php tests/smoke-product-materializer.php
-php tests/smoke-woo-storefront-readiness.php
-node tools/run-test-manifest.mjs --check
-node tools/run-test-manifest.mjs
-homeboy --placement local review lint static-site-importer --path .
-```
-
-The product smoke's existing Woo mock needed the missing `update_meta_data()`
-method to satisfy the seeder's existing source-route metadata call. Its assertions
-are unchanged. An older local WordPress source fixture failed its existing
-backslash-escaping assertion; the commands above use a fixture implementing that
-Core serialization behavior. No unrelated tests were modified.
-
-AI disclosure: implemented and reviewed by AI model `cook-heavy` through Homeboy
-Cook, including the readiness projection, smoke fixture, and documentation.
+`php tests/smoke-woo-storefront-readiness.php` covers both readiness states with WooCommerce API stand-ins.
