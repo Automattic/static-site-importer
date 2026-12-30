@@ -992,6 +992,9 @@ class Static_Site_Importer_Form_Readable_Substitution {
 				$field = self::with_label_text_frame( $field, $block['form_field']['label'] );
 				$field = self::with_label_markup( $field, $block['form_field']['label'] );
 			}
+			if ( isset( $state->radio_groups['groups'][ $index ], self::group_caption_rows( $state )[ $index ] ) ) {
+				$field = self::with_group_caption_class( $field, self::group_caption_class( $state->scope, $index ) );
+			}
 			if ( 'core/button' === $field['name'] && preg_match_all( '/(?:^|\s)ssi-source-submit--(\S+)/', $field['attrs']['className'] ?? '', $source ) ) {
 				// The wrapper is the source button's box (with_source_box_submit_wrapper()).
 				$field['attrs']['className'] .= ' ' . implode( ' ', $source[1] );
@@ -1241,6 +1244,63 @@ class Static_Site_Importer_Form_Readable_Substitution {
 						),
 					),
 				),
+			);
+		}
+		return $result;
+	}
+
+	/**
+	 * The producer's captions of the choice groups that became one field, by
+	 * the group's first control.
+	 *
+	 * @return array<int,array<string,mixed>>
+	 */
+	private static function group_caption_rows( Static_Site_Importer_Form_Plan_State $state ): array {
+		return array_intersect_key( array_column( $state->form['presentation_graph']['group_captions'] ?? array(), null, 'index' ), $state->radio_groups['groups'] ?? array() );
+	}
+
+	/** The hook a choice group's provider caption carries for its source caption's presentation. */
+	private static function group_caption_class( string $scope, int $index ): string {
+		return Static_Site_Importer_Form_Presentation_Descriptor::presentation_node_class( $scope, $index, 'label' );
+	}
+
+	/** Add the caption hook to a choice field's label block. */
+	private static function with_group_caption_class( array $field, string $class_name ): array {
+		foreach ( $field['innerBlocks'] ?? array() as $key => $child ) {
+			if ( self::provider_markup( 'label' ) === ( $child['name'] ?? '' ) ) {
+				$field['innerBlocks'][ $key ]['attrs']['className'] = trim( ( $child['attrs']['className'] ?? '' ) . ' ' . $class_name );
+			}
+		}
+		return $field;
+	}
+
+	/**
+	 * Presentation of choice group captions: the source caption's own, on the
+	 * provider's caption of the group.
+	 *
+	 * The provider paints its legend itself, and drops the attributes a capture
+	 * swaps the source's classes by on another device, so the source rules
+	 * alone cannot be relied on to reach it.
+	 *
+	 * @param Static_Site_Importer_Form_Plan_State $state Plan state.
+	 * @return array{destinations:array<int,array<string,mixed>>,rows:array<int,array<string,mixed>>}
+	 */
+	public static function group_caption_presentation( Static_Site_Importer_Form_Plan_State $state ): array {
+		$result = array(
+			'destinations' => array(),
+			'rows'         => array(),
+		);
+		foreach ( self::group_caption_rows( $state ) as $index => $row ) {
+			$result['rows'][ $index ]         = array(
+				'styles'     => $row['styles'],
+				'provenance' => $row['provenance'],
+			);
+			$result['destinations'][ $index ] = array(
+				'part'       => 'label',
+				'role'       => 'group_caption',
+				'selector'   => '.' . $state->scope . ' .' . self::group_caption_class( $state->scope, $index ),
+				'properties' => array_keys( Static_Site_Importer_Form_Presentation_Overlay::presentation_property_keys() ),
+				'resets'     => array(),
 			);
 		}
 		return $result;

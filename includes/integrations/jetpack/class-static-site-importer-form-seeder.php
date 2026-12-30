@@ -521,6 +521,24 @@ class Static_Site_Importer_Form_Seeder {
 			array_values( array_filter( $presentation_form['presentation_graph']['control_containers'], static fn( array $container ): bool => ! isset( $radios['descriptors'][ $container['index'] ] ) ) ),
 			$radios['control_containers']
 		);
+		// The caption of a choice group that became one field takes its source presentation.
+		$group_captions = Static_Site_Importer_Form_Readable_Substitution::group_caption_presentation( $state );
+		foreach ( $group_captions['destinations'] as $index => $destination ) {
+			$descriptor                     = $state->presentation_descriptors[ $index ] ?? array(
+				'control_class'      => '',
+				'label_class'        => '',
+				'phone_destinations' => array(),
+				'destinations'       => array(),
+			);
+			$descriptor['has_presentation'] = true;
+			$descriptor['destinations'][]   = $destination;
+
+			$state->presentation_descriptors[ $index ]             = $descriptor;
+			$presentation_form['presentation_graph']['controls'][] = array(
+				'index'         => $index,
+				'group_caption' => $group_captions['rows'][ $index ],
+			);
+		}
 		$captions                        = Static_Site_Importer_Form_Readable_Substitution::handoff_caption_presentation( $state, $state->form['presentation_graph'] ?? array() );
 		$state->presentation_descriptors = array_replace( $state->presentation_descriptors, $captions['descriptors'] );
 		$presentation_form['presentation_graph']['controls'] = array_merge( $presentation_form['presentation_graph']['controls'], $captions['controls'] );
