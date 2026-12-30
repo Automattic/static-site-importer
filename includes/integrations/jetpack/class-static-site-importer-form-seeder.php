@@ -517,6 +517,7 @@ class Static_Site_Importer_Form_Seeder {
 			array_values( array_filter( $presentation_form['presentation_graph']['controls'], static fn( array $control ): bool => ! isset( $radios['descriptors'][ $control['index'] ] ) ) ),
 			$radios['controls']
 		);
+		$presentation_form['presentation_graph']['variants']           = array_merge( $presentation_form['presentation_graph']['variants'], $radios['variants'] );
 		$presentation_form['presentation_graph']['control_containers'] = array_merge(
 			array_values( array_filter( $presentation_form['presentation_graph']['control_containers'], static fn( array $container ): bool => ! isset( $radios['descriptors'][ $container['index'] ] ) ) ),
 			$radios['control_containers']
@@ -1314,12 +1315,13 @@ class Static_Site_Importer_Form_Seeder {
 	 * the control role reaches the option's native input and the label role the
 	 * option itself; the row that laid the radios out lays out the option list.
 	 *
-	 * @return array{descriptors:array<int,array<string,mixed>>,controls:array<int,array<string,mixed>>,control_containers:array<int,array<string,mixed>>}
+	 * @return array{descriptors:array<int,array<string,mixed>>,controls:array<int,array<string,mixed>>,variants:array<int,array<string,mixed>>,control_containers:array<int,array<string,mixed>>}
 	 */
 	private static function radio_group_presentation( Static_Site_Importer_Form_Plan_State $state ): array {
 		$out     = array(
 			'descriptors'        => array(),
 			'controls'           => array(),
+			'variants'           => array(),
 			'control_containers' => array(),
 		);
 		$rows    = array();
@@ -1331,7 +1333,11 @@ class Static_Site_Importer_Form_Seeder {
 			}
 		}
 		$checked = array();
+		$spaced  = array();
 		foreach ( $graph['variants'] ?? array() as $variant ) {
+			if ( 'label' === ( $variant['role'] ?? null ) && self::states_option_width( $variant['style_patch'] ) ) {
+				$spaced[ $variant['index'] ] = true;
+			}
 			if ( 'control' === ( $variant['role'] ?? null ) && 'checked' === ( $variant['condition']['state'] ?? null ) ) {
 				$checked[ $variant['index'] ] = true;
 			}
@@ -1348,9 +1354,23 @@ class Static_Site_Importer_Form_Seeder {
 		);
 		foreach ( $state->radio_option_groups as $group ) {
 			$first     = $group['controls'][0];
-			$list      = null === $group['row'] ? null : Static_Site_Importer_Form_Readable_Substitution::choice_row_presentation( $state, $layouts[ $group['row'] ] ?? null, $group['row'] );
+			$source    = null === $group['row'] ? null : self::radio_control_row( $state->form, $group['controls'] );
+			$list      = null === $group['row'] ? null : Static_Site_Importer_Form_Readable_Substitution::choice_row_presentation( $state, $layouts[ $group['row'] ] ?? null, $group['row'], $source );
 			$box       = null === ( $group['fieldset'] ?? null ) ? array() : self::radio_fieldset_box( $state->form, $group['fieldset'] );
 			$container = array_merge( null === $list ? array() : $list['styles'], $box );
+			foreach ( null === $source || null === $list ? array() : $graph['variants'] ?? array() as $variant ) {
+				$patch = 'control_row' === ( $variant['role'] ?? null ) && $source['index'] === $variant['index'] ? array_intersect_key( $variant['style_patch'], array_flip( $list['destination']['properties'] ) ) : array();
+				if ( array() !== $patch ) {
+					$out['variants'][] = array_merge(
+						$variant,
+						array(
+							'index'       => $first,
+							'role'        => 'control_container',
+							'style_patch' => $patch,
+						)
+					);
+				}
+			}
 			if ( array() !== $container ) {
 				$out['control_containers'][]  = array(
 					'index'  => $first,
@@ -1411,8 +1431,12 @@ class Static_Site_Importer_Form_Seeder {
 					);
 				}
 			}
+			$inline = null === $source ? array() : self::inline_option_resets( $source );
 			foreach ( $group['controls'] as $index ) {
 				$row = array_intersect_key( $rows[ $index ] ?? array(), array_flip( array( 'index', 'control', 'label' ) ) );
+				if ( array() !== $inline && ! isset( $row['label'] ) ) {
+					$row = array( 'index' => $index ) + $row + array( 'label' => array( 'styles' => array() ) );
+				}
 				if ( ! isset( $row['control'] ) && ! isset( $row['label'] ) ) {
 					continue;
 				}
@@ -1461,16 +1485,22 @@ class Static_Site_Importer_Form_Seeder {
 					);
 				}
 				if ( isset( $row['label'] ) ) {
+					$editor_display = match ( $row['label']['styles']['display'] ?? null ) {
+						'block'                  => 'flex',
+						'inline', 'inline-block' => 'inline-flex',
+						default                  => null,
+					};
 					$out['descriptors'][ $index ]['destinations'][] = array(
 						'part'       => 'radio_option',
 						'role'       => 'label',
 						'selector'   => '.' . $state->scope . ' .' . $hook,
 						'properties' => array_values( array_diff( $properties, Static_Site_Importer_Form_Presentation_Overlay::choice_paint_property_keys() ) ),
 						// The provider bolds every label; the source option inherits its weight.
-						'resets'     => array( 'font-weight' => 'inherit' ),
+						'resets'     => array( 'font-weight' => 'inherit' ) + ( isset( $spaced[ $index ] ) || self::states_option_width( $row['label']['styles'] ) ? array_diff_key( $inline, array( 'margin-inline-end' => true ) ) : $inline ),
 						'priority'   => 'important',
-						// The editor option is the option block, which carries the same class.
-						'editor'     => array( 'selector' => '{scope} .' . $hook ),
+						// The editor option is the option block, which carries the same class. Its
+						// caption is a block, which only a flex box sets beside the input.
+						'editor'     => array( 'selector' => '{scope} .' . $hook ) + ( null === $editor_display ? array() : array( 'forced' => array( 'display' => $editor_display ) ) ),
 					);
 				}
 				$out['controls'][] = $row;
@@ -1566,7 +1596,11 @@ class Static_Site_Importer_Form_Seeder {
 	 */
 	private static function radio_group_row( array $form, array $members ): ?string {
 		$parents = array();
-		foreach ( $form['layout_graph']['nodes'] ?? array() as $node ) {
+		// The layout graph leaves out elements with no layout of their own. The
+		// topology names every one by the same id, but only a row the producer
+		// reports is known to set its choices side by side.
+		$graph = null === self::radio_control_row( $form, $members ) ? 'layout_graph' : 'control_topology';
+		foreach ( $form[ $graph ]['nodes'] ?? array() as $node ) {
 			if ( is_array( $node ) && is_string( $node['id'] ?? null ) ) {
 				$parents[ $node['id'] ] = is_string( $node['parent'] ?? null ) ? $node['parent'] : null;
 			}
@@ -1585,6 +1619,81 @@ class Static_Site_Importer_Form_Seeder {
 			$shared = null === $shared ? $chain : array_values( array_intersect( $shared, $chain ) );
 		}
 		return is_array( $shared ) && isset( $shared[0] ) && 'form' !== $shared[0] ? $shared[0] : null;
+	}
+
+	/**
+	 * The source row the producer reports around exactly a group's radios, when
+	 * it can set them side by side. A stacked row is the provider's own default,
+	 * and stays so where the source can stack the choices under a condition the
+	 * overlay cannot state.
+	 *
+	 * @param array<string,mixed> $form    Producer form.
+	 * @param array<int,int>      $members Source radio control indexes.
+	 * @return array<string,mixed>|null
+	 */
+	private static function radio_control_row( array $form, array $members ): ?array {
+		foreach ( $form['presentation_graph']['control_rows'] ?? array() as $row ) {
+			if ( array_column( $row['members'], 'index' ) === $members ) {
+				return 'stacked' === ( $row['flow'] ?? null ) || self::row_loses_a_layout( $form['presentation_graph']['variants'] ?? array(), $row['index'], $members ) ? null : $row;
+			}
+		}
+		return null;
+	}
+
+	/**
+	 * Whether the overlay drops a conditional fact that decides if a source row's
+	 * choices share a line: any the producer reports for the row or its items, or
+	 * a display that takes a choice off the line.
+	 *
+	 * @param array<int,array<string,mixed>> $variants Conditional facts.
+	 * @param int                            $row      Source row index.
+	 * @param array<int,int>                 $members  Source radio control indexes.
+	 */
+	private static function row_loses_a_layout( array $variants, int $row, array $members ): bool {
+		foreach ( $variants as $variant ) {
+			$applies = match ( $variant['role'] ?? null ) {
+				'control_row', 'control_row_item' => $row === $variant['index'],
+				'label', 'control'                => in_array( $variant['index'], $members, true ) && ! str_starts_with( (string) ( $variant['style_patch']['display'] ?? 'inline' ), 'inline' ),
+				default                           => false,
+			};
+			if ( $applies && ! Static_Site_Importer_Form_Presentation_Overlay::emits_condition( $variant['condition'] ?? null ) ) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/**
+	 * Whether a source choice states its own width or margins, which an added
+	 * space between two choices would break.
+	 *
+	 * @param array<string,mixed> $styles Label facts.
+	 */
+	private static function states_option_width( array $styles ): bool {
+		return array() !== preg_grep( '/^(?:margin|width|min_width)/', array_keys( $styles ) );
+	}
+
+	/**
+	 * The provider makes each option a box on a line of its own. An inline
+	 * source choice shares its line; the option keeps arranging its own input and
+	 * caption. The provider's markup drops the space between two inline choices,
+	 * so it is stated here, except where the source sizes or spaces the choice
+	 * itself (see the caller).
+	 *
+	 * @param array<string,mixed> $row Source row (radio_control_row()).
+	 * @return array<string,string>
+	 */
+	private static function inline_option_resets( array $row ): array {
+		if ( ! isset( $row['flow'] ) ) {
+			// A flex or grid row makes its choices boxes. Where a width drops
+			// that layout, a label or input is inline again.
+			foreach ( $row['members'] as $member ) {
+				if ( 1 !== preg_match( '/(?:^| > )(?:label|input)(?::[^ >]*)?$/D', $member['source_selector'] ) ) {
+					return array();
+				}
+			}
+		}
+		return array( 'display' => 'inline-flex' ) + ( isset( $row['flow'] ) ? array( 'margin-inline-end' => '0.25em' ) : array() );
 	}
 
 	/**

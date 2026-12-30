@@ -58,6 +58,7 @@ final class Static_Site_Importer_Quality_Gates {
 		'core_html_block'                     => 'error',
 		'freeform_block'                      => 'error',
 		'page_compile_omitted'                => 'error',
+		Static_Site_Importer_Diagnostic_Loss_Classes::OVERLAPPING_PROVIDER_BINDING => 'error',
 		'dropped_artifact_files'              => 'error',
 		'empty_asset'                         => 'error',
 		'unsafe_inline_svg'                   => 'error',
@@ -112,6 +113,7 @@ final class Static_Site_Importer_Quality_Gates {
 		$quality['unsafe_layout_constraint_count']          = count( array_filter( $report['diagnostics'] ?? array(), static fn( $diagnostic ): bool => is_array( $diagnostic ) && Static_Site_Importer_Report_Diagnostics::UNSAFE_LAYOUT_CONSTRAINT_TYPE === ( $diagnostic['type'] ?? '' ) ) );
 		$quality['omitted_file_count']                      = self::omitted_file_count( $report['diagnostics'] ?? array() );
 		$quality['omitted_page_count']                      = count( Static_Site_Importer_Diagnostic_Loss_Classes::omitted_page_paths( $report['diagnostics'] ?? array() ) );
+		$quality['overlapping_provider_binding_count']      = count( array_filter( $report['diagnostics'] ?? array(), static fn( $diagnostic ): bool => Static_Site_Importer_Diagnostic_Loss_Classes::OVERLAPPING_PROVIDER_BINDING === ( $diagnostic['code'] ?? '' ) ) );
 		$quality['visual_parity_failure_count']             = count(
 			array_filter(
 				$report['diagnostics'] ?? array(),
@@ -180,6 +182,9 @@ final class Static_Site_Importer_Quality_Gates {
 		// caller explicitly accepts a partial site (allow_omitted_pages).
 		if ( $quality['omitted_page_count'] > 0 && empty( $args['allow_omitted_pages'] ) ) {
 			$reasons[] = self::OMITTED_PAGE_FAILURE_REASON;
+		}
+		if ( $quality['overlapping_provider_binding_count'] > 0 ) {
+			$reasons[] = Static_Site_Importer_Diagnostic_Loss_Classes::OVERLAPPING_PROVIDER_BINDING;
 		}
 		if ( ( $quality['visual_parity_failure_count'] ?? 0 ) > 0 ) {
 			$reasons[] = Static_Site_Importer_Visual_Parity_Oracle::FAILURE_REASON;
@@ -293,6 +298,7 @@ final class Static_Site_Importer_Quality_Gates {
 			'unsafe_layout_constraint_count'          => 0,
 			'omitted_file_count'                      => 0,
 			'omitted_page_count'                      => 0,
+			'overlapping_provider_binding_count'      => 0,
 			'visual_parity_failure_count'             => 0,
 			'failure_reasons'                         => array(),
 			'quality_errors'                          => array(),
@@ -1373,6 +1379,11 @@ final class Static_Site_Importer_Quality_Gates {
 					Static_Site_Importer_Diagnostic_Loss_Classes::omitted_pages( $diagnostics )
 				)
 			)
+		);
+
+		$refs['overlapping_provider_binding_count'] = array_column(
+			array_filter( $diagnostics, static fn( array $diagnostic ): bool => Static_Site_Importer_Diagnostic_Loss_Classes::OVERLAPPING_PROVIDER_BINDING === ( $diagnostic['code'] ?? '' ) ),
+			'id'
 		);
 
 		// Compiler diagnostics have codes, not fallback types. Join references to
