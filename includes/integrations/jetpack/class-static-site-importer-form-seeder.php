@@ -1257,6 +1257,7 @@ class Static_Site_Importer_Form_Seeder {
 			}
 			foreach ( $inner['innerBlocks'] as $position => &$option ) {
 				$option['attrs']['className'] = Static_Site_Importer_Form_Presentation_Descriptor::presentation_node_class( $state->scope, $members[ $position ], 'option' );
+				$option['attrs']              = self::with_native_caption_color( $state, $members[ $position ], $state->form['controls'][ $members[ $position ] ] ?? array(), $option['attrs'] );
 			}
 			unset( $option );
 			$state->radio_option_groups[] = array(
@@ -1697,27 +1698,40 @@ class Static_Site_Importer_Form_Seeder {
 	}
 
 	/**
-	 * Save a visible field label's unconditional colour on its `jetpack/label`
-	 * block, so the editor's colour control owns it, and record that the
-	 * overlay no longer states it (Form_Presentation::native_text_color()).
+	 * Save a visible field caption's unconditional colour on the block that
+	 * shows it: the field's `jetpack/label`, or a standalone checkbox's
+	 * `jetpack/option`.
 	 *
 	 * @param array<string,mixed> $field_block Provider field block.
 	 * @return array<string,mixed>
 	 */
 	private static function with_native_label_color( Static_Site_Importer_Form_Plan_State $state, int $control_index, array $control, array $field_block ): array {
+		foreach ( $field_block['innerBlocks'] ?? array() as $offset => $inner_block ) {
+			if ( ! in_array( $inner_block['name'] ?? '', array( 'jetpack/label', 'jetpack/option' ), true ) || false === ( $inner_block['attrs']['metadata']['blockVisibility'] ?? null ) ) {
+				continue;
+			}
+			$field_block['innerBlocks'][ $offset ]['attrs'] = self::with_native_caption_color( $state, $control_index, $control, $inner_block['attrs'] ?? array() );
+		}
+		return $field_block;
+	}
+
+	/**
+	 * Save a source label's unconditional colour on the provider block that
+	 * shows its text, so the editor's colour control owns it, and record that
+	 * the overlay no longer states it (Form_Presentation::native_text_color()).
+	 *
+	 * @param array<string,mixed> $control Source control the label names.
+	 * @param array<string,mixed> $attrs   Provider block attributes.
+	 * @return array<string,mixed>
+	 */
+	private static function with_native_caption_color( Static_Site_Importer_Form_Plan_State $state, int $control_index, array $control, array $attrs ): array {
 		$tokens = preg_split( '/\s+/', trim( (string) ( is_scalar( $control['label_class'] ?? null ) ? $control['label_class'] : '' ) ) );
 		$color  = Static_Site_Importer_Form_Presentation::native_text_color( is_array( $state->form['presentation_graph'] ?? null ) ? $state->form['presentation_graph'] : array(), $control_index, 'label', false === $tokens ? array() : $tokens );
 		if ( null === $color ) {
-			return $field_block;
+			return $attrs;
 		}
-		foreach ( $field_block['innerBlocks'] ?? array() as $offset => $inner_block ) {
-			if ( 'jetpack/label' !== ( $inner_block['name'] ?? '' ) || false === ( $inner_block['attrs']['metadata']['blockVisibility'] ?? null ) ) {
-				continue;
-			}
-			$field_block['innerBlocks'][ $offset ]['attrs'] = self::with_text_color( $state, $inner_block['attrs'] ?? array(), $color );
-			$state->native_text_colors[ $control_index ][]  = 'label';
-		}
-		return $field_block;
+		$state->native_text_colors[ $control_index ][] = 'label';
+		return self::with_text_color( $state, $attrs, $color );
 	}
 
 	/**
@@ -1822,7 +1836,9 @@ class Static_Site_Importer_Form_Seeder {
 			unset( $inner_block );
 			$field_block = self::with_native_phone_color( $state, $control_index, $field_block );
 		}
-		if ( ! $choice_box && ! isset( $control['radio_members'] ) && ! Static_Site_Importer_Form_Presentation_Descriptor::source_label_wraps_control( $state->form, $control_index ) ) {
+		// A standalone checkbox's option states its own caption even when the
+		// source label wraps the input.
+		if ( 'jetpack/field-checkbox' === $field_block['name'] || ( ! $choice_box && ! isset( $control['radio_members'] ) && ! Static_Site_Importer_Form_Presentation_Descriptor::source_label_wraps_control( $state->form, $control_index ) ) ) {
 			$field_block = self::with_native_label_color( $state, $control_index, $control, $field_block );
 		}
 		foreach ( $field_block['losses'] ?? array() as $loss ) {
