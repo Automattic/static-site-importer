@@ -2117,7 +2117,8 @@ its merged fix (until then it is `awaiting_release`).
   `<label for>` as a paragraph that the editor shows as `<p>` and the front end
   publishes as `<label>`, and Jetpack shows a choice group's caption as a
   `<label>` in the editor and a `<legend>` on the front end, with the same text
-  the visitor reads. It skips form controls inside
+  the visitor reads. An image's inherited font is not compared, because an
+  image never paints it. It skips form controls inside
   a WordPress `Placeholder`, the settings form a block without visible output
   (a Jetpack hidden field) draws in the canvas.
 - The editor smoke test covers each check once, on one known-good and one
