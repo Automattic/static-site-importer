@@ -18,7 +18,7 @@ import { readCaptureHtml } from './capture-includes.mjs';
 import { CAPTURE_ORIGIN, serveCapture } from './capture-pages.mjs';
 import { DEVICES } from './captured-popups.mjs';
 import { capturedComponents, EVIDENCE, holdPage, scrollThrough } from './captured-tabs.mjs';
-import { compareLooks, readLook, readPng, settleLook } from './exact-look.mjs';
+import { compareLooks, readLook, readPng, settleLook, showsAsLive } from './exact-look.mjs';
 import { routeDocument } from './lib.mjs';
 import { NAVIGATION_TIMEOUT_MS } from './navigation.mjs';
 import { wordpressRunner } from './wordpress.mjs';
@@ -87,32 +87,51 @@ const shotName = (...parts) => parts.join('-').replace(/%[0-9a-f]{2}/gi, '').rep
 
 // Each captured page against its imported one. `importedRoutes` maps a source
 // route to the route that serves it. `shots` is a directory for the pictures of
-// both sides of every page and width that differs.
-export async function exactVisual({ wpUrl, captureRoot, routes, importedRoutes = new Map(), widths = WIDTHS, concurrency = 4, shots = null }) {
-  const check = 'exact_visual', remaining = [], unmeasured = [];
+// both sides of every page and width that differs. A capture holds no state a
+// script gives the page, such as how far a row is scrolled. With `liveUrl`, what
+// the import shows just as the live page does is therefore the capture's loss,
+// not a difference, and is listed in `captureLosses` instead.
+export async function exactVisual({ wpUrl, captureRoot, routes, importedRoutes = new Map(), widths = WIDTHS, liveUrl = null, concurrency = 4, shots = null }) {
+  const check = 'exact_visual', remaining = [], unmeasured = [], captureLosses = [];
   const { website, documents } = captureDocuments(captureRoot, routes);
   const browser = await launch();
-  const lookAt = async (url, width, prepare) => {
+  const lookAt = async (url, width, prepare, patience = 0) => {
     const context = await browser.newContext(contextAt(width));
     try {
       await prepare?.(context);
       const page = await context.newPage();
       await open(page, url);
+      await page.waitForTimeout(patience);
       await page.evaluate(scrollThrough);
       const broken = await page.evaluate(settleLook);
       const look = await page.evaluate(readLook, {});
       return { ...look, broken, png: readPng(await page.screenshot({ fullPage: true, animations: 'disabled' })) };
     } finally { await context.close(); }
   };
+  // The entries the live page denies. Its scripts can take a while to start, so
+  // what is left is looked at once more. A page that does not load denies none,
+  // and neither does the absence of something the capture shows.
+  const deniedByLive = async (entries, [reference, imported], sourceRoute, width) => {
+    const denied = new Set();
+    for (const patience of liveUrl ? [5_000, 10_000] : []) {
+      const open = entries.filter((entry) => !denied.has(entry) && !entry.kind.endsWith('_missing'));
+      if (!open.length) break;
+      const live = await lookAt(new URL(sourceRoute, liveUrl).href, width, null, patience).catch(() => null);
+      if (live) for (const entry of open) if (showsAsLive(reference, imported, live, entry)) denied.add(entry);
+    }
+    return denied;
+  };
   try {
     await pool(routes.flatMap((route) => widths.map((width) => ({ sourceRoute: route, width }))), concurrency, async ({ sourceRoute, width }) => {
       const route = importedRoutes.get(sourceRoute) ?? sourceRoute, where = { route, width };
       if (!documents.has(sourceRoute)) { unmeasured.push({ check, ...where, subject: 'page', reason: 'no_captured_page' }); return; }
       try {
-        const { entries, unstable, looks } = await lastingDifferences(
+        const { entries: differences, unstable, looks } = await lastingDifferences(
           () => lookAt(CAPTURE_ORIGIN + sourceRoute, width, (context) => serveCapture(context, website, documents)),
           () => lookAt(new URL(route, wpUrl).href, width),
         );
+        const denied = await deniedByLive(differences, looks, sourceRoute, width), entries = differences.filter((entry) => !denied.has(entry));
+        captureLosses.push(...[...denied].map((entry) => publish(check, entry, where)));
         if (looks[0].width !== looks[1].width) remaining.push({ check, ...where, subject: 'page width', evidence: { kind: 'page_width', source: looks[0].width, imported: looks[1].width } });
         remaining.push(...entries.map((entry) => publish(check, entry, where)));
         unmeasured.push(...unstable.map(({ entry, reason }) => ({ ...publish(check, entry, where), reason })));
@@ -121,7 +140,7 @@ export async function exactVisual({ wpUrl, captureRoot, routes, importedRoutes =
       } catch (error) { unmeasured.push({ check, ...where, subject: 'page', reason: reasonOf(error) }); }
     });
   } finally { await browser.close(); }
-  return inOrder({ remaining, unmeasured }, routes.map((route) => importedRoutes.get(route) ?? route));
+  return inOrder({ remaining, unmeasured, ...(liveUrl ? { captureLosses } : {}) }, routes.map((route) => importedRoutes.get(route) ?? route));
 }
 
 const inOrder = (result, routes) => Object.fromEntries(Object.entries(result).map(([key, list]) => [key, list.sort((a, b) => routes.indexOf(a.route) - routes.indexOf(b.route) || a.width - b.width)]));

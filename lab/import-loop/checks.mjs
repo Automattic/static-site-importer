@@ -1140,12 +1140,12 @@ async function measureImport(args, getClient, freezeReference) {
   mark = Date.now();
   // Measured for `solved` only (solved.mjs): never a finding. A failure is
   // tried once more, as the checks above are, and then listed as unmeasured.
-  const forSolved = { remaining: [], unmeasured: [], measured: [] };
+  const forSolved = { remaining: [], unmeasured: [], measured: [] }, captureLosses = [];
   const served = { wpUrl: args['wp-url'], captureRoot, importedRoutes };
   const wordpress = { site: args.site, wpCli: args['wp-cli'] };
   for (const [check, measure] of [
     ['content_stored_per_device', (selected) => contentStoredPerDevice({ ...served, ...wordpress, routes: selected })],
-    ['exact_visual', (selected) => exactVisual({ ...served, routes: selected })],
+    ['exact_visual', (selected) => exactVisual({ ...served, routes: selected, liveUrl: args.url })],
     ['open_state_visual', (selected) => openStateVisual({ ...served, routes: selected, routeForUrl, liveUrl: args.url })],
     ['editor_visual', (selected) => editorVisual({ ...served, ...wordpress, routes: selected })],
   ]) {
@@ -1153,7 +1153,8 @@ async function measureImport(args, getClient, freezeReference) {
     if (!selected.length) continue;
     mark = Date.now();
     try {
-      const { remaining, unmeasured } = await measure(selected).catch(() => measure(selected));
+      const { remaining, unmeasured, captureLosses: lost = [] } = await measure(selected).catch(() => measure(selected));
+      captureLosses.push(...lost);
       forSolved.remaining.push(...remaining);
       forSolved.unmeasured.push(...unmeasured);
       forSolved.measured.push(check);
@@ -1172,7 +1173,7 @@ async function measureImport(args, getClient, freezeReference) {
 
   // `host`: pixel scores are comparable only between evaluations on one host;
   // an acceptance gate elsewhere re-measures its base beside the candidate.
-  let result = { timings_ms: timings, ...(retries.length ? { check_attempts: checkAttempts } : {}), authoring_parity_evidence: authoring, editor_not_applicable: editorNotApplicable, purchase_flow_evidence: purchase, schema: 'import-loop/findings/v2', capture_digest: captureDigest, rendered_digests: renderedDigests, host: os.hostname(), url: args.url, site: args.site, wp_url: args['wp-url'], routes: [...new Set([...routes, ...visualRoutes])], derived_routes: derivedPages, widths: WIDTHS, import_report: reportFile, performance, verdict: measuredList.some((f) => f.severity === 'blocker') ? 'findings' : 'accepted', solved: null, findings: measuredList, coverage, visual, parity_command: compareCommand, compare_routes: compareRoutes, served_digests: servedDigests };
+  let result = { timings_ms: timings, ...(retries.length ? { check_attempts: checkAttempts } : {}), authoring_parity_evidence: authoring, editor_not_applicable: editorNotApplicable, purchase_flow_evidence: purchase, schema: 'import-loop/findings/v2', capture_digest: captureDigest, rendered_digests: renderedDigests, host: os.hostname(), url: args.url, site: args.site, wp_url: args['wp-url'], routes: [...new Set([...routes, ...visualRoutes])], derived_routes: derivedPages, widths: WIDTHS, import_report: reportFile, performance, verdict: measuredList.some((f) => f.severity === 'blocker') ? 'findings' : 'accepted', solved: null, capture_losses: captureLosses, findings: measuredList, coverage, visual, parity_command: compareCommand, compare_routes: compareRoutes, served_digests: servedDigests };
   // A scoped evaluation knows nothing of the pages and checks it left out.
   if (scope && !args.inherit) forSolved.unmeasured.push({ check: 'evaluation', evidence: 'only the selected routes and checks were measured' });
   result.solved = solvedResult(measuredList, { ...forSolved, coverage });

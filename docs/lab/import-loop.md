@@ -2137,8 +2137,9 @@ measures how far it still is from a 1:1 clone, for `solved`. It changes neither
 `findings` nor `accepted`. Each function returns `{ remaining, unmeasured }`, with entries
 `{ check, route, width, subject, evidence }` and a `reason` on the unmeasured:
 
-- `exactVisual({ wpUrl, captureRoot, routes, importedRoutes, widths })`
+- `exactVisual({ wpUrl, captureRoot, routes, importedRoutes, widths, liveUrl })`
   (`exact_visual`): the served capture against the import at 390, 768 and 1440.
+  With `liveUrl`, a difference is checked on the live page before it counts.
 - `openStateVisual({ …, routeForUrl, liveUrl })` (`open_state_visual`): each
   recorded control pressed on both sides, and the opened looks compared. With
   `liveUrl` the source is the live page first, then the capture. It never
@@ -2158,8 +2159,15 @@ are allowed: one pixel of position, one level of a color channel, an eighth of
 the local contrast (picture scaling), and a hundredth of the area of a picture
 with the same bytes, size and fit.
 
-`exactVisual` compares with the capture. What the capture lost is reported as a
-difference even where the import looks like the live page.
+A capture holds no state that a script gives the page: how far a row is scrolled,
+or a control that shows only while there is more to scroll. So `exactVisual`
+loads the live page wherever the import differs from the capture. A difference
+whose place paints the same on the import and the live page is the capture's loss.
+It is listed in `captureLosses` (`capture_losses` in `findings.json`), not in
+`remaining` or `unmeasured`. The difference stays when the live page does not
+load or when the import lacks something the capture shows: a page that is still
+loading looks like that too. For the same reason an empty place counts only when
+the words the capture has there stand elsewhere, at one place on both.
 
 Limits: Chromium only; animations are compared at rest; an icon or picture that
 is hidden behind something else in an open state is not compared; a large box of

@@ -222,6 +222,24 @@ function unlike(a, b, { x, y, w, h }, offsets, slack, ink = null) {
   return best;
 }
 
+// Whether the import shows the live page's look where an entry of
+// compareLooks(reference, imported) lies. An empty place looks the same on a
+// page that has not finished loading, so it counts only when the words the
+// reference has there stand at one other place on both.
+export function showsAsLive(reference, imported, live, { rects, importedRects }) {
+  const places = [...rects, ...importedRects], [a, b] = [imported.png, live.png];
+  if (!places.length || places.some((rect) => unlike(a, b, rect, [[0, 0]], LEVEL) || unlike(b, a, rect, [[0, 0]], LEVEL))) return false;
+  const painted = ({ x, y, w, h }) => {
+    const left = Math.max(0, Math.floor(x)), top = Math.max(0, Math.floor(y)), right = Math.min(a.width, Math.ceil(x + w)), bottom = Math.min(a.height, Math.ceil(y + h));
+    for (let py = top; py < bottom; py++) for (let px = left; px < right; px++) for (let c = 0; c < 3; c++) if (a.data[(py * a.width + px) * 4 + c] !== a.data[(top * a.width + left) * 4 + c]) return true;
+    return false;
+  };
+  if (places.some(painted)) return true;
+  const there = reference.words.filter((word) => rects.some((rect) => word.rect.x < rect.x + rect.w && rect.x < word.rect.x + word.rect.w && word.rect.y < rect.y + rect.h && rect.y < word.rect.y + word.rect.h));
+  const at = (look, { text }) => look.words.filter((word) => word.text === text).map((word) => word.rect);
+  return there.length > 0 && there.every((word) => at(imported, word).some((one) => at(live, word).some((two) => ['x', 'y', 'w', 'h'].every((key) => near(one[key], two[key])))));
+}
+
 // Pairs of indexes of the longest common sequence of two lists of strings.
 function commonSequence(a, b) {
   let start = 0, endA = a.length, endB = b.length;

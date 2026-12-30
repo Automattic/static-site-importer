@@ -4,6 +4,8 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { PNG } from 'pngjs';
+import { showsAsLive } from '../exact-look.mjs';
 import { editorVisual, exactVisual, openStateVisual } from '../exact-match.mjs';
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'exact-match-'));
@@ -47,6 +49,54 @@ test('the front end is compared exactly, one entry per cause', async (t) => {
   ]);
   assert.deepEqual(remaining[0].evidence.moved, { x: 0, y: 2 });
   assert.deepEqual([remaining[2].evidence.source, remaining[2].evidence.imported], [{ color: '34,68,102,255' }, { color: '170,34,34,255' }]);
+});
+
+// A row that scrolls sideways. On the live page a script opens it on the current
+// item a while after the page loads, and shows a control over its end.
+const strip = ({ left = 0, control = false, delay = 0, color = '#224466' } = {}) => `<!doctype html><html><head><meta charset="utf-8"><style>
+body{margin:0;font:16px/24px sans-serif;color:#222} nav{position:relative;width:300px;margin:20px} ul{display:flex;gap:8px;margin:0;padding:0;list-style:none;overflow-x:auto;scrollbar-width:none}
+li{flex:none;padding:9px 12px} li:nth-child(4){background:#e8dcc8} svg{position:absolute;right:4px;top:13px} h1{margin:20px;color:${color}}
+</style></head><body><nav><ul>${['Home', 'Spring planting', 'Workshops', 'About the garden', 'Contact'].map((name) => `<li>${name}</li>`).join('')}</ul><svg width="16" height="16" hidden style="display:none"><path d="M4 2l8 6-8 6z"/></svg></nav><h1>Garden notes</h1>
+<script>setTimeout(()=>{document.querySelector('ul').scrollLeft=${left};if(${control})document.querySelector('svg').style.display='block'},${delay});</script></body></html>`;
+
+test('what the capture lost and the import shows as the live page does is no difference', async (t) => {
+  const imported = strip({ left: 150, control: true });
+  const options = await site(t, { '/kept/': imported, '/recolored/': strip({ left: 150, control: true, color: '#aa2222' }), '/moved/': strip({ left: 90, control: true }) });
+  for (const route of options.routes) fs.writeFileSync(path.join(options.captureRoot, 'website', route, 'index.html'), strip());
+  const live = http.createServer((request, response) => { response.writeHead(200, { 'content-type': 'text/html' }).end(strip({ left: 150, control: true, delay: 3_000 })); });
+  await new Promise((resolve) => live.listen(0, '127.0.0.1', resolve));
+  t.after(() => live.close());
+  const against = await exactVisual({ ...options, widths: [390] });
+  assert.deepEqual([...new Set(against.remaining.map(({ route }) => route))], options.routes);
+  const kinds = new Set(against.remaining.filter(({ route }) => route === '/kept/').map(({ evidence }) => evidence.kind));
+  for (const kind of ['image_extra', 'text_out_of_view', 'box_extra']) assert.ok(kinds.has(kind), kind);
+  const { remaining, unmeasured, captureLosses } = await exactVisual({ ...options, widths: [390], liveUrl: `http://127.0.0.1:${live.address().port}` });
+  assert.deepEqual(unmeasured, []);
+  assert.deepEqual(remaining.filter(({ route }) => route === '/kept/'), []);
+  assert.deepEqual(remaining.filter(({ route }) => route === '/recolored/').map(({ subject, evidence }) => [subject, evidence.kind]), [['Garden notes', 'text_style']]);
+  // Scrolled, but not to where the live page is.
+  assert.ok(remaining.some(({ route, evidence }) => route === '/moved/' && evidence.kind === 'text_out_of_view'));
+  assert.deepEqual(new Set(captureLosses.filter(({ route }) => route === '/kept/').map(({ evidence }) => evidence.kind)), kinds);
+});
+
+test('an empty place is as on the live page only where its text went to one place on both', () => {
+  // Where a row ends on the capture it cuts an item that a scrolled row shows whole.
+  const look = (x) => ({ png: new PNG({ width: 80, height: 40 }), words: x === null ? [] : [{ text: 'Workshops', rect: { x, y: 10, w: 40, h: 16 } }] });
+  const entry = { rects: [{ x: 64, y: 8, w: 8, h: 16 }], importedRects: [] };
+  assert.equal(showsAsLive(look(56), look(4), look(4), entry), true);
+  assert.equal(showsAsLive(look(56), look(4), look(20), entry), false);
+  assert.equal(showsAsLive(look(56), look(4), look(null), entry), false);
+  assert.equal(showsAsLive(look(56), look(null), look(null), entry), false);
+});
+
+test('what the import lacks stays a difference while the live page has not shown it', async (t) => {
+  const options = await site(t, { '/icon/': strip() });
+  fs.writeFileSync(path.join(options.captureRoot, 'website/icon/index.html'), strip({ control: true }));
+  const live = http.createServer((request, response) => { response.writeHead(200, { 'content-type': 'text/html' }).end(strip()); });
+  await new Promise((resolve) => live.listen(0, '127.0.0.1', resolve));
+  t.after(() => live.close());
+  const { remaining } = await exactVisual({ ...options, widths: [390], liveUrl: `http://127.0.0.1:${live.address().port}` });
+  assert.deepEqual(remaining.map(({ evidence }) => evidence.kind), ['image_missing']);
 });
 
 test('an icon that differs only when open is an open state difference', async (t) => {
