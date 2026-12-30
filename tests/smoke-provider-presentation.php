@@ -213,7 +213,7 @@ namespace {
 		\Static_Site_Importer_Product_Grid_Runtime::enqueue_layout();
 		if ( 'source page' === $label ) {
 			// Later layers win, so a source that layers its own rules needs WooCommerce's layer named first.
-			$assert( '@layer woocommerce;' === ( $GLOBALS['ssi_test_inline_styles'][ wp_styles()->queue[0] ] ?? '' ), 'woocommerce-layer-is-declared-before-the-source-stylesheet' );
+			$assert( Static_Site_Importer_Product_Grid_Runtime::LAYER_ORDER === ( $GLOBALS['ssi_test_inline_styles'][ wp_styles()->queue[0] ] ?? '' ), 'woocommerce-layer-is-declared-before-the-source-stylesheet' );
 		}
 		foreach ( $woo_styles as $handle => $style ) {
 			$layered = $GLOBALS['ssi_test_inline_styles'][ 'static-site-importer-' . $handle ] ?? null;
