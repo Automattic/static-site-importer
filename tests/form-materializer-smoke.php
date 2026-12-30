@@ -242,7 +242,9 @@ $comma_block    = parse_blocks( (string) ( $comma_row['block_markup'] ?? '' ) )[
 $checks['donation amounts with a decimal comma keep their value'] = array( 7.5, 1250 ) === ( $comma_block['attrs']['oneTimeDonation']['amounts'] ?? null ) && 'EUR' === ( $comma_block['attrs']['currency'] ?? '' );
 // The source finding stays for audit, but reads as a conversion.
 $donation_finding = $donation_gate->diagnostics()[0] ?? array();
-$checks['resolved form reads as a conversion'] = 'info' === ( $donation_finding['severity'] ?? '' ) && 'native_conversion' === ( $donation_finding['loss_class'] ?? '' ) && 'native_conversion' === ( $donation_finding['diagnostic_class'] ?? '' ) && 'html_form_fallback' === ( $donation_finding['diagnostic_code'] ?? '' ) && str_starts_with( (string) ( $donation_finding['message'] ?? '' ), 'Converted to a working WordPress form block' ) && 'native_conversion' === ( $donation_finding['repair_bucket'] ?? '' );
+$checks['resolved form reads as a conversion'] = 'info' === ( $donation_finding['severity'] ?? '' ) && 'native_conversion' === ( $donation_finding['loss_class'] ?? '' ) && 'native_conversion' === ( $donation_finding['diagnostic_class'] ?? '' ) && 'html_form_fallback' === ( $donation_finding['diagnostic_code'] ?? '' ) && 'native_conversion' === ( $donation_finding['repair_bucket'] ?? '' );
+// Visitors see no donation form until the owner connects a payment account, so the message reports the replacement and nothing more.
+$checks['resolved form does not claim it is ready'] = 'The provider replaced the source form with a WordPress block.' === ( $donation_finding['message'] ?? '' ) && in_array( 'donation_payment_account_required', array_column( $donation_row['handoff_items'] ?? array(), 'reason_code' ), true );
 $failures = array_keys( array_filter( $checks, static fn( bool $ok ): bool => ! $ok ) );
 foreach ( $failures as $failure ) {
 	fwrite( STDERR, 'FAIL: ' . $failure . "\n" );
