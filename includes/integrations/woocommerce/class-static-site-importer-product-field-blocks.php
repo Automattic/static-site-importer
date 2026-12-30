@@ -1025,6 +1025,12 @@ final class Static_Site_Importer_Product_Field_Blocks {
 					unset( $node['attrs']['metadata'] );
 				}
 			}
+			// The live gallery has links and controls of its own, which a button
+			// around the captured photo cannot hold: keep that button's box only.
+			if ( 'button' === ( $node['attrs']['metadata']['blocksEngineControlTagName'] ?? null ) && str_contains( serialize_blocks( $node['innerBlocks'] ), '<!-- wp:woocommerce/product-image-gallery ' ) ) {
+				unset( $node['attrs']['metadata']['blocksEngineControlTagName'] );
+				$node['attrs']['metadata']['blocksEngineControlBox'] = array_intersect_key( (array) ( $node['attrs']['metadata']['blocksEngineControlBox'] ?? array() ), array_flip( array( 'class', 'id', 'style' ) ) );
+			}
 			// Single-product context must inherit the current product, not the capture.
 			if ( 'woocommerce/single-product' === $node['blockName'] ) {
 				unset( $node['attrs']['productId'] );
