@@ -159,6 +159,54 @@ foreach ( $radio_groups as $case => $group ) {
 	$checks[ $case . ' radio field is named by the group label' ] = array( 'label' => $expected_label ) === ( $fields[0]['innerBlocks'][0]['attrs'] ?? null );
 }
 
+// Radios no group names are still one field by their shared name, whatever
+// wraps them (#4565). The question stays the content it was, shown once, and
+// the field's own label is the unseen name.
+$radio      = static fn( string $label, string $name = 'area' ): string => '<label><input type="radio" name="' . $name . '" value="' . strtolower( $label ) . '"> ' . $label . '</label>';
+$radios     = $radio( 'North' ) . $radio( 'South' );
+$email      = '<div><label for="email">Email</label><input type="email" id="email" name="email"></div>';
+$area       = array( 'area' => array( 'North', 'South' ) );
+$unnamed    = array(
+	'paragraph question'        => array( $email . '<div><p>Pick an area</p>' . $radios . '</div>', $area ),
+	'heading question'          => array( $email . '<div><h3>Pick an area</h3>' . $radios . '</div>', $area ),
+	'span question'             => array( $email . '<div><span>Pick an area</span>' . $radios . '</div>', $area ),
+	'label question first'      => array( '<div><label>Pick an area</label>' . $radios . '</div>' . $email, $area ),
+	'no question'               => array( $email . '<div>' . $radios . '</div>', $area ),
+	'no wrapper'                => array( $email . $radios, $area ),
+	'a wrapper per choice'      => array( $email . '<div><p>Pick an area</p><div>' . $radio( 'North' ) . '</div><div>' . $radio( 'South' ) . '</div></div>', $area ),
+	'labels beside the inputs'  => array( $email . '<div><p>Pick an area</p><input type="radio" id="n" name="area" value="north"><label for="n">North</label><input type="radio" id="s" name="area" value="south"><label for="s">South</label></div>', $area ),
+	'fieldset without a legend' => array( $email . '<fieldset>' . $radios . '</fieldset>', $area ),
+	'question reads as the name' => array( $email . '<div><p>area</p>' . $radios . '</div>', $area ),
+	'two names in one wrapper'  => array( $email . '<div><p>Pick an area</p>' . $radios . '<p>Pick a size</p>' . $radio( 'Small', 'size' ) . $radio( 'Large', 'size' ) . '</div>', $area + array( 'size' => array( 'Small', 'Large' ) ) ),
+);
+foreach ( $unnamed as $case => list( $controls, $expected ) ) {
+	$html   = '<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Radio group</title></head><body><main><form action="/submit" method="post">' . $controls . '<button type="submit">Send</button></form></main></body></html>';
+	$plan   = ( new ArtifactCompiler() )->compile( array( 'entrypoint' => 'index.html', 'files' => array( 'index.html' => $html ) ) )->toArray()['source_reports']['wordpress_site_plan'];
+	$decl   = current( array_filter( $plan['runtime_declarations'], static fn( array $row ): bool => 'forms' === ( $row['type'] ?? null ) ) );
+	$row    = Static_Site_Importer_Form_Seeder::seed( Static_Site_Importer_Form_Manifest_Validator::validate_forms_manifest( array( 'forms' => Static_Site_Importer_Entity_Materializer_Registry::with_form_source_html( $decl['payload']['entities'], $plan ) ) ) )['forms'][0];
+	$markup = (string) $row['block_markup'];
+	$actual = array();
+	foreach ( $find( parse_blocks( $markup ) ) as $field ) {
+		$label = $field['innerBlocks'][0]['attrs'] ?? array();
+		$checks[ $case . ' keeps the name unseen' ] = ( $checks[ $case . ' keeps the name unseen' ] ?? true ) && array( 'blockVisibility' => false ) === ( $label['metadata'] ?? null );
+		$actual[ $label['label'] ?? '' ][] = array_column( array_column( $field['innerBlocks'][1]['innerBlocks'] ?? array(), 'attrs' ), 'label' );
+	}
+	$checks[ $case . ' keeps every choice' ]      = array_map( static fn( array $choices ): array => array( $choices ), $expected ) === $actual;
+	$checks[ $case . ' reports no lost control' ] = ! str_contains( (string) json_encode( $row ), 'radio_group_without_options' );
+	$question = str_contains( $controls, '<p>area</p>' ) ? 'area' : 'Pick an area';
+	$checks[ $case . ' shows the question once' ] = substr_count( strip_tags( $controls ), $question ) === substr_count( strip_tags( $markup ), $question );
+	$checks[ $case . ' shows each choice once' ]  = ! str_contains( strip_tags( $markup ), 'North' );
+}
+
+// A choice outside the labelled group of its name joins that group's field.
+$html   = '<!doctype html><html lang="en"><head><meta charset="utf-8"><title>Radio group</title></head><body><main><form action="/submit" method="post">' . $email . '<fieldset><legend>Pick an area</legend>' . $radios . '</fieldset><div>' . str_replace( '<input', '<input checked required', $radio( 'East' ) ) . '</div><button type="submit">Send</button></form></main></body></html>';
+$plan   = ( new ArtifactCompiler() )->compile( array( 'entrypoint' => 'index.html', 'files' => array( 'index.html' => $html ) ) )->toArray()['source_reports']['wordpress_site_plan'];
+$decl   = current( array_filter( $plan['runtime_declarations'], static fn( array $row ): bool => 'forms' === ( $row['type'] ?? null ) ) );
+$row    = Static_Site_Importer_Form_Seeder::seed( Static_Site_Importer_Form_Manifest_Validator::validate_forms_manifest( array( 'forms' => Static_Site_Importer_Entity_Materializer_Registry::with_form_source_html( $decl['payload']['entities'], $plan ) ) ) )['forms'][0];
+$fields = $find( parse_blocks( (string) $row['block_markup'] ) );
+$checks['a choice outside its labelled group joins the group']     = 1 === count( $fields ) && array( 'North', 'South', 'East' ) === array_column( array_column( $fields[0]['innerBlocks'][1]['innerBlocks'] ?? array(), 'attrs' ), 'label' );
+$checks['a joined group keeps its label, default and requirement'] = 'Pick an area' === ( $fields[0]['innerBlocks'][0]['attrs']['label'] ?? null ) && ! isset( $fields[0]['innerBlocks'][0]['attrs']['metadata'] ) && 'East' === ( $fields[0]['attrs']['defaultValue'] ?? null ) && true === ( $fields[0]['attrs']['required'] ?? null );
+
 // Options save through useBlockProps.save(), unlike other div/ul wrappers.
 foreach ( array( 'ul', 'div' ) as $wrapper ) {
 	foreach ( array( array(), array( 'className' => '' ), array( 'className' => '  custom-choice  ' ), array( 'className' => 'choice&more' ) ) as $attrs ) {
