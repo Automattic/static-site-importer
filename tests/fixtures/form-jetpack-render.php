@@ -218,7 +218,7 @@ function ssi_role_box_render_field( array $block ): string {
 	// Contact_Form_Field::render(): grunion_contact_form_field_html, in the
 	// runtime's registered priority order (10, 20, 30).
 	$html = Static_Site_Importer_Provider_Form_Runtime_V1::project_wrapper_classes( $html );
-	return Static_Site_Importer_Provider_Form_Runtime_V1::project_choice_values( $html );
+	return Static_Site_Importer_Provider_Form_Runtime_V1::project_disabled_controls( Static_Site_Importer_Provider_Form_Runtime_V1::project_choice_values( $html ) );
 }
 
 /** Model of a core/button render, with its render_block filter. */

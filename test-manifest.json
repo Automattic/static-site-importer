@@ -115,6 +115,7 @@
     { "path": "tests/smoke-form-scope-shared-across-routes.php", "environment": "standalone-php" },
     { "path": "tests/smoke-form-label-visibility.php", "environment": "standalone-php" },
     { "path": "tests/smoke-form-marker-and-button-icon.php", "environment": "standalone-php" },
+    { "path": "tests/smoke-form-disabled-controls.php", "environment": "standalone-php" },
     { "path": "tests/smoke-form-source-boundaries.php", "environment": "standalone-php" },
     { "path": "tests/smoke-form-button-visible-caption.php", "environment": "standalone-php" },
     { "path": "tests/form-context-spacing.test.mjs", "environment": "node" },

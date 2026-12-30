@@ -9,6 +9,7 @@
     ["jetpack_loaded", ["Static_Site_Importer_Jetpack_Runtime", "bootstrap_blocks"], 10, 1],
     ["grunion_contact_form_field_html", ["Static_Site_Importer_Provider_Form_Runtime_V1", "project_wrapper_classes"], 10, 1],
     ["grunion_contact_form_field_html", ["Static_Site_Importer_Provider_Form_Runtime_V1", "project_choice_values"], 30, 1],
+    ["grunion_contact_form_field_html", ["Static_Site_Importer_Provider_Form_Runtime_V1", "project_disabled_controls"], 30, 1],
     ["jetpack_contact_form_html", ["Static_Site_Importer_Provider_Form_Runtime_V1", "project_form_container_scope"], 10, 1],
     ["jetpack_contact_form_html", ["Static_Site_Importer_Provider_Form_Runtime_V1", "project_source_submit_controls"], 10, 1],
     ["jetpack_contact_form_html", ["Static_Site_Importer_Provider_Form_Runtime_V1", "project_control_frames"], 10, 1],
