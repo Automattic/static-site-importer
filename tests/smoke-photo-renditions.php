@@ -3,7 +3,8 @@
  * The sizes a page shows one photo in are sizes of one attachment.
  *
  * WordPress lists every size of the attachment's own ratio in `srcset`, so a
- * visitor gets the source's own file where it has the size the page needs.
+ * visitor gets the source's own file where it has the size the page needs. The
+ * page's sharing image does not replace the photo its product has.
  *
  * Run: php tests/smoke-photo-renditions.php
  *
@@ -77,7 +78,18 @@ function trailingslashit( string $path ): string {
 function wp_unique_filename( string $dir, string $name ): string {
 	return $name; }
 
+function get_post_thumbnail_id( int $id ): int {
+	return $GLOBALS['thumbnails'][ $id ] ?? 0; }
+function set_post_thumbnail( int $id, int $image ): void {
+	$GLOBALS['thumbnails'][ $id ] = $image; }
+function attachment_url_to_postid(): int {
+	return 9; }
+function parse_blocks(): array {
+	return array(); }
+
 require dirname( __DIR__ ) . '/includes/class-static-site-importer-media-library-materializer.php';
+require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-site-plan-persistence.php';
+require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-route-head-metadata.php';
 
 $assert = static function ( bool $ok, string $message, mixed $actual = null ): void {
 	if ( ! $ok ) {
@@ -109,6 +121,38 @@ $assert( array( 300, 480 ) === array_column( $sizes, 'width' ), 'The attachment 
 $added = end( $sizes );
 $assert( 'phone.png' === $added['file'] && 320 === $added['height'] && file_get_contents( $uploads . '/phone.png' ) === $phone, 'The size is the source file itself.', $added );
 $assert( array() === glob( sys_get_temp_dir() . '/ssi-media-*/shop/assets/*' ), 'Staged files are removed.' );
+
+$GLOBALS['thumbnails'] = array( 21 => 7 );
+$page  = array(
+	'document_metadata' => array(
+		'meta' => array(
+			array(
+				'property' => 'og:image',
+				'content'  => 'https://example.test/share.jpg',
+			),
+		),
+	),
+);
+$state = array(
+	'theme'         => array( 'uri' => 'https://example.test/theme' ),
+	'theme_dir'     => $uploads,
+	'args'          => array( 'native_site_identity_evidence' => array( 'icon' => true ) ),
+	'resolved'      => array( 'pages' => array() ),
+	'source_ids'    => array(
+		'mug.html'  => 21,
+		'news.html' => 22,
+	),
+	'ordered_pages' => array(
+		array(
+			'source_path'  => 'mug.html',
+			'product_data' => array( 'name' => 'Clay mug' ),
+		) + $page,
+		array( 'source_path' => 'news.html' ) + $page,
+	),
+);
+Static_Site_Importer_Media_Library_Materializer::materialize( $state );
+$assert( 7 === $GLOBALS['thumbnails'][21], 'A sharing image does not replace the product photo.', $GLOBALS['thumbnails'] );
+$assert( 9 === ( $GLOBALS['thumbnails'][22] ?? 0 ), 'An ordinary page still takes its sharing image.', $GLOBALS['thumbnails'] );
 array_map( 'unlink', glob( $uploads . '/*' ) );
 rmdir( $uploads );
 echo "Photo renditions smoke passed.\n";

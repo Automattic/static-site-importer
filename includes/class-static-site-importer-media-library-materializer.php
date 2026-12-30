@@ -97,7 +97,10 @@ final class Static_Site_Importer_Media_Library_Materializer {
 			}
 			$social_id  = 0;
 			$social_tag = null;
-			if ( '' === $featured_path && '' === $featured_url ) {
+			// A product's featured image is its photo. The page's sharing image is
+			// often a small file of it and must not take its place.
+			$has_photo = ! empty( $page['product_data'] ) && (int) get_post_thumbnail_id( $post_id ) > 0;
+			if ( '' === $featured_path && '' === $featured_url && ! $has_photo ) {
 				foreach ( Static_Site_Importer_Route_Head_Metadata::from_page( $page, $state['resolved'] ) as $tag ) {
 					if ( ! in_array( $tag['key'], array( 'og:image', 'og:image:url', 'og:image:secure_url', 'twitter:image', 'twitter:image:src' ), true ) ) {
 						continue;
