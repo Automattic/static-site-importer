@@ -243,6 +243,77 @@ foreach ( $cases as $case => $documents ) {
 		rmdir( $dir );
 	}
 }
+// One captured product still shows the frame its next product needs. Labels,
+// icons, links and the photo drawn as a fixed picture in another viewport's
+// copy stay with the captured product; its wrappers and live fields carry over.
+$fields = static fn( string $photo, string $extra = '' ): string => '<!-- wp:group {"className":"page-frame"} --><div class="wp-block-group page-frame">'
+	. '<!-- wp:group {"className":"tools"} --><div class="wp-block-group tools">' . $trail . '<!-- wp:image --><figure class="wp-block-image"><img src="/arrow.svg" alt=""/></figure><!-- /wp:image --></div><!-- /wp:group -->'
+	. '<!-- wp:group {"className":"media"} --><div class="wp-block-group media">' . $photo . '<!-- wp:group {"className":"spacer"} --><div class="wp-block-group spacer"></div><!-- /wp:group --></div><!-- /wp:group -->'
+	. $title . '<!-- wp:woocommerce/product-price /-->'
+	. '<!-- wp:group {"className":"note"} --><div class="wp-block-group note"><!-- wp:paragraph --><p>Knitted by hand. <a href="/guide">Sizing</a></p><!-- /wp:paragraph --></div><!-- /wp:group -->'
+	. '<!-- wp:woocommerce/single-product --><div class="wp-block-woocommerce-single-product">' . $cart . '</div><!-- /wp:woocommerce/single-product --><!-- wp:post-content /-->' . $extra
+	. '</div><!-- /wp:group -->';
+$live    = '<!-- wp:group {"className":"photo"} --><div class="wp-block-group photo">' . $gallery . '</div><!-- /wp:group -->';
+$fixed   = '<!-- wp:image --><figure class="wp-block-image"><img src="/scarf.jpg" alt=""/></figure><!-- /wp:image -->';
+$shell   = static fn( string $copies ): string => '<!-- wp:template-part {"slug":"header"} /--><!-- wp:group {"tagName":"main"} --><main class="wp-block-group"><!-- wp:paragraph --><p>Top of page</p><!-- /wp:paragraph -->' . $copies . '</main><!-- /wp:group --><!-- wp:template-part {"slug":"footer"} /-->';
+$singles = array(
+	'one copy'             => array( $shell( $fields( $live ) ), 1 ),
+	'one copy per screen'  => array( $shell( $fields( $live ) . $fields( $fixed ) ), 2 ),
+	'no purchase form'     => array( $shell( str_replace( $cart, '', $fields( $live ) ) ), 0 ),
+	'no photo'             => array( $shell( $fields( $fixed ) ), 0 ),
+	'a pinned product'     => array( $shell( $fields( $live, '<!-- wp:woocommerce/product-price {"productId":5} /-->' ) ), 0 ),
+	'a product background' => array( str_replace( '<div class="wp-block-group page-frame">', '<div class="wp-block-group page-frame" style="background-image:url(/scarf.jpg)">', $shell( $fields( $live ) ) ), 0 ),
+);
+foreach ( $singles as $case => list( $document, $copies ) ) {
+	$dir  = sys_get_temp_dir() . '/ssi-single-' . bin2hex( random_bytes( 8 ) );
+	$file = 'templates/single-product-north.html';
+	mkdir( $dir . '/templates', 0700, true );
+	$state = array(
+		'theme_dir'     => $dir,
+		'source_ids'    => array( 'north' => 301 ),
+		'ordered_pages' => array(
+			array(
+				'source_path'     => 'north',
+				'post_type'       => 'product',
+				'product_data'    => array( 'name' => 'North Scarf' ),
+				'served_template' => $file,
+			),
+		),
+	);
+	try {
+		file_put_contents( "$dir/$file", $document );
+		if ( true !== Static_Site_Importer_Woo_Plan::share_product_templates( $state ) ) {
+			throw new RuntimeException( 'Default layout failed.' );
+		}
+		$markup = is_file( "$dir/templates/single-product.html" ) ? file_get_contents( "$dir/templates/single-product.html" ) : '';
+		if ( file_get_contents( "$dir/$file" ) !== $document || $file !== $state['ordered_pages'][0]['served_template'] ) {
+			$failures[] = "$case: the captured product must keep its own page.";
+		}
+		if ( 0 === $copies ) {
+			if ( '' !== $markup ) {
+				$failures[] = "$case must not supply the default.";
+			}
+			continue;
+		}
+		foreach ( array( 'wp-block-group page-frame', 'wp-block-group media', 'wp-block-group spacer', $gallery, $title, $cart, 'wp:woocommerce/product-price', 'wp:post-content', 'wp:breadcrumbs' ) as $needle ) {
+			if ( $copies !== substr_count( $markup, $needle ) ) {
+				$failures[] = "$case: every copy of the default needs $needle.";
+			}
+		}
+		if ( ! str_contains( $markup, '"slug":"header"' ) || ! str_contains( $markup, '"slug":"footer"' ) ) {
+			$failures[] = "$case: the default needs the header and footer.";
+		}
+		if ( preg_match( '/North|Top of page|Knitted|href=|src=|class="wp-block-group note"/', $markup ) || serialize_blocks( parse_blocks( $markup ) ) !== $markup ) {
+			$failures[] = "$case: the default holds a fixed detail of the captured product.";
+		}
+	} finally {
+		foreach ( glob( "$dir/templates/*.html" ) as $written ) {
+			unlink( $written );
+		}
+		rmdir( "$dir/templates" );
+		rmdir( $dir );
+	}
+}
 if ( $failures ) {
 	throw new RuntimeException( implode( "\n", $failures ) );
 }
