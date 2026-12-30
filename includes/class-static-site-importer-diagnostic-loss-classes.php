@@ -297,16 +297,20 @@ class Static_Site_Importer_Diagnostic_Loss_Classes {
 	/**
 	 * Producer spellings that mean a canonical SSI class.
 	 *
-	 * The php-transformer emits `runtime_island_preserved` (FallbackDiagnostic /
-	 * HtmlTransformer). SSI's product vocabulary is `preserved_runtime_island`.
-	 * The fixture matrix already aliases this; classify and ingest must too,
-	 * or an unrecognized explicit value falls through to the contract and is
-	 * counted as an importer materialization bug.
+	 * Blocks Engine's responsive-image fallback keeps the source markup, so
+	 * it is an approximation, not missing content. Unsupported-loss aliases
+	 * indicate content or behavior that did not survive.
 	 *
 	 * @var array<string,string>
 	 */
 	private const CLASS_ALIASES = array(
-		'runtime_island_preserved' => self::PRESERVED_RUNTIME_ISLAND,
+		'runtime_island_preserved'   => self::PRESERVED_RUNTIME_ISLAND,
+		'native_block_gap_preserved' => self::EDITABLE_APPROXIMATION,
+		'capability_gap'             => self::UNSUPPORTED_LOSS,
+		'content_loss'               => self::UNSUPPORTED_LOSS,
+		'interactive_behavior_loss'  => self::UNSUPPORTED_LOSS,
+		'missing_functional_content' => self::UNSUPPORTED_LOSS,
+		'unsupported_element_loss'   => self::UNSUPPORTED_LOSS,
 	);
 
 	/**
