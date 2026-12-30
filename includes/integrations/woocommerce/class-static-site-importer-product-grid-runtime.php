@@ -93,6 +93,7 @@ final class Static_Site_Importer_Product_Grid_Runtime {
 		add_filter( 'post_class', array( self::class, 'item_classes' ), 10, 2 );
 		// WooCommerce's gallery block turns zoom on at the default priority.
 		add_filter( 'woocommerce_single_product_zoom_enabled', array( self::class, 'photo_zoom' ), 20 );
+		add_filter( 'render_block_woocommerce/product-image-gallery', array( self::class, 'rest_drawn_picture' ) );
 		add_filter( 'woocommerce_get_price_html', array( self::class, 'price_affixes' ), 10, 2 );
 		add_action( 'wp_enqueue_scripts', array( self::class, 'enqueue_layout' ), 20 );
 		add_filter( 'page_template_hierarchy', array( self::class, 'imported_store_page_templates' ), 20 );
@@ -1051,6 +1052,30 @@ final class Static_Site_Importer_Product_Grid_Runtime {
 	 */
 	public static function photo_zoom( mixed $enabled ): mixed {
 		return $enabled && array() !== self::product_ids_with( '_static_site_importer_source_route', 1 ) ? false : $enabled;
+	}
+
+	/**
+	 * A shop draws a stand-in, an inline SVG, for a product without a photo. The
+	 * import keeps it as the product's picture, but there is no larger photo to
+	 * open: it takes no press until the owner adds one.
+	 */
+	public static function rest_drawn_picture( mixed $content ): mixed {
+		$product = function_exists( 'wc_get_product' ) ? wc_get_product( get_the_ID() ) : null;
+		if ( ! is_string( $content ) || ! is_object( $product ) ) {
+			return $content;
+		}
+		$pictures = array_filter( array_merge( array( (int) $product->get_image_id() ), array_map( 'intval', $product->get_gallery_image_ids() ) ) );
+		foreach ( $pictures as $id ) {
+			if ( ! preg_match( '~(?:^|/)materialized-svg/~', (string) get_post_meta( $id, '_static_site_importer_source_image', true ) ) ) {
+				return $content;
+			}
+		}
+		$tags = new WP_HTML_Tag_Processor( $content );
+		if ( ! $pictures || ! $tags->next_tag() ) {
+			return $content;
+		}
+		$tags->set_attribute( 'inert', true );
+		return $tags->get_updated_html();
 	}
 
 	/**
