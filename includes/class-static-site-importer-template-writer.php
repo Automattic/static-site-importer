@@ -22,6 +22,24 @@ final class Static_Site_Importer_Template_Writer {
 	 * @return true|WP_Error
 	 */
 	public static function register_custom_template( array &$state, string $slug, string $title, string $post_type ) {
+		$entry = array(
+			'name'      => $slug,
+			'title'     => $title,
+			'postTypes' => array( $post_type ),
+		);
+		return self::rewrite_custom_templates( $state, static fn( array $templates ): array => array_merge( $templates, array( $entry ) ) )
+			? true
+			: new WP_Error( 'whole_page_shared_template_registration_failed' );
+	}
+
+	/**
+	 * Rewrite `customTemplates` in the pending theme.json write.
+	 *
+	 * @param array<mixed>                         $state  Materialization state.
+	 * @param callable(array<mixed>): array<mixed> $change Returns the new list.
+	 * @return bool Whether a pending theme.json now carries the list.
+	 */
+	private static function rewrite_custom_templates( array &$state, callable $change ): bool {
 		foreach ( $state['resolved']['writes'] ?? array() as $key => $write ) {
 			if ( 'theme.json' !== ( $write['target_path'] ?? '' ) || 'utf8' !== ( $write['payload']['encoding'] ?? '' ) ) {
 				continue;
@@ -32,12 +50,12 @@ final class Static_Site_Importer_Template_Writer {
 			if ( ! $theme instanceof stdClass ) {
 				break;
 			}
-			$theme->customTemplates   = is_array( $theme->customTemplates ?? null ) ? $theme->customTemplates : array(); // phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- theme.json schema key.
-			$theme->customTemplates[] = array( // phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- theme.json schema key.
-				'name'      => $slug,
-				'title'     => $title,
-				'postTypes' => array( $post_type ),
-			);
+			$templates = is_array( $theme->customTemplates ?? null ) ? $theme->customTemplates : array(); // phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- theme.json schema key.
+			$changed   = $change( $templates );
+			if ( $changed === $templates ) {
+				return true;
+			}
+			$theme->customTemplates = $changed; // phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- theme.json schema key.
 
 			$data = wp_json_encode( $theme, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE );
 			if ( ! is_string( $data ) ) {
@@ -51,7 +69,7 @@ final class Static_Site_Importer_Template_Writer {
 			}
 			return true;
 		}
-		return new WP_Error( 'whole_page_shared_template_registration_failed' );
+		return false;
 	}
 
 	/** Copy admitted provider template aliases after route-link rewriting, before journaled writes. */
@@ -123,30 +141,25 @@ final class Static_Site_Importer_Template_Writer {
 			}
 		}
 
-		// A page-specific route no longer serves this page. Keep it only if
-		// another planned page explicitly uses it (shared templates stay intact).
-		$obsolete = 'templates/page-' . $route_slug . '.html';
-		$shared   = false;
-		foreach ( $state['ordered_pages'] as $other ) {
-			$other_source   = $other['source_path'] ?? '';
-			$other_template = $other['metadata']['post_meta']['_wp_page_template'] ?? '';
-			$other_slug     = $other['slug'] ?? '';
-			$page_template  = 'page-' . $route_slug;
-			if ( $source !== $other_source && ( $page_template === $other_template || $route_slug === $other_slug ) ) {
-				$shared = true;
-			}
+		// A page template no longer serves this page: neither the one the
+		// hierarchy finds by slug nor the one the plan assigned to it. Keep each
+		// only if a planned page still uses it (shared templates stay intact).
+		$assigned = (string) ( $page['metadata']['post_meta']['_wp_page_template'] ?? '' );
+		$unused   = array( 'page-' . $route_slug );
+		if ( 1 === preg_match( '/^page-[a-z0-9-]+$/D', $assigned ) ) {
+			$unused[] = $assigned;
 		}
-		if ( ! $shared ) {
-			foreach ( $state['resolved']['writes'] ?? array() as $index => $write ) {
-				if ( 'theme_template' === ( $write['kind'] ?? '' ) && $obsolete === $write['target_path'] ) {
-					unset( $state['resolved']['writes'][ $index ] );
+		foreach ( array_unique( $unused ) as $page_template ) {
+			$shared = false;
+			foreach ( $state['ordered_pages'] as $other ) {
+				$other_template = $other['metadata']['post_meta']['_wp_page_template'] ?? '';
+				if ( ( $other['source_path'] ?? '' ) !== $source && empty( $other['served_template'] ) && ( $page_template === $other_template || 'page-' . ( $other['slug'] ?? '' ) === $page_template ) ) {
+					$shared = true;
 				}
 			}
-			if ( is_file( $state['theme_dir'] . '/' . $obsolete ) ) {
-				Static_Site_Importer_Persistence_Journal::journal_file( $state, $state['theme_dir'] . '/' . $obsolete );
-				if ( ! unlink( $state['theme_dir'] . '/' . $obsolete ) ) { // phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Transactional local theme file removal.
-					return new WP_Error( 'whole_page_route_template_remove_failed' );
-				}
+			$removed = $shared ? true : self::remove_page_template( $state, $page_template );
+			if ( is_wp_error( $removed ) ) {
+				return $removed;
 			}
 		}
 		$target = 'templates/single-' . $post_type . '-' . $slug . '.html';
@@ -182,6 +195,31 @@ final class Static_Site_Importer_Template_Writer {
 		$page['served_template']     = $target;
 		$persisted                   = Static_Site_Importer_Site_Plan_Persistence::served_document( $state, $page );
 		return is_string( $persisted ) && hash_equals( hash( 'sha256', $markup ), hash( 'sha256', $persisted ) ) ? $persisted : new WP_Error( 'whole_page_template_unproven' );
+	}
+
+	/**
+	 * Drop a page template no page uses: its pending write, its file from an
+	 * earlier import and its entry in the editor's template picker.
+	 *
+	 * @param array<mixed> $state Materialization state.
+	 * @return true|WP_Error
+	 */
+	private static function remove_page_template( array &$state, string $slug ) {
+		$target = 'templates/' . $slug . '.html';
+		foreach ( $state['resolved']['writes'] ?? array() as $index => $write ) {
+			if ( 'theme_template' === ( $write['kind'] ?? '' ) && $target === $write['target_path'] ) {
+				unset( $state['resolved']['writes'][ $index ] );
+			}
+		}
+		if ( is_file( $state['theme_dir'] . '/' . $target ) ) {
+			Static_Site_Importer_Persistence_Journal::journal_file( $state, $state['theme_dir'] . '/' . $target );
+			if ( ! unlink( $state['theme_dir'] . '/' . $target ) ) { // phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Transactional local theme file removal.
+				return new WP_Error( 'whole_page_route_template_remove_failed' );
+			}
+		}
+		// A plan without a theme.json write lists no template to drop.
+		self::rewrite_custom_templates( $state, static fn( array $templates ): array => array_values( array_filter( $templates, static fn( $template ): bool => ( $template->name ?? '' ) !== $slug ) ) );
+		return true;
 	}
 
 	/**

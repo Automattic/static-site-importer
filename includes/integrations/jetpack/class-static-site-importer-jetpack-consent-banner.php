@@ -368,7 +368,7 @@ PHP;
 		if ( ! is_array( $entry ) || ! in_array( $entry['direction'] ?? null, array( 'row', 'column' ), true ) ) {
 			return false;
 		}
-		foreach ( array( 'min_width', 'max_width', 'width', 'inline_offset' ) as $key ) {
+		foreach ( array( 'min_width', 'max_width', 'width', 'inline_offset', 'content_max_width' ) as $key ) {
 			if ( array_key_exists( $key, $entry ) && ( ( ! is_int( $entry[ $key ] ) && ! is_float( $entry[ $key ] ) ) || ! is_finite( (float) $entry[ $key ] ) || $entry[ $key ] < 0 ) ) {
 				return false;
 			}
@@ -506,16 +506,30 @@ PHP;
 	/**
 	 * Rendered insets and gap at one layout's widths. They already include the
 	 * text and button margins, and must outrank the block's inline padding.
+	 * Content with a width of its own keeps it centred in a wider panel.
 	 */
 	private static function panel_insets( string $selector, array $entry ): string {
 		$rules = '';
 		if ( isset( $entry['padding'] ) ) {
-			$rules .= $selector . '{padding:' . trim( $entry['padding'] ) . '!important;}' . $selector . ' > p{margin:0;' . ( 'column' === $entry['direction'] && ! isset( $entry['align_items'] ) ? 'align-self:stretch;' : '' ) . '}' . $selector . ' > .wp-block-buttons{margin:0;}';
+			$rules .= $selector . '{padding:' . trim( $entry['padding'] ) . '!important;}';
+			if ( isset( $entry['content_max_width'] ) ) {
+				$sides  = preg_split( '/\s+/', trim( $entry['padding'] ) );
+				$sides  = is_array( $sides ) ? $sides : array( '0' );
+				$right  = $sides[1] ?? $sides[0];
+				$free   = ',(100% - ' . $entry['content_max_width'] . 'px)/2)!important;';
+				$rules .= $selector . '{padding-right:max(' . self::typed_zero( $right ) . $free . 'padding-left:max(' . self::typed_zero( $sides[3] ?? $right ) . $free . '}';
+			}
+			$rules .= $selector . ' > p{margin:0;' . ( 'column' === $entry['direction'] && ! isset( $entry['align_items'] ) ? 'align-self:stretch;' : '' ) . '}' . $selector . ' > .wp-block-buttons{margin:0;}';
 		}
 		if ( isset( $entry['gap'] ) ) {
 			$rules .= $selector . '{gap:' . trim( $entry['gap'] ) . ';}';
 		}
 		return $rules;
+	}
+
+	/** CSS math accepts no unitless zero beside a length. */
+	private static function typed_zero( string $length ): string {
+		return '0' === $length ? '0px' : $length;
 	}
 
 	/** Draw the close control as an icon that keeps its label for assistive technology. */

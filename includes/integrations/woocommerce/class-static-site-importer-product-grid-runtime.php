@@ -56,6 +56,9 @@ final class Static_Site_Importer_Product_Grid_Runtime {
 	/** Class of a live description that takes the place of one captured text block. */
 	public const DESCRIPTION_CLASS = 'ssi-live-description';
 
+	/** Declared before any stylesheet, so a source that layers its own rules still wins over these layers. */
+	public const LAYER_ORDER = '@layer woocommerce,ssi-live-description;';
+
 	/** Block attributes an owner's design edit changes; none of them holds product data. */
 	private const DESIGN_ATTRIBUTES = array( 'className', 'align', 'textAlign', 'textColor', 'backgroundColor', 'gradient', 'borderColor', 'fontSize', 'fontFamily', 'style', 'layout' );
 
@@ -1185,7 +1188,7 @@ JS;
 	 * wherever they set a property, and every WooCommerce rule still applies
 	 * where the source says nothing (store notice, select2, cart tables).
 	 * A source that layers its own rules must still win, and later layers beat
-	 * earlier ones, so the WooCommerce layer is declared before any stylesheet.
+	 * earlier ones, so the layers here are declared before any stylesheet.
 	 * Surfaces WooCommerce renders itself keep the plain stylesheets.
 	 */
 	public static function layer_store_styles(): void {
@@ -1197,7 +1200,7 @@ JS;
 		$order   = 'static-site-importer-woocommerce-order';
 		wp_register_style( $order, false, array(), '1' );
 		wp_enqueue_style( $order );
-		wp_add_inline_style( $order, '@layer woocommerce;' );
+		wp_add_inline_style( $order, self::LAYER_ORDER );
 		$styles->queue = array_values( array_unique( array_merge( array( $order ), $styles->queue ) ) );
 		foreach ( $handles as $handle ) {
 			$style = $styles->registered[ $handle ] ?? null;

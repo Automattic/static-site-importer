@@ -38,6 +38,11 @@ final class Static_Site_Importer_Product_Field_Blocks {
 				}
 				$name = 'core/post-title';
 				$own  = array( 'level' => (int) ( $node['attrs']['level'] ?? 2 ) );
+				// A card's name that is a link opens the product. In a card that is
+				// one big link, it is the only link the whole card has.
+				if ( $loop && preg_match( '~^\s*<h[1-6]\b[^>]*>\s*<a\b[^>]*\shref=["\x27][^"\x27#][^>]*>.*</a>\s*</h[1-6]>\s*$~is', (string) ( $node['innerHTML'] ?? '' ) ) ) {
+					$own['isLink'] = true;
+				}
 				break;
 			case 'price':
 				$name   = 'woocommerce/product-price';
