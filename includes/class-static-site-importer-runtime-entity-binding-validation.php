@@ -13,8 +13,20 @@ require_once __DIR__ . '/class-static-site-importer-classic-theme-projection.php
 require_once __DIR__ . '/class-static-site-importer-diagnostic-loss-classes.php';
 
 final class Static_Site_Importer_Runtime_Entity_Binding_Validation {
-	/** Validate classic source identities before dependencies or seeders run. */
-	public static function preflight_classic_runtime_entity_bindings( array $projection, array $lifecycle, array $args ) {
+	/**
+	 * Validate classic source identities, giving preflight declarations priority over recovered fallbacks.
+	 *
+	 * @param array      $projection         Original classic source projection.
+	 * @param array      $lifecycle          Lifecycle with all current declarations.
+	 * @param array      $args               Materialization arguments.
+	 * @param array|null $preflight_entities Declarations retained before seeding, or null for initial preflight.
+	 */
+	public static function preflight_classic_runtime_entity_bindings( array $projection, array $lifecycle, array $args, ?array $preflight_entities = null ) {
+		// Classic fallback recovery adds synthetic declarations, not new selectors
+		// to existing declarations. Skip a second DOM walk when nothing was added.
+		if ( null !== $preflight_entities && ! array_diff_key( $lifecycle['entities'], $preflight_entities ) ) {
+			return true;
+		}
 		$claims = array();
 		foreach ( $lifecycle['entities'] as $declaration_id => $prepared ) {
 			$waiver_arg = (string) ( $prepared['adapter']['waiver_arg'] ?? '' );
@@ -23,7 +35,7 @@ final class Static_Site_Importer_Runtime_Entity_Binding_Validation {
 			}
 			$collection = $prepared['adapter']['entity_collection'] ?? ( isset( $prepared['manifest']['products'] ) ? 'products' : 'forms' );
 			foreach ( $prepared['manifest'][ $collection ] ?? array() as $entity_index => $entity ) {
-				if ( ! is_array( $entity ) ) {
+				if ( ! is_array( $entity ) || ! empty( $entity['classic_binding_omitted'] ) || Static_Site_Importer_Entity_Materializer_Registry::is_catalog_only_product( $collection, $entity ) ) {
 					continue;
 				}
 				$source   = (string) ( $entity['source_path'] ?? '' );
@@ -35,7 +47,9 @@ final class Static_Site_Importer_Runtime_Entity_Binding_Validation {
 					'source_path' => $source,
 					'occurrence'  => 1,
 				);
-				$claims[] = self::claim( $prepared, $collection, $declaration_id, $entity_index, null, $entity, $binding );
+				$claims[] = self::claim( $prepared, $collection, $declaration_id, $entity_index, null, $entity, $binding ) + array(
+					'recovered' => null !== $preflight_entities && ! isset( $preflight_entities[ $declaration_id ] ),
+				);
 			}
 		}
 		$ranges = Static_Site_Importer_Classic_Theme_Projection::binding_ranges( $projection, $claims );

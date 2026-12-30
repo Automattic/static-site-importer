@@ -28,13 +28,15 @@ class Static_Site_Importer_Product_Fallback_Reconciler {
 	 * Attach producer grid and add-to-cart fallback evidence to seeded products.
 	 * Matching is deliberately independent of labels, titles and button text.
 	 *
-	 * @param array<string,mixed> $lifecycle Validated entity lifecycle.
-	 * @param array<string,mixed> $reports Seeded provider reports, extended with binding results.
-	 * @param array<int,mixed>    $fallbacks Producer fallback diagnostics.
-	 * @param array<string,mixed> $resolved Resolved plan containing the binding target documents.
+	 * @param array<string,mixed>      $lifecycle          Validated entity lifecycle.
+	 * @param array<string,mixed>      $reports            Seeded provider reports, extended with binding results.
+	 * @param array<int,mixed>         $fallbacks          Producer fallback diagnostics.
+	 * @param array<string,mixed>      $resolved           Resolved plan containing the binding target documents.
+	 * @param array<string,mixed>|null $classic_projection Source HTML projection, when importing to a classic theme.
 	 * @return array<string,mixed> Lifecycle including form-only product bindings.
 	 */
-	public static function with_product_form_bindings( array $lifecycle, array &$reports, array $fallbacks, array $resolved ): array {
+	public static function with_product_form_bindings( array $lifecycle, array &$reports, array $fallbacks, array $resolved, ?array $classic_projection = null ): array {
+		$classic   = null !== $classic_projection;
 		$documents = Static_Site_Importer_Site_Plan_Preparation::runtime_binding_documents( $resolved );
 		// Recover omitted device placements only from a producer-owned purchase
 		// anchor with identical region bytes on the same product page. A title or
@@ -144,6 +146,9 @@ class Static_Site_Importer_Product_Fallback_Reconciler {
 					continue;
 				}
 				foreach ( $prepared['manifest']['products'] ?? array() as $product ) {
+					if ( $classic && ! empty( $product['classic_binding_omitted'] ) ) {
+						continue;
+					}
 					$result = array();
 					foreach ( $reports[ $declaration_id ]['products'] ?? array() as $row ) {
 						if ( ( $row['slug'] ?? '' ) === ( $product['slug'] ?? '' ) && in_array( $row['status'] ?? '', array( 'created', 'updated' ), true ) && (int) ( $row['id'] ?? 0 ) > 0 ) {
@@ -185,55 +190,71 @@ class Static_Site_Importer_Product_Fallback_Reconciler {
 				continue;
 			}
 			list( $adapter, $result ) = array_values( $match )[0];
-			$anchors                  = is_array( $fallback['bindings'] ?? null ) ? $fallback['bindings'] : array();
-			if ( empty( $anchors ) && 'commerce_add_to_cart_form' === ( $fallback['binding']['role'] ?? '' ) ) {
-				$anchors[] = $fallback['binding'];
+			// Classic plans persist source HTML instead of resolved block markup.
+			$anchors  = $classic ? array() : self::product_form_block_anchors( $fallback, $source, $documents, $resolved, $lifecycle );
+			$anchored = ! empty( $anchors );
+			if ( $classic ) {
+				$target   = array(
+					'source_path' => $source,
+					'selector'    => $fallback['selector'] ?? '',
+					'occurrence'  => 1,
+				);
+				$anchored = true === Static_Site_Importer_Classic_Theme_Projection::preflight_bindings( $classic_projection, array( $target ) );
 			}
-			if ( empty( $anchors ) ) {
-				$region = Static_Site_Importer_Product_Finding_Materializer::serialize_readable_graft_anchor( $fallback['readable_blocks'] ?? array() );
-				if ( '' !== $region ) {
-					$anchors[] = array(
-						'source_path'         => $source,
-						'search_block_markup' => $region,
-						'occurrence'          => 1,
-					);
-				}
-			}
-			$anchors = array_values(
-				array_filter(
-					$anchors,
-					static function ( $anchor ) use ( $documents, $resolved, $lifecycle ): bool {
-						if ( ! is_array( $anchor ) || ! is_string( $anchor['search_block_markup'] ?? null ) || '' === trim( $anchor['search_block_markup'] ) || ! is_int( $anchor['occurrence'] ?? null ) || $anchor['occurrence'] < 1 ) {
-							return false;
-						}
-						$document = $documents[ $anchor['source_path'] ?? '' ] ?? null;
-						$markup   = null === $document ? '' : (string) ( $resolved[ $document['group'] ][ $document['index'] ]['resolved_block_markup'] ?? '' );
-						return substr_count( $markup, $anchor['search_block_markup'] ) >= $anchor['occurrence'] && ! self::anchor_omitted( $lifecycle, $anchor );
-					}
-				)
-			);
-			if ( empty( $anchors ) ) {
+			if ( ! $anchored ) {
 				$id             = Static_Site_Importer_Form_Fallback_Contract::reconciliation_identity( $fallback );
 				$reports[ $id ] = array( 'product_form_binding_reason' => 'anchor_not_in_page' );
 				continue;
 			}
-			foreach ( $anchors as &$anchor ) {
-				$anchor['role']                          = 'commerce_add_to_cart_form';
-				$anchor['recovered_product_form_anchor'] = true;
-			}
-			unset( $anchor );
-			$entity                       = $fallback;
-			$entity['entity_kind']        = 'add_to_cart_form';
-			$entity['slug']               = $result['slug'];
-			$entity['bindings']           = $anchors;
-			$id                           = Static_Site_Importer_Form_Fallback_Contract::reconciliation_identity( $fallback );
+			$entity                = $fallback;
+			$entity['entity_kind'] = 'add_to_cart_form';
+			$entity['slug']        = $result['slug'];
+			$entity['bindings']    = $anchors;
+			$id                    = Static_Site_Importer_Form_Fallback_Contract::reconciliation_identity( $fallback );
 			$lifecycle['entities'][ $id ] = array(
 				'adapter'  => $adapter,
 				'manifest' => array( 'products' => array( $entity ) ),
 			);
-			$reports[ $id ]               = array( 'products' => array( $result ) );
+			$reports[ $id ] = array( 'products' => array( $result ) );
 		}
 		return $lifecycle;
+	}
+
+	/** Collect only fallback block anchors that are present in the resolved plan. */
+	private static function product_form_block_anchors( array $fallback, string $source, array $documents, array $resolved, array $lifecycle ): array {
+		$anchors = is_array( $fallback['bindings'] ?? null ) ? $fallback['bindings'] : array();
+		if ( empty( $anchors ) && 'commerce_add_to_cart_form' === ( $fallback['binding']['role'] ?? '' ) ) {
+			$anchors[] = $fallback['binding'];
+		}
+		if ( empty( $anchors ) ) {
+			$region = Static_Site_Importer_Product_Finding_Materializer::serialize_readable_graft_anchor( $fallback['readable_blocks'] ?? array() );
+			if ( '' !== $region ) {
+				$anchors[] = array(
+					'source_path'         => $source,
+					'search_block_markup' => $region,
+					'occurrence'          => 1,
+				);
+			}
+		}
+		$anchors = array_values(
+			array_filter(
+				$anchors,
+				static function ( $anchor ) use ( $documents, $resolved, $lifecycle ): bool {
+					if ( ! is_array( $anchor ) || ! is_string( $anchor['search_block_markup'] ?? null ) || '' === trim( $anchor['search_block_markup'] ) || ! is_int( $anchor['occurrence'] ?? null ) || $anchor['occurrence'] < 1 ) {
+						return false;
+					}
+					$document = $documents[ $anchor['source_path'] ?? '' ] ?? null;
+					$markup   = null === $document ? '' : (string) ( $resolved[ $document['group'] ][ $document['index'] ]['resolved_block_markup'] ?? '' );
+					return substr_count( $markup, $anchor['search_block_markup'] ) >= $anchor['occurrence'] && ! self::anchor_omitted( $lifecycle, $anchor );
+				}
+			)
+		);
+		foreach ( $anchors as &$anchor ) {
+			$anchor['role']                          = 'commerce_add_to_cart_form';
+			$anchor['recovered_product_form_anchor'] = true;
+		}
+		unset( $anchor );
+		return $anchors;
 	}
 
 	/** Do not recreate an exact anchor that already lost preflight arbitration. */

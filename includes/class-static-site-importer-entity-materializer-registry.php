@@ -1338,6 +1338,11 @@ class Static_Site_Importer_Entity_Materializer_Registry {
 		return array_keys( $identities );
 	}
 
+	/** A catalog row with no declared placement can seed without a classic binding. */
+	public static function is_catalog_only_product( string $collection, array $entity ): bool {
+		return 'products' === $collection && '' === (string) ( $entity['selector'] ?? '' ) && empty( $entity['bindings'] );
+	}
+
 	/** Build classic bindings from canonical entity selectors. */
 	public static function classic_bindings( array $lifecycle, array $reports ) {
 		$bindings = array();
@@ -1358,7 +1363,7 @@ class Static_Site_Importer_Entity_Materializer_Registry {
 				}
 			}
 			foreach ( $manifest[ $key ] ?? array() as $entity ) {
-				if ( ! is_array( $entity ) || ! empty( $entity['classic_binding_omitted'] ) ) {
+				if ( ! is_array( $entity ) || ! empty( $entity['classic_binding_omitted'] ) || self::is_catalog_only_product( $key, $entity ) ) {
 					continue;
 				}
 				$entity_key = 'products' === $key ? (string) ( $entity['slug'] ?? '' ) : self::form_entity_key( $entity );

@@ -169,13 +169,16 @@ final class Static_Site_Importer_Prepared_Plan_Application {
 			return self::lifecycle_failure( $entity_result['error'], $lifecycle, $dependencies, $entities, 'entity_materialization' );
 		}
 		Static_Site_Importer_Materialize_Timings::enter( 'materialize.entity_bindings' );
-		if ( ! $page_ready && ! $classic ) {
+		if ( ! $page_ready ) {
 			$bind = Static_Site_Importer_Entity_Materializer_Registry::operation( 'bind_provider_fallbacks' );
 			if ( null !== $bind ) {
-				$bound = $bind( $lifecycle, $entities, $prepared['plan']['quality']['fallbacks'] ?? array(), $prepared['resolved'] );
+				$classic_projection = $classic ? $args['classic_theme_projection'] : null;
+				$bound              = $bind( $lifecycle, $entities, $prepared['plan']['quality']['fallbacks'] ?? array(), $prepared['resolved'], $classic_projection );
 				// Catalog fallback recovery can add anchors after product IDs are known.
 				// Check those too, before producing or applying any replacement markup.
-				$recovered = Static_Site_Importer_Runtime_Entity_Binding_Validation::preflight_runtime_entity_binding_anchors( $prepared['resolved'], $bound, $args );
+				$recovered = null !== $classic_projection
+					? Static_Site_Importer_Runtime_Entity_Binding_Validation::preflight_classic_runtime_entity_bindings( $classic_projection, $bound, $args, $lifecycle['entities'] )
+					: Static_Site_Importer_Runtime_Entity_Binding_Validation::preflight_runtime_entity_binding_anchors( $prepared['resolved'], $bound, $args );
 				if ( is_wp_error( $recovered ) ) {
 					return self::lifecycle_failure(
 						array(
