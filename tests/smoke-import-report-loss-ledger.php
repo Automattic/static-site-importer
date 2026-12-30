@@ -412,6 +412,7 @@ $expected = array(
 	'font_face_unavailable'                          => array( 'omitted_unit', 'asset', 'static-site-importer', 'https://fonts.example.test/inter.woff2' ),
 	'media_library_asset_unavailable'                => array( 'degraded_unit', 'asset', 'static-site-importer', 'website/images/banner.webp' ),
 	'provider_purchase_action_omitted'               => array( 'omitted_unit', 'control', 'static-site-importer', 'website/product/lamp.html' ),
+	'overlapping_provider_binding'                   => array( 'omitted_unit', 'control', 'static-site-importer', 'website/product/lamp.html' ),
 	'omitted_artifact_files'                         => array( 'omitted_unit', 'file', 'blocks-engine', 'artifact_normalization' ),
 	'omitted_artifact_file'                          => array( 'omitted_unit', 'file', 'blocks-engine', 'artifact_normalization' ),
 );
@@ -519,7 +520,26 @@ $args    = array(
 	)['report'],
 );
 
-$projection = Static_Site_Importer_Receipt_Projection::compose( $receipt, $args, array(), array(), array(), 'loss-ledger-run', array(), array() );
+$lifecycle = array(
+	'diagnostics' => array(
+		array(
+			'id'               => 'overlapping-provider-binding-lamp',
+			'code'             => 'overlapping_provider_binding',
+			'type'             => 'static-site-importer',
+			'severity'         => 'error',
+			'stage'            => 'entity_materialization',
+			'source_path'      => 'website/product/lamp.html',
+			'entity_type'      => 'product',
+			'selector'         => '.add-to-cart',
+			'kept_entity_type' => 'form',
+			'kept_selector'    => '.purchase',
+			'reason_code'      => 'overlapping_provider_binding',
+			'message'          => 'Skipped the product binding (.add-to-cart) in website/product/lamp.html because it overlaps the form binding (.purchase).',
+		),
+	),
+);
+
+$projection = Static_Site_Importer_Receipt_Projection::compose( $receipt, $args, $lifecycle, array(), array(), 'loss-ledger-run', array(), array() );
 $report     = $projection['report'];
 $quality    = Static_Site_Importer_Report_Diagnostics::finalize_report( $report, $args );
 $stored     = json_decode( (string) json_encode( $report->to_array() ), true );
@@ -543,12 +563,10 @@ foreach ( $expected as $code => list( $loss_class, $unit, $owning_layer, $locati
 $assert( 'importer_materialization_bug' !== ( $rows['runtime_form_graph_rejected']['loss_class'] ?? '' ), 'form-graph-rejection-is-not-an-importer-bug' );
 $purchase_rows = array_values( array_filter( $stored['diagnostics'] ?? array(), static fn( $row ): bool => 'provider_purchase_action_omitted' === ( $row['code'] ?? '' ) ) );
 $assert( 1 === count( $purchase_rows ) && 4 === ( $purchase_rows[0]['control_index'] ?? null ) && 'Buy Now' === ( $purchase_rows[0]['label'] ?? '' ) && 'woocommerce' === ( $purchase_rows[0]['provider'] ?? '' ) && str_contains( (string) ( $purchase_rows[0]['message'] ?? '' ), '"Buy Now"' ), 'completed-binding-loss-is-reported-once', wp_json_encode_fallback( $purchase_rows ) );
-// Reported losses never fail the import. Omitted files and omitted pages stay
-// quality reasons (dropped_artifact_files, page_compile_omitted) that a
-// quality findings never reject a materialized import.
-$assert( 'completed' === ( $stored['compact_summary']['status'] ?? '' ) && false === $quality['fail_import'] && array( 'dropped_artifact_files', 'page_compile_omitted' ) === $quality['failure_reasons'], 'reported-losses-keep-the-import-passing', wp_json_encode_fallback( $quality['failure_reasons'] ?? array() ) );
+// Quality findings never reject a materialized import, even when the gate fails.
+$assert( 'completed' === ( $stored['compact_summary']['status'] ?? '' ) && false === $quality['fail_import'] && array( 'dropped_artifact_files', 'page_compile_omitted', 'overlapping_provider_binding' ) === $quality['failure_reasons'], 'reported-losses-keep-the-import-passing', wp_json_encode_fallback( $quality['failure_reasons'] ?? array() ) );
 $strict_quality = Static_Site_Importer_Report_Diagnostics::finalize_report( $report, array_merge( $args, array( 'fail_on_quality' => true ) ) );
-$assert( false === $strict_quality['fail_import'], 'omitted-files-remain-report-only' );
+$assert( false === $strict_quality['fail_import'], 'quality-findings-remain-report-only' );
 
 // Item 6: every row carries the canonical finding fields; producer fields survive.
 foreach ( $stored['diagnostics'] ?? array() as $row ) {
@@ -601,13 +619,13 @@ foreach ( $expected as $code => list( $loss_class, $unit, $owning_layer, $locati
 $assert( array( 'bytes' => 70000, 'limit_bytes' => 65536 ) === ( $compact['runtime_entity_dropped']['metrics'] ?? null ), 'compact-row-keeps-metrics' );
 $assert( '/manifest.json' === ( $compact['wordpress_site_plan_omitted_link_declaration']['value'] ?? '' ), 'compact-row-keeps-value' );
 $assert( 1 === ( $summary['omitted_page_count'] ?? null ), 'compact-omitted-page-count' );
-$assert( 1 === ( $summary['affected_page_count'] ?? null ) && 35 === ( $summary['unattributed_loss_count'] ?? null ), 'composed-report-counts-omitted-page-and-unattributed-losses' );
-$assert( 37 === ( $summary['loss_count'] ?? null ), 'compact-loss-count', wp_json_encode_fallback( $summary['loss_counts'] ?? null ) );
+$assert( 1 === ( $summary['affected_page_count'] ?? null ) && 36 === ( $summary['unattributed_loss_count'] ?? null ), 'composed-report-counts-omitted-page-and-unattributed-losses' );
+$assert( 38 === ( $summary['loss_count'] ?? null ), 'compact-loss-count', wp_json_encode_fallback( $summary['loss_counts'] ?? null ) );
 $assert(
 	array(
 		'page_compile_omitted'         => 1,
 		'degraded_unit'                => 15,
-		'omitted_unit'                 => 21,
+		'omitted_unit'                 => 22,
 		'unsupported_loss'             => 0,
 		'importer_materialization_bug' => 0,
 	) === ( $summary['loss_counts'] ?? null ),

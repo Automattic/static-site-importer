@@ -1338,17 +1338,22 @@ class Static_Site_Importer_Entity_Materializer_Registry {
 		return array_keys( $identities );
 	}
 
+	/** A catalog row with no declared placement can seed without a classic binding. */
+	public static function is_catalog_only_product( string $collection, array $entity ): bool {
+		return 'products' === $collection && '' === (string) ( $entity['selector'] ?? '' ) && empty( $entity['bindings'] );
+	}
+
 	/** Build classic bindings from canonical entity selectors. */
 	public static function classic_bindings( array $lifecycle, array $reports ) {
 		$bindings = array();
 		foreach ( $lifecycle['entities'] ?? array() as $declaration_id => $prepared ) {
-			if ( ! is_callable( $prepared['adapter']['classic_binding_callback'] ?? null ) ) {
-				return new WP_Error( 'static_site_importer_classic_provider_render_unavailable', 'Classic provider entity lacks an adapter-owned server render callback.', array( 'declaration_id' => $declaration_id ) );
-			}
 			$manifest = is_array( $prepared['manifest'] ?? null ) ? $prepared['manifest'] : array();
 			$report   = is_array( $reports[ $declaration_id ] ?? null ) ? $reports[ $declaration_id ] : array();
 			if ( 'waived' === ( $report['status'] ?? '' ) ) {
 				continue;
+			}
+			if ( ! is_callable( $prepared['adapter']['classic_binding_callback'] ?? null ) ) {
+				return new WP_Error( 'static_site_importer_classic_provider_render_unavailable', 'Classic provider entity lacks an adapter-owned server render callback.', array( 'declaration_id' => $declaration_id ) );
 			}
 			$key     = (string) ( $prepared['adapter']['entity_collection'] ?? '' );
 			$results = array();
@@ -1358,7 +1363,7 @@ class Static_Site_Importer_Entity_Materializer_Registry {
 				}
 			}
 			foreach ( $manifest[ $key ] ?? array() as $entity ) {
-				if ( ! is_array( $entity ) ) {
+				if ( ! is_array( $entity ) || ! empty( $entity['classic_binding_omitted'] ) || self::is_catalog_only_product( $key, $entity ) ) {
 					continue;
 				}
 				$entity_key = 'products' === $key ? (string) ( $entity['slug'] ?? '' ) : self::form_entity_key( $entity );
