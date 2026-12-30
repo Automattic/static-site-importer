@@ -3017,7 +3017,12 @@ class Static_Site_Importer_Form_Readable_Substitution {
 		if ( 'span' !== $tag || '' === $style ) {
 			return null;
 		}
-		$class = trim( $element->getAttribute( 'class' ) . ( 1 === preg_match( '/(?:^|;)\s*color\s*:/i', $style ) ? ' has-inline-color' : '' ) );
+		$colored = 1 === preg_match( '/(?:^|;)\s*color\s*:/i', $style );
+		if ( ! str_contains( $style, '--blocks-engine-richtext-marker:' ) ) {
+			// Browsers paint a `<mark>` black on yellow.
+			$style .= ( 1 === preg_match( '/(?:^|;)\s*background-color\s*:/i', $style ) ? '' : ';background-color:transparent' ) . ( $colored ? '' : ';color:inherit' );
+		}
+		$class = trim( $element->getAttribute( 'class' ) . ( $colored ? ' has-inline-color' : '' ) );
 		return array( '<mark style="' . esc_attr( $style ) . '"' . ( '' === $class ? '' : ' class="' . esc_attr( $class ) . '"' ) . '>', '</mark>' );
 	}
 
@@ -3036,7 +3041,7 @@ class Static_Site_Importer_Form_Readable_Substitution {
 		$kept = array();
 		foreach ( explode( ';', $style ) as $declaration ) {
 			list( $property, $value ) = array_map( 'trim', explode( ':', $declaration, 2 ) + array( 1 => '' ) );
-			if ( in_array( strtolower( $property ), array( 'color', 'font-size', 'font-style', 'font-weight', 'letter-spacing', 'text-decoration', 'text-transform' ), true ) && 1 === preg_match( '/^[\w\s#%.,()+*\/-]+$/D', $value ) && 1 !== preg_match( '/url\s*\(/i', $value ) ) {
+			if ( in_array( strtolower( $property ), array( 'background-color', 'color', 'font-size', 'font-style', 'font-weight', 'letter-spacing', 'text-decoration', 'text-transform' ), true ) && 1 === preg_match( '/^[\w\s#%.,()+*\/-]+$/D', $value ) && 1 !== preg_match( '/url\s*\(/i', $value ) ) {
 				$kept[] = strtolower( $property ) . ':' . $value;
 			}
 		}
