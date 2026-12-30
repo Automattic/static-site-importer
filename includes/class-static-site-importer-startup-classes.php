@@ -32,7 +32,7 @@ final class Static_Site_Importer_Startup_Classes {
 	 *
 	 * @param array<string,array{html:string,classes:list<string>}> $pages  Pages whose scripts add a class to `<body>`, by path.
 	 * @param array<string,string>                                  $sheets Stylesheet files by path.
-	 * @param list<string>                                          $marked Pages whose `<body>` has a class of its own.
+	 * @param list<string>                                          $marked Pages whose `<html>` or `<body>` has a class of its own.
 	 * @return array{css:array<string,string>,html:array<string,string>} Stylesheets and pages to replace.
 	 */
 	public static function resolve( array $pages, array $sheets, array $marked ): array {
@@ -88,8 +88,8 @@ final class Static_Site_Importer_Startup_Classes {
 		$shown = self::effects( $elements, array_values( $named ), array( 'shown' ) )['shown'];
 		$near  = $shown;
 		foreach ( $after as $matched ) {
-			foreach ( $matched as $element ) {
-				$near += self::ancestors( $element );
+			foreach ( $matched as $id => $element ) {
+				$near += self::ancestors( $element ) + ( isset( $all[ $id ] ) ? array() : self::descendants( $element ) );
 			}
 		}
 		$near = array_values( $near );
@@ -103,9 +103,15 @@ final class Static_Site_Importer_Startup_Classes {
 			if ( ! $matched ) {
 				continue;
 			}
-			$ok = ! array_intersect_key( $matched, $before[ $index ] + $plain['hidden'] + $with['placed'] + $with['opens'] );
+			$ok = ! array_intersect_key( $matched, $before[ $index ] + $plain['hidden'] + $with['opens'] );
 			foreach ( $ok ? $matched : array() as $id => $element ) {
-				$ok = $ok && ( isset( $all[ $id ] ) || ( ! $rule['fades'] && ! $shows && self::is_content( $element ) ) ) && ! array_intersect_key( self::ancestors( $element ), $with['over'] );
+				$around = self::ancestors( $element );
+				if ( isset( $all[ $id ] ) ) {
+					$ok = $ok && ! array_intersect_key( $around, $with['over'] );
+				} else {
+					$inside = array_diff_key( $around, $all ) + self::descendants( $element );
+					$ok     = $ok && ! $rule['fades'] && ! $shows && self::is_content( $element ) && ! array_intersect_key( $around + $inside, $with['over'] ) && ! array_intersect_key( $inside, $with['placed'] );
+				}
 			}
 			$found[ $rule['key'] ] = $ok && ( $found[ $rule['key'] ] ?? true );
 		}
@@ -136,8 +142,12 @@ final class Static_Site_Importer_Startup_Classes {
 			}
 		}
 		foreach ( $elements as $element ) {
-			if ( 1 === preg_match( '/position\s*:\s*(?:fixed|absolute)/i', $element->getAttribute( 'style' ) ) ) {
+			$style = $element->getAttribute( 'style' );
+			if ( 1 === preg_match( '/position\s*:\s*(?:fixed|absolute)/i', $style ) ) {
 				$found['over'][ spl_object_id( $element ) ] = $element;
+			}
+			if ( 1 === preg_match( '/grid-(?:area|row|column)/i', $style ) ) {
+				$found['placed'][ spl_object_id( $element ) ] = $element;
 			}
 		}
 		return $found;
@@ -187,6 +197,15 @@ final class Static_Site_Importer_Startup_Classes {
 			$ancestors[ spl_object_id( $node ) ] = $node;
 		}
 		return $ancestors;
+	}
+
+	/** @return array<int,DOMElement> Elements inside an element, by object id. */
+	private static function descendants( DOMElement $element ): array {
+		$inside = array();
+		foreach ( $element->getElementsByTagName( '*' ) as $node ) {
+			$inside[ spl_object_id( $node ) ] = $node;
+		}
+		return $inside;
 	}
 
 	/**
@@ -262,7 +281,7 @@ final class Static_Site_Importer_Startup_Classes {
 					'hidden' => $hides && ! $opened,
 					'shown'  => $shows && ! $opened,
 					'over'   => in_array( $style['position'] ?? '', array( 'fixed', 'absolute' ), true ),
-					'placed' => (bool) array_intersect_key( $style, array_flip( array( 'grid-area', 'grid-row', 'grid-column' ) ) ),
+					'placed' => (bool) array_intersect_key( $style, array_flip( array( 'grid-area', 'grid-row', 'grid-column', 'grid-row-start', 'grid-column-start' ) ) ),
 					'opens'  => $shows && $opened,
 				)
 			)
@@ -288,7 +307,8 @@ final class Static_Site_Importer_Startup_Classes {
 				return false;
 			}
 		}
-		return self::hides( $declarations );
+		// Without a height, content still shows unless it is cut off.
+		return self::hides( array_diff_key( $declarations, array_flip( array( 'height', 'max-height' ) ) ) ) || ( self::hides( $declarations ) && isset( $declarations['overflow'] ) );
 	}
 
 	/**

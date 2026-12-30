@@ -100,11 +100,14 @@ class Static_Site_Importer_Client_Script_Policy {
 					$file['metadata']                    = is_array( $file['metadata'] ?? null ) ? $file['metadata'] : array();
 					$file['metadata']['structured_data'] = $structured_data;
 				}
-				$content = $startup['html'][ $path ] ?? $source;
+				$content = self::filter_html( $startup['html'][ $path ] ?? $source, $path, $preserve, $report );
+				$plain   = $content;
 				foreach ( $startup['classes'][ $path ] ?? array() as $root => $names ) {
 					$content = self::with_root_classes( $content, $root, $names );
 				}
-				$content = self::filter_html( $content, $path, $preserve, $report );
+				if ( $content !== $plain && count( HtmlTagScanner::scan( $content, 'script' ) ) > count( HtmlTagScanner::scan( $plain, 'script' ) ) ) {
+					$content = self::filter_html( $content, $path, $preserve, $report );
+				}
 				if ( ! $preserve && ( ! $referenced || $content !== $source ) ) {
 					$file              = $referenced ? self::with_text_payload( $file, $content ) : self::with_file_content( $file, $content );
 					$rewrites[ $path ] = array( hash( 'sha256', $source ), hash( 'sha256', $content ) );
@@ -492,10 +495,11 @@ class Static_Site_Importer_Client_Script_Policy {
 				continue;
 			}
 			$content = (string) ( self::is_reference_backed( $file ) ? self::referenced_content( $file, $payload_reader ) : self::file_content( $file ) );
-			if ( 1 === preg_match( '~<body\b[^>]*\sclass\b~i', $content ) ) {
-				$marked[] = $content;
+			$added   = self::startup_root_classes( $content );
+			$marking = self::with_root_classes( $content, 'html', $added['html'] ?? array() );
+			if ( 1 === preg_match( '~<(?:html|body)\b[^>]*\sclass\b~i', $marking ) ) {
+				$marked[] = $marking;
 			}
-			$added = self::startup_root_classes( $content );
 			if ( $added && ! self::is_isolated_document( $file, $payload_reader ) ) {
 				$classes[ $file['path'] ] = $added;
 				if ( isset( $added['body'] ) ) {

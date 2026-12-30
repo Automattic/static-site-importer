@@ -464,6 +464,10 @@ foreach (
 		'a tab panel the import converts'     => array( '.js .panel{display:none}', '<main><h1>Cafe</h1><div class="panel" role="tabpanel">Soup</div></main>' ),
 		'a popup'                             => array( '.over{position:fixed;inset:0}.over{background:#fff}.js .over{display:none}', $startup_over ),
 		'a panel laid over the page'          => array( '.over{position:absolute;inset:0;background:#fff}.js .over{display:none}', $startup_over ),
+		'a wrapper around a dialog'           => array( '.js .answer{display:none}.js .answer div{position:fixed;inset:0}', '<main><h1>Cafe</h1><div class="answer"><p>Hi</p><div role="dialog">Open daily</div></div></main>' ),
+		'slides stacked by their start'       => array( '.answer{grid-row-start:1;grid-column-start:1}.js .answer{display:none}' ),
+		'a caption in a stacked slide'        => array( 'section{grid-area:1/1}.js p{display:none}' ),
+		'nothing, for want of overflow'       => array( '.js .answer{max-height:0}' ),
 		'a section stacked on another'        => array( '.answer{grid-area:1/1}.js .answer{display:none}' ),
 		'a section a pointer shows'           => array( '.js .answer{display:none}.js main:hover .answer{display:block}' ),
 		'a section on phones only'            => array( '@media(max-width:600px){.js .answer{display:none}}' ),
@@ -486,6 +490,8 @@ $startup_page = array( '', $startup_main, $startup_body );
 $assert( '.js nav{display:none}' === $startup_pages( array( $startup_page ), '.js nav{display:none}' . $startup_hide )[1], 'startup-class: a rule goes from a linked stylesheet' );
 $assert( $startup_hide === $startup_pages( array( $startup_page, array( '.answer{position:fixed}', $startup_main, $startup_body ) ), $startup_hide )[2], 'startup-class: a shared rule stays when another page needs it' );
 $assert( $startup_hide === $startup_pages( array( $startup_page, array( '', '</body><body class="js">' . $startup_main, '' ) ), $startup_hide )[2], 'startup-class: a shared rule stays when another page has the class itself' );
+$assert( $startup_hide === $startup_pages( array( $startup_page, array( '.answer{position:fixed}', $startup_main, $startup_root ) ), $startup_hide )[2], 'startup-class: a shared rule stays when another page has the class on its html tag' );
+$assert( 'body class="js"' === $startup_pages( array( array( '', $startup_main, $startup_body . "function f(){w.document.write('<body>'+a+'</body>')}" ) ) )[0][0], 'startup-class: the page keeps the class when a script writes another page' );
 
 $startup_quoted = Static_Site_Importer_Client_Script_Policy::apply(
 	array(
