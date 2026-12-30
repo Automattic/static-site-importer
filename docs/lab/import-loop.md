@@ -1921,7 +1921,10 @@ attributes in the captured HTML, so a popup the import lost is still expected.
 The captured page, rendered at the same width, decides which controls count.
 A popup opens when text (or, for a panel without text, media) its captured
 panel holds becomes visible; it is then closed with Escape, or the page is
-reloaded. A failure is retried once on a fresh page. The two subjects are
+reloaded. A button that submits a form, as a store's "Add to cart" does, is
+judged once the form's answer has loaded: a new visible message
+(`role="alert"` or `role="status"`) there counts as the popup, and an answer that
+says nothing is `popup_opens_nothing` with `submitted: true`. A failure is retried once on a fresh page. The two subjects are
 `popup_opens_nothing` and `popup_opens_invisibly` (a dialog opened, or the
 control says it is expanded, but none of the panel shows). Evidence lists each
 control's `label`, `block` and `reason`. A control repeated across pages, such
