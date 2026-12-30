@@ -910,7 +910,7 @@ class Static_Site_Importer_Form_Readable_Substitution {
 		}
 		// Ancestors that share the classes leave the slot undecided.
 		$parent = 1 === count( $matches ) ? ( $nodes[ $matches[0] ]['parent'] ?? 'form' ) : 'form';
-		if ( 'form' === $parent ) {
+		if ( 'form' === $parent && ( array() === $matches || ! self::page_keeps_form( $form, $nodes[ $matches[0] ] ) ) ) {
 			return null;
 		}
 		$displays = array( $nodes[ $parent ]['layout']['display'] ?? null );
@@ -920,6 +920,24 @@ class Static_Site_Importer_Form_Readable_Substitution {
 			}
 		}
 		return array() !== array_intersect( $displays, array( 'flex', 'inline-flex', 'grid', 'inline-grid' ) ) ? $nodes[ $matches[0] ] : null;
+	}
+
+	/**
+	 * Whether the provider replaces a wrapper that is the form's own child, so
+	 * the page keeps the form around it (a form that draws its background with
+	 * an element beside its fields). The replaced block is then the wrapper's.
+	 *
+	 * @param array<string,mixed> $form Provider form manifest row.
+	 * @param array<string,mixed> $slot Layout node of the form's child.
+	 */
+	private static function page_keeps_form( array $form, array $slot ): bool {
+		$tag = new WP_HTML_Tag_Processor( (string) ( $form['bindings'][0]['search_block_markup'] ?? '' ) );
+		if ( ! $tag->next_tag() ) {
+			return false;
+		}
+		$replaced = Static_Site_Importer_Form_Presentation::class_tokens( array( 'class' => (string) $tag->get_attribute( 'class' ) ) );
+		$own      = array_column( $form['layout_graph']['nodes'], null, 'id' )['form']['source']['classes'] ?? array();
+		return array() === array_diff( $slot['source']['classes'], $replaced ) && ( array() === $own || array() !== array_diff( $own, $replaced ) );
 	}
 
 	/**
