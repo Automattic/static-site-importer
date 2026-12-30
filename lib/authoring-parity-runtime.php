@@ -122,6 +122,17 @@ try {
 					if ( $front_page > 0 && $front_page === $post->ID ) {
 						$item['front_page'] = true;
 					}
+					// What a listing can quote from the post: its excerpt or opening text.
+					if ( 'post' === $post->post_type ) {
+						$item['texts'] = array_values(
+							array_filter(
+								array(
+									ssi_authoring_text( wp_strip_all_tags( $post->post_excerpt ) ),
+									mb_substr( ssi_authoring_text( wp_strip_all_tags( strip_shortcodes( $post->post_content ) ) ), 0, 2000 ),
+								)
+							)
+						);
+					}
 					$posts[] = $item;
 				}
 			}

@@ -52,18 +52,20 @@ function readControls({ html, media }) {
   });
 }
 
-// In the captured page: the keys of the controls a visitor sees at this width.
-function visibleKeys() {
-  const name = 'data-blocks-engine-capture-dialog-trigger';
-  return [...document.querySelectorAll(`[${name}]`)].filter((el) => {
+// In the captured page: for each key, which of the controls that carry it a
+// visitor sees at this width. A source that repeats an id repeats the key.
+function visibleControls() {
+  const name = 'data-blocks-engine-capture-dialog-trigger', seen = {};
+  for (const el of document.querySelectorAll(`[${name}]`)) {
     const { width, height, left, right } = el.getBoundingClientRect();
-    return el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }) && width > 0 && height > 0 && right > 0 && left < innerWidth;
-  }).map((el) => el.getAttribute(name));
+    (seen[el.getAttribute(name)] ??= []).push(el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }) && width > 0 && height > 0 && right > 0 && left < innerWidth);
+  }
+  return seen;
 }
 
 // In the imported page: mark the control for each captured one with
-// `data-loop-popup="<index>"`: the one that kept the captured key, else the
-// visible control at the same place among those with the same label. A link to
+// `data-loop-popup="<index>"`: the visible one at the same place among those
+// that kept the captured key, else among those with the same label. A link to
 // another page is a different control.
 function markControls(controls) {
   const mark = 'data-loop-popup', name = 'data-blocks-engine-capture-dialog-trigger';
@@ -82,8 +84,9 @@ function markControls(controls) {
     const wanted = norm(label);
     const named = visible.filter((el) => wanted && [el.getAttribute('aria-label'), el.textContent, el.getAttribute('title')].some((text) => norm(text) === wanted));
     const same = named.filter((el) => !named.some((other) => other !== el && el.contains(other)));
-    const place = controls.slice(0, i).filter((other) => norm(other.label) === wanted).length;
-    const el = visible.find((candidate) => candidate.getAttribute(name) === key) ?? same[place];
+    const keyed = visible.filter((el) => el.getAttribute(name) === key);
+    const place = (matches) => controls.slice(0, i).filter(matches).length;
+    const el = keyed.length ? keyed[place((other) => other.key === key)] : same[place((other) => norm(other.label) === wanted)];
     el?.setAttribute(mark, i);
     return { found: Boolean(el), block: el ? blockOf(el) : null };
   });
@@ -196,10 +199,10 @@ export async function capturedPopupsFindings({ wpUrl, captureRoot, routes, impor
         };
         try {
           await sourcePage.goto(CAPTURE_ORIGIN + sourceRoute, { waitUntil: 'load', timeout: NAVIGATION_TIMEOUT_MS });
-          const seen = new Set(await sourcePage.evaluate(visibleKeys));
-          const shown = controls.filter(({ key }) => seen.has(key));
+          const seen = await sourcePage.evaluate(visibleControls);
+          const shown = controls.filter(({ key }) => seen[key]?.shift());
           if (shown.length) await load();
-          for (const control of controls) tried.set(identity(control), (tried.get(identity(control)) ?? 0) + 1);
+          for (const control of new Set(controls.map(identity))) tried.set(control, (tried.get(control) ?? 0) + 1);
           for (const [index, control] of shown.entries()) {
             const { label } = control;
             if (index >= CLICKS_PER_PAGE) { coverage.over_limit.push({ route, width, count: shown.length - index }); break; }

@@ -580,6 +580,13 @@ merge commit against that base (`containsCommit` and `unreleasedFix` in
 finding takes the `reopen` path, or `file` when the closed issue is
 hand-written.
 
+Triage reads each measured PR's state after preparing its head and about once
+per minute during the check, stopping the check and its sites without a verdict
+when the PR merges or closes and continuing when the read fails. A merge absent
+from the measured base uses `awaiting_release` even if the issue still reads as
+open; a PR closed without merging is dropped and triage plans from the remaining
+linked PRs.
+
 | First applicable condition | Action |
 | --- | --- |
 | No configured owner or no faithful acceptance cells | `wait` |
@@ -1546,6 +1553,10 @@ route; the other pages keep their measurements. A reason must be
 a non-empty object of booleans, finite numbers or strings; a string reason is
 never earned. An applicable check with no findings can record `status: "measured"`.
 
+A page that lists posts as static cards is measured without the text it quotes
+from the posts it links to, so a card's column is never expected of a new page.
+Text of its own that wraps still counts.
+
 A check that throws while measuring gets one isolated retry after the other checks finish.
 Only the final attempt determines the findings and coverage. Retried findings carry both
 `attempts`, and `check_attempts` in `findings.json` and the scoreboard keeps the history
@@ -1949,7 +1960,10 @@ requests and answers methods other than `GET` and `HEAD` with no content. The
 attempt itself counts as an effect. The page is loaded afresh after a press that
 did something. Nothing happening counts when it repeats on a fresh page, also
 after a control beside it did its work, because "previous" does nothing on the
-first slide.
+first slide. A button in a small box with one number input is also pressed after
+the check has moved the value one step within `min` and `max`, because "fewer"
+does nothing at the minimum; without room to move, it is listed in `not_pressed`
+as `at_limit` and not reported.
 
 The subject is the control's selector: its nearest `wp-block-*`, tag, role and
 whether it has `aria-expanded`. Evidence lists each control's `label` (page text,
@@ -1965,8 +1979,9 @@ states in `interaction-states.json`, a link, or `<details>`).
 The two devices run concurrently, with separate page samples. A control repeated
 across pages is pressed on three pages per width, so the routes are a sample, and
 a page gets at most 20 presses per width. Coverage
-counts the `pages` and presses (`pressed`), and lists controls something covers
-(`not_pressed`) and those past the limit (`over_limit`), which are not findings.
+counts the `pages` and presses (`pressed`), and lists controls that could not be
+tried, such as those something covers (`not_pressed`), and those past the limit
+(`over_limit`), which are not findings.
 A page that is not served or a press that fails is `measured: false`. The time
 is `timings_ms.dead_controls`.
 
@@ -2096,10 +2111,12 @@ its merged fix (until then it is `awaiting_release`).
 
 - Canvas parity compares the text, color and font an editor sees with the
   front end, not a screenshot (editor chrome would dominate one). It samples
-  headings, paragraphs, labels and figure images, and treats a paragraph and a
-  label as the same element: Blocks Engine imports a `<label for>` as a
-  paragraph that the editor shows as `<p>` and the front end publishes as
-  `<label>`, with the same text the visitor reads. It skips form controls inside
+  headings, paragraphs, labels, legends and figure images, and treats a
+  paragraph, a label and a legend as the same element: Blocks Engine imports a
+  `<label for>` as a paragraph that the editor shows as `<p>` and the front end
+  publishes as `<label>`, and Jetpack shows a choice group's caption as a
+  `<label>` in the editor and a `<legend>` on the front end, with the same text
+  the visitor reads. It skips form controls inside
   a WordPress `Placeholder`, the settings form a block without visible output
   (a Jetpack hidden field) draws in the canvas.
 - The editor smoke test covers each check once, on one known-good and one

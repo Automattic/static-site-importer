@@ -34,7 +34,9 @@ function triagePass(t) {
   const clone = (repo) => path.join(root, 'clones', repos[repo].github.split('/')[1]);
   for (const repo of ['blocks-engine', importer, client.owner_repo]) fs.mkdirSync(clone(repo), { recursive: true });
   const git = (...argv) => execFileSync('git', ['-C', clone(importer), '-c', 'user.name=loop', '-c', 'user.email=loop@example.test', '-c', 'commit.gpgsign=false', ...argv], { encoding: 'utf8' }).trim();
-  git('init', '-q');
+  git('init', '-qb', 'main');
+  for (const file of repos[importer].candidate.paths) fs.writeFileSync(path.join(clone(importer), file), 'fixture');
+  git('add', '.');
   const commits = ['merged before the release', 'release', 'merged after the release'].map((message) => {
     git('commit', '-q', '--allow-empty', '-m', message);
     return git('rev-parse', 'HEAD');
@@ -65,7 +67,14 @@ case "$1 $2" in
   'issue comment') : ;;
   'issue view') echo "$3" >> '${root}/views'; if [ -f "${root}/view-$(basename "$3").json" ]; then cat "${root}/view-$(basename "$3").json"; exit; fi
     echo '{"comments":[],"closedByPullRequestsReferences":[{"url":"${fix}","repository":{"name":"${importer}"}}]}' ;;
-  'pr view') echo '{"comments":[],"url":"${fix}","state":"MERGED","mergedAt":"2026-12-06T06:28:34Z","mergeCommit":{"oid":"'"$(cat '${mergeFile}')"'"}}' ;;
+  'pr view')
+    if [ "$5" = 'url,state,mergeCommit,mergedAt' ] && [ -f '${root}/poll-state' ]; then
+      if [ ! -f '${root}/gate-child' ]; then echo '{"state":"OPEN"}'; exit; fi
+      state=$(cat '${root}/poll-state'); echo "$state" >> '${root}/polls'
+      if [ "$state" = unreadable ]; then exit 1; fi
+      echo '{"url":"${fix}","state":"'"$state"'","mergedAt":"2026-12-06T06:28:34Z","mergeCommit":{"oid":"'"$(cat '${mergeFile}')"'"}}'; exit
+    fi
+    echo '{"comments":[],"url":"${fix}","state":"MERGED","mergedAt":"2026-12-06T06:28:34Z","mergeCommit":{"oid":"'"$(cat '${mergeFile}')"'"}}' ;;
   'pr list') cat '${pullsFile}' ;;
   *) echo "Unexpected gh call: $*" >&2; exit 1 ;;
 esac
@@ -82,12 +91,12 @@ esac
     fs.mkdirSync(path.join(work, `engine-${release}`, 'php-transformer'), { recursive: true });
     const run = spawnSync(process.execPath, [path.join(here, 'triage.mjs'), ...(dryRun ? ['--dry-run'] : []), '--findings', findingsFile,
       '--source', root, '--blocks-engine', clone('blocks-engine'), '--trunk', release, '--ssi-zip', zip, '--iteration', '1', '--work', work, ...options], {
-      encoding: 'utf8', env: { ...process.env, PATH: `${root}${path.delimiter}${process.env.PATH}`, LOOP_RUNS_DIR: root, HOMEBOY_STEP_OUTPUT: path.join(work, 'output'), IMPORT_LOOP_STUDIO: path.join(root, 'studio') },
+      encoding: 'utf8', timeout: 12_000, env: { ...process.env, PATH: `${root}${path.delimiter}${process.env.PATH}`, LOOP_RUNS_DIR: root, HOMEBOY_STEP_OUTPUT: path.join(work, 'output'), IMPORT_LOOP_STUDIO: path.join(root, 'studio') },
     });
     assert.equal(run.status, 0, run.stderr || run.error?.message);
-    return { work, ...JSON.parse(dryRun ? run.stdout : fs.readFileSync(path.join(work, 'triage.json'), 'utf8')) };
+    return { work, stderr: run.stderr, ...JSON.parse(dryRun ? run.stdout : fs.readFileSync(path.join(work, 'triage.json'), 'utf8')) };
   };
-  return { root, released, unreleased, triage };
+  return { root, git, released, unreleased, triage };
 }
 
 test('triage reopens only the loop\'s own closed record for a signature', async (t) => {
@@ -115,6 +124,82 @@ test('triage reopens only the loop\'s own closed record for a signature', async 
     const body = fs.readFileSync(filed, 'utf8');
     assert.deepEqual(body.match(/https:\/\/github\.com\/\S+\/issues\/\d+/g) ?? [], related);
     assert.ok(body.split('\n').includes(LOOP_DISCLOSURE), 'the next pass recognises the new record');
+  });
+});
+
+test('triage stops measuring a pull request that is no longer open', async (t) => {
+  for (const [state, phase, decision] of [
+    ['MERGED', 'comparison', 'wait'], ['CLOSED', 're-import', 'cook'], ['unreadable', 'comparison', 'confirm_existing'],
+  ]) await t.test(state, (t) => {
+    const { root, git, released, unreleased, triage } = triagePass(t);
+    git('remote', 'add', 'origin', '.');
+    git('checkout', '-q', '--detach', unreleased);
+    git('update-ref', 'refs/heads/main', released);
+    git('update-ref', 'refs/pull/90/head', unreleased);
+    const fix = `https://github.com/${repos[importer].github}/pull/90`;
+    const pr = { url: fix, number: 90, headRefOid: unreleased, headRefName: 'fix/issue-2-demo', mergeable: 'MERGEABLE',
+      isCrossRepository: false, author: { login: 'loop-bot' }, headRepositoryOwner: { login: repos[importer].github.split('/')[0] } };
+    const finding = { signature, stage: 'materialization', check: 'page_weight', subject: 'page weight',
+      owner_repo: importer, severity: 'blocker', measured: true, occurrences: [{ route: '/', width: 768, evidence: {} }] };
+    const page = path.join(root, new URL(site).hostname, 'website', 'index.html');
+    fs.mkdirSync(path.dirname(page), { recursive: true });
+    fs.writeFileSync(page, '<h1>Demo</h1>');
+    const bash = execFileSync('which', ['bash'], { encoding: 'utf8' }).trim();
+    fs.writeFileSync(path.join(root, 'poll-state'), state);
+    const gate = path.join(root, 'gate');
+    fs.writeFileSync(gate, `#!/bin/sh
+sleep ${state === 'unreadable' ? 0.6 : 4} & child=$!
+trap 'wait "$child"; exit 143' TERM
+printf '%s\\n' "$child" > '${root}/gate-child'
+wait "$child"
+echo '{"pass":true}'
+`, { mode: 0o755 });
+    fs.writeFileSync(path.join(root, 'bash'), `#!/bin/sh
+case "$1" in
+  */gates/reimport.sh) mkdir -p "$4"; ${phase === 're-import' ? `exec '${gate}'` : 'echo http://demo.local'} ;;
+  *) exec '${bash}' "$@" ;;
+esac
+`, { mode: 0o755 });
+    fs.writeFileSync(path.join(root, 'node'), `#!/bin/sh
+case "$1" in
+  */gates/accept.mjs)
+    while [ "$1" != '--out' ]; do shift; done
+    mkdir -p "$2" "$2-base-site"
+    echo '{"pass":true}' > "$2/acceptance.json"
+    exec '${gate}' ;;
+  *) exec '${process.execPath}' "$@" ;;
+esac
+`, { mode: 0o755 });
+    fs.writeFileSync(path.join(root, 'studio'), `#!/bin/sh
+[ "$1 $2" != 'site stop' ] || echo "$4" >> '${root}/stopped-sites'
+`, { mode: 0o755 });
+    const pidFile = path.join(root, 'gate-child');
+    t.after(() => {
+      if (fs.existsSync(pidFile)) try { process.kill(Number(fs.readFileSync(pidFile, 'utf8')), 'SIGKILL'); } catch { /* exited */ }
+    });
+    const output = triage([finding], { hits: [loop(2, 'open')], pulls: [pr], merge: unreleased, options: ['--pr-poll-interval-ms', '25'] });
+    assert.equal(output.decisions[0].type, decision, JSON.stringify(output.decisions[0]));
+    assert.ok(fs.existsSync(pidFile), output.stderr);
+    assert.throws(() => process.kill(Number(fs.readFileSync(pidFile, 'utf8')), 0), { code: 'ESRCH' });
+    assert.ok(fs.existsSync(path.join(root, 'polls')), 'the PR was read during the check');
+    const { tracked: [record], awaiting_release } = JSON.parse(fs.readFileSync(path.join(output.work, 'triage.json'), 'utf8'));
+    assert.equal(record.refuted, undefined);
+    if (state === 'unreadable') {
+      assert.equal(record.open_pr, fix);
+      assert.equal(record.head_check.collateral.exit, 0);
+    } else {
+      assert.equal(record.open_pr, null);
+      assert.equal(record.head_check, undefined);
+      assert.match(output.stderr, new RegExp(`stopped .*: ${state.toLowerCase()}`));
+      const sites = fs.readFileSync(path.join(root, 'stopped-sites'), 'utf8').trim().split('\n');
+      assert.ok(sites.some((site) => /-own-on-\w+-site$/.test(site)));
+      if (phase === 'comparison') {
+        const baseSite = sites.find((site) => site.endsWith('-base-site'));
+        assert.ok(baseSite, 'the comparison’s base site was stopped');
+        assert.equal(fs.existsSync(path.join(baseSite.slice(0, -'-base-site'.length), 'acceptance.json')), false);
+      }
+    }
+    assert.deepEqual(awaiting_release.map(({ pr, merge_commit }) => [pr, merge_commit]), state === 'MERGED' ? [[fix, unreleased]] : []);
   });
 });
 
