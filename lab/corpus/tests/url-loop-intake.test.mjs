@@ -217,8 +217,8 @@ test('initial URL intake and candidate replay share one canonical summarizable m
     gate_failure_reasons: [{ fixture_id: 'website', category: 'visual_mismatch' }],
   };
   const matrixModule = {
-    buildFixtureMatrixRunPlan: (input) => ({ output_file: input.output, steps: [{ retry_command: 'homeboy bench ...' }] }),
-    summarizeBenchRun: () => ({ gateFailed: true, summary }),
+    buildFixtureMatrixRunPlan: (input) => ({ output_file: input.output, steps: [{ retry_command: 'homeboy workload run --kind bench' }] }),
+    summarizeWorkloadRun: () => ({ gateFailed: true, summary }),
   };
   const shared = await runUrlLoopMatrix({ fixtureRoot: '/tmp/fixtures', fixtureId: 'website', staticSiteImporter: '/tmp/ssi', blocksEngine: '/tmp/blocks-engine', outputRoot }, { matrixModule, spawn: () => ({ status: 1 }) });
   assert.equal(shared.matrix.status, 'failed');
@@ -250,7 +250,7 @@ test('initial URL intake and candidate replay share one canonical summarizable m
 test('missing canonical matrix result remains a typed hard blocker for both callers', async () => {
   const outputRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'ssi-url-matrix-crash-'));
   const shared = await runUrlLoopMatrix({ fixtureRoot: '/tmp/fixtures', fixtureId: 'website', staticSiteImporter: '/tmp/ssi', blocksEngine: '/tmp/blocks-engine', outputRoot }, {
-    matrixModule: { buildFixtureMatrixRunPlan: () => ({ output_file: path.join(outputRoot, 'result.json'), steps: [] }), summarizeBenchRun: () => { throw new Error('bench output missing'); } },
+    matrixModule: { buildFixtureMatrixRunPlan: () => ({ output_file: path.join(outputRoot, 'result.json'), steps: [] }), summarizeWorkloadRun: () => { throw new Error('workload output missing'); } },
     spawn: () => ({ status: 1 }),
   });
   assert.equal(shared.matrix.status, 'blocked');

@@ -342,6 +342,11 @@ class Static_Site_Importer_Form_Presentation_Overlay {
 		if ( null === $node ) {
 			return;
 		}
+		if ( ! $pass['declared']['front_end_form_dom'] ) {
+			// The provider's editor stylesheet sets its inner list 16px below
+			// the form's place; the published form has no such gap.
+			$pass['rules'][] = self::surface_selector( $pass['declared']['prefix'], self::authoritative_presentation_selector( $pass['scope'] . ' > div.jetpack-contact-form' ) ) . '{margin-top:0!important}';
+		}
 		$base_hidden = null !== self::form_hidden_fact( $node['layout'] );
 		$box         = is_string( $node['box'] ?? null ) ? $node['box'] : null;
 		if ( null !== $box ) {

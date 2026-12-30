@@ -211,7 +211,7 @@ final class Static_Site_Importer_Form_Presentation {
 	 * saves the colour itself; an overlay literal at scope specificity makes the
 	 * control a no-op. A colour moves onto the block only when the overlay would
 	 * have stated one plain value unconditionally: every source fact for it is
-	 * unconditional, no responsive variant restates it, and no interaction
+	 * unconditional, no responsive variant changes it, and no interaction
 	 * state rule on the role's own source classes can change it, since a saved
 	 * inline colour would outrank that state's paint. The graph's
 	 * `unsupported_rules` name what such a rule sets; a rule without a row
@@ -242,7 +242,7 @@ final class Static_Site_Importer_Form_Presentation {
 			}
 		}
 		foreach ( is_array( $graph['variants'] ?? null ) ? $graph['variants'] : array() as $variant ) {
-			if ( is_array( $variant ) && ( $variant['index'] ?? null ) === $index && ( $variant['role'] ?? null ) === $role && array_key_exists( 'color', is_array( $variant['style_patch'] ?? null ) ? $variant['style_patch'] : array() ) ) {
+			if ( is_array( $variant ) && ( $variant['index'] ?? null ) === $index && ( $variant['role'] ?? null ) === $role && array_key_exists( 'color', is_array( $variant['style_patch'] ?? null ) ? $variant['style_patch'] : array() ) && self::hex_color( $variant['style_patch']['color'] ) !== $color ) {
 				return null;
 			}
 		}
@@ -280,6 +280,11 @@ final class Static_Site_Importer_Form_Presentation {
 		foreach ( is_array( $graph['controls'] ?? null ) ? $graph['controls'] : array() as $offset => $row ) {
 			foreach ( $native[ $row['index'] ?? -1 ] ?? array() as $role ) {
 				unset( $graph['controls'][ $offset ][ $role ]['styles']['color'] );
+			}
+		}
+		foreach ( is_array( $graph['variants'] ?? null ) ? $graph['variants'] : array() as $offset => $variant ) {
+			if ( in_array( $variant['role'] ?? null, $native[ $variant['index'] ?? -1 ] ?? array(), true ) ) {
+				unset( $graph['variants'][ $offset ]['style_patch']['color'] );
 			}
 		}
 		return $graph;

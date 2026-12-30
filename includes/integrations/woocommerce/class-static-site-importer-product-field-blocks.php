@@ -243,6 +243,10 @@ final class Static_Site_Importer_Product_Field_Blocks {
 		if ( '' !== $classes ) {
 			$block['attrs']['className'] = $classes;
 		}
+		// Tells the browser how wide the photo is shown, for its choice of file.
+		if ( preg_match( '/^(\d+(?:\.\d+)?)px$/D', (string) ( $gallery['main']['width'] ?? '' ), $width ) && (float) $width[1] > 0 ) {
+			$block['attrs']['metadata']['staticSiteImporterFieldPresentation'] = array( 'photoWidth' => (int) ceil( (float) $width[1] ) );
+		}
 		return $block;
 	}
 

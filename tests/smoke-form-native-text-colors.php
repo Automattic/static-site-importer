@@ -45,6 +45,8 @@ $plain = $seed( '.field-label{color:#eaea9e;font-weight:700}.field-input{color:#
 // The planned theme's palette names the label colour under another spelling.
 $preset = $seed( '.field-label{color:#eaea9e}.send{color:#515b2a;background:#eaea9e}', array( 'theme_palette' => array( array( 'slug' => 'ink', 'color' => '#0b0b0b' ), array( 'slug' => 'butter', 'color' => '#EAEA9E' ) ) ) );
 $state = $seed( '.field-label{color:#eaea9e}.field-label:hover{color:#ffffff}@media (max-width:600px){.field-label{color:#000000}}.send{color:#515b2a;background:#eaea9e}.send:hover{color:#ffffff}' );
+// A capture with a copy of its styles per device states one colour again at each width.
+$restated = $seed( '.field-label{color:#eaea9e}.send{color:#515b2a;background:#eaea9e}@media (max-width:600px){.field-label{color:#eaea9e}.send{color:rgb(81,91,42);background:#eaea9e}}' );
 // A state rule only keeps the colour in CSS when it can change that colour.
 $hover_color = static fn( string $hover ): ?string => $seed( ':root{--ink:#515b2a}.send{color:#515b2a;background:#eaea9e}.send:hover{' . $hover . '}' )['button']['style']['color']['text'] ?? null;
 // Each choice of a group, and a checkbox on its own, is a provider option with its own colour setting.
@@ -83,6 +85,8 @@ $checks = array(
 	'palette label colour leaves the front overlay'     => ! $label_color( $preset['front'] ),
 	'state fixture maps'                                => 'mapped' === $state['status'] && empty( $state['errors'] ) && 2 === count( $state['labels'] ),
 	'responsive label colour stays imported CSS'        => array( null, null ) === array_map( static fn( array $attrs ): ?string => $attrs['style']['color']['text'] ?? null, $state['labels'] ) && $label_color( $state['front'] ),
+	'a colour a responsive rule repeats is native'      => array( '#eaea9e', '#eaea9e' ) === array_map( static fn( array $attrs ): ?string => $attrs['style']['color']['text'] ?? null, $restated['labels'] ) && '#515b2a' === ( $restated['button']['style']['color']['text'] ?? null ),
+	'a repeated native colour leaves both overlays'     => ! $label_color( $restated['front'] ) && ! $label_color( $restated['editor'] ) && ! $link_color( $restated['front'] ) && ! $link_color( $restated['editor'] ),
 	'hover-painted submit colour stays imported CSS'    => ! isset( $state['button']['style']['color'] ) && ! str_contains( $state['link']['class'], 'has-text-color' ),
 	'a hover that only repaints the box keeps the colour' => '#515b2a' === $hover_color( 'background:#ffffff;border-color:#000000' ),
 	'a hover that can recolour the text does not'       => array( null, null, null ) === array_map( $hover_color, array( 'background:#ffffff;color:#000000', 'background:#ffffff;all:unset', 'background:#ffffff;--ink:#000000' ) ),

@@ -47,6 +47,9 @@ final class Static_Site_Importer_Capture_Evidence {
 	/** Original `media` of an inert device stylesheet. */
 	public const SOURCE_MEDIA = 'data-blocks-engine-capture-source-media';
 
+	/** Classes of the document root that only a dropped startup script set, so content they hide stays readable. */
+	public const SCRIPT_CLASS = 'data-blocks-engine-capture-script-class';
+
 	/** Provider of a source member sign-in control. */
 	public const MEMBER_LOGIN = 'data-blocks-engine-capture-member-login';
 
