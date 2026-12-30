@@ -416,6 +416,98 @@ foreach (
 	$assert( $expected_tag . '<head></head>' . ( $root_case[3] ?? '<body>' ) . '<p>Hi</p></body></html>' === ( $root_result['artifact']['files'][0]['content'] ?? '' ), 'startup-root-class: ' . $case_label );
 }
 
+// A rule that only hides the page's text while `<body>` has a startup class goes, and any other rule stays (#4631).
+$startup_pages = static function ( array $pages, string $linked = '' ): array {
+	$files = array();
+	foreach ( $pages as $index => list( $css, $body, $script ) ) {
+		$files[] = array(
+			'path'    => 'website/' . $index . '.html',
+			'content' => '<html><head><link rel="stylesheet" href="site.css"><style>' . $css . '</style></head><body>' . $body . '<script>' . $script . '</script></body></html>',
+		);
+	}
+	$files[] = array(
+		'path'    => 'website/site.css',
+		'content' => $linked,
+	);
+	$results = array();
+	foreach ( Static_Site_Importer_Client_Script_Policy::apply( array( 'files' => $files ), array() )['artifact']['files'] as $file ) {
+		preg_match( '~<(html[^>]*)>.*<style>(.*)</style>.*<(body[^>]*)>~s', (string) $file['content'], $found );
+		$results[] = $found ? array( trim( ( 'html' === $found[1] ? '' : $found[1] ) . ' ' . ( 'body' === $found[3] ? '' : $found[3] ) ), $found[2] ) : (string) $file['content'];
+	}
+	return $results;
+};
+$startup_menu = '<header><nav id="n"><a href="#a">Menu</a></nav><button aria-controls="n">Open</button></header>';
+$startup_main = '<main><h1>Cafe</h1><section class="answer"><p>Yes, cash is fine.</p></section></main>';
+$startup_tabs = '<main><h1>Cafe</h1><p class="panel on">Soup</p><p class="panel">Steak</p></main>';
+$startup_over = '<div class="over"><p>Search the menu</p></div>' . $startup_main;
+$startup_pics = '<main><p>Hi</p><img class="day" src="a.png" alt="Day"><img class="night" src="b.png" alt="Night"></main>';
+$startup_body = "document.body.classList.add('js');";
+foreach (
+	array(
+		'the page until a script clears the class' => array( '.js main{visibility:hidden}', '', $startup_main, $startup_body . "onload=()=>{document.body.className=''}" ),
+		'the page by fading it'                    => array( '.js main{opacity:0}', '' ),
+		'answers'                                  => array( '.js .answer{display:none}.js .open .answer{display:block}', '.js .open .answer{display:block}' ),
+		'answers by their height'                  => array( '.js .answer{max-height:0;overflow:hidden;transition:max-height .3s}.js .open .answer{max-height:200px}', '.js .open .answer{max-height:200px}' ),
+		'all tab panels but one'                   => array( '.js .panel{display:none}.js .panel.on{display:block}', '.js .panel.on{display:block}', $startup_tabs ),
+		'a section until it scrolls into view'     => array( '.js .answer{visibility:hidden}.js .answer.in{visibility:visible}', '.js .answer.in{visibility:visible}' ),
+		'a section in a list with a menu'          => array( '.js nav,.js .answer{display:none}', '.js nav{display:none}', $startup_menu . $startup_main ),
+	) as $case_label => $startup_case
+) {
+	$startup_result = $startup_pages( array( array( $startup_case[0], $startup_case[2] ?? $startup_main, $startup_case[3] ?? $startup_body ) ) );
+	$assert( array( 'body class="js"', $startup_case[1] ) === $startup_result[0], 'startup-class: hides ' . $case_label );
+}
+foreach (
+	array(
+		'a menu'                              => array( '.js nav{display:none}', $startup_menu . $startup_main ),
+		'links outside the main part'         => array( '.js .answer{display:none}', '<div class="answer"><a href="#a">Visit</a></div><main><h1>Cafe</h1></main>' ),
+		'an icon in a button'                 => array( '.js .icon{display:none}', '<main><h1>Cafe</h1><button><span class="icon">+</span>More</button></main>' ),
+		'a tab panel the import converts'     => array( '.js .panel{display:none}', '<main><h1>Cafe</h1><div class="panel" role="tabpanel">Soup</div></main>' ),
+		'a popup'                             => array( '.over{position:fixed;inset:0}.over{background:#fff}.js .over{display:none}', $startup_over ),
+		'a panel laid over the page'          => array( '.over{position:absolute;inset:0;background:#fff}.js .over{display:none}', $startup_over ),
+		'a wrapper around a dialog'           => array( '.js .answer{display:none}.js .answer div{position:fixed;inset:0}', '<main><h1>Cafe</h1><div class="answer"><p>Hi</p><div role="dialog">Open daily</div></div></main>' ),
+		'a dialog with a drawn backdrop'      => array( '.answer::before{content:"";position:fixed;inset:0}.js .answer{display:none}' ),
+		'a dialog over pictures'              => array( '.js .panel{display:none}.panel div{position:fixed;inset:0}', '<header><h1>Art</h1></header><main><img src="a.jpg" alt="Sea"><div class="panel"><div role="dialog"><img src="a.jpg" alt="Sea"><button>Close</button></div></div></main>' ),
+		'slides stacked by their start'       => array( '.answer{grid-row-start:1;grid-column-start:1}.js .answer{display:none}' ),
+		'a caption in a stacked slide'        => array( 'section{grid-area:1/1}.js p{display:none}' ),
+		'nothing, for want of overflow'       => array( '.js .answer{max-height:0}' ),
+		'a section stacked on another'        => array( '.answer{grid-area:1/1}.js .answer{display:none}' ),
+		'a section a pointer shows'           => array( '.js .answer{display:none}.js main:hover .answer{display:block}' ),
+		'a section on phones only'            => array( '@media(max-width:600px){.js .answer{display:none}}' ),
+		'what is hidden without it too'       => array( '.answer{display:none}.js .answer{display:none}.js .answer.on{display:block}' ),
+		'slides it also lays out'             => array( '.slide{display:none}.js .slide{display:grid;visibility:hidden}.js .slide.on{visibility:visible}', '<main><h1>News</h1><p class="slide on">Today</p><p class="slide">Later</p></main>' ),
+		'one text for another'                => array( '.spin{display:none}.js .answer{display:none}.js .spin{display:block}', '<main><h1>Cafe</h1><p class="spin">Loading</p><p class="answer">Yes</p></main>' ),
+		'one picture for another'             => array( '.js{color:#fff}.night,.js .day{display:none}.js .night{display:block}', $startup_pics ),
+		'nothing, and shows the page'         => array( 'body{visibility:hidden}body.js{visibility:visible;overflow:hidden}' ),
+		'nothing, and fixes an opening'       => array( '.intro{display:none}.js .intro{display:grid;position:fixed;inset:0;background:#fff}', '<main><div class="intro"><h1>Cafe</h1></div><p>Visit us</p></main>' ),
+		'nothing, and shows it by a variable' => array( '.js{--v:block}main{display:var(--v,none)}' ),
+	) as $case_label => $startup_case
+) {
+	$assert( array( 'body class="js"', $startup_case[0] ) === $startup_pages( array( array( $startup_case[0], $startup_case[1] ?? $startup_main, $startup_body ) ) )[0], 'startup-class: stays when it hides ' . $case_label );
+}
+$startup_hide = '.js .answer{display:none}';
+$startup_root = "document.documentElement.classList.add('js');";
+$assert( array( 'html class="js"', $startup_hide ) === $startup_pages( array( array( $startup_hide, $startup_main, $startup_root ) ) )[0], 'startup-class: rules for a class on the html tag stay' );
+$assert( array( '', $startup_hide ) === $startup_pages( array( array( $startup_hide, $startup_main, $startup_body . "onload=()=>document.body.classList.toggle('js',false)" ) ) )[0], 'startup-class: a class a script takes away is not kept' );
+$startup_page = array( '', $startup_main, $startup_body );
+$assert( '.js nav{display:none}' === $startup_pages( array( $startup_page ), '.js nav{display:none}' . $startup_hide )[1], 'startup-class: a rule goes from a linked stylesheet' );
+$assert( $startup_hide === $startup_pages( array( $startup_page, array( '.answer{position:fixed}', $startup_main, $startup_body ) ), $startup_hide )[2], 'startup-class: a shared rule stays when another page needs it' );
+$assert( $startup_hide === $startup_pages( array( $startup_page, array( '', '</body><body class="js">' . $startup_main, '' ) ), $startup_hide )[2], 'startup-class: a shared rule stays when another page has the class itself' );
+$assert( $startup_hide === $startup_pages( array( $startup_page, array( '.answer{position:fixed}', $startup_main, $startup_root ) ), $startup_hide )[2], 'startup-class: a shared rule stays when another page has the class on its html tag' );
+$assert( 'body class="js"' === $startup_pages( array( array( '', $startup_main, $startup_body . "function f(){w.document.write('<body>'+a+'</body>')}" ) ) )[0][0], 'startup-class: the page keeps the class when a script writes another page' );
+
+$startup_quoted = Static_Site_Importer_Client_Script_Policy::apply(
+	array(
+		'files' => array(
+			array(
+				'path'    => 'website/index.html',
+				'content' => '<html title="<body ><script>go()</script>"><body><p>Hi</p><script>' . $startup_body . '</script></body></html>',
+			),
+		),
+	),
+	array()
+)['artifact']['files'][0]['content'];
+$assert( array() === \Automattic\BlocksEngine\PhpTransformer\Support\HtmlTagScanner::scan( (string) $startup_quoted, 'script' ), 'startup-class: a page with a long title' );
+
 if ( $failures ) {
 	fwrite( STDERR, implode( PHP_EOL, $failures ) . PHP_EOL );
 	exit( 1 );

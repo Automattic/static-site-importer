@@ -573,7 +573,10 @@ export async function editorPages(wpUrl, site, wpCli, report = () => {}, cells, 
           // Whether a select is wired to a product listing decides whether any block could sort or filter it (checks.mjs).
           const control = /\/authored-select(-[0-9a-f]{64})?$/.test(b.name) ? b.attributes?.metadata?.staticSiteImporterListingControl : null;
           const listing = typeof control?.param === 'string' && control.param ? { listingParam: control.param } : {};
-          const at = all.push({ name: b.name, valid: b.isValid, depth, parent, ...(className ? { className } : {}), ...(anchor ? { anchor } : {}), ...required, ...inputType, ...carousel, ...listing, wrappers: Array.isArray(b.attributes?.wrappers) ? b.attributes.wrappers.map((w) => ({ tagName: w?.tagName, attributes: Object.fromEntries(Object.keys(w?.attributes || {}).map((n) => [n, ''])) })) : undefined }) - 1;
+          // An icon-only button with an action: core/button's label holds text only (checks.mjs).
+          const { buttonAction, iconHtml, label } = b.attributes || {};
+          const iconAction = /\/copy-to-clipboard(-[0-9a-f]{64})?$/.test(b.name) && buttonAction && iconHtml && !label ? { iconAction: buttonAction } : {};
+          const at = all.push({ name: b.name, valid: b.isValid, depth, parent, ...(className ? { className } : {}), ...(anchor ? { anchor } : {}), ...required, ...inputType, ...carousel, ...listing, ...iconAction, wrappers: Array.isArray(b.attributes?.wrappers) ? b.attributes.wrappers.map((w) => ({ tagName: w?.tagName, attributes: Object.fromEntries(Object.keys(w?.attributes || {}).map((n) => [n, ''])) })) : undefined }) - 1;
           walk(b.innerBlocks, depth + 1, at);
         });
         walk(window.wp.data.select('core/editor').getEditorBlocks(), 1, -1);
