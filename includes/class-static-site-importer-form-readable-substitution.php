@@ -302,7 +302,12 @@ class Static_Site_Importer_Form_Readable_Substitution {
 		'opacity'       => '1',
 		'visibility'    => 'visible',
 		'clip-path'     => 'none',
-		'position'      => 'static',
+		// The provider nudges its choice inputs down and anchors its own check
+		// mark to that nudge. The proxy sits where the source centres it, so the
+		// input releases the nudge and stays the check mark's containing block.
+		'position'      => 'relative',
+		'inset'         => 'auto',
+		'transform'     => 'none',
 		// A proxy element's defaults, which the provider checkbox lacks.
 		'box-sizing'    => 'content-box',
 		'border'        => '0',

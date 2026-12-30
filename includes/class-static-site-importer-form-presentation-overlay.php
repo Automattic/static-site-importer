@@ -2095,7 +2095,8 @@ class Static_Site_Importer_Form_Presentation_Overlay {
 		'opacity'       => '1',
 		'visibility'    => 'visible',
 		'clip-path'     => 'none',
-		'position'      => 'static',
+		'position'      => 'relative',
+		'inset'         => 'auto',
 		'box-sizing'    => 'content-box',
 		'border-radius' => '0',
 	);
