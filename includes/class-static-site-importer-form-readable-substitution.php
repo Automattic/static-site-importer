@@ -2180,13 +2180,31 @@ class Static_Site_Importer_Form_Readable_Substitution {
 		if ( 0 < $index && array() === $children && ! $keeps_box ) {
 			return null;
 		}
-		$source_children       = is_array( $block['innerBlocks'] ?? null ) ? $block['innerBlocks'] : array();
+		$source_children = is_array( $block['innerBlocks'] ?? null ) ? $block['innerBlocks'] : array();
+		if ( 1 === count( $children ) && self::is_option_box( $block, $state ) ) {
+			return $children[0];
+		}
 		$block['innerBlocks']  = $children;
 		$block['innerContent'] = $slots;
 		$row                   = self::radio_row_wrapper( $block, $state, $source_children );
 		$block                 = null === $row ? $block : self::with_saved_class( $block, self::radio_row_wrapper_class( $state->scope, $row ) );
 		$fieldset              = self::radio_fieldset_wrapper( $block, $state, $source_children );
 		return null === $fieldset ? $block : self::with_saved_class( $block, self::radio_fieldset_wrapper_class( $state->scope, $fieldset ) );
+	}
+
+	/**
+	 * Whether a group held one radio of a provider radio field with several
+	 * options. It was that option's own box, which the provider option now
+	 * presents; the field in its place holds every option.
+	 */
+	private static function is_option_box( array $block, Static_Site_Importer_Form_Plan_State $state ): bool {
+		$held = self::control_indices( $block );
+		foreach ( $state->radio_option_groups as $group ) {
+			if ( 1 === count( $held ) && count( $group['controls'] ) > 1 && in_array( $held[0], $group['controls'], true ) ) {
+				return true;
+			}
+		}
+		return false;
 	}
 
 	/** Whether a readable slot is a source `<input type="hidden">`. */

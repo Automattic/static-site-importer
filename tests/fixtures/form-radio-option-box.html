@@ -1,0 +1,22 @@
+<!doctype html>
+<html><head><title>Order</title><style>
+.options { display: grid; gap: 6px; }
+.option { display: flex; align-items: center; position: relative; padding: 7px; border-radius: 8px; background-color: #333333; }
+.option input { position: absolute; inset: 0; margin: 0; opacity: 0; }
+@media (max-width: 766px) { .option { background-color: #444444; } }
+.faces { display: grid; grid-template-columns: repeat(2, 1fr); gap: 7px; }
+.face { display: flex; justify-content: center; padding: 11px; background-color: #555555; }
+@media (max-width: 766px) { .face { background-color: #666666; } }
+</style></head><body><main>
+<form method="post">
+<fieldset><legend>Model</legend><div class="options">
+<div class="option"><input type="radio" id="a" name="model" value="a"><label for="a">Triangle</label></div>
+<div class="option"><input type="radio" id="b" name="model" value="b"><label for="b">Square</label></div>
+</div></fieldset>
+<fieldset><legend>Rating</legend><div class="faces">
+<label class="face" for="c"><span>Unhappy</span><input type="radio" id="c" name="rating" value="1"></label>
+<label class="face" for="d"><span>Happy</span><input type="radio" id="d" name="rating" value="2"></label>
+</div></fieldset>
+<label for="n">Notes</label><textarea id="n" name="notes"></textarea>
+<button>Send</button>
+</form></main></body></html>
