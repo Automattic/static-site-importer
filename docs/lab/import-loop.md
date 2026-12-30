@@ -1870,15 +1870,22 @@ Developer block themes load 1.5-36 KB, and Extendable, the heaviest measured,
 85 KB; larger builder imports are held to no heavier than their source. A structure repeated three or more times on a page stays
 an advisory, because developer pages repeat cards from one pattern too.
 
-`block_duplicated_content` (`duplicated-content.mjs`, a blocker owned by
-`blocks-engine`) catches content a builder put in one document twice and hid
-per breakpoint with CSS. It collects text runs (12 or more characters) and
-images (by upload source) from each page's saved post content, renders the
-frontend at each evaluated width, and reports content saved more than once
-whose copies show at disjoint widths. Evidence lists each duplicate's text or
-src, occurrence count, and each copy's visible widths and block path. Copies
-visible at the same widths are repeated structure, not duplication. A route
-that also has a `source_device_documents` finding carries its signature.
+`block_duplicated_content` catches content saved twice and hidden by device
+or CSS breakpoint. It collects text runs (12 or more characters) and images
+(by upload source) from each page's saved post content. At each evaluated
+width it uses the comparison's frozen baseline browser identities, falling
+back to a phone, tablet, or desktop browser context when none is available.
+It reports a duplicate when two copies each show somewhere but never in the
+same device-and-width sample. Copies that always show together are repeated
+structure, not duplication.
+
+Evidence lists each duplicate's text or source, saved count, and each copy's
+block path, visible widths, and visible devices. A copy marked `device-only`
+by capture (including through an ancestor) routes its duplicate to
+`data-liberation-agent`; otherwise the owner is `blocks-engine`. A route with
+a `source_device_documents` finding carries its signature as a cross-reference.
+Keys whose saved and rendered counts disagree are reported separately as
+unmeasured, with counts for the affected widths and devices.
 
 `tabs_do_not_switch` (`captured-tabs.mjs`, a blocker) clicks the source's tabs
 on the imported page, because every other front-end comparison sees a page only

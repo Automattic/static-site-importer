@@ -450,7 +450,7 @@ fs.writeFileSync(capture + '/compare/materialization/report.json', JSON.stringif
   if (theme && state().theme) { if (themeOnlyRoutes) throw new Error(state().theme); onThemeError(new Error(state().theme), ['/']); }
   const failed = (route) => inspect && state().editor === route;
   for (const [route] of pages) if (failed(route)) report({ stage: 'editability', check: 'editor', measured: false, subject: 'block_editor', route, width: 1440, evidence: 'editor boot' });
-  return pages.filter(([route]) => !failed(route)).map(([route]) => ({ route, blocks: [], duplicates: [] }));
+  return pages.filter(([route]) => !failed(route)).map(([route]) => ({ route, blocks: [], duplicates: { duplicates: [], unmeasured: [] } }));
 }`,
     'authoring-parity.mjs': `export async function authoringParity(site, cli, routes = ['/', '/tag/about/', '/post/derived/']) { log('authoring'); const { authoring = 'pass' } = state(); if (authoring === 'siblings') return [{ cluster: 'page', pass: true, sibling: routes[0], siblings: routes.map((sibling) => ({ sibling })) }]; if (authoring === 'throws') throw new Error('no evidence'); return authoring === 'none' ? [] : [{ cluster: 'page', pass: authoring === 'pass' }]; }
 export const frontPageOnly = () => ({ pages: 1 });
