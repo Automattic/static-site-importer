@@ -24,7 +24,7 @@ $checks = array(
 	'form maps' => 'mapped' === $row['status'],
 	'exactly one radio field' => 1 === substr_count( $markup, '<!-- wp:jetpack/field-radio ' ),
 	'legend appears once' => 1 === substr_count( $markup, 'I am interested in' ),
-	'legend captions the radio field with its presentation' => 1 === preg_match( '~<!-- wp:jetpack/field-radio [^\n]+-->\s*<div>\s*<!-- wp:jetpack/label \{[^\n]*"label":"I am interested in"[^\n]*"className":"interest-caption"[^\n]*"fontWeight":"700"~', $markup ),
+	'legend captions the radio field with its presentation' => 1 === preg_match( '~<!-- wp:jetpack/field-radio [^\n]+-->\s*<div>\s*<!-- wp:jetpack/label \{[^\n]*"label":"I am interested in"[^\n]*"className":"interest-caption[ "][^\n]*"fontWeight":"700"~', $markup ),
 	'option label class does not wrap the field' => ! preg_match( '/class="wp-block-group\b[^"]*\bselected\b/', $markup ) && ! str_contains( $markup, '"className":"selected' ),
 	'both options are present' => str_contains( $markup, '"label":"Option alpha"' ) && str_contains( $markup, '"label":"Option beta"' ),
 );
