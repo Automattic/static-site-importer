@@ -513,6 +513,8 @@ class Static_Site_Importer_Form_Seeder {
 		// Native radio groups paint their options, and their row lays out the option list.
 		$radios                          = self::radio_group_presentation( $state );
 		$state->presentation_descriptors = array_replace( $state->presentation_descriptors, $radios['descriptors'] );
+
+		$presentation_form['presentation_graph'] = self::with_option_boxes( $presentation_form['presentation_graph'], array_merge( array(), ...array_column( $state->radio_option_groups, 'controls' ) ) );
 		$presentation_form['presentation_graph']['controls']           = array_merge(
 			array_values( array_filter( $presentation_form['presentation_graph']['controls'], static fn( array $control ): bool => ! isset( $radios['descriptors'][ $control['index'] ] ) ) ),
 			$radios['controls']
@@ -1305,6 +1307,65 @@ class Static_Site_Importer_Form_Seeder {
 	}
 
 	/**
+	 * State each radio's own source box as its label's.
+	 *
+	 * The producer reports the painted box around one radio and its text as that
+	 * control's container, at every width. The provider field stands for the
+	 * whole group, and its option is the one element around a radio and its
+	 * text, so the box and its responsive patches present the option. A fact the
+	 * label states itself stands.
+	 *
+	 * @param array<string,mixed> $graph   Presentation graph.
+	 * @param array<int,int>      $members Radio control indexes of every provider radio group.
+	 * @return array<string,mixed>
+	 */
+	private static function with_option_boxes( array $graph, array $members ): array {
+		$own = array();
+		foreach ( $graph['controls'] ?? array() as $control ) {
+			$own[ $control['index'] ] = $control['label']['styles'] ?? array();
+		}
+		foreach ( $graph['variants'] ?? array() as $variant ) {
+			if ( 'label' === ( $variant['role'] ?? null ) ) {
+				$own[ $variant['index'] ] = ( $own[ $variant['index'] ] ?? array() ) + $variant['style_patch'];
+			}
+		}
+		$boxes = array();
+		foreach ( $graph['control_containers'] ?? array() as $key => $container ) {
+			if ( in_array( $container['index'], $members, true ) ) {
+				$boxes[ $container['index'] ] = $container;
+				unset( $graph['control_containers'][ $key ] );
+			}
+		}
+		foreach ( $graph['controls'] ?? array() as $key => $control ) {
+			$box = $boxes[ $control['index'] ] ?? null;
+			if ( null !== $box ) {
+				$graph['controls'][ $key ]['label'] = array(
+					'styles'     => ( $control['label']['styles'] ?? array() ) + $box['styles'],
+					'provenance' => array_merge( $box['provenance'] ?? array(), $control['label']['provenance'] ?? array() ),
+				);
+			}
+		}
+		foreach ( $graph['variants'] ?? array() as $key => $variant ) {
+			if ( 'control_container' !== ( $variant['role'] ?? null ) || ! in_array( $variant['index'], $members, true ) ) {
+				continue;
+			}
+			$variant['role']        = 'label';
+			$variant['style_patch'] = array_diff_key( $variant['style_patch'], $own[ $variant['index'] ] ?? array() );
+			if ( array() === $variant['style_patch'] ) {
+				unset( $graph['variants'][ $key ] );
+			} else {
+				$graph['variants'][ $key ] = $variant;
+			}
+		}
+		foreach ( array( 'control_containers', 'variants' ) as $list ) {
+			if ( isset( $graph[ $list ] ) ) {
+				$graph[ $list ] = array_values( $graph[ $list ] );
+			}
+		}
+		return $graph;
+	}
+
+	/**
 	 * The presentation of each native radio group on its provider options.
 	 *
 	 * The producer reports each source radio's own facts (its control role,
@@ -1324,7 +1385,8 @@ class Static_Site_Importer_Form_Seeder {
 		);
 		$rows    = array();
 		$proxied = self::proxied_options( $state );
-		$graph   = Static_Site_Importer_Form_Readable_Substitution::choice_proxy_presentation( $state->form['presentation_graph'] ?? array(), $proxied );
+		$graph   = self::with_option_boxes( $state->form['presentation_graph'] ?? array(), array_merge( array(), ...array_column( $state->radio_option_groups, 'controls' ) ) );
+		$graph   = Static_Site_Importer_Form_Readable_Substitution::choice_proxy_presentation( $graph, $proxied );
 		foreach ( $graph['controls'] ?? array() as $row ) {
 			if ( is_array( $row ) && is_int( $row['index'] ?? null ) ) {
 				$rows[ $row['index'] ] = $row;
