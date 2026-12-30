@@ -1949,7 +1949,10 @@ requests and answers methods other than `GET` and `HEAD` with no content. The
 attempt itself counts as an effect. The page is loaded afresh after a press that
 did something. Nothing happening counts when it repeats on a fresh page, also
 after a control beside it did its work, because "previous" does nothing on the
-first slide.
+first slide. A button in a small box with one number input is also pressed after
+the check has moved the value one step within `min` and `max`, because "fewer"
+does nothing at the minimum; without room to move, it is listed in `not_pressed`
+as `at_limit` and not reported.
 
 The subject is the control's selector: its nearest `wp-block-*`, tag, role and
 whether it has `aria-expanded`. Evidence lists each control's `label` (page text,
@@ -1965,8 +1968,9 @@ states in `interaction-states.json`, a link, or `<details>`).
 The two devices run concurrently, with separate page samples. A control repeated
 across pages is pressed on three pages per width, so the routes are a sample, and
 a page gets at most 20 presses per width. Coverage
-counts the `pages` and presses (`pressed`), and lists controls something covers
-(`not_pressed`) and those past the limit (`over_limit`), which are not findings.
+counts the `pages` and presses (`pressed`), and lists controls that could not be
+tried, such as those something covers (`not_pressed`), and those past the limit
+(`over_limit`), which are not findings.
 A page that is not served or a press that fails is `measured: false`. The time
 is `timings_ms.dead_controls`.
 
