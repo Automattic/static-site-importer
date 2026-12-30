@@ -54,6 +54,11 @@ final class Static_Site_Importer_Product_Field_Blocks {
 					return null;
 				}
 				$name = 'core/post-content';
+				// The wrapper takes the place of a text block's own box. A
+				// container's space comes from the blocks inside it instead.
+				if ( in_array( $node['blockName'], array( 'core/paragraph', 'core/preformatted' ), true ) ) {
+					$own['className'] = trim( ( $node['attrs']['className'] ?? '' ) . ' ' . Static_Site_Importer_Product_Grid_Runtime::DESCRIPTION_CLASS );
+				}
 				break;
 			case 'image':
 				$name = $loop ? 'woocommerce/product-image' : 'woocommerce/product-image-gallery';
