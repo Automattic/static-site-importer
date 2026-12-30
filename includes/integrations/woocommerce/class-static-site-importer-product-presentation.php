@@ -1043,6 +1043,11 @@ final class Static_Site_Importer_Product_Presentation {
 			} elseif ( 'layout:product-summary' === $slot ) {
 				$rule = $scope . ' + *{' . $declarations . '}';
 			}
+			if ( self::is_device( $media ) ) {
+				// The device the visitor was given, as the theme's own device rules name it.
+				$css .= 'html[data-blocks-engine-capture-selected-document="' . substr( $media, 7 ) . '"] ' . $rule;
+				continue;
+			}
 			$css .= '' === $media ? $rule : '@media ' . $media . '{' . $rule . '}';
 		}
 		return array(
@@ -1371,7 +1376,8 @@ final class Static_Site_Importer_Product_Presentation {
 					$box['objectFit'] = $fit;
 				}
 				if ( $ratio || ( str_ends_with( $box['width'], 'px' ) && str_ends_with( $box['height'], 'px' ) ) ) {
-					$boxes[] = $box;
+					$devices = self::device_boxes( $block );
+					$boxes[] = $devices ? $box + array( 'devices' => $devices ) : $box;
 				}
 			}
 			foreach ( $block['innerBlocks'] ?? array() as $child ) {
@@ -1414,6 +1420,34 @@ final class Static_Site_Importer_Product_Presentation {
 			'gap'          => self::length( $root['gap'] ?? $node['attrs']['style']['spacing']['blockGap'] ?? '' ),
 			'thumbnailGap' => $thumbnail_gap,
 		);
+	}
+
+	/**
+	 * The boxes other captured devices give a photo the source shares between them.
+	 *
+	 * @param array $block Parsed image block.
+	 * @return array<string, array{width: string, height: string}> Boxes by device.
+	 */
+	private static function device_boxes( array $block ): array {
+		$evidence = $block['attrs']['metadata']['blocksEngineImageSelection']['deviceInline'] ?? '';
+		$styles   = is_string( $evidence ) ? json_decode( $evidence, true ) : null;
+		$boxes    = array();
+		foreach ( is_array( $styles ) ? $styles : array() as $device => $style ) {
+			$css = is_string( $style ) ? self::inline_styles( '<img style="' . htmlspecialchars( $style, ENT_QUOTES, 'UTF-8' ) . '">' ) : array();
+			$box = array(
+				'width'  => self::absolute_length( $css['width'] ?? '' ),
+				'height' => self::absolute_length( $css['height'] ?? '' ),
+			);
+			if ( '' !== $box['width'] && '' !== $box['height'] && self::is_device( 'device:' . $device ) ) {
+				$boxes[ $device ] = $box;
+			}
+		}
+		return $boxes;
+	}
+
+	/** Whether a rule condition names a captured device rather than a media query. */
+	private static function is_device( string $condition ): bool {
+		return 1 === preg_match( '/^device:[a-z][a-z0-9_-]{0,63}$/D', $condition );
 	}
 
 	/** Gallery-only property allowlist; shared by capture and receipt validation. */
@@ -1545,6 +1579,15 @@ final class Static_Site_Importer_Product_Presentation {
 		if ( true === ( $gallery['reset_outer_margin'] ?? false ) ) {
 			$styles['gallery']['margin'] = '0';
 		}
+		foreach ( $ratio ? array() : ( $gallery['main']['devices'] ?? array() ) as $device => $box ) {
+			$styles[ 'viewport@device:' . $device ] = array(
+				'width'      => $box['width'],
+				'height'     => $box['height'],
+				'max_width'  => '100%',
+				'flex-basis' => $side ? $box['width'] : '',
+			);
+			$styles[ 'image@device:' . $device ]    = array( 'height' => $box['height'] );
+		}
 		return array_merge( $wrapper, array_map( array( self::class, 'gallery_declarations' ), $styles ), $plan );
 	}
 
@@ -1669,7 +1712,8 @@ final class Static_Site_Importer_Product_Presentation {
 			list( $base_slot, $media ) = array_pad( explode( '@', $slot, 2 ), 2, '' );
 			$is_conditional            = 'pinned' === $base_slot || ( '' !== $media && 1 === preg_match( '/^(?:variation:\d+|quantity|quantity-frame|quantity-caption|submit|submit-layer)$/D', $base_slot ) );
 			$is_gallery                = in_array( $base_slot, array( 'gallery', 'viewport', 'image', 'thumbs', 'thumb', 'thumbimg' ), true );
-			if ( '' !== $media && ( ! ( $is_gallery || $is_conditional || in_array( $base_slot, array( 'layout:purchase-row', 'layout:simple-row', 'layout:quantity-row', 'layout:quantity-box', 'layout:purchase-button' ), true ) ) || '' === self::media_query(
+			$is_device                 = self::is_device( $media ) && in_array( $base_slot, array( 'viewport', 'image' ), true );
+			if ( '' !== $media && ! $is_device && ( ! ( $is_gallery || $is_conditional || in_array( $base_slot, array( 'layout:purchase-row', 'layout:simple-row', 'layout:quantity-row', 'layout:quantity-box', 'layout:purchase-button' ), true ) ) || '' === self::media_query(
 				array(
 					'kind'  => 'media',
 					'query' => $media,
