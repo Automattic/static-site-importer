@@ -236,6 +236,8 @@ final class Static_Site_Importer_Product_Layout {
 			return null;
 		}
 		$gallery = $wrapped ? $block['innerBlocks'][0] : $block;
+		// The photo width of one captured frame is no part of the shared one.
+		unset( $gallery['attrs']['metadata'] );
 		if ( 'woocommerce/product-image-gallery' !== $gallery['blockName'] || $gallery['innerBlocks'] || '' !== $gallery['innerHTML'] || array_diff( array_keys( $gallery['attrs'] ), array( 'className' ) ) ) {
 			return null;
 		}
