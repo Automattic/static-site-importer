@@ -1306,6 +1306,16 @@ class Static_Site_Importer_Form_Seeder {
 	}
 
 	/**
+	 * Whether the source leaves a choice's input unseen, collapsed or transparent.
+	 *
+	 * @param array<string,mixed> $styles Control presentation facts.
+	 */
+	private static function hides_choice_input( array $styles ): bool {
+		$opacity = $styles['opacity'] ?? null;
+		return self::is_visually_hidden_control_declaration( $styles ) || ( is_numeric( $opacity ) && 0.0 === (float) $opacity );
+	}
+
+	/**
 	 * State each radio's own source box as its label's.
 	 *
 	 * The producer reports the painted box around one radio and its text as that
@@ -1506,7 +1516,7 @@ class Static_Site_Importer_Form_Seeder {
 				}
 				if ( isset( $proxied[ $index ] ) && ! isset( $checked[ $index ] ) ) {
 					$states[ $option . ' > input:checked' ] = array( 'background' => 'currentcolor' );
-				} elseif ( Static_Site_Importer_Form_Readable_Substitution::paints_a_frame( $row['label']['styles'] ?? array() ) && self::is_visually_hidden_control_declaration( $row['control']['styles'] ?? array() ) ) {
+				} elseif ( Static_Site_Importer_Form_Readable_Substitution::paints_a_frame( $row['label']['styles'] ?? array() ) && self::hides_choice_input( $row['control']['styles'] ?? array() ) ) {
 					$states[ $option . ':has(> input:checked)' ]       = array( 'box-shadow' => 'inset 0 0 0 2px currentcolor' );
 					$states[ $option . ':has(> input:focus-visible)' ] = array( 'outline' => '2px solid currentcolor' );
 				}

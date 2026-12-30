@@ -43,6 +43,8 @@ $checks = array(
 	'no box is left without a destination'    => ! str_contains( (string) wp_json_encode( $row['computed_layout_receipt']['losses'] ?? array() ), 'provider_structure_mismatch' ) && ! str_contains( (string) wp_json_encode( $row['computed_layout_receipt']['losses'] ?? array() ), 'control_container_unsupported' ),
 	'both groups are radio fields'            => 2 === substr_count( $markup, '<!-- wp:jetpack/field-radio ' ) && 4 === substr_count( $markup, '<!-- wp:jetpack/option ' ),
 	'the group is not inside its first box'   => ! preg_match( '/"className":"option[ "]/', $markup ),
+	'a chosen option whose radio is hidden is marked' => 1 === preg_match( '/__option-0:has\(> input:checked\)[^{}]*\{box-shadow:inset/', (string) $overlay['css'] ) && 1 === preg_match( '/__option-0:has\(> input:focus-visible\)[^{}]*\{outline:/', (string) $overlay['css'] ),
+	'a radio the source shows marks itself'   => ! str_contains( (string) $overlay['css'], '__option-2:has(' ),
 	'the overlay is admitted'                 => null !== Static_Site_Importer_Form_Presentation_Overlay::validate_overlay( $overlay ),
 );
 foreach ( array( 'css', 'editor_css' ) as $surface ) {
