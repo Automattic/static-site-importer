@@ -24,7 +24,15 @@ import { uploadId } from './public-text.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const json = file => JSON.parse(fs.readFileSync(file, 'utf8'));
-const save = (file, value) => fs.writeFileSync(file, JSON.stringify(value, null, 2) + '\n');
+function save(file, value) {
+  // A replay can read the old baseline while another cadence records its
+  // replacement. Publish the JSON whole without locking the replay.
+  const partial = `${file}.${crypto.randomUUID()}.tmp`;
+  try {
+    fs.writeFileSync(partial, JSON.stringify(value, null, 2) + '\n');
+    fs.renameSync(partial, file);
+  } finally { fs.rmSync(partial, { force: true }); }
+}
 // Why reimport.sh refused a site. A site it would not serve (left in
 // maintenance mode) is named by that reason, so the replay records the site as
 // unmeasured rather than scoring the Maintenance screen as failed cells.

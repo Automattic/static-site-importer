@@ -1758,6 +1758,26 @@ updating the checkout. The cadence keeps the workflow definition it was
 registered with: re-register it after the definition itself changes.
 Homeboy refuses a declared environment name that is unset where the workflow
 is admitted; empty selects the default Studio CLI and home (`studio.sh`).
+
+A Blocks Engine release can request a check by posting a `pending`
+`import-loop/corpus` status whose description starts with `release:`. The cadence
+checks the latest 50 commits reachable from Blocks Engine trunk and takes the
+newest open request, marking older ones `error` as superseded. It measures the
+requested commit alone before pull requests, against the newest ancestral
+`php-transformer-v*` tag, with the same importer release and WordPress version
+as the PR checks. A commit with no transformer changes since that tag passes
+without a replay. The request stays pending if interrupted or deferred for lack
+of time; `--dry-run` does not post statuses.
+
+By default the cadence measures both. To let releases run without waiting for a
+PR batch, register the same workflow twice with distinct `--instance` names and
+`--input measure=releases` or `--input measure=pull-requests`. Each registration
+needs its own `IMPORT_LOOP_STUDIO_HOME` so its Studio registry is independent;
+both can use the same `runs_dir` and corpus and should use the same `wp_version`.
+A release-only poll with no request exits before preparing the importer or a
+baseline. For manual runs, use
+`corpus-pr.mjs --measure releases` or `--measure pull-requests` with the usual args.
+
 Each head is measured once, up to `max` per run. Heads a confirm is shipping
 (`<runs>/landings/`) go first, even if they are drafts, then ready pull requests,
 then drafts. Within each group, the longest-waiting head goes first. A head
