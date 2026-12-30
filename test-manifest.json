@@ -307,6 +307,7 @@
     { "path": "tests/smoke-submit-caption-color.php", "environment": "standalone-php" },
     { "path": "tests/smoke-form-label-gap.php", "environment": "standalone-php" },
     { "path": "tests/smoke-form-label-links.php", "environment": "standalone-php" },
+    { "path": "tests/smoke-form-editor-list-gap.php", "environment": "standalone-php" },
     { "path": "tests/smoke-form-hidden-grid-item.php", "environment": "standalone-php" },
     { "path": "tests/smoke-provider-overlay-compaction.php", "environment": "standalone-php" },
     { "path": "tests/smoke-provider-presentation.php", "environment": "standalone-php" },

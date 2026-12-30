@@ -1053,10 +1053,15 @@ final class Static_Site_Importer_Product_Grid_Runtime {
 		return $enabled && array() !== self::product_ids_with( '_static_site_importer_source_route', 1 ) ? false : $enabled;
 	}
 
-	/** Boxless editor-only scaffolding; the plan styles the native wrappers. */
+	/**
+	 * Boxless editor-only scaffolding; the plan styles the native wrappers. A
+	 * list layout that is itself a block is the source's own container, whose
+	 * grid lays the cards out. WooCommerce renders the selected card twice and
+	 * hides the copy inline; the copy stays hidden.
+	 */
 	public static function editor_layout_css(): string {
-		return '.block-editor-block-list__layout:has(>.blocks-engine-collection-items-transport),'
-			. '.blocks-engine-collection-items-transport>li.wc-block-product{display:contents!important;}';
+		return '.block-editor-block-list__layout:not(.block-editor-block-list__block):has(>.blocks-engine-collection-items-transport),'
+			. '.blocks-engine-collection-items-transport>li.wc-block-product:not([style*="display: none"]){display:contents!important;}';
 	}
 
 	/** Apply the editor-only rules inside the canvas. */
