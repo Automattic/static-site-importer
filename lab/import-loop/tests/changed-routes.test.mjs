@@ -843,7 +843,17 @@ export async function checkImport(args) {
     const pr = { number: 1, headRefOid: head, url: 'https://example.com/pull/1' };
     const at = { base, clone, candidate, tools, work: dir, reimport, base_findings: findings, transformer: path.join(engine, 'php-transformer'), url };
     change?.({ at, pr });
-    if (label !== 'final refusal') await checkHeads([{ item, pr, at }]);
+    if (label === 'head') {
+      let reads = 0;
+      const stopped = await checkHeads([{ item, pr, at }, { item: { ...item, signature: 'peer' }, pr, at }], 2, {
+        pollInterval: 25,
+        readState: async () => { reads++; return { state: 'CLOSED' }; },
+      });
+      assert.equal(reads, 1, 'findings share one state read after the merge');
+      assert.equal(stopped.get(pr.url)?.state, 'CLOSED');
+      assert.equal(fs.readFileSync(calls, 'utf8'), '', 'preflight stopped both checks before the re-import');
+    }
+    if (label !== 'final refusal') await checkHeads([{ item, pr, at }], undefined, { readState: async () => ({ state: 'OPEN' }) });
     assert.deepEqual(cellsAtHead(item, pr, at).map(({ exit }) => exit), ['imported']);
     const outcome = collateralAtHead(item, pr, at);
     assert.match(fs.readFileSync(calls, 'utf8'), hit ? /^$/ : /^import\nmeasure\n/, 'work done by the head check');

@@ -74,18 +74,19 @@ const skipped = new Set(triage.tracked.flatMap((item) => linked.get(item)
   .map((pr) => pr.url)));
 for (const [item, prs] of linked) linked.set(item, prs.filter((pr) => !skipped.has(pr.url)));
 // Findings a tools repair must measure first are judged on a later pass.
-const eligible = triage.tracked.filter((item) => !item.measurement_pending);
+const eligible = triage.tracked.filter((item) => !item.measurement_pending && !item.awaiting_release);
 const chosen = eligible.filter((item) => args.issue ? item.issue_url === args.issue : args.uncooked ? !cooked.has(item.issue_url) : true);
 // A pull request linked to several findings is judged on all of them.
 const prs = new Set(chosen.flatMap((item) => linked.get(item).map((pr) => pr.url)));
 const scope = eligible.filter((item) => chosen.includes(item) || linked.get(item).some((pr) => prs.has(pr.url)));
 const headAt = (item) => ({ clone: clones[item.repo], candidate: repos[item.repo]?.candidate, base: triage.bases?.[item.repo], transformer: triage.transformer, work: args.work, reimport: triage.reimport, site: triage.site, url: triage.url, routes: triage.routes, trunk: triage.trunk, base_findings: triage.findings_path });
 // Every head a Cook moved since triage, checked at once.
-await checkHeads(scope.flatMap((item) => item.lane !== 'tools' && repos[item.repo]?.candidate && clones[item.repo] && triage.bases?.[item.repo] && item.cells?.length
+const stopped = await checkHeads(scope.flatMap((item) => item.lane !== 'tools' && repos[item.repo]?.candidate && clones[item.repo] && triage.bases?.[item.repo] && item.cells?.length
   ? linked.get(item).filter((pr) => !(item.head_check?.pr === pr.url && item.head_check.head === pr.headRefOid)).map((pr) => ({ item, pr, at: headAt(item) }))
   : []));
 for (const item of scope) {
   for (const pr of linked.get(item)) {
+    if (stopped.has(pr.url)) continue;
     const verdict = verdicts.get(pr.url) || { head: pr.headRefOid, github: pr.github, number: pr.number, failing: [], reasons: [], warnings: [] };
     verdicts.set(pr.url, verdict);
     if (item.lane === 'tools') {
