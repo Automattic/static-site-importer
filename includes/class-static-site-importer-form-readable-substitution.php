@@ -1311,6 +1311,11 @@ class Static_Site_Importer_Form_Readable_Substitution {
 		foreach ( $state->radio_option_groups as $group ) {
 			$index   = $group['controls'][0];
 			$spacing = self::legend_spacing( $state->form, $group['fieldset'] );
+			if ( null !== $group['row'] && Static_Site_Importer_Form_Presentation::fills_its_box( $state->form['layout_graph'] ?? null, $group['row'] ) ) {
+				// The caption carries the classes of its text's frame, whose own share
+				// of the legend's height would be a share of the whole field here.
+				$spacing['height'] = 'auto';
+			}
 			if ( array() !== $spacing ) {
 				$rows[ $index ]            = $rows[ $index ] ?? array(
 					'index'      => $index,

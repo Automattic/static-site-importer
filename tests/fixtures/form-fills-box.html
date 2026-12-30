@@ -9,6 +9,7 @@
 .row { display: flex; flex-direction: column; flex-grow: 1; }
 .group { display: flex; flex-direction: column; flex-grow: 1; }
 .group legend { padding-block-end: 9px; }
+.title { height: 100%; }
 .options { display: grid; gap: 6px; height: 100%; }
 .option { display: flex; align-items: center; justify-content: space-between; position: relative; padding: 7px; background-color: #333333; }
 .option input { position: absolute; inset: 0; margin: 0; opacity: 0; }
@@ -18,7 +19,7 @@
 </style></head><body><main><div class="panel">
 <form class="card" method="post"><div class="backdrop"><div class="paint"></div></div>
 <div class="fields"><div class="rows">
-<div class="row"><fieldset class="group"><legend><p>Model</p></legend><div class="options">
+<div class="row"><fieldset class="group"><legend><div class="title"><p>Model</p></div></legend><div class="options">
 <div class="option"><input type="radio" id="a" name="model" value="a"><label for="a">Triangle</label></div>
 <div class="option"><input type="radio" id="b" name="model" value="b"><label for="b">Square</label></div>
 </div></fieldset></div>

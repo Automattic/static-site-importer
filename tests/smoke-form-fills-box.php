@@ -45,6 +45,7 @@ $checks = array(
 	'a form of its content height keeps its layout'   => '' === $rules( $content, 'css', $form ) && ! $fills( $rules( $content, 'css', '-wrap > \.jetpack-field-multiple__fieldset' ) ),
 	'a form replaced whole takes its share of height' => str_contains( $rules( $whole, 'css', '\.jetpack-contact-form-container' ), 'min-height:100%' ),
 	'no group stands in for the legend'               => ! str_contains( (string) $slot['block_markup'], '"className":"blocks-engine-css-owned-layout blocks-engine-css-owned-flow"' ),
+	'the legend is as high as its text'               => str_contains( $rules( $slot, 'css', '__label-0' ), 'height:auto' ),
 	'the legend keeps its distance to the choices'    => str_contains( $rules( $slot, 'css', '__label-0' ), 'padding-block-end:9px' ) && str_contains( $rules( $slot, 'css', '-wrap > \.jetpack-field-multiple__fieldset' ), 'padding-top:0' ),
 );
 foreach ( array( 'replaced wrapper' => $slot, 'whole form' => $whole ) as $name => $row ) {
