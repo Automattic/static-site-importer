@@ -45,7 +45,7 @@ export const gh = ghRunner();
 export function trustedAccounts() {
   const { allowlist } = JSON.parse(fs.readFileSync(new URL('./trust.json', import.meta.url), 'utf8'));
   if (allowlist !== null && (!Array.isArray(allowlist) || allowlist.some((login) => typeof login !== 'string' || !login.trim()))) throw new Error('invalid import-loop trust.json allowlist');
-  return allowlist ?? [gh('api', '--hostname', 'github.com', 'user', '--jq', '.login').trim()];
+  return (allowlist ?? ['@me']).map((login) => login === '@me' ? gh('api', '--hostname', 'github.com', 'user', '--jq', '.login').trim() : login);
 }
 export const trustedAuthor = ({ author }, allowlist) => Boolean(author?.login && allowlist.some((login) => login.toLowerCase() === author.login.toLowerCase()));
 export const PR_TRUST_FIELDS = 'author,isCrossRepository,headRepositoryOwner';
