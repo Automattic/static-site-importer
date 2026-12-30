@@ -44,6 +44,7 @@ For example: `"layout": [{"max_width":767,"direction":"column","button_align":"e
 Layout entries also accept:
 
 - `padding` (one to four typed lengths): the rendered distance from the panel's edges to its content at those widths, close control excluded. It already includes the outer text and button margins, so those are reset, and it outranks the block's own padding.
+- `content_max_width` (nonnegative pixel number, with `padding`): the width a centred container gives the content. In a wider panel each side inset is `max(padding, (100% - content_max_width) / 2)`.
 - `gap` (one or two typed lengths): the space between the text and the buttons.
 - `close`: `width`, `height`, exactly one of `left` and `right`, and optional `top` (vertically centred without it), all nonnegative pixel numbers. Content whose inset is smaller than the space the control takes is moved clear of it. `colors.close` is the control's color.
 

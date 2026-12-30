@@ -53,6 +53,18 @@ foreach ( array( 'First Name', 'Last Name' ) as $name ) {
 if ( array_values( array_diff( $labels['Email'] ?? array(), array( 'title' ) ) ) !== array_values( preg_grep( '/^ssi-form__/', $labels['Email'] ?? array() ) ) || ! in_array( 'title', $labels['Email'] ?? array(), true ) ) {
 	$failures[] = 'unframed Email label keeps only its own classes: ' . json_encode( $labels['Email'] ?? null );
 }
+// The frame's classes can size it by the source label (`height:100%`). On the
+// provider label itself that would be the height of the whole field.
+$css = $row['provider_layout_overlay_css'];
+foreach ( array( 'First Name' => true, 'Last Name' => true, 'Email' => false ) as $name => $framed ) {
+	$hook = current( preg_grep( '/^ssi-form__.*label-[0-9]+$/', $labels[ $name ] ?? array() ) );
+	foreach ( array( 'css', 'editor_css' ) as $surface ) {
+		$own = is_string( $hook ) && 1 === preg_match( '/\.' . preg_quote( $hook, '/' ) . '[^{}]*\{[^}]*(?<![-a-z])height:auto/', $css[ $surface ] ?? '' );
+		if ( $framed !== $own ) {
+			$failures[] = "$surface: $name label " . ( $framed ? 'is as tall as its text' : 'gets no height' );
+		}
+	}
+}
 if ( array() !== $failures ) {
 	fwrite( STDERR, 'FAIL ' . implode( "\nFAIL ", $failures ) . "\n" . $markup . "\n" );
 	exit( 1 );

@@ -44,10 +44,10 @@ test('a main heading in the page content is its title when worded unlike the pag
   const cases = {
     'reworded heading': [content('<h1>Cards to discover birds</h1><h1>Second</h1>'), 1],
     'heading that repeats the name': [content('<h2>Bird cards</h2><h1>Discover</h1>'), 1],
-    'section heading only': [content('<h2>A question?</h2>'), 0],
+    'section heading only': [content('<p>Copy above.</p><h2>A question?</h2>'), 0],
     'site name only': [content(''), 0],
     'empty heading': [content('<h1><img alt="" width="20" height="20"></h1>'), 0],
-    'template heading outside the content': ['<body><main><h1>Untitled</h1><div class="entry-content"><p>Body copy.</p></div></main></body>', 0],
+    'template heading outside the content': ['<body><main><p>Copy above.</p><h1>Untitled</h1><div class="entry-content"><p>Body copy.</p></div></main></body>', 0],
   };
   const browser = await chromium.launch();
   try {

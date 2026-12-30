@@ -60,7 +60,7 @@ class Static_Site_Importer_Stylesheet_Materializer {
 		foreach ( $partition['forms'] as $scope => $overlays ) {
 			$content = $provider( $overlays, 'context_css', '../../' ) . $provider( $overlays, 'css', '../../' );
 			if ( '' !== trim( $content ) ) {
-				$overlay_css[ $theme_dir . '/' . self::form_overlay_stylesheet( $scope ) ] = ltrim( $content );
+				$overlay_css[ $theme_dir . '/' . self::form_overlay_stylesheet( $scope ) ] = self::state_scope_once( ltrim( $content ), $scope );
 			}
 		}
 		$product_css = $provider( $partition['products'], 'context_css', '../../' ) . $provider( $partition['products'], 'css', '../../' );
@@ -100,6 +100,36 @@ class Static_Site_Importer_Stylesheet_Materializer {
 			),
 			$overlay_css
 		);
+	}
+
+	/**
+	 * Name a form scope once per selector list instead of once per selector.
+	 *
+	 * `.scope .a, .scope .b` becomes `.scope :is(.a, .b)`. Only lists whose
+	 * selectors differ in one class are rewritten, so every alternative has the
+	 * same specificity as the selector it replaces.
+	 *
+	 * @param string $css   Validated overlay CSS, one rule per line.
+	 * @param string $scope Form scope class.
+	 */
+	private static function state_scope_once( string $css, string $scope ): string {
+		$selector = '/^((?:\.' . preg_quote( $scope, '/' ) . ')+ )(\.[a-zA-Z][a-zA-Z0-9_-]*)((?:[ :>.][^,()]*)?)$/D';
+		return preg_replace_callback(
+			'/^((?:@(?:media|container) [^{}]+\{)*)([^{}@\/]+)(?=\{)/m',
+			static function ( array $rule ) use ( $selector ): string {
+				$classes = array();
+				$shared  = null;
+				foreach ( explode( ', ', $rule[2] ) as $item ) {
+					if ( ! preg_match( $selector, $item, $part ) || ( null !== $shared && array( $part[1], $part[3] ) !== $shared ) ) {
+						return $rule[0];
+					}
+					$shared    = array( $part[1], $part[3] );
+					$classes[] = $part[2];
+				}
+				return 2 > count( $classes ) ? $rule[0] : $rule[1] . $shared[0] . ':is(' . implode( ', ', $classes ) . ')' . $shared[1];
+			},
+			$css
+		) ?? $css;
 	}
 
 	/** Theme-relative frontend stylesheet for the captured product rules. */

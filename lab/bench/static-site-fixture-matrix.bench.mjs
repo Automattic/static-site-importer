@@ -67,6 +67,10 @@ async function main() {
 export default async function runFixtureMatrixBench(context = {}) {
   const args = Array.isArray(context.args) ? context.args : process.argv.slice(2);
   const options = { ...optionsFromEnv(), ...parseArgs(args) };
+  // Homeboy only persists artifacts declared inside its workload staging directory.
+  if (process.env.HOMEBOY_WORKLOAD_ARTIFACT_DIR) {
+    options.outputDirectory = process.env.HOMEBOY_WORKLOAD_ARTIFACT_DIR;
+  }
   // Per-fixture / per-batch failures (PHP OOM in collect_artifacts, capture
   // failures, child timeouts) are already isolated inside `runFixtureMatrix`:
   // each failing batch is recorded as failed fixtures and folded into the
@@ -75,10 +79,9 @@ export default async function runFixtureMatrixBench(context = {}) {
   // here would make the bench harness treat the entire lane as a hard
   // assertion_failure and DISCARD the run -- losing the aggregate and every
   // survivor from the batches that succeeded. Instead, always return the
-  // aggregated metrics so the lane records the partial result; the rig's
-  // `failed_fixture_count <= 0` result-gate then fails the run (because failed
-  // fixtures are counted) WITHOUT discarding it, and `summarizeBenchRun` emits
-  // the operator summary on that gate-FAIL. child_command_failures stay in
+  // aggregated metrics so the lane records the partial result. The operator
+  // wrapper checks those metrics and emits a failed summary without discarding
+  // the run or its artifacts. child_command_failures stay in
   // metadata so the failing batch remains attributable. Genuine pre-aggregate
   // setup failures (missing fixtures, composer install) still throw out of
   // `runFixtureMatrix` and legitimately abort the lane.
@@ -726,6 +729,7 @@ function materializeFixtureEditorCanvasArtifacts({ fixture, outputDirectory, cod
     artifact_refs: rewriteArtifactRefs(fixture.artifact_refs, rewrites),
     editor_canvas: rewriteEditorEvidencePaths(fixture.editor_canvas, rewrites),
     editor_open: rewriteEditorEvidencePaths(fixture.editor_open, rewrites),
+    editor_presentation: rewriteEditorEvidencePaths(fixture.editor_presentation, rewrites),
     surfaces: arrayValue(fixture.surfaces).map((surface) => ({
       ...surface,
       artifact_refs: rewriteArtifactRefs(surface.artifact_refs, rewrites),
@@ -1493,7 +1497,7 @@ function wpCodeboxRecipeRunCommand({ recipeFile, artifactsDir, outputFile, wpCod
 }
 
 function wpCodeboxReplayCommand({ recipeFile, artifactsDir, wpCodeboxBin: bin }) {
-  const base = safeWpCodeboxCommand(bin);
+  const base = wpCodeboxCommand(bin || process.env.HOMEBOY_WP_CODEBOX_BIN || 'wp-codebox');
   const argv = [
     base.command,
     ...(base.args || []),
@@ -1507,10 +1511,6 @@ function wpCodeboxReplayCommand({ recipeFile, artifactsDir, wpCodeboxBin: bin })
     argv,
     command: argv.map(shellArg).join(' '),
   };
-}
-
-function safeWpCodeboxCommand(bin) {
-  return { command: bin || process.env.HOMEBOY_WP_CODEBOX_BIN || 'wp-codebox', args: [] };
 }
 
 function replayArtifactsDirectory(outputDirectory) {

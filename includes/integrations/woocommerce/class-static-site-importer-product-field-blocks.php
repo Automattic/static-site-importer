@@ -38,6 +38,11 @@ final class Static_Site_Importer_Product_Field_Blocks {
 				}
 				$name = 'core/post-title';
 				$own  = array( 'level' => (int) ( $node['attrs']['level'] ?? 2 ) );
+				// A card's name that is a link opens the product. In a card that is
+				// one big link, it is the only link the whole card has.
+				if ( $loop && preg_match( '~^\s*<h[1-6]\b[^>]*>\s*<a\b[^>]*\shref=["\x27][^"\x27#][^>]*>.*</a>\s*</h[1-6]>\s*$~is', (string) ( $node['innerHTML'] ?? '' ) ) ) {
+					$own['isLink'] = true;
+				}
 				break;
 			case 'price':
 				$name   = 'woocommerce/product-price';
@@ -237,6 +242,10 @@ final class Static_Site_Importer_Product_Field_Blocks {
 		$classes = false === $tokens ? '' : implode( ' ', array_unique( $tokens ) );
 		if ( '' !== $classes ) {
 			$block['attrs']['className'] = $classes;
+		}
+		// Tells the browser how wide the photo is shown, for its choice of file.
+		if ( preg_match( '/^(\d+(?:\.\d+)?)px$/D', (string) ( $gallery['main']['width'] ?? '' ), $width ) && (float) $width[1] > 0 ) {
+			$block['attrs']['metadata']['staticSiteImporterFieldPresentation'] = array( 'photoWidth' => (int) ceil( (float) $width[1] ) );
 		}
 		return $block;
 	}
@@ -1019,6 +1028,12 @@ final class Static_Site_Importer_Product_Field_Blocks {
 				if ( array() === $node['attrs']['metadata'] ) {
 					unset( $node['attrs']['metadata'] );
 				}
+			}
+			// The live gallery has links and controls of its own, which a button
+			// around the captured photo cannot hold: keep that button's box only.
+			if ( 'button' === ( $node['attrs']['metadata']['blocksEngineControlTagName'] ?? null ) && str_contains( serialize_blocks( $node['innerBlocks'] ), '<!-- wp:woocommerce/product-image-gallery ' ) ) {
+				unset( $node['attrs']['metadata']['blocksEngineControlTagName'] );
+				$node['attrs']['metadata']['blocksEngineControlBox'] = array_intersect_key( (array) ( $node['attrs']['metadata']['blocksEngineControlBox'] ?? array() ), array_flip( array( 'class', 'id', 'style' ) ) );
 			}
 			// Single-product context must inherit the current product, not the capture.
 			if ( 'woocommerce/single-product' === $node['blockName'] ) {
