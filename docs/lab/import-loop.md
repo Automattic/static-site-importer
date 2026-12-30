@@ -2144,6 +2144,10 @@ measures how far it still is from a 1:1 clone, for `solved`. It changes neither
   recorded control pressed on both sides, and the opened looks compared. With
   `liveUrl` the source is the live page first, then the capture. It never
   presses a submit button, or a control not known to open something.
+  A look waits until the page stops fetching, since a popup can arrive in parts.
+  A native `<select>` stands for a sort menu, and a photo that can be pressed for
+  the magnifier on it. The browser and the shop software draw what those open,
+  so only the choices, or the photo shown, are compared, not the looks.
 - `editorVisual({ …, site, wpCli, width })` (`editor_visual`): the editor canvas
   against the imported front end at one width. It saves no content, but sets the
   first administrator's editor preferences.

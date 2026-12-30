@@ -138,6 +138,55 @@ test('a live page that is not ready yet is not taken for one that opened', async
   assert.deepEqual(unmeasured, []);
 });
 
+const trigger = (selector) => [{ kind: 'disclosure', status: 'captured', selector, initial: 'closed', states: [], transitions: [{ trigger: { selector } }] }];
+const shell = (style, body, script = '') => `<!doctype html><html><head><meta charset="utf-8"><style>body{margin:0;font:16px/24px sans-serif}main{padding:40px 40px 1500px}button,select{font:inherit}${style}</style></head><body>${body}<script>${script}</script></body></html>`;
+
+test('a popup that arrives in parts is looked at when all of them are there', async (t) => {
+  const parts = ['<h2>Book a visit</h2>', '<label>Name <input></label>', '<p>We answer by mail.</p>'];
+  const popup = (script) => shell('.popup{position:fixed;inset:40px;padding:20px;background:#eee}.popup[hidden]{display:none}', '<main><button id="book" aria-haspopup="dialog">Book</button></main><div class="popup" role="dialog" hidden><p>Visits</p><div id="content"></div></div>', script);
+  const open = 'document.getElementById("book").onclick=async()=>{document.querySelector(".popup").hidden=false;', put = 'document.getElementById("content").innerHTML';
+  const options = await site(t, { '/visit/': popup(`${open}${put}=${JSON.stringify(parts.join(''))}};`) }, trigger('#book'));
+  const live = http.createServer((request, response) => {
+    const part = /^\/part-(\d)$/.exec(request.url)?.[1];
+    if (part) setTimeout(() => response.end(parts[part]), 1_500);
+    else response.writeHead(200, { 'content-type': 'text/html' }).end(popup(`${open}for(const i of [0,1,2]){const part=await (await fetch('/part-'+i)).text();await new Promise((done)=>setTimeout(done,500));${put}+=part;}};`));
+  });
+  await new Promise((resolve) => live.listen(0, '127.0.0.1', resolve));
+  t.after(() => live.close());
+  assert.deepEqual(await openStateVisual({ ...options, widths: [1440], liveUrl: `http://127.0.0.1:${live.address().port}` }), { remaining: [], unmeasured: [] });
+});
+
+test('a control that a header covers is pressed where it can be reached', async (t) => {
+  const covered = shell('header{position:sticky;top:0;height:180px;background:#ddd}#more{margin-top:900px}', '<header>Garden</header><main><button id="more" aria-expanded="false">More</button><p id="text" hidden>Closed in winter.</p></main>', 'document.getElementById("more").onclick=(event)=>{event.currentTarget.setAttribute("aria-expanded","true");document.getElementById("text").hidden=false};');
+  const options = await site(t, { '/same/': covered, '/differs/': covered.replace('Closed in winter.', 'Closed in May.') }, trigger('#more'));
+  for (const route of options.routes) fs.writeFileSync(path.join(options.captureRoot, 'website', route, 'index.html'), covered);
+  const { remaining, unmeasured } = await openStateVisual({ ...options, widths: [1440] });
+  assert.deepEqual(unmeasured, []);
+  assert.deepEqual([...new Set(remaining.map(({ route }) => route))], ['/differs/']);
+});
+
+test('a native select stands for a sort menu when it offers the same choices', async (t) => {
+  const choices = ['Newest', 'Price', 'Name'];
+  const menu = shell('[role="listbox"][hidden]{display:none}', `<main><div><button id="sort" aria-haspopup="listbox"><span>Sort by: </span><span>Newest</span></button><div role="listbox" hidden>${choices.map((choice) => `<div role="option">${choice}</div>`).join('')}</div></div></main>`, 'document.getElementById("sort").onclick=()=>{document.querySelector("[role=listbox]").hidden=false};');
+  const select = (options) => shell('', `<main><div style="margin-left:300px"><span>Sort by: </span><select aria-label="Sort">${options.map((option) => `<option>${option}</option>`).join('')}</select></div></main>`);
+  const options = await site(t, { '/same/': select(choices), '/fewer/': select(choices.slice(0, 2)) }, trigger('#sort'));
+  for (const route of options.routes) fs.writeFileSync(path.join(options.captureRoot, 'website', route, 'index.html'), menu);
+  const { remaining, unmeasured } = await openStateVisual({ ...options, widths: [1440] });
+  assert.deepEqual(unmeasured, []);
+  assert.deepEqual(remaining.map(({ route, evidence }) => [route, evidence.kind, evidence.source, evidence.imported]), [['/fewer/', 'choices_differ', choices, choices.slice(0, 2)]]);
+});
+
+test('a photo that opens its own viewer stands for the magnifier on it', async (t) => {
+  const file = (color) => `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="400" height="300"><rect width="400" height="300" fill="${color}"/><circle cx="120" cy="150" r="90" fill="#fff"/></svg>`)}`;
+  const viewer = (color, background, control) => shell(`.photo{position:relative;width:400px}.photo img{display:block}#zoom{position:absolute;right:8px;bottom:8px;width:24px;height:24px}.viewer{position:fixed;inset:0;background:${background}}.viewer img{position:absolute;left:240px;top:50px;width:960px;height:720px}.viewer[hidden]{display:none}`, `<main><div class="photo">${control(`<img alt="Bed" src="${file(color)}">`)}</div></main><div class="viewer" hidden><img alt="" src="${file(color)}"></div>`, 'document.querySelector("#zoom,.photo a").onclick=(event)=>{event.preventDefault();document.querySelector(".viewer").hidden=false};');
+  const linked = (image) => `<a href="#">${image}</a>`;
+  const options = await site(t, { '/same/': viewer('#3a7', '#000', linked), '/another/': viewer('#a37', '#000', linked) }, trigger('#zoom'));
+  for (const route of options.routes) fs.writeFileSync(path.join(options.captureRoot, 'website', route, 'index.html'), viewer('#3a7', '#fff', (image) => `${image}<div id="zoom" role="button" tabindex="0" aria-haspopup="dialog" aria-label="Enlarge"></div>`));
+  const { remaining, unmeasured } = await openStateVisual({ ...options, widths: [1440] });
+  assert.deepEqual(unmeasured, []);
+  assert.deepEqual(remaining.map(({ route, evidence }) => [route, evidence.kind]), [['/another/', 'picture_differs']]);
+});
+
 test('the editor canvas is compared with the front end', async (t) => {
   // A stand-in for the editor: a canvas frame that is narrower than the window.
   const editor = (canvas) => `<!doctype html><body style="margin:0"><script>window.wp={data:{select:()=>({__unstableIsEditorReady:()=>true,getRenderingMode:()=>'post-only',getCurrentPostType:()=>'page',getEditorSettings:()=>({}),getBlocks:()=>[],getPostType:()=>({}),getDefaultRenderingMode:()=>'post-only'})}};</script>

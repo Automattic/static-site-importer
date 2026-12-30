@@ -165,6 +165,8 @@ function markSourceControls({ components }) {
       leaves: el.matches('a[href]') && new URL(el.href, location).pathname !== location.pathname,
       submits: Boolean(el.form) && el.matches('[type="submit"],[type="image"],button:not([type])'),
       shown: el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }) && width > 0 && height > 0 && x + width > 0 && x < innerWidth,
+      // A small control on a picture, such as a magnifier.
+      picture: [...document.images].some((img) => { const box = img.getBoundingClientRect(), [cx, cy] = [x + width / 2, y + height / 2]; return box.width * box.height > 4 * width * height && cx > box.x && cx < box.right && cy > box.y && cy < box.bottom; }),
     });
   };
   components.forEach(({ selectors }, i) => selectors.flatMap(query).forEach((el) => take(el, i)));
@@ -173,38 +175,100 @@ function markSourceControls({ components }) {
 }
 
 // In the imported page: mark the control that stands for the source's: the
-// nearest one with one of its names, else one at the same place.
-function markImportedControl({ names, rect }) {
+// nearest one with one of its names, else one at the same place, else, for a
+// control on a picture, the picture there that can itself be pressed. Returns
+// how it answers a press: 'press', 'picture' or 'choices' (a native select,
+// whose list the browser draws outside the page), or null.
+function markImportedControl({ names, rect, picture }) {
   const mark = 'data-loop-state', norm = (text) => (text || '').replace(/\s+/g, '').toLowerCase();
   const wanted = names.map(norm);
-  const places = [...document.querySelectorAll('a,button,summary,label,[role="button"],[role="tab"],[aria-haspopup],[aria-expanded],[tabindex],[data-blocks-engine-capture-dialog-trigger]')].flatMap((el) => {
-    const box = el.getBoundingClientRect();
-    if (!el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }) || !box.width || !box.height) return [];
-    const own = [el.getAttribute('aria-label'), el.textContent, el.getAttribute('title'), ...[...el.querySelectorAll('img[alt]')].map((img) => img.alt)].map(norm).filter(Boolean);
-    return [{ el, named: own.some((name) => wanted.includes(name)), away: Math.hypot(box.x + box.width / 2 - rect.x - rect.width / 2, box.y + scrollY + box.height / 2 - rect.y - rect.height / 2) }];
+  const shows = (el, checkOpacity = true) => Boolean(el?.checkVisibility({ checkOpacity, checkVisibilityCSS: true }));
+  // A select is named by the words around it, with the choice it shows.
+  const beside = (select) => {
+    const found = [];
+    for (let node = select.parentElement, i = 0; node && i < 4; node = node.parentElement, i++) {
+      const copy = node.cloneNode(true), selects = [...node.querySelectorAll('select')];
+      copy.querySelectorAll('select').forEach((el, at) => el.replaceWith(selects[at].style.opacity === '0' ? '' : selects[at].selectedOptions[0]?.text ?? ''));
+      found.push(copy.textContent);
+    }
+    return found;
+  };
+  const places = [...document.querySelectorAll('a,button,select,summary,label,[role="button"],[role="tab"],[aria-haspopup],[aria-expanded],[tabindex],[data-blocks-engine-capture-dialog-trigger]')].flatMap((el) => {
+    const box = el.getBoundingClientRect(), select = el.matches('select');
+    // An unseen select over a drawn button takes the press in its place.
+    if (!(shows(el) || (select && shows(el, false) && shows(el.parentElement))) || !box.width || !box.height) return [];
+    const own = [el.getAttribute('aria-label'), select ? null : el.textContent, el.getAttribute('title'), ...[...el.querySelectorAll('img[alt]')].map((img) => img.alt), ...(select ? beside(el) : [])].map(norm).filter(Boolean);
+    return [{ el, box, named: own.some((name) => wanted.includes(name)), away: Math.hypot(box.x + box.width / 2 - rect.x - rect.width / 2, box.y + scrollY + box.height / 2 - rect.y - rect.height / 2) }];
   });
   const best = (list) => list.reduce((least, one) => (!least || one.away < least.away ? one : least), null);
-  const chosen = best(places.filter(({ named }) => named)) ?? best(places.filter(({ away }) => away < 40));
-  chosen?.el.setAttribute(mark, 'chosen');
-  return Boolean(chosen);
+  const [cx, cy] = [rect.x + rect.width / 2, rect.y + rect.height / 2 - scrollY];
+  const holds = ({ el }) => [...el.querySelectorAll('img')].some((img) => { const box = img.getBoundingClientRect(); return shows(img) && cx > box.x && cx < box.right && cy > box.y && cy < box.bottom; });
+  let chosen = best(places.filter(({ named }) => named)) ?? best(places.filter((place) => place.away < 40 && !(picture && holds(place)))), kind = 'press';
+  if (!chosen && picture) { chosen = best(places.filter(holds)); kind = 'picture'; }
+  if (!chosen) return null;
+  chosen.el.setAttribute(mark, 'chosen');
+  return chosen.el.matches('select') ? 'choices' : kind;
 }
+
+// The texts a page shows, one per element that holds text of its own, or only
+// those of the choices it offers.
+const shownTexts = (choices) => [...document.querySelectorAll(choices ? '[role="option"],[role^="menuitem"],[role="radio"]' : 'body *')].filter((el) => !el.matches('option,script,style') && (choices || [...el.childNodes].some((node) => node.nodeType === Node.TEXT_NODE && node.data.trim())) && el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }) && el.getBoundingClientRect().width > 1).map((el) => el.textContent.replace(/\s+/g, ' ').trim());
+
+// The largest picture in the window, as 8 by 8 mean colors with its shape. What
+// lies over a part of it (a close button) changes few of them.
+async function largestPicture(page) {
+  const box = await page.evaluate(() => {
+    const seen = [...document.images].flatMap((img) => {
+      const { x, y, right, bottom } = img.getBoundingClientRect(), [left, top] = [Math.max(x, 0), Math.max(y, 0)], width = Math.min(right, innerWidth) - left, height = Math.min(bottom, innerHeight) - top;
+      const over = width > 0 && height > 0 && document.elementsFromPoint(left + width / 2, top + height / 2);
+      return over && over.includes(img) && img.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }) ? [{ x: left, y: top, width, height }] : [];
+    });
+    return seen.sort((a, b) => b.width * b.height - a.width * a.height)[0] ?? null;
+  });
+  if (!box || box.width < 16 || box.height < 16) return null;
+  const png = readPng(await page.screenshot({ clip: box, animations: 'disabled' })), cells = Array.from({ length: 64 }, () => [0, 0, 0, 0]);
+  for (let y = 0; y < png.height; y++) for (let x = 0; x < png.width; x++) {
+    const cell = cells[Math.floor((y * 8) / png.height) * 8 + Math.floor((x * 8) / png.width)], at = (y * png.width + x) * 4;
+    for (let c = 0; c < 3; c++) cell[c] += png.data[at + c];
+    cell[3]++;
+  }
+  return { shape: box.width / box.height, colors: cells.map(([r, g, b, n]) => [r / n, g / n, b / n]) };
+}
+const samePicture = (one, two) => Boolean(one && two) && Math.abs(Math.log(one.shape / two.shape)) < 0.1
+  && one.colors.filter((color, i) => Math.max(...color.map((value, c) => Math.abs(value - two.colors[i][c]))) > 24).length <= 12;
 
 const boxOf = (page, selector) => page.evaluate((query) => { const { x, y, width, height } = document.querySelector(query).getBoundingClientRect(); return { x, y: y + scrollY, width, height }; }, selector);
 
 // What a page that opened something shows: content that came, went or moved.
 const showsOpening = ({ kind }) => /_(missing|extra|changed|size)$|^position$/.test(kind);
 
+// What a page is still fetching, and when it last got something. A beacon or an
+// open connection ends no picture of the page.
+function watchRequests(page) {
+  const open = new Set(), counts = (request) => !/^(ping|eventsource|websocket|other)$/.test(request.resourceType());
+  const state = { last: Date.now(), busy: () => open.size > 0 };
+  page.on('request', (request) => { if (counts(request)) open.add(request); });
+  for (const event of ['requestfinished', 'requestfailed']) page.on(event, (request) => { if (open.delete(request)) state.last = Date.now(); });
+  return state;
+}
+const QUIET_MS = 1_000, LOADING_MS = 20_000;
+
 // Look until the page shows the same twice: what it still loads or moves by
-// itself is not what a press does.
+// itself is not what a press does. A panel can arrive in parts, each fetched by
+// the one before, and shows the same between them: a page still fetching, or
+// that got something a moment ago, is not still yet.
 async function untilStill(page, pause) {
-  for (let last = null, tries = 0; tries < 20; tries++) {
+  const fetching = requestsOf.get(page), limit = Date.now() + LOADING_MS;
+  const loading = () => fetching && Date.now() < limit && (fetching.busy() || Date.now() - fetching.last < QUIET_MS);
+  for (let last = null, tries = 0; tries < 20 || loading(); tries++) {
     await page.evaluate(settleLook);
     const now = JSON.stringify(await page.evaluate(readLook, { viewport: true }));
-    if (now === last) break;
+    if (now === last && !loading()) break;
     last = now;
     await page.waitForTimeout(pause);
   }
 }
+const requestsOf = new WeakMap();
 
 // Show a control at a fixed height of the window, look, press it, wait until
 // the page is still, and look again. Both looks are of the window. `idle` does
@@ -213,21 +277,35 @@ async function pressAndLook(page, selector, options) {
   const state = { left: false };
   try { return await press(page, selector, options, state); } catch (error) { if (state.left) return { left: true, opens: false }; throw error; }
 }
-async function press(page, selector, { hover, touch, idle = false }, state) {
+// The texts of `now` that `before` does not have, each as often as it came.
+function newTexts(before, now) {
+  const had = new Map();
+  for (const text of before) had.set(text, (had.get(text) ?? 0) + 1);
+  return now.filter((text) => { const left = had.get(text) ?? 0; had.set(text, left - 1); return left <= 0; });
+}
+async function press(page, selector, { hover, touch, idle = false, top = null }, state) {
   const look = async () => ({ ...await page.evaluate(readLook, { viewport: true }), png: readPng(await page.screenshot({ animations: 'disabled' })) });
-  // A control that stays in the window when the page scrolls needs none.
-  const show = () => page.evaluate((query) => {
+  // A control that stays in the window when the page scrolls needs none. One
+  // that something covers there, such as a header that stays, goes lower, and
+  // the import's goes where the source's went.
+  const show = (places) => page.evaluate(({ query, tops }) => {
     const el = document.querySelector(query);
-    for (let node = el; node; node = node.parentElement) if (/^(fixed|sticky)$/.test(getComputedStyle(node).position)) return;
-    if (el?.getClientRects().length) scrollBy({ top: el.getBoundingClientRect().top - 120, behavior: 'instant' });
-  }, selector);
-  await show();
+    for (let node = el; node; node = node.parentElement) if (/^(fixed|sticky)$/.test(getComputedStyle(node).position)) return null;
+    if (!el?.getClientRects().length) return null;
+    for (const [i, to] of tops.entries()) {
+      scrollBy({ top: el.getBoundingClientRect().top - to, behavior: 'instant' });
+      const { x, y, width, height } = el.getBoundingClientRect(), hit = document.elementFromPoint(x + width / 2, y + height / 2);
+      if (i === tops.length - 1 || (hit && (el.contains(hit) || hit.contains(el)))) return to;
+    }
+  }, { query: selector, tops: places });
+  const { height: windowHeight } = page.viewportSize();
+  const shownAt = await show(top === null ? [120, Math.round(windowHeight / 2), 120] : [top]) ?? 120;
   await untilStill(page, 500);
   const target = await page.evaluate((query) => {
     const el = document.querySelector(query), { x, y, width, height } = el.getBoundingClientRect();
     return { x: x + width / 2, y: y + height / 2, expanded: el.getAttribute('aria-expanded') };
   }, selector);
-  const closed = await look(), here = page.url();
+  const closed = await look(), texts = [await page.evaluate(shownTexts), await page.evaluate(shownTexts, true)], here = page.url();
   page.on('framenavigated', (frame) => { if (frame === page.mainFrame() && new URL(frame.url()).pathname !== new URL(here).pathname) state.left = true; });
   if (idle) await page.waitForTimeout(100);
   else if (hover && !touch) await page.mouse.move(target.x, target.y);
@@ -239,16 +317,17 @@ async function press(page, selector, { hover, touch, idle = false }, state) {
   const expandedNow = () => page.evaluate((query) => document.querySelector(query)?.getAttribute('aria-expanded') ?? null, selector);
   const shows = (now) => compareLooks({ ...closed, png: null }, now).some(showsOpening);
   // What a page fetches when it is pressed can take a while to show.
-  for (let tries = 0; tries < 10 && target.expanded === await expandedNow() && !shows(await page.evaluate(readLook, { viewport: true })); tries++) await page.waitForTimeout(500);
+  const fetching = requestsOf.get(page), waited = Date.now();
+  for (let tries = 0; (tries < 10 || (fetching?.busy() && Date.now() - waited < LOADING_MS)) && target.expanded === await expandedNow() && !shows(await page.evaluate(readLook, { viewport: true })); tries++) await page.waitForTimeout(500);
   await untilStill(page, 200);
   // What opened can have moved the page; show the control where it was.
-  if (!hover) { await show(); await page.evaluate(settleLook); }
+  if (!hover) { await show([shownAt]); await page.evaluate(settleLook); }
   const opened = await look();
   if (state.left) return { left: true, opens: false };
   // A dialog the capture tool built around the recorded content, not the source's.
   const standIn = await page.evaluate(() => [...document.querySelectorAll('.data-blocks-engine-capture-generated-close')].some((el) => el.checkVisibility()));
   const expands = await expandedNow() === 'true' && target.expanded === 'false', changes = compareLooks(closed, opened).filter(showsOpening).map(({ id }) => id);
-  return { closed, opened, standIn, expands, changes, opens: expands || changes.length > 0 };
+  return { closed, opened, standIn, expands, changes, opens: expands || changes.length > 0, top: shownAt, came: newTexts(texts[0], await page.evaluate(shownTexts)), offered: newTexts(texts[1], await page.evaluate(shownTexts, true)), picture: await largestPicture(page) };
 }
 
 // Each recorded control pressed on the source and on the import, and what each
@@ -281,6 +360,7 @@ export async function openStateVisual({ wpUrl, captureRoot, routes, routeForUrl,
     try {
       await prepare?.(context);
       const page = await context.newPage();
+      requestsOf.set(page, watchRequests(page));
       await open(page, url);
       await holdPage(page);
       await page.evaluate(scrollThrough);
@@ -308,8 +388,23 @@ export async function openStateVisual({ wpUrl, captureRoot, routes, routeForUrl,
     }
     return { ...pressed, opens: false };
   };
-  const pressImport = (route, width, { control, rect }) => visit(width, new URL(route, wpUrl).href, null, async (page, options) => (
-    await page.evaluate(markImportedControl, { names: control.names, rect }) ? pressAndLook(page, '[data-loop-state="chosen"]', { hover: control.hover, touch: options.hasTouch }) : null));
+  const pressImport = (route, width, { control, rect, top }) => visit(width, new URL(route, wpUrl).href, null, async (page, options) => {
+    const kind = await page.evaluate(markImportedControl, { names: control.names, rect, picture: control.picture }), selector = '[data-loop-state="chosen"]';
+    if (!kind) return null;
+    if (kind === 'choices') return { kind, opens: true, choices: await page.evaluate((query) => [...document.querySelector(query).options].filter((option) => !option.hidden).map((option) => option.text.replace(/\s+/g, ' ').trim()), selector) };
+    return { kind, ...await pressAndLook(page, selector, { hover: control.hover, touch: options.hasTouch, top }) };
+  });
+  // What stands for the source's own menu or picture viewer is drawn by the
+  // browser or by the shop software. What it offers has to be the same: the
+  // choices in their order, or the picture.
+  const equivalent = (original, imported) => {
+    if (imported.kind === 'choices') {
+      // A menu that does not mark its choices shows them one after another.
+      const at = original.came.indexOf(imported.choices[0]), offered = original.offered.length ? original.offered : at < 0 ? original.came : original.came.slice(at, at + imported.choices.length);
+      return JSON.stringify(offered) === JSON.stringify(imported.choices) ? null : { kind: 'choices_differ', source: offered.slice(0, 20), imported: imported.choices.slice(0, 20) };
+    }
+    return samePicture(original.picture, imported.picture) ? null : { kind: 'picture_differs' };
+  };
   // What the open states differ in and the closed ones do not.
   const cause = ({ id, kind, subject, moved }) => (moved ? `${kind}|${subject}|${JSON.stringify(moved)}` : id);
   const onlyOpen = (source, imported) => {
@@ -349,6 +444,11 @@ export async function openStateVisual({ wpUrl, captureRoot, routes, routeForUrl,
               if (!imported.opens) {
                 if ((await pressImport(route, width, original))?.opens) unmeasured.push({ check, ...where, subject, reason: 'difference_not_repeated' });
                 else { fail('does_not_open'); saveShots(shots, shotName('open', job.route, width, subject, index), [original.opened, imported.opened].map((side) => side ?? {})); }
+                continue;
+              }
+              if (imported.kind !== 'press') {
+                const difference = equivalent(original, imported);
+                if (difference) { remaining.push({ check, ...where, subject, evidence: { ...difference, ...trigger } }); saveShots(shots, shotName('open', job.route, width, subject, index), [original.opened, imported.opened ?? {}]); }
                 continue;
               }
               let entries = onlyOpen(original, imported);
