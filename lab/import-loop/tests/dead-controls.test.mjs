@@ -32,6 +32,9 @@ const entrance = (placement, delay, end) => {
   </script>`;
 };
 
+const stepper = (less, input, more, script) => `<div><button>${less}</button><input type="number" ${input}><button>${more}</button></div><output></output>
+<script>const [minus, plus] = document.querySelectorAll('button'), input = document.querySelector('input'); ${script}</script>`;
+
 // Each case: the imported page, the captured page when it differs, and the
 // dead controls as [label, count, owner]. One control is pressed on three pages,
 // so a name repeats on no more.
@@ -58,6 +61,16 @@ const spin = () => { document.querySelector('em').style.marginLeft = n + perform
   // "Previous" does nothing on the first slide.
   first_slide: { page: `<div><button>Previous</button><button>Next</button></div><p>0</p><script>let n = 0; const go = (d) => { n = Math.max(0, n + d); const p = document.querySelector('p'); if (p.textContent != n) p.textContent = n; };
 const [a, b] = document.querySelectorAll('button'); a.onclick = () => go(-1); b.onclick = () => go(1);</script>`, dead: [] },
+  // A stepper has nothing to do at its limit. The page answers a changed value
+  // late, which is not the work of a dead button.
+  stepper_at_min: { page: stepper('Fewer', 'value="1" min="1" max=""', 'More', `const step = (d) => { const next = Math.max(1, +input.value + d); if (next === +input.value) return; input.value = next; input.dispatchEvent(new Event('change', { bubbles: true })); };
+minus.onclick = () => step(-1); plus.onclick = () => step(1);`), dead: [] },
+  dead_stepper_at_min: { page: stepper('Remove one', 'value="1" min="1"', 'Add one', `plus.onclick = () => { input.stepUp(); input.dispatchEvent(new Event('change', { bubbles: true })); };
+input.addEventListener('change', () => setTimeout(() => { document.querySelector('output').textContent = input.value; }, 300));`), dead: [['Remove one', 1, NO_RECORD]] },
+  // stepUp() and stepDown() change the value without an event.
+  silent_stepper_at_max: { page: stepper('Down', 'value="1.5" min="0" max="1.5" step="0.5"', 'Up', 'minus.onclick = () => input.stepDown(); plus.onclick = () => input.stepUp();'), dead: [] },
+  // One possible value: nothing tells a working stepper from a dead one.
+  stepper_without_room: { page: stepper('Lower', 'value="1" min="1" max="1"', 'Higher', ''), dead: [] },
   // A menu that opens on hover is open before the press.
   hover_menu: { page: `<div><button aria-expanded="false">Menu</button><ul hidden><li>One</li></ul></div><script>const b = document.querySelector('button');
 const open = () => { b.setAttribute('aria-expanded', true); b.nextElementSibling.hidden = false; }; b.onmouseenter = open; b.onclick = open;</script>`, dead: [] },
