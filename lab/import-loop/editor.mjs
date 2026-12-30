@@ -11,7 +11,8 @@
 // password for the session. `wpCli` runs WP-CLI against `site` by path.
 import { wordpressRunner } from './wordpress.mjs';
 import { randomBytes } from 'node:crypto';
-import { unlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { chromium } from 'playwright';
 import { listViewFailure } from './list-view.mjs';
 import { NAVIGATION_TIMEOUT_MS } from './navigation.mjs';
@@ -587,6 +588,17 @@ export async function editorPages(wpUrl, site, wpCli, report = () => {}, cells, 
     // (PHP_CLI_SERVER_WORKERS). Results keep the site's page order.
     const routeKey = (route) => route.replace(/\/$/, '') || '/';
     const derived = new Set(derivedRoutes.map(routeKey));
+    const referenceFile = captureRoot && join(captureRoot, 'fidelity-reference.json');
+    const referenceByRoute = new Map();
+    if (inspect && referenceFile && existsSync(referenceFile)) {
+      for (const entry of JSON.parse(readFileSync(referenceFile, 'utf8')).entries ?? []) {
+        if (!entry.route || entry.state !== 'baseline') continue;
+        const key = routeKey(new URL(entry.route, wpUrl).pathname);
+        const entries = referenceByRoute.get(key) ?? [];
+        entries.push(entry);
+        referenceByRoute.set(key, entries);
+      }
+    }
     const todo = pages.filter(({ url }) => {
       const route = new URL(url).pathname;
       const sourceRoute = sourceRoutes.get(route) ?? route;
@@ -651,7 +663,10 @@ export async function editorPages(wpUrl, site, wpCli, report = () => {}, cells, 
       const wrapperRedundancy = !retry && (listFailure || needsWrapperMeasurement(blocks))
         ? await measureWrappers(browser, new URL(`${route}${new URL(url).search}`, wpUrl).href, original) : undefined;
       let duplicates;
-      if (!retry) try { duplicates = await duplicatedContentOnPage(browser, url, original, widths); }
+      if (!retry) try {
+        const reference = referenceByRoute.get(routeKey(sourceRoutes.get(route) ?? route));
+        duplicates = await duplicatedContentOnPage(browser, url, original, widths, reference);
+      }
       catch (error) { duplicates = { error: String(error.message || error) }; }
       // The subject is the check, so a finding's signature stays stable across
       // imports; `image` names the failing image in the evidence, so a Replace
