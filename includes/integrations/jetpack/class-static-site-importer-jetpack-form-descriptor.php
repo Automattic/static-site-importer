@@ -283,7 +283,7 @@ final class Static_Site_Importer_Jetpack_Form_Descriptor {
 					// The editor's dropdown chrome is its toggle, the select wrapper
 					// itself, which keeps its own chevron unless the source paints
 					// an arrow: the nested-select suffix and the `appearance` reset
-					// are front-end-only. A `<select>`
+					// are front-end-only. A `<select>` with its native look
 					// keeps a normal line height whatever the author states
 					// (`font: inherit` included); the toggle is not a select, so it
 					// is told so after the source facts.
@@ -291,8 +291,10 @@ final class Static_Site_Importer_Jetpack_Form_Descriptor {
 						'retarget'     => array( $inner_suffix, '' ),
 						'unset_resets' => array( 'appearance' ),
 						'placeholder'  => self::EDITOR_PLACEHOLDER_RESETS,
-						'forced'       => array( 'line-height' => 'normal' ),
 					);
+					if ( ! isset( $roles['no_native_appearance'] ) ) {
+						$destination['editor']['forced'] = array( 'line-height' => 'normal' );
+					}
 				}
 				// Jetpack renders a text-like control inside its field wrapper,
 				// which stands where the source control stood. The wrapper is the

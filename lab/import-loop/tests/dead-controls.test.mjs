@@ -74,6 +74,12 @@ input.addEventListener('change', () => setTimeout(() => { document.querySelector
   // A menu that opens on hover is open before the press.
   hover_menu: { page: `<div><button aria-expanded="false">Menu</button><ul hidden><li>One</li></ul></div><script>const b = document.querySelector('button');
 const open = () => { b.setAttribute('aria-expanded', true); b.nextElementSibling.hidden = false; }; b.onmouseenter = open; b.onclick = open;</script>`, dead: [] },
+  // Its label may link nowhere and leave the state to the toggle beside it.
+  hover_menu_label: { page: `<ul><li><a>Services</a><button aria-expanded="false" aria-label="Services submenu">+</button><ul hidden><li><a>Sizes</a></li></ul></li></ul><script>const li = document.querySelector('li'), b = document.querySelector('button');
+const open = () => { b.setAttribute('aria-expanded', true); b.nextElementSibling.hidden = false; }; li.onmouseenter = open; b.onclick = open;</script>`, dead: [] },
+  hover_menu_unseen_toggle: { page: `<ul><li><a>Services</a><button aria-expanded="false" aria-label="Services submenu" style="position:absolute;width:1px;height:1px;padding:0;border:0;clip-path:inset(50%)"></button><ul hidden><li><a>Sizes</a></li></ul></li></ul><script>const li = document.querySelector('li'), b = document.querySelector('button');
+const open = () => { b.setAttribute('aria-expanded', true); b.nextElementSibling.hidden = false; }; li.onmouseenter = open; b.onclick = open;</script>`, dead: [] },
+  hover_menu_without_toggle: { page: '<style>li ul { display: none } li:hover ul { display: block }</style><ul><li><a>Services</a><ul><li>One</li></ul></li></ul>', dead: [['Services', 1, NO_RECORD]] },
   other_effects: { page: `<button onclick="navigator.clipboard.writeText('x')">Copy link</button><button onclick="document.querySelector('input').focus()">Search</button><input>
 <button onclick="fetch('/like/', { method: 'POST' })">Send</button><button onclick="const a = document.createElement('a'); a.href = window.URL.createObjectURL(new Blob(['x'])); a.download = 'x.txt'; a.click()">Save</button>
 <button onclick="window.scrollTo(0, 0)" style="margin-top:3000px">Top</button><details><summary>Question</summary>Answer</details>`, dead: [] },
