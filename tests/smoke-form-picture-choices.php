@@ -58,7 +58,7 @@ $checks = array(
 	'each option draws its picture once'                  => 5 === $pictures( $css( $row ) ) && 5 === $pictures( $css( $row, 'editor_css' ) ),
 	'the text the source hides is not drawn'              => $no_text( $css( $row ) ),
 	'the text stays the name of the option'               => str_contains( $row['block_markup'], '"label":"Rating 1"' ),
-	'the editor shows the text'                           => ! $no_text( $css( $row, 'editor_css' ) ),
+	'the editor shows the text'                           => ! $no_text( $css( $row, 'editor_css' ) ) && 1 === preg_match( '/__option-0[^{}]*\{font-size:inherit!important\}/', $css( $row, 'editor_css' ) ),
 	'the chosen option is marked'                         => 1 === preg_match( '/__option-0:has\(> input:checked\)[^{}]*\{box-shadow:inset/', $css( $row ) ),
 	'choosing does not paint over the picture'            => ! str_contains( $css( $row ), 'background:currentcolor' ),
 	'text the source shows beside its picture stays'      => 5 === $pictures( $css( $shown ) ) && ! $no_text( $css( $shown ) ),
