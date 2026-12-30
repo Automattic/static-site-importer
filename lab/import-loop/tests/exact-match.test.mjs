@@ -99,6 +99,14 @@ test('what the import lacks stays a difference while the live page has not shown
   assert.deepEqual(remaining.map(({ evidence }) => evidence.kind), ['image_missing']);
 });
 
+// Its place can still differ for another reason: here, the heading under it.
+test('a control that is clipped away is not a difference', async (t) => {
+  const over = (style) => `<div style="position:absolute;left:40px;top:40px;${style}">${icon(true)}</div>`;
+  const options = await site(t, { '/clipped/': page({ color: '#aa2222', extra: over('clip-path:inset(100%)') }), '/shown/': page({ color: '#aa2222', extra: over('clip-path:inset(10%)') }) });
+  const { remaining } = await exactVisual({ ...options, widths: [1440] });
+  assert.deepEqual(remaining.map(({ route, evidence }) => [route, evidence.kind]).sort(), [['/clipped/', 'text_style'], ['/shown/', 'image_extra'], ['/shown/', 'text_style']]);
+});
+
 test('an icon that differs only when open is an open state difference', async (t) => {
   const disclosure = { kind: 'disclosure', status: 'captured', selector: '#panel', states: [{ id: 'closed', html: '' }, { id: 'open', html: '' }], transitions: [{ from: 'closed', to: 'open', trigger: { selector: '#more', action: 'click' } }] };
   const unsupported = { kind: 'unsupported', status: 'unsupported', selector: '#absent', states: [], transitions: [] };

@@ -18,7 +18,7 @@ const CELL = 8;
 // what is not part of the page, such as the editor's own controls.
 export function readLook({ viewport = false, skip = null } = {}) {
   const originX = viewport ? 0 : scrollX, originY = viewport ? 0 : scrollY;
-  const styles = new Map(), clips = new Map(), colors = new Map(), opacities = new Map(), blocks = new Map(), decorations = new Map();
+  const styles = new Map(), clips = new Map(), colors = new Map(), opacities = new Map(), blocks = new Map(), decorations = new Map(), cuts = new Map();
   const styleOf = (el) => styles.get(el) ?? styles.set(el, getComputedStyle(el)).get(el);
   const pen = Object.assign(document.createElement('canvas'), { width: 1, height: 1 }).getContext('2d', { willReadFrequently: true });
   // Colors in one notation: [r, g, b, alpha].
@@ -37,7 +37,18 @@ export function readLook({ viewport = false, skip = null } = {}) {
     // Without offset, blur and spread a shadow lies under its box.
     return value === 'none' || (found.length && found.every(clear)) || /^(\([^()]*\) 0px 0px 0px( 0px)?(, )?)+$/.test(text) ? '' : text;
   };
-  const shown = (el) => el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true });
+  // `clip-path: inset(100%)` leaves nothing of an element, such as a control
+  // that shows only once the keyboard reaches it.
+  const cutAway = (el) => {
+    if (!el) return false;
+    if (!cuts.has(el)) {
+      const [top, right = top, bottom = top, left = right] = styleOf(el).clipPath.match(/^inset\(([^()]*?)(?: round .*)?\)$/)?.[1].split(' ') ?? ['0px'];
+      const { width, height } = el.getBoundingClientRect(), reach = (value, size) => (value.endsWith('%') ? size / 100 : 1) * parseFloat(value);
+      cuts.set(el, (reach(top, height) + reach(bottom, height) >= height && height > 0) || (reach(left, width) + reach(right, width) >= width && width > 0) || cutAway(el.parentElement));
+    }
+    return cuts.get(el);
+  };
+  const shown = (el) => el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }) && !cutAway(el);
   const opacityOf = (el) => {
     if (!el) return 1;
     if (!opacities.has(el)) opacities.set(el, opacityOf(el.parentElement) * Number(styleOf(el).opacity));
