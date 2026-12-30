@@ -1538,7 +1538,9 @@ entry without content has no content column, so a new entry is compared with the
 siblings that have one. When none does, the other landmarks are still compared,
 the row lists `not_measured`, and the check's coverage lists the cluster under
 `not_judged` with the reason. The new entry's own text is then judged alone: text
-that reaches both page edges is `textEdgeToEdge`. Content the source shows and
+that reaches both page edges is `textEdgeToEdge`. When every imported page has a
+text column of its own, no column is expected of a new page either; it only has
+to be [usable](../contracts/acceptance-handoff-v1.md#authoring-parity). Content the source shows and
 the import lost is `visual_parity`'s `text_content`. The editor's text
 probes (`editor_canvas_parity`, `editor_real_controls`, `editor_saved_text`)
 do not apply to a WooCommerce-assigned page with no paragraph or heading of its
