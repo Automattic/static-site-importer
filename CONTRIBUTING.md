@@ -159,7 +159,7 @@ Releases are automated. Every merge to `main` runs `.github/workflows/release.ym
 
 - `homeboy.json` declares the component, the version target in `static-site-importer.php`, and the changelog target `docs/CHANGELOG.md`.
 - Do not hand-bump versions or edit `docs/CHANGELOG.md`; Homeboy writes both at release time from commits.
-- Every release run (each merge, hourly on a schedule, and on manual dispatch) first resolves and tests the newest published Blocks Engine release, so engine fixes reach WordPress.com without waiting for an SSI change. Moving to a new PHP transformer minor line requires an explicit caret range change; the Figma transformer uses an exact archive tag.
+- Every release run (each merge, hourly on a schedule, and on manual dispatch) first resolves and tests the newest published Blocks Engine release, so engine fixes reach WordPress.com without waiting for an SSI change. New minor versions of the PHP transformer come in the same way: `composer.json` accepts every stable release below 1.0. If a new release fails the tests of this run, the pins stay as they are and the run opens a pull request with the failure. The Figma transformer uses an exact archive tag.
 - PRs can keep merging during a release run. The run releases exactly the commit it tested and merges the release into `main`; commits that landed meanwhile ship in the next release.
 
 ## Contributing through the import loop

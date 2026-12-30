@@ -2,7 +2,7 @@
 set -euo pipefail
 
 # The registry-backed PHP Transformer uses the Composer-owned latest-stable
-# discovery contract with the declared caret constraint. The inline Figma package still resolves exact upstream
+# discovery contract with the declared constraint. The inline Figma package still resolves exact upstream
 # tag/SHA coordinates. Verify both payload shapes, dry-run propagation, and
 # that a failed PHP action stops before the Figma coordinate lookup.
 

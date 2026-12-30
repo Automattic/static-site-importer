@@ -12,7 +12,7 @@ Static Site Importer (SSI) is a WordPress plugin. It takes pasted HTML, website 
 - PHP 8.3 or later.
 - Composer dependencies. Release ZIPs bundle them; for a checkout, run `composer install`.
 
-Install a [release ZIP](https://github.com/Automattic/static-site-importer/releases) like any plugin, or try it with no install in the Playground demo above. SSI requires `automattic/blocks-engine-php-transformer` with a stable caret range; the committed lockfile pins the exact release.
+Install a [release ZIP](https://github.com/Automattic/static-site-importer/releases) like any plugin, or try it with no install in the Playground demo above. SSI requires `automattic/blocks-engine-php-transformer` (any stable release below 1.0); the committed lockfile pins the exact release.
 
 ## Import surfaces
 
