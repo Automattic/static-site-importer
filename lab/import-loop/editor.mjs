@@ -221,6 +221,62 @@ export async function probedImages(frame, limit = SAVED_IMAGE_PROBES) {
   });
 }
 
+// An element's box on its whole page, wherever the page is scrolled.
+const pageBox = (element) => {
+  const { scrollX, scrollY } = element.ownerDocument.defaultView;
+  const box = element.getBoundingClientRect();
+  return [box.left + scrollX, box.top + scrollY, box.width, box.height];
+};
+
+// Whether other content hides an image completely: no part of it takes a
+// click, and the page looks the same without it. A transparent layer passes
+// the first test only, as the picture still shows through it.
+async function hidden(image) {
+  await image.scrollIntoViewIfNeeded();
+  if (await image.evaluate(uncoveredPoint)) return false;
+  const shot = () => image.screenshot({ animations: 'disabled' });
+  const shown = await shot();
+  const style = await image.evaluate((element) => {
+    const before = element.getAttribute('style');
+    element.style.setProperty('opacity', '0', 'important');
+    return before;
+  });
+  try { return shown.equals(await shot()); } finally {
+    await image.evaluate((element, before) => before === null ? element.removeAttribute('style') : element.setAttribute('style', before), style);
+  }
+}
+
+// The probed images without those the published page hides too. A source can
+// lay an opaque panel over leftover icons; the import keeps both, so nobody
+// sees the icons in the editor or on the site, and no owner would click one.
+// `openFront` opens the published page at the canvas's size, where the image
+// is the picture with the same box. An image hidden only in the editor, or
+// with no such picture, is still probed: an editor layout that moves a layer
+// over an image is the defect this check reports. So is one this cannot
+// measure; its own probe says why. Stops at `limit` images.
+export async function withoutHiddenImages(page, probes, openFront, limit = SAVED_IMAGE_PROBES) {
+  await page.evaluate(() => window.wp.data.dispatch('core/block-editor').clearSelectedBlock());
+  let front;
+  const hiddenOnSite = async (image) => {
+    front ??= await openFront(await image.evaluate(({ ownerDocument: { defaultView: view } }) => ({ width: view.innerWidth, height: view.innerHeight })));
+    const pictures = visible(front.locator('img, svg'));
+    const box = await image.evaluate(pageBox);
+    for (let at = 0; at < await pictures.count(); at++) {
+      const other = await pictures.nth(at).evaluate(pageBox);
+      if (other.every((value, side) => Math.abs(value - box[side]) <= 1)) return hidden(pictures.nth(at));
+    }
+    return false;
+  };
+  const kept = [];
+  try {
+    for (const probe of probes) {
+      if (kept.length === limit) break;
+      if (!await hidden(probe.image).then((is) => is && hiddenOnSite(probe.image)).catch(() => false)) kept.push(probe);
+    }
+  } finally { await front?.close(); }
+  return kept;
+}
+
 // Replaces an image from the Media Library as an owner does, saves, and
 // requires the front end to show the replacement. `frontPaths` loads the front
 // end and lists its images' site paths.
@@ -708,7 +764,12 @@ export async function editorPages(wpUrl, site, wpCli, report = () => {}, cells, 
               return frontendImagePaths(await front.locator('img').evaluateAll((list) => list.map((i) => i.src)), front.url());
             } finally { await front.close(); }
           };
-          for (const { index, image, looped } of await probedImages(frame)) {
+          const probes = await withoutHiddenImages(page, await probedImages(frame, Infinity), async (viewport) => {
+            const front = await browser.newPage({ viewport });
+            await loadFront(front, url);
+            return front;
+          });
+          for (const { index, image, looped } of probes) {
             const identity = await image.evaluate((figure) => ({ src: figure.querySelector('img')?.getAttribute('src') ?? null, anchor: figure.querySelector('a[href]')?.getAttribute('href') ?? null })).catch(() => ({}));
             await check('editor_saved_image', () => replaceImage(page, { image, looped }, wpUrl, frontPaths), imageSubject(wpUrl, identity, index));
             // A failed probe can leave the media modal open: dismiss it so the

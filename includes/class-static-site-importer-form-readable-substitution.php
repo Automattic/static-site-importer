@@ -1043,6 +1043,9 @@ class Static_Site_Importer_Form_Readable_Substitution {
 			if ( isset( $state->radio_groups['groups'][ $index ], self::group_caption_rows( $state )[ $index ] ) ) {
 				$field = self::with_group_caption_class( $field, self::group_caption_class( $state->scope, $index ) );
 			}
+			if ( isset( $state->radio_groups['groups'][ $index ], self::group_caption_rows( $state )[ $index ] ) ) {
+				$field = self::with_group_caption_class( $field, self::group_caption_class( $state->scope, $index ) );
+			}
 			if ( 'core/button' === $field['name'] && preg_match_all( '/(?:^|\s)ssi-source-submit--(\S+)/', $field['attrs']['className'] ?? '', $source ) ) {
 				// The wrapper is the source button's box (with_source_box_submit_wrapper()).
 				$field['attrs']['className'] .= ' ' . implode( ' ', $source[1] );
