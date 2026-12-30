@@ -311,6 +311,13 @@ $spaced_rules = array(
 if ( array_intersect_key( $spaced['rules'], $spaced_rules ) !== $spaced_rules || isset( $spaced['rules']['layout:purchase-button@(min-width:768px)'] ) || ! str_contains( $spaced['css'], '@media (max-width:767.98px){.' . $spaced['className'] ) || $spaced !== Static_Site_Importer_Product_Presentation::validate_overlay( $spaced ) ) {
 	throw new RuntimeException( 'Stacked purchase controls must keep the space around them: ' . wp_json_encode( $spaced['rules'] ?? null ) );
 }
+// A form captured devices share keeps the space each of them gives it.
+$shared_form = $stacked_entity( array( 'margin_bottom' => '32px' ), array() );
+$shared_form['presentation_graph']['control_rows'][0]['members'][0]['devices'] = array( 'mobile' => array( 'margin_bottom' => '24px' ) );
+$shared_form = Static_Site_Importer_Product_Presentation::capture( $shared_form );
+if ( 'margin-bottom:24px !important;' !== ( $shared_form['rules']['layout:quantity-box@device:mobile'] ?? '' ) || ! str_contains( $shared_form['css'], 'html[data-blocks-engine-capture-selected-document="mobile"] .' . $shared_form['className'] ) || $shared_form !== Static_Site_Importer_Product_Presentation::validate_overlay( $shared_form ) ) {
+	throw new RuntimeException( 'A shared purchase form lost the space of a device: ' . wp_json_encode( $shared_form['rules'] ?? null ) );
+}
 foreach ( array( '-4px', '5%', 'auto', '4px;color:red' ) as $unsafe ) {
 	$unspaced = Static_Site_Importer_Product_Presentation::capture( $stacked_entity( array( 'margin_bottom' => $unsafe ), array() ) );
 	if ( 'display:flex !important;margin:0 !important;' !== ( $unspaced['rules']['layout:quantity-box'] ?? '' ) ) {
