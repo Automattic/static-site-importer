@@ -16,7 +16,7 @@ use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler;
 
 $choice = static fn( string $label, string $attributes = '' ): string => '<div><label><input type="checkbox" name="' . $label . '"' . $attributes . '><span>' . $label . '</span></label></div>';
 /** Seed one form whose fieldset is named by `$caption`, or by nothing. */
-$seed = static function ( string $fields, string $caption = 'Which days?*' ): array {
+$seed = static function ( string $fields, string $caption = 'Which days?*', array $caption_styles = array() ): array {
 	$html     = '<main><form method="post" action="/book"><label>Name<input type="text" name="visitor" required></label>'
 		. '<div class="cell"><label id="days-caption" class="caption" for="days">Which days?<span aria-hidden="true">*</span></label></div>'
 		. '<div class="cell"><fieldset id="days" class="days" aria-labelledby="days-caption">' . $fields . '</fieldset></div>'
@@ -29,15 +29,21 @@ $seed = static function ( string $fields, string $caption = 'Which days?*' ): ar
 			$form['control_topology']['nodes'][ $key ] = '' === $caption ? $node : $node + array( 'group_role' => 'group', 'group_label' => $caption );
 		}
 	}
+	if ( $caption_styles ) {
+		$form['presentation_graph']['group_captions'] = array( array( 'index' => 1, 'styles' => $caption_styles, 'provenance' => array() ) );
+	}
 	$valid = Static_Site_Importer_Form_Manifest_Validator::validate_forms_manifest( array( 'forms' => array( $form ) ) );
 	$row   = Static_Site_Importer_Form_Seeder::seed( array( 'forms' => $valid['forms'] ?? array() ) )['forms'][0] ?? array();
-	return array( 'status' => $row['status'] ?? null, 'errors' => $valid['errors'] ?? null, 'markup' => (string) ( $row['block_markup'] ?? '' ) );
+	return array( 'status' => $row['status'] ?? null, 'errors' => $valid['errors'] ?? null, 'markup' => (string) ( $row['block_markup'] ?? '' ), 'css' => (string) ( $row['provider_layout_overlay_css']['css'] ?? '' ), 'editor' => (string) ( $row['provider_layout_overlay_css']['editor_css'] ?? '' ) );
 };
 $groups     = static fn( array $row ): int => substr_count( $row['markup'], '<!-- wp:jetpack/field-checkbox-multiple ' );
 $singles    = static fn( array $row ): int => substr_count( $row['markup'], '<!-- wp:jetpack/field-checkbox ' );
 $separate   = static fn( array $row, int $count ): bool => 'mapped' === $row['status'] && 0 === $groups( $row ) && $count === $singles( $row );
 $options    = $choice( 'Monday' ) . $choice( 'Tuesday', ' checked' ) . $choice( 'None' );
 $grouped    = $seed( $options );
+$styled     = $seed( $options, 'Which days?*', array( 'font_family' => 'Georgia, serif', 'font_size' => '14px', 'font_weight' => '400', 'line_height' => '17px' ) );
+$hook       = preg_match( '/<!-- wp:jetpack\/label \{"label":"Which days\?\*","className":"[^"]*?(ssi-form__\S*label-1)\b/', $styled['markup'], $match ) ? $match[1] : 'missing';
+$caption    = static fn( string $css, string $suffix ): bool => 1 === preg_match( '/\.' . $hook . $suffix . '\{[^}]*font-family:Georgia,\s*serif;font-size:14px;font-weight:400;line-height:17px/', $css );
 $saved_html = (string) preg_replace( '/<!--.*?-->/s', '', $grouped['markup'] );
 
 $checks = array(
@@ -47,6 +53,9 @@ $checks = array(
 	'the caption is not repeated as copy'              => ! str_contains( $saved_html, 'Which days?' ),
 	'the choices are the options'                      => str_contains( $grouped['markup'], '"options":["Monday","Tuesday","None"]' ) && 3 === preg_match_all( '/<!-- wp:jetpack\/option \{"label":"(?:Monday|Tuesday|None)"/', $grouped['markup'] ),
 	'the choice checked at first is the default'       => str_contains( $grouped['markup'], '"defaultValue":"Tuesday"' ),
+	'the caption keeps its source type'                => 'mapped' === $styled['status'] && $caption( $styled['css'], '' ),
+	'the editor caption keeps its source type'         => $caption( $styled['editor'], ' > label' ),
+	'a caption without source facts gets no hook'      => ! str_contains( $grouped['markup'], 'label-1' ),
 	'a consent checkbox outside the group stays alone' => 1 === $singles( $grouped ) && str_contains( $grouped['markup'], 'I accept the terms' ),
 	'an unnamed fieldset keeps its checkboxes apart'   => $separate( $seed( $options, '' ), 4 ),
 	'mixed controls keep their own fields'             => $separate( $seed( '<label>City<input type="text" name="city"></label>' . $options ), 4 ),
