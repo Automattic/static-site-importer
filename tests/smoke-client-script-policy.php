@@ -395,9 +395,12 @@ foreach (
 		'beside its own class'  => array( '<html class="wide" lang="en">', 'const f=()=>{go()};document.documentElement.classList.add("js","ready")', '<html class="wide js ready" lang="en">' ),
 		'already there'         => array( '<html class="js">', "document.documentElement.classList.add('js')", '<html class="js">' ),
 		'added later'           => array( '<html lang="en">', "b.onclick=()=>{\ndocument.documentElement.classList.add('menu-open')}", '<html lang="en">' ),
+		'on the body'           => array( '<html lang="en">', "document.body.classList.add('enhanced')", '<html lang="en">', '<body class="enhanced">' ),
+		'taken away again'      => array( '<html lang="en">', "document.body.classList.add('loading');\nonload=()=>document.body.classList.remove('loading')", '<html lang="en">' ),
 		'added on a condition'  => array( '<html lang="en">', "if(dark)document.documentElement.classList.add('dark')", '<html lang="en">' ),
-	) as $case_label => list( $root_tag, $script_body, $expected_tag )
+	) as $case_label => $root_case
 ) {
+	list( $root_tag, $script_body, $expected_tag ) = $root_case;
 	$root_result = Static_Site_Importer_Client_Script_Policy::apply(
 		array(
 			'files' => array(
@@ -410,7 +413,7 @@ foreach (
 		),
 		array()
 	);
-	$assert( $expected_tag . '<head></head><body><p>Hi</p></body></html>' === ( $root_result['artifact']['files'][0]['content'] ?? '' ), 'startup-root-class: ' . $case_label );
+	$assert( $expected_tag . '<head></head>' . ( $root_case[3] ?? '<body>' ) . '<p>Hi</p></body></html>' === ( $root_result['artifact']['files'][0]['content'] ?? '' ), 'startup-root-class: ' . $case_label );
 }
 
 if ( $failures ) {
