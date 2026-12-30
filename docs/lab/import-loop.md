@@ -105,6 +105,29 @@ Performance is measured the same way, by `lab/import-loop/performance.mjs`, with
 - `source_fixed_viewport` covers a source that declares a fixed-width viewport (`width=1100`), which a phone lays out at that width and scales down. The import keeps core's `width=device-width` viewport and its receipt names the loss (`viewport_metadata_not_core_default`). On those routes, phone cells narrower than the declared width are compared with the source's viewport applied to the import, so `visual_parity` still reports every other difference. The advisory records `served_layout_width` and `served_scroll_width`, measured with the viewport visitors really get: a scroll width above the layout width means the page scrolls sideways on a phone. A page whose loss the receipt does not name, or that does not serve core's viewport, is compared as served.
 - `stage`, `check`, `owner_repo`, `subject`, `evidence` and `occurrences[]` (route, width and evidence for each cell where it was seen). Route-bearing cells include `source_route`, the capture route, even when `route` is a different WordPress permalink. Triage uses `source_route` to find capture documents (falling back to `route` for older results). If a document is missing, triage marks that finding untracked with an unresolved-route reason and continues.
 
+### Accepted and solved
+
+`findings.json` answers two questions.
+
+- **Accepted** (`verdict: "accepted"`): no finding is a blocker. This decides whether a fix may land. An accepted site can still have advisories, small visual differences and faults no check looks for.
+- **Solved** (`solved.pass: true`): the import is an exact, cleanly editable copy of the source, and no fault is known.
+
+`solved` lists what stands between the two:
+
+- `remaining`: every known fault, with one entry per place it was seen. Every finding counts, advisories included.
+- `unmeasured`: what was not measured, or could not be. This includes failed checks and controls a check skipped. `solved` passes only when both this list and `remaining` are empty.
+- `owner_setup`: work only the site's owner can do, such as connecting a payment provider or setting up shipping. It does not count.
+
+An entry is `{ check, route, width, subject, evidence }`. `route` and `width` are null when the entry is not about one page or width.
+
+Some measurements count for `solved` only. They never appear in `findings`, so they change neither the verdict nor a comparison between imports. `SOLVED_CHECKS` in `lab/import-loop/solved.mjs` names them. `visual_exact`, `open_state_differs` and `editor_differs_from_front_end` do not exist yet and are always listed as unmeasured, so no site can be solved today.
+
+`content_stored_per_device` (`lab/import-loop/per-device-content.mjs`) finds text and images a page stores more than once where each device shows only one of the copies. Someone who edits the copy they see leaves the others as they were. It reads the post, its template and the template's parts, and opens the page as a phone (390 px), a tablet (768 px) and a desktop (1440 px). Each duplicated region is one entry, with every copy's block path, the widths that show it and a sample of its text. Repetition shown together at one width is not reported. A copy that shows at no width, such as one in a closed menu, is not reported either.
+
+When only changed routes are evaluated, the other routes keep their `solved` entries from the earlier evaluation. A check of the whole site that was not run again is listed as unmeasured.
+
+The `solved_candidate` status of a [test fixture](fixture-matrix.md#solved-fixture-corpus-and-promotion) is a separate result: a fixture has no source site to compare with. The `solved` field in the loop's own pass records (`score.mjs`) is older and only means that a pass has no blockers, which is what `accepted` says here.
+
 ## 4. Find the owning repository
 
 `owner_repo` names the repository that must change. `lab/import-loop/repos.json` maps it to GitHub, branch and stage:
