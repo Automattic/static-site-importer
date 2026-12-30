@@ -97,7 +97,10 @@ final class Static_Site_Importer_Media_Library_Materializer {
 			}
 			$social_id  = 0;
 			$social_tag = null;
-			if ( '' === $featured_path && '' === $featured_url ) {
+			// A product's featured image is its photo. The page's sharing image is
+			// often a small file of it and must not take its place.
+			$has_photo = ! empty( $page['product_data'] ) && (int) get_post_thumbnail_id( $post_id ) > 0;
+			if ( '' === $featured_path && '' === $featured_url && ! $has_photo ) {
 				foreach ( Static_Site_Importer_Route_Head_Metadata::from_page( $page, $state['resolved'] ) as $tag ) {
 					if ( ! in_array( $tag['key'], array( 'og:image', 'og:image:url', 'og:image:secure_url', 'twitter:image', 'twitter:image:src' ), true ) ) {
 						continue;
@@ -967,9 +970,10 @@ final class Static_Site_Importer_Media_Library_Materializer {
 	 * @param string                   $bytes       Verified plan bytes for that path.
 	 * @param string                   $alt         Alt text for a new attachment.
 	 * @param array<string,mixed>|null $record      Capture record for the plan asset, if any.
+	 * @param array<string,string>     $renditions  Verified bytes of every shown size of this photo, by plan target path.
 	 * @return array{id:int,created:bool} Attachment id (0 when refused) and whether this call created it.
 	 */
-	public static function plan_image_attachment( string $theme_dir, string $target_path, string $bytes, string $alt, ?array $record = null ): array {
+	public static function plan_image_attachment( string $theme_dir, string $target_path, string $bytes, string $alt, ?array $record = null, array $renditions = array() ): array {
 		$none = array(
 			'id'      => 0,
 			'created' => false,
@@ -992,6 +996,9 @@ final class Static_Site_Importer_Media_Library_Materializer {
 		$error       = null;
 		try {
 			$id = self::attachment_from_source( $dir, $target_path, $alt, $state, $attachments, $by_hash, $error );
+			if ( null === $error && $id > 0 && $renditions ) {
+				self::register_photo_renditions( $id, $renditions, $dir );
+			}
 		} finally {
 			wp_delete_file( $file );
 			$parent = dirname( $file );
@@ -1775,7 +1782,52 @@ final class Static_Site_Importer_Media_Library_Materializer {
 		if ( count( $hashes ) < 2 || (int) $metadata['width'] < $smallest ) {
 			return array();
 		}
+		return self::store_renditions( $attachment_id, $metadata, $files );
+	}
 
+	/**
+	 * Register the sizes a page shows one photo in, so WordPress serves the
+	 * source's own file where it needs that size and its own files elsewhere.
+	 *
+	 * @param array<string,string> $renditions Bytes by plan target path.
+	 * @param string               $dir        Temporary staging directory.
+	 */
+	private static function register_photo_renditions( int $attachment_id, array $renditions, string $dir ): void {
+		$metadata = wp_get_attachment_metadata( $attachment_id );
+		if ( empty( $metadata['width'] ) || empty( $metadata['height'] ) ) {
+			return;
+		}
+		$files = array();
+		foreach ( $renditions as $target_path => $bytes ) {
+			$file = $dir . '/' . basename( $target_path );
+			$size = false !== file_put_contents( $file, $bytes ) ? wp_getimagesize( $file ) : false; // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Temporary staging of verified plan bytes.
+			if ( $size && wp_image_matches_ratio( $metadata['width'], $metadata['height'], $size[0], $size[1] ) ) {
+				$files[ $size[0] ] = array(
+					'file'   => $file,
+					'url'    => $target_path,
+					'height' => $size[1],
+					'mime'   => $size['mime'],
+					'hash'   => hash( 'sha256', $bytes ),
+				);
+			}
+		}
+		try {
+			self::store_renditions( $attachment_id, $metadata, $files );
+		} finally {
+			foreach ( array_keys( $renditions ) as $target_path ) {
+				wp_delete_file( $dir . '/' . basename( $target_path ) );
+			}
+		}
+	}
+
+	/**
+	 * Copy verified files beside their attachment and list them as its sizes.
+	 *
+	 * @param array<string,mixed>                                                               $metadata Attachment metadata.
+	 * @param array<int,array{file:string,url:string,height:int,mime:string,hash:string|false}> $files    Files by width.
+	 * @return array<string,string> Uploaded URLs by the files' `url`.
+	 */
+	private static function store_renditions( int $attachment_id, array $metadata, array $files ): array {
 		$attached_file = get_attached_file( $attachment_id );
 		$attached_url  = wp_get_attachment_url( $attachment_id );
 		if ( ! is_string( $attached_file ) || ! is_string( $attached_url ) || ! is_readable( $attached_file ) ) {
