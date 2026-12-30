@@ -2231,8 +2231,7 @@ class Static_Site_Importer_Form_Readable_Substitution {
 		$block['innerContent'] = $slots;
 		$row                   = self::radio_row_wrapper( $block, $state, $source_children );
 		$block                 = null === $row ? $block : self::with_saved_class( $block, self::radio_row_wrapper_class( $state->scope, $row ) );
-		$fieldset              = self::radio_fieldset_wrapper( $block, $state, $source_children );
-		return null === $fieldset ? $block : self::with_saved_class( $block, self::radio_fieldset_wrapper_class( $state->scope, $fieldset ) );
+		return self::is_radio_fieldset_wrapper( $block, $state, $source_children ) ? self::without_saved_box( $block ) : $block;
 	}
 
 	/**
@@ -2257,27 +2256,53 @@ class Static_Site_Importer_Form_Readable_Substitution {
 	}
 
 	/**
-	 * The hook of a preserved group that kept a source fieldset's classes
-	 * around the provider radio field standing for that fieldset. The provider
-	 * fieldset takes the source box, so the group draws none.
+	 * Save a group's box as zero margin, padding and border: its own settings,
+	 * so the source classes it keeps draw none of the box, and a box its owner
+	 * sets in the editor shows. Core saves the same declarations.
+	 *
+	 * @param array<string,mixed> $block Readable group block.
+	 * @return array<string,mixed>
 	 */
-	public static function radio_fieldset_wrapper_class( string $scope, string $fieldset ): string {
-		return Static_Site_Importer_Form_Presentation::layout_node_class( $scope, $fieldset ) . '-destination-fieldset';
+	private static function without_saved_box( array $block ): array {
+		$tag = new WP_HTML_Tag_Processor( (string) $block['innerContent'][0] );
+		if ( ! $tag->next_tag() ) {
+			return $block;
+		}
+		$sides        = array( 'top', 'right', 'bottom', 'left' );
+		$style        = is_array( $block['attrs']['style'] ?? null ) ? $block['attrs']['style'] : array();
+		$declarations = array_filter(
+			array_map( 'trim', explode( ';', (string) $tag->get_attribute( 'style' ) ) ),
+			static fn( string $declaration ): bool => '' !== $declaration && 1 !== preg_match( '/^(?:margin|padding|border-width|border-(?:top|right|bottom|left)-(?:width|style|color))\b/', $declaration )
+		);
+
+		$declarations[] = 'border-width:0px';
+		foreach ( array( 'margin', 'padding' ) as $property ) {
+			$style['spacing'][ $property ] = array_fill_keys( $sides, '0px' );
+			foreach ( $sides as $side ) {
+				$declarations[] = $property . '-' . $side . ':0px';
+			}
+		}
+		$style['border'] = array( 'width' => '0px' ) + array_diff_key( is_array( $style['border'] ?? null ) ? $style['border'] : array(), array_flip( $sides ) );
+		$tag->set_attribute( 'style', implode( ';', $declarations ) );
+		$block['innerContent'][0] = $tag->get_updated_html();
+		$block['attrs']['style']  = $style;
+		return $block;
 	}
 
 	/**
-	 * The source fieldset a preserved group stands for: the lowest readable
-	 * group holding every radio of a provider radio field that stands for that
-	 * fieldset, carrying the fieldset's source classes. A fieldset with no
-	 * classes leaves no group that draws its box.
+	 * Whether a preserved group kept a source fieldset's classes around the
+	 * provider choice field standing for that fieldset: the lowest readable
+	 * group holding every choice of that field. The provider fieldset takes the
+	 * source box, so the group draws none (without_saved_box()). A fieldset with
+	 * no classes or no reported box leaves no such group.
 	 *
 	 * @param array<string,mixed>                  $block           Substituted readable group.
 	 * @param Static_Site_Importer_Form_Plan_State $state           Plan state.
 	 * @param array<int,array<string,mixed>>       $source_children The group's readable children before substitution.
 	 */
-	private static function radio_fieldset_wrapper( array $block, Static_Site_Importer_Form_Plan_State $state, array $source_children ): ?string {
+	private static function is_radio_fieldset_wrapper( array $block, Static_Site_Importer_Form_Plan_State $state, array $source_children ): bool {
 		if ( 'core/group' !== ( $block['blockName'] ?? '' ) || ! is_string( $block['innerContent'][0] ?? null ) ) {
-			return null;
+			return false;
 		}
 		$held = array();
 		foreach ( $source_children as $child ) {
@@ -2285,7 +2310,7 @@ class Static_Site_Importer_Form_Readable_Substitution {
 		}
 		$block_classes = preg_split( '/\s+/', (string) ( $block['attrs']['className'] ?? '' ) );
 		foreach ( $state->radio_option_groups as $position => $group ) {
-			if ( null === ( $group['fieldset'] ?? null ) || ! empty( $group['fieldset_wrapper'] ) || array() !== array_diff( $group['controls'], $held ) ) {
+			if ( array() === $group['fieldset_box'] || ! empty( $group['fieldset_wrapper'] ) || array() !== array_diff( $group['controls'], $held ) ) {
 				continue;
 			}
 			$classes = array();
@@ -2298,9 +2323,9 @@ class Static_Site_Importer_Form_Readable_Substitution {
 				continue;
 			}
 			$state->radio_option_groups[ $position ]['fieldset_wrapper'] = true;
-			return $group['fieldset'];
+			return true;
 		}
-		return null;
+		return false;
 	}
 
 	/**

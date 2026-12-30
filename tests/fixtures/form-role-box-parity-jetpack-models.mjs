@@ -389,7 +389,8 @@ export function editorBlockHtml( block, parent = null ) {
 		case 'core/buttons': {
 			const slug = name === 'core/buttons' ? 'buttons' : 'group';
 			const layout = attrs.layout?.type ?? ( slug === 'buttons' ? 'flex' : 'flow' );
-			return `<div ${ blockProps( name, attrs, 'block-editor-block-list__layout', legacyLayoutClasses( attrs.layout ?? {} ), `is-layout-${ layout }`, `wp-block-${ slug }-is-layout-${ layout }` ) }>${ inner() }</div>`;
+			const style = /^\s*<div\b[^>]*?(\sstyle="[^"]*")/.exec( block.innerHTML )?.[ 1 ] ?? '';
+			return `<div ${ blockProps( name, attrs, 'block-editor-block-list__layout', legacyLayoutClasses( attrs.layout ?? {} ), `is-layout-${ layout }`, `wp-block-${ slug }-is-layout-${ layout }` ) }${ style }>${ inner() }</div>`;
 		}
 		// block-library/src/button/edit.js: wrapper plus a RichText (div) whose
 		// class is the edit className (generated + custom) and the link classes.

@@ -1282,10 +1282,12 @@ class Static_Site_Importer_Form_Seeder {
 				$option['attrs'] = self::with_native_caption_color( $state, $members[ $position ], $state->form['controls'][ $members[ $position ] ] ?? array(), $option['attrs'] );
 			}
 			unset( $option );
+			$fieldset                     = self::radio_group_fieldset( $state->form, $members );
 			$state->radio_option_groups[] = array(
-				'controls' => $members,
-				'row'      => $row,
-				'fieldset' => self::radio_group_fieldset( $state->form, $members ),
+				'controls'     => $members,
+				'row'          => $row,
+				'fieldset'     => $fieldset,
+				'fieldset_box' => null === $fieldset ? array() : self::radio_fieldset_box( $state->form, $fieldset ),
 			);
 		}
 		unset( $inner );
@@ -1449,7 +1451,7 @@ class Static_Site_Importer_Form_Seeder {
 			$first     = $group['controls'][0];
 			$source    = null === $group['row'] ? null : self::radio_control_row( $state->form, $group['controls'] );
 			$list      = null === $group['row'] ? null : Static_Site_Importer_Form_Readable_Substitution::choice_row_presentation( $state, $layouts[ $group['row'] ] ?? null, $group['row'], $source );
-			$box       = null === ( $group['fieldset'] ?? null ) ? array() : self::radio_fieldset_box( $state->form, $group['fieldset'] );
+			$box       = $group['fieldset_box'];
 			$container = array_merge( null === $list ? array() : $list['styles'], $box );
 			foreach ( null === $source || null === $list ? array() : $graph['variants'] ?? array() as $variant ) {
 				$patch = 'control_row' === ( $variant['role'] ?? null ) && $source['index'] === $variant['index'] ? array_intersect_key( $variant['style_patch'], array_flip( $list['destination']['properties'] ) ) : array();
@@ -1486,25 +1488,6 @@ class Static_Site_Importer_Form_Seeder {
 					'priority'   => 'important',
 					'editor'     => array( 'selector' => '{scope} .' . $field . '.jetpack-field-multiple' ),
 				);
-				if ( ! empty( $group['fieldset_wrapper'] ) ) {
-					// The preserved group that kept the source fieldset's classes would
-					// draw the same box around the provider fieldset a second time.
-					$wrapper = Static_Site_Importer_Form_Readable_Substitution::radio_fieldset_wrapper_class( $state->scope, $group['fieldset'] );
-
-					$out['descriptors'][ $first ]['destinations'][] = array(
-						'part'       => 'radio_fieldset_wrapper',
-						'role'       => 'control_container',
-						'selector'   => '.' . $state->scope . ' .' . $wrapper,
-						'properties' => array(),
-						'resets'     => array(
-							'margin'  => '0',
-							'padding' => '0',
-							'border'  => '0',
-						),
-						'priority'   => 'important',
-						'editor'     => array( 'selector' => '{scope} .' . $wrapper ),
-					);
-				}
 			}
 			if ( null !== $list ) {
 				$out['descriptors'][ $first ]['destinations'][] = $list['destination'];
