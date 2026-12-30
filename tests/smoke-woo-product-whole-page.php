@@ -198,6 +198,12 @@ foreach ( array(
 	$assert( str_contains( $converted, $fixture[1] ), $case . ': data-backed field converts' );
 	if ( 'description' === $case ) { $assert( str_contains( $converted, 'copy' ) && str_contains( $converted, '#123456' ), 'Presentation survives conversion' ); }
 }
+// A button around the product's photo cannot hold the live gallery's own links.
+// Its box stays; a button around another picture stays a button.
+$button = static fn( string $src ) => '<!-- wp:group {"className":"frame","metadata":{"blocksEngineControlBox":{"type":"button","tabindex":"-1","class":"frame","style":"width:100%"},"blocksEngineControlTagName":"button"}} --><div class="wp-block-group frame"><!-- wp:image --><figure><img src="' . $src . '" /></figure><!-- /wp:image --></div><!-- /wp:group -->';
+$converted = parse_blocks( Static_Site_Importer_Product_Field_Blocks::bind_document( $button( 'https://example.org/mug.jpg' ) . $button( 'https://example.org/logo.jpg' ), $row + array( 'image' => 'https://example.org/mug.jpg' ) ) );
+$assert( array( 'blocksEngineControlBox' => array( 'class' => 'frame', 'style' => 'width:100%' ) ) === $converted[0]['attrs']['metadata'] && str_contains( serialize_block( $converted[0] ), 'wp:woocommerce/product-image-gallery' ), 'The live gallery stands in the button\'s box, not in a button: ' . serialize_blocks( $converted ) );
+$assert( 'button' === $converted[1]['attrs']['metadata']['blocksEngineControlTagName'], 'A button around another picture stays a button.' );
 // Slides and thumbnails may repeat the complete image set, but only one
 // smallest complete block becomes the live gallery; partial sets stay source.
 $image = static fn( string $src ) => '<!-- wp:image --><figure><img src="' . $src . '" /></figure><!-- /wp:image -->';
