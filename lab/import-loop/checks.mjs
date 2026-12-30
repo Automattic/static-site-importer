@@ -114,6 +114,14 @@ const keptCarousel = (b, slug) => slug === CAROUSEL && b.carousel?.operable === 
 const LISTING_SELECT = 'authored-select';
 const keptSelect = (b, slug) => slug === LISTING_SELECT && typeof b.listingParam === 'string' && b.listingParam !== '';
 
+// core/button's label is text, so it cannot hold a button that is only an icon
+// and copies the page address, prints or plays media (Blocks Engine's
+// `buttonAction`). A labelled button, one without an action, and one the editor
+// finds invalid still block.
+const ACTION_BUTTON = 'copy-to-clipboard';
+const ICON_ACTIONS = new Set(['copy-page-address', 'print', 'play-media']);
+const keptAction = (b, slug) => slug === ACTION_BUTTON && b.valid === true && ICON_ACTIONS.has(b.iconAction);
+
 // The parts of Blocks Engine's in-page collection filter
 // (CollectionFilterBlockGenerator): core has no block that filters or searches
 // the items already on a page, so a filter and its parts are advisory too. A
@@ -145,6 +153,7 @@ export function nonCoreBlockFindings(blocks, rawSlugs = new Set()) {
   let carousels = 0;
   let descriptionLists = 0;
   const selects = new Map();
+  const actions = new Map();
   for (const { b, slug } of generated) {
     if (keptInput(b, slug)) {
       const type = String(b.inputType).toLowerCase();
@@ -163,6 +172,10 @@ export function nonCoreBlockFindings(blocks, rawSlugs = new Set()) {
       selects.set(b.listingParam, (selects.get(b.listingParam) || 0) + 1);
       continue;
     }
+    if (keptAction(b, slug)) {
+      actions.set(b.iconAction, (actions.get(b.iconAction) || 0) + 1);
+      continue;
+    }
     if (keptFilter(b, slug, blocks)) {
       filter.set(slug, (filter.get(slug) || 0) + 1);
       continue;
@@ -175,6 +188,7 @@ export function nonCoreBlockFindings(blocks, rawSlugs = new Set()) {
   if (carousels) findings.push({ stage: 'editability', check: 'non_core_block_no_core_equivalent', measurement: 'editor', owner_repo: 'blocks-engine', subject: CAROUSEL, evidence: { count: carousels, of: blocks.length } });
   if (descriptionLists) findings.push({ stage: 'editability', check: 'non_core_block_no_core_equivalent', measurement: 'editor', owner_repo: 'blocks-engine', subject: DESCRIPTION_LIST, evidence: { count: descriptionLists, of: blocks.length } });
   if (selects.size) findings.push({ stage: 'editability', check: 'non_core_block_no_core_equivalent', measurement: 'editor', owner_repo: 'blocks-engine', subject: LISTING_SELECT, evidence: { count: [...selects.values()].reduce((n, c) => n + c, 0), of: blocks.length, params: Object.fromEntries(selects) } });
+  if (actions.size) findings.push({ stage: 'editability', check: 'non_core_block_no_core_equivalent', measurement: 'editor', owner_repo: 'blocks-engine', subject: ACTION_BUTTON, evidence: { count: [...actions.values()].reduce((n, c) => n + c, 0), of: blocks.length, actions: Object.fromEntries(actions) } });
   if (filter.size) findings.push({ stage: 'editability', check: 'non_core_block_no_core_equivalent', measurement: 'editor', owner_repo: 'blocks-engine', subject: COLLECTION_FILTER, evidence: { count: [...filter.values()].reduce((n, c) => n + c, 0), of: blocks.length, parts: Object.fromEntries(filter) } });
   return findings;
 }

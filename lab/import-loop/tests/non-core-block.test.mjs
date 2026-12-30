@@ -79,3 +79,12 @@ test('a generated description list is advisory while no WordPress release has a 
   const found = nonCoreBlockFindings([{ name: 'ssi-example/description-list' }, { name: 'ssi-example/description-card' }]);
   assert.deepEqual(found.map((f) => [f.subject, severityOf(f.check)]).sort(), [['description-card', 'blocker'], ['description-list', 'advisory']]);
 });
+
+test('an icon-only button with an action is advisory; a labelled, unknown or invalid one blocks', () => {
+  const button = (facts) => ({ name: 'ssi-example/copy-to-clipboard', valid: true, depth: 1, parent: -1, ...facts });
+  const kept = nonCoreBlockFindings([button({ iconAction: 'play-media' }), button({ iconAction: 'play-media' }), button({ iconAction: 'print' })]);
+  assert.deepEqual(kept.map((f) => [f.check, severityOf(f.check), f.evidence.actions]), [['non_core_block_no_core_equivalent', 'advisory', { 'play-media': 2, print: 1 }]]);
+  for (const facts of [{}, { iconAction: 'https://example.com/play-media' }, { iconAction: 'play-media', valid: false }]) {
+    assert.deepEqual(nonCoreBlockFindings([button(facts)]).map((f) => severityOf(f.check)), ['blocker']);
+  }
+});
