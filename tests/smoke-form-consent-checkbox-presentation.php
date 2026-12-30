@@ -94,7 +94,7 @@ $checks       = array(
 );
 if ( is_array( $proxy ) ) {
 	// The input is drawn as the reported proxy box, released from the hiding its source class matches.
-	$box                                           = array( 'appearance:none', 'opacity:1', 'position:static', 'border-radius:0', ...$decl( $proxy ) );
+	$box                                           = array( 'appearance:none', 'opacity:1', 'position:relative', 'inset:auto', 'transform:none', 'border-radius:0', ...$decl( $proxy ) );
 	$checks['producer reports the proxy box']      = '17px' === ( $proxy['width'] ?? null ) && '1px solid #ffffff40' === ( $proxy['border'] ?? null ) && is_array( $checked );
 	$checks['provider input is drawn as the box']  = $carries( $front_input, $box ) && $carries( $editor_input, $box );
 	// Jetpack's editor sizes its checkbox `1em !important`; the editor box outranks it.
