@@ -48,6 +48,9 @@ final class Static_Site_Importer_Product_Grid_Runtime {
 	/** Class scoping the imported card image link. */
 	public const CARD_CLASS = 'ssi-item-template-card';
 
+	/** Class of a live description that takes the place of one captured text block. */
+	public const DESCRIPTION_CLASS = 'ssi-live-description';
+
 	/** Block attributes an owner's design edit changes; none of them holds product data. */
 	private const DESIGN_ATTRIBUTES = array( 'className', 'align', 'textAlign', 'textColor', 'backgroundColor', 'gradient', 'borderColor', 'fontSize', 'fontFamily', 'style', 'layout' );
 
@@ -1240,7 +1243,15 @@ JS;
 	 * a browser resets it on form controls, which can select another font face.
 	 */
 	public static function layout_css(): string {
-		return ':where(button,input,select,textarea){font-stretch:inherit;}.ssi-purchase-quantity{display:contents;}.ssi-purchase-quantity-label{display:block;}.ssi-pinned-resting{visibility:hidden;}'
+		// WordPress prints the description as paragraphs inside a wrapper that
+		// carries the captured text's classes. The wrapper keeps that text's
+		// outer space (the browser's own unless the source sets one), and the
+		// line breaks between the paragraphs are markup, not text to draw.
+		$description = str_repeat( '.' . self::DESCRIPTION_CLASS, 3 );
+		return '@layer ssi-live-description{.' . self::DESCRIPTION_CLASS . '{margin-block:1em;}}'
+			. $description . '{white-space-collapse:collapse;}'
+			. $description . '>:first-child{margin-block-start:0;}' . $description . '>:last-child{margin-block-end:0;}'
+			. ':where(button,input,select,textarea){font-stretch:inherit;}.ssi-purchase-quantity{display:contents;}.ssi-purchase-quantity-label{display:block;}.ssi-pinned-resting{visibility:hidden;}'
 			. '.' . self::CARD_CLASS . '.' . self::CARD_CLASS . '.wc-block-components-product-image > a{display:block;width:100%;height:100%;}';
 	}
 }
