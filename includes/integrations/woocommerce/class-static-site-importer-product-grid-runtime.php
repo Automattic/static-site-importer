@@ -1080,9 +1080,14 @@ final class Static_Site_Importer_Product_Grid_Runtime {
 	 * slot would show the template product's value on each card. Ask the server
 	 * for the other products' values. A selected slot shows its own blocks, so
 	 * the template stays editable from any card.
+	 *
+	 * WooCommerce prints a product picture's size on the page and leaves it out
+	 * in the editor, where the source's framing rules (`attr(width)`) then do
+	 * not apply.
 	 */
 	public static function editor_script(): string {
-		$slot_key = (string) wp_json_encode( self::SLOT_KEY );
+		$slot_key   = (string) wp_json_encode( self::SLOT_KEY );
+		$card_class = (string) wp_json_encode( self::CARD_CLASS );
 		return <<<JS
 ( function ( wp ) {
 	var el = wp.element.createElement, name = 'static-site-importer/product-grid', known = {}, waiting = [];
@@ -1150,6 +1155,21 @@ final class Static_Site_Importer_Product_Grid_Runtime {
 	wp.hooks.addFilter( 'blocks.registerBlockType', name, function ( settings, type ) {
 		var uses = settings.usesContext || [];
 		return 0 !== type.indexOf( 'core/' ) || uses.includes( 'postId' ) ? settings : Object.assign( {}, settings, { usesContext: uses.concat( 'postId' ) } );
+	} );
+	var sized = new WeakSet();
+	function printSize( event ) {
+		var image = event.target;
+		if ( 'img' === image.localName && image.naturalWidth && ( sized.has( image ) || ! image.hasAttribute( 'width' ) ) ) {
+			sized.add( image );
+			image.setAttribute( 'width', image.naturalWidth );
+			image.setAttribute( 'height', image.naturalHeight );
+		}
+	}
+	wp.hooks.addFilter( 'editor.BlockListBlock', name, function ( BlockListBlock ) {
+		return function ( props ) {
+			var card = 'woocommerce/product-image' === props.name && ( props.attributes.className || '' ).split( ' ' ).includes( {$card_class} );
+			return el( BlockListBlock, card ? Object.assign( {}, props, { wrapperProps: Object.assign( {}, props.wrapperProps, { onLoadCapture: printSize } ) } ) : props );
+		};
 	} );
 	wp.hooks.addFilter( 'editor.BlockEdit', name, function ( BlockEdit ) {
 		return function ( props ) {
