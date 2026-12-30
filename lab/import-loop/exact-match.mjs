@@ -191,13 +191,29 @@ function markImportedControl({ names, rect }) {
 
 const boxOf = (page, selector) => page.evaluate((query) => { const { x, y, width, height } = document.querySelector(query).getBoundingClientRect(); return { x, y: y + scrollY, width, height }; }, selector);
 
+// What a page that opened something shows: content that came, went or moved.
+const showsOpening = ({ kind }) => /_(missing|extra|changed|size)$|^position$/.test(kind);
+
+// Look until the page shows the same twice: what it still loads or moves by
+// itself is not what a press does.
+async function untilStill(page, pause) {
+  for (let last = null, tries = 0; tries < 20; tries++) {
+    await page.evaluate(settleLook);
+    const now = JSON.stringify(await page.evaluate(readLook, { viewport: true }));
+    if (now === last) break;
+    last = now;
+    await page.waitForTimeout(pause);
+  }
+}
+
 // Show a control at a fixed height of the window, look, press it, wait until
-// the page is still, and look again. Both looks are of the window.
+// the page is still, and look again. Both looks are of the window. `idle` does
+// all of it but the press, which tells what the page changes by itself.
 async function pressAndLook(page, selector, options) {
   const state = { left: false };
   try { return await press(page, selector, options, state); } catch (error) { if (state.left) return { left: true, opens: false }; throw error; }
 }
-async function press(page, selector, { hover, touch }, state) {
+async function press(page, selector, { hover, touch, idle = false }, state) {
   const look = async () => ({ ...await page.evaluate(readLook, { viewport: true }), png: readPng(await page.screenshot({ animations: 'disabled' })) });
   // A control that stays in the window when the page scrolls needs none.
   const show = () => page.evaluate((query) => {
@@ -206,37 +222,33 @@ async function press(page, selector, { hover, touch }, state) {
     if (el?.getClientRects().length) scrollBy({ top: el.getBoundingClientRect().top - 120, behavior: 'instant' });
   }, selector);
   await show();
-  await page.evaluate(settleLook);
+  await untilStill(page, 500);
   const target = await page.evaluate((query) => {
     const el = document.querySelector(query), { x, y, width, height } = el.getBoundingClientRect();
     return { x: x + width / 2, y: y + height / 2, expanded: el.getAttribute('aria-expanded') };
   }, selector);
   const closed = await look(), here = page.url();
   page.on('framenavigated', (frame) => { if (frame === page.mainFrame() && new URL(frame.url()).pathname !== new URL(here).pathname) state.left = true; });
-  if (hover && !touch) await page.mouse.move(target.x, target.y);
+  if (idle) await page.waitForTimeout(100);
+  else if (hover && !touch) await page.mouse.move(target.x, target.y);
   else if (touch) await page.touchscreen.tap(target.x, target.y);
   else { await page.mouse.click(target.x, target.y); await page.mouse.move(0, 0); }
   await page.waitForTimeout(600);
   // A link that is followed opens another page, not a state of this one.
   if (state.left) return { left: true, opens: false };
   const expandedNow = () => page.evaluate((query) => document.querySelector(query)?.getAttribute('aria-expanded') ?? null, selector);
-  const shows = (now) => compareLooks({ ...closed, png: null }, now).some(({ kind }) => /_(missing|extra|changed|size)$|^position$/.test(kind));
+  const shows = (now) => compareLooks({ ...closed, png: null }, now).some(showsOpening);
   // What a page fetches when it is pressed can take a while to show.
   for (let tries = 0; tries < 10 && target.expanded === await expandedNow() && !shows(await page.evaluate(readLook, { viewport: true })); tries++) await page.waitForTimeout(500);
-  for (let last = null, tries = 0; tries < 20; tries++) {
-    await page.evaluate(settleLook);
-    const now = JSON.stringify(await page.evaluate(readLook, { viewport: true }));
-    if (now === last) break;
-    last = now;
-    await page.waitForTimeout(200);
-  }
+  await untilStill(page, 200);
   // What opened can have moved the page; show the control where it was.
   if (!hover) { await show(); await page.evaluate(settleLook); }
   const opened = await look();
   if (state.left) return { left: true, opens: false };
   // A dialog the capture tool built around the recorded content, not the source's.
   const standIn = await page.evaluate(() => [...document.querySelectorAll('.data-blocks-engine-capture-generated-close')].some((el) => el.checkVisibility()));
-  return { closed, opened, standIn, opens: compareLooks(closed, opened).some(({ kind }) => /_(missing|extra|changed|size)$|^position$/.test(kind)) || (await expandedNow() === 'true' && target.expanded === 'false') };
+  const expands = await expandedNow() === 'true' && target.expanded === 'false', changes = compareLooks(closed, opened).filter(showsOpening).map(({ id }) => id);
+  return { closed, opened, standIn, expands, changes, opens: expands || changes.length > 0 };
 }
 
 // Each recorded control pressed on the source and on the import, and what each
@@ -276,12 +288,26 @@ export async function openStateVisual({ wpUrl, captureRoot, routes, routeForUrl,
       return await work(page, options);
     } finally { await context.close(); }
   };
-  const pressSource = (source, job, width, index, patience = 0) => visit(width, source.url(job.route), source.prepare, async (page, options) => {
+  const pressSource = (source, job, width, index, patience = 0, idle = false) => visit(width, source.url(job.route), source.prepare, async (page, options) => {
     await page.waitForTimeout(patience);
     const control = (await page.evaluate(markSourceControls, { components: job.components }))[index], selector = `[data-loop-state="${index}"]`;
     if (!control?.shown) throw new Error('control_gone_on_second_load');
-    return { control, rect: await boxOf(page, selector), ...await pressAndLook(page, selector, { hover: control.hover, touch: options.hasTouch }) };
+    return { control, rect: await boxOf(page, selector), ...await pressAndLook(page, selector, { hover: control.hover, touch: options.hasTouch, idle }) };
   });
+  // The source with the control open. A page still starting up does not answer a
+  // press yet, and one that changes by itself then looks opened: a change it
+  // also makes when nothing is pressed opens nothing, and it is given longer.
+  const openSource = async (source, job, width, index) => {
+    let pressed;
+    for (const patience of [0, 5_000, 15_000]) {
+      pressed = await pressSource(source, job, width, index, patience);
+      if (pressed.left || pressed.expands) return pressed;
+      if (!pressed.opens) continue;
+      const { changes } = await pressSource(source, job, width, index, patience, true);
+      if (pressed.changes.some((id) => !changes.includes(id))) return pressed;
+    }
+    return { ...pressed, opens: false };
+  };
   const pressImport = (route, width, { control, rect }) => visit(width, new URL(route, wpUrl).href, null, async (page, options) => (
     await page.evaluate(markImportedControl, { names: control.names, rect }) ? pressAndLook(page, '[data-loop-state="chosen"]', { hover: control.hover, touch: options.hasTouch }) : null));
   // What the open states differ in and the closed ones do not.
@@ -311,9 +337,7 @@ export async function openStateVisual({ wpUrl, captureRoot, routes, routeForUrl,
             // Following a link opens another page, not a state of this one.
             if (control.leaves && !(control.hover && !contextAt(width).hasTouch)) { skip('leads_to_another_page'); continue; }
             try {
-              let original = await pressSource(source, job, width, index);
-              // A page still starting up does not answer a press yet.
-              if (!original.opens && !original.left) original = await pressSource(source, job, width, index, 5_000);
+              const original = await openSource(source, job, width, index);
               if (original.left) { skip('leads_to_another_page'); continue; }
               if (!original.opens) { skip('opens_nothing_on_the_source'); continue; }
               if (original.standIn) { skip('the_capture_opens_a_stand_in'); continue; }
@@ -329,7 +353,7 @@ export async function openStateVisual({ wpUrl, captureRoot, routes, routeForUrl,
               }
               let entries = onlyOpen(original, imported);
               if (!entries.length) continue;
-              const again = await pressSource(source, job, width, index), repeated = new Set(onlyOpen(again, await pressImport(route, width, again)).map(({ id }) => id));
+              const again = await openSource(source, job, width, index), repeated = new Set(again.opens ? onlyOpen(again, await pressImport(route, width, again)).map(({ id }) => id) : []);
               unmeasured.push(...entries.filter(({ id }) => !repeated.has(id)).map((entry) => ({ ...publish(check, entry, where, `${subject}: `), reason: 'difference_not_repeated' })));
               entries = entries.filter(({ id }) => repeated.has(id));
               remaining.push(...entries.map((entry) => publish(check, { ...entry, ...trigger }, where, `${subject}: `)));

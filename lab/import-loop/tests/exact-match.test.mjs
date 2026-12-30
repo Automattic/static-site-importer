@@ -127,6 +127,17 @@ test('an icon that differs only when open is an open state difference', async (t
   assert.deepEqual(unmeasured.map(({ route, subject, reason }) => [route, subject, reason]), [['/same/', '#absent', 'control_not_shown_on_the_source'], ['/icon/', '#absent', 'control_not_shown_on_the_source']]);
 });
 
+test('a live page that is not ready yet is not taken for one that opened', async (t) => {
+  // The live page shows a late notice by itself, and answers a press only after that.
+  const late = page().replace('<script>document', '<script>setTimeout(()=>document.querySelector("h1").insertAdjacentHTML("afterend","<p>Open today.</p>"),2500);setTimeout(()=>{document').replace('};</script>', '}},4500);</script>');
+  const opened = page().replace('<p>Water', '<p>Open today.</p><p>Water');
+  const components = [{ kind: 'disclosure', status: 'captured', selector: '#more', initial: 'closed', states: [], transitions: [{ trigger: { selector: '#more' } }] }];
+  const options = await site(t, { '/late/': opened }, components), live = await site(t, { '/late/': late });
+  const { remaining, unmeasured } = await openStateVisual({ ...options, widths: [1440], liveUrl: live.wpUrl });
+  assert.deepEqual(remaining, []);
+  assert.deepEqual(unmeasured, []);
+});
+
 test('the editor canvas is compared with the front end', async (t) => {
   // A stand-in for the editor: a canvas frame that is narrower than the window.
   const editor = (canvas) => `<!doctype html><body style="margin:0"><script>window.wp={data:{select:()=>({__unstableIsEditorReady:()=>true,getRenderingMode:()=>'post-only',getCurrentPostType:()=>'page',getEditorSettings:()=>({}),getBlocks:()=>[],getPostType:()=>({}),getDefaultRenderingMode:()=>'post-only'})}};</script>
