@@ -522,6 +522,24 @@ class Static_Site_Importer_Form_Seeder {
 			array_values( array_filter( $presentation_form['presentation_graph']['control_containers'], static fn( array $container ): bool => ! isset( $radios['descriptors'][ $container['index'] ] ) ) ),
 			$radios['control_containers']
 		);
+		// The caption of a choice group that became one field takes its source presentation.
+		$group_captions = Static_Site_Importer_Form_Readable_Substitution::group_caption_presentation( $state );
+		foreach ( $group_captions['destinations'] as $index => $destination ) {
+			$descriptor                     = $state->presentation_descriptors[ $index ] ?? array(
+				'control_class'      => '',
+				'label_class'        => '',
+				'phone_destinations' => array(),
+				'destinations'       => array(),
+			);
+			$descriptor['has_presentation'] = true;
+			$descriptor['destinations'][]   = $destination;
+
+			$state->presentation_descriptors[ $index ]             = $descriptor;
+			$presentation_form['presentation_graph']['controls'][] = array(
+				'index'         => $index,
+				'group_caption' => $group_captions['rows'][ $index ],
+			);
+		}
 		$captions                        = Static_Site_Importer_Form_Readable_Substitution::handoff_caption_presentation( $state, $state->form['presentation_graph'] ?? array() );
 		$state->presentation_descriptors = array_replace( $state->presentation_descriptors, $captions['descriptors'] );
 		$presentation_form['presentation_graph']['controls'] = array_merge( $presentation_form['presentation_graph']['controls'], $captions['controls'] );
@@ -1257,6 +1275,7 @@ class Static_Site_Importer_Form_Seeder {
 			}
 			foreach ( $inner['innerBlocks'] as $position => &$option ) {
 				$option['attrs']['className'] = Static_Site_Importer_Form_Presentation_Descriptor::presentation_node_class( $state->scope, $members[ $position ], 'option' );
+				$option['attrs']              = self::with_native_caption_color( $state, $members[ $position ], $state->form['controls'][ $members[ $position ] ] ?? array(), $option['attrs'] );
 			}
 			unset( $option );
 			$state->radio_option_groups[] = array(
@@ -1697,27 +1716,40 @@ class Static_Site_Importer_Form_Seeder {
 	}
 
 	/**
-	 * Save a visible field label's unconditional colour on its `jetpack/label`
-	 * block, so the editor's colour control owns it, and record that the
-	 * overlay no longer states it (Form_Presentation::native_text_color()).
+	 * Save a visible field caption's unconditional colour on the block that
+	 * shows it: the field's `jetpack/label`, or a standalone checkbox's
+	 * `jetpack/option`.
 	 *
 	 * @param array<string,mixed> $field_block Provider field block.
 	 * @return array<string,mixed>
 	 */
 	private static function with_native_label_color( Static_Site_Importer_Form_Plan_State $state, int $control_index, array $control, array $field_block ): array {
+		foreach ( $field_block['innerBlocks'] ?? array() as $offset => $inner_block ) {
+			if ( ! in_array( $inner_block['name'] ?? '', array( 'jetpack/label', 'jetpack/option' ), true ) || false === ( $inner_block['attrs']['metadata']['blockVisibility'] ?? null ) ) {
+				continue;
+			}
+			$field_block['innerBlocks'][ $offset ]['attrs'] = self::with_native_caption_color( $state, $control_index, $control, $inner_block['attrs'] ?? array() );
+		}
+		return $field_block;
+	}
+
+	/**
+	 * Save a source label's unconditional colour on the provider block that
+	 * shows its text, so the editor's colour control owns it, and record that
+	 * the overlay no longer states it (Form_Presentation::native_text_color()).
+	 *
+	 * @param array<string,mixed> $control Source control the label names.
+	 * @param array<string,mixed> $attrs   Provider block attributes.
+	 * @return array<string,mixed>
+	 */
+	private static function with_native_caption_color( Static_Site_Importer_Form_Plan_State $state, int $control_index, array $control, array $attrs ): array {
 		$tokens = preg_split( '/\s+/', trim( (string) ( is_scalar( $control['label_class'] ?? null ) ? $control['label_class'] : '' ) ) );
 		$color  = Static_Site_Importer_Form_Presentation::native_text_color( is_array( $state->form['presentation_graph'] ?? null ) ? $state->form['presentation_graph'] : array(), $control_index, 'label', false === $tokens ? array() : $tokens );
 		if ( null === $color ) {
-			return $field_block;
+			return $attrs;
 		}
-		foreach ( $field_block['innerBlocks'] ?? array() as $offset => $inner_block ) {
-			if ( 'jetpack/label' !== ( $inner_block['name'] ?? '' ) || false === ( $inner_block['attrs']['metadata']['blockVisibility'] ?? null ) ) {
-				continue;
-			}
-			$field_block['innerBlocks'][ $offset ]['attrs'] = self::with_text_color( $state, $inner_block['attrs'] ?? array(), $color );
-			$state->native_text_colors[ $control_index ][]  = 'label';
-		}
-		return $field_block;
+		$state->native_text_colors[ $control_index ][] = 'label';
+		return self::with_text_color( $state, $attrs, $color );
 	}
 
 	/**
@@ -1822,7 +1854,9 @@ class Static_Site_Importer_Form_Seeder {
 			unset( $inner_block );
 			$field_block = self::with_native_phone_color( $state, $control_index, $field_block );
 		}
-		if ( ! $choice_box && ! isset( $control['radio_members'] ) && ! Static_Site_Importer_Form_Presentation_Descriptor::source_label_wraps_control( $state->form, $control_index ) ) {
+		// A standalone checkbox's option states its own caption even when the
+		// source label wraps the input.
+		if ( 'jetpack/field-checkbox' === $field_block['name'] || ( ! $choice_box && ! isset( $control['radio_members'] ) && ! Static_Site_Importer_Form_Presentation_Descriptor::source_label_wraps_control( $state->form, $control_index ) ) ) {
 			$field_block = self::with_native_label_color( $state, $control_index, $control, $field_block );
 		}
 		foreach ( $field_block['losses'] ?? array() as $loss ) {
@@ -1869,14 +1903,16 @@ class Static_Site_Importer_Form_Seeder {
 			}
 			unset( $inner_block );
 		}
-		if ( 'jetpack/field-telephone' === ( $field_block['name'] ?? '' ) && 0 < $control_index && Static_Site_Importer_Form_Field_Markup::is_provider_auxiliary_button( $state->controls, $control_index - 1 ) ) {
-			$field_block['attrs'] = Static_Site_Importer_Form_Field_Markup::with_country_selector( $field_block['attrs'], $state->controls[ $control_index - 1 ] );
+		$country_triggers = 'jetpack/field-telephone' === ( $field_block['name'] ?? '' ) ? Static_Site_Importer_Form_Field_Markup::country_triggers( $state->controls, $control_index ) : array();
+		if ( array() !== $country_triggers ) {
+			$country_trigger      = $country_triggers[0];
+			$field_block['attrs'] = Static_Site_Importer_Form_Field_Markup::with_country_selector( $field_block['attrs'], $state->controls[ $country_trigger ] );
 			// A field with a default country shows its flag from the start.
-			$icon = isset( $field_block['attrs']['default'] ) ? null : Static_Site_Importer_Jetpack_Form_Presentation::phone_country_icon( is_array( $state->form['presentation_graph'] ?? null ) ? $state->form['presentation_graph'] : array(), $control_index - 1 );
+			$icon = isset( $field_block['attrs']['default'] ) ? null : Static_Site_Importer_Jetpack_Form_Presentation::phone_country_icon( is_array( $state->form['presentation_graph'] ?? null ) ? $state->form['presentation_graph'] : array(), $country_trigger );
 			$hook = array_values( array_filter( array_column( $control_phone_destinations, 'class' ), static fn( string $class_name ): bool => str_ends_with( $class_name, '-destination-prefix' ) ) );
 			if ( null !== $icon && array() !== $hook ) {
 				$state->phone_country_icons[ $hook[0] ] = array(
-					'trigger' => $control_index - 1,
+					'trigger' => $country_trigger,
 					'icon'    => $icon,
 				);
 			}
@@ -2232,7 +2268,8 @@ class Static_Site_Importer_Form_Seeder {
 
 	/**
 	 * The carrier's options with the selection its visible trigger shows: the
-	 * option the trigger names, or the trigger's own text as an unanswered prompt.
+	 * option the trigger names, or the trigger's own text as an unanswered prompt,
+	 * blank when the trigger shows nothing.
 	 *
 	 * @param array<int,mixed>    $options Carrier option rows.
 	 * @param array<string,mixed> $trigger Visible choice trigger.
@@ -2242,11 +2279,13 @@ class Static_Site_Importer_Form_Seeder {
 		// `text` is the accessible name; the producer adds `visible_text` when the trigger shows something else.
 		$text = $trigger['visible_text'] ?? $trigger['text'] ?? '';
 		$text = is_string( $text ) ? trim( $text ) : '';
-		if ( '' === $text || array() !== array_filter( $trigger['options'], static fn( $option ): bool => is_array( $option ) && ! empty( $option['selected'] ) ) ) {
+		// An empty `visible_text` is a trigger that shows nothing, so its prompt is blank.
+		$blank = '' === $text && isset( $trigger['visible_text'] );
+		if ( ( '' === $text && ! $blank ) || array() !== array_filter( $trigger['options'], static fn( $option ): bool => is_array( $option ) && ! empty( $option['selected'] ) ) ) {
 			return $options;
 		}
 		$options = self::unselected_options( $options );
-		$shown   = array_search( $text, array_map( static fn( $option ): string => is_array( $option ) ? trim( (string) ( $option['label'] ?? '' ) ) : '', $options ), true );
+		$shown   = $blank ? false : array_search( $text, array_map( static fn( $option ): string => is_array( $option ) ? trim( (string) ( $option['label'] ?? '' ) ) : '', $options ), true );
 		if ( false !== $shown ) {
 			$options[ $shown ]['selected'] = true;
 			return $options;

@@ -478,7 +478,17 @@ const assemblyDocuments = (node, found = new Set()) => {
   for (const child of node.childNodes || []) assemblyDocuments(child, found);
   return found;
 };
-const formControls = (html, shown = null, entry = null) => {
+// A field one device draws as a native select can ship as another device's
+// scripted dropdown, with the choices the capture recorded for it. The dropdown
+// stands in for the select that takes its name from the same caption.
+const captionOf = (node) => node.attrs?.find(({ name }) => name === 'aria-labelledby')?.value.trim();
+const selectCaptions = (node) => [...(node.tagName === 'select' && captionOf(node) ? [captionOf(node)] : []), ...(node.childNodes || []).flatMap(selectCaptions)];
+const recordsChoices = (node, trigger) => {
+  const attr = (name) => node.attrs?.find((a) => a.name === name)?.value;
+  return (attr('data-blocks-engine-capture-listbox-panel') === trigger && hasOption(node)) || (node.childNodes || []).some((child) => recordsChoices(child, trigger));
+};
+const hasOption = (node) => node.attrs?.some(({ name, value }) => name === 'role' && value === 'option') || (node.childNodes || []).some(hasOption);
+const formControls = (html, shown = null, entry = null, selects = []) => {
   const document = parse(html);
   const device = entry && (entry.profile ?? entry.device ?? 'desktop');
   let shownAssembly = null;
@@ -499,6 +509,8 @@ const formControls = (html, shown = null, entry = null) => {
     if (device && attrs['data-blocks-engine-capture-device-hide']?.split(/\s+/).includes(device)) return;
     const assembly = shownAssembly && assemblyDocument(node);
     if (assembly && assembly !== shownAssembly) return;
+    const trigger = attrs['data-blocks-engine-capture-listbox-trigger'];
+    if (attrs.role === 'combobox' && node.tagName !== 'input' && trigger !== undefined && selects.includes(captionOf(node)) && recordsChoices(document, trigger)) counts.set('select', (counts.get('select') || 0) + 1);
     if (['input', 'select', 'textarea'].includes(node.tagName)) {
       const type = (attrs.type || '').trim().toLowerCase();
       if (type !== 'hidden') {
@@ -557,7 +569,7 @@ export const referenceDrift = (captureRoot, url) => {
     const exported = route && routeDocument(website, route);
     if (!reference || !exported || !fs.existsSync(reference)) continue;
     const referenceHtml = fs.readFileSync(reference, 'utf8'), exportedHtml = readCaptureHtml(website, exported);
-    const want = formControls(referenceHtml), have = formControls(exportedHtml, shownDeviceDocument(exportedHtml, entry.profile ?? entry.device), entry);
+    const want = formControls(referenceHtml), have = formControls(exportedHtml, shownDeviceDocument(exportedHtml, entry.profile ?? entry.device), entry, selectCaptions(parse(referenceHtml)));
     const diff = (a, b) => Object.fromEntries([...a].filter(([key, n]) => n > (b.get(key) || 0)).map(([key, n]) => [key, n - (b.get(key) || 0)]));
     const missing = diff(want, have), extra = diff(have, want);
     if (Object.keys(missing).length || Object.keys(extra).length) found.push({ route, width: entry.viewport, subject: 'form_controls', evidence: { reference: entry.document.path, missing, extra } });

@@ -96,7 +96,9 @@ function watchPage() {
   // What a control that says it opens something shows: a menu can open by CSS
   // alone, or on hover, before the press.
   const targets = (el) => (el.getAttribute('aria-controls') ?? '').split(/\s+/).filter(Boolean).map((id) => document.getElementById(id)).filter(Boolean);
-  const openState = (el) => [el.getAttribute('aria-expanded'), new Map(targets(el).map((target) => [target, visible(target)]))];
+  // A menu item's label can leave its state to the toggle button beside it.
+  const toggleOf = (el) => (el.hasAttribute('aria-expanded') ? el : el.closest('li')?.querySelector(':scope > button[aria-expanded]') ?? el);
+  const openState = (el) => [toggleOf(el).getAttribute('aria-expanded'), new Map(targets(el).map((target) => [target, visible(target)]))];
   // The number input a control may step: the only one in a small box that holds
   // no more than a stepper's two buttons.
   const stepped = (el) => {
@@ -146,7 +148,7 @@ function watchPage() {
       const box = [...el.getClientRects()].find(({ width, height }) => width > 0 && height > 0) ?? el.getBoundingClientRect();
       const x = box.left + box.width / 2, y = box.top + box.height / 2, hit = document.elementFromPoint(x, y);
       // A control that lets the pointer through is pressed on what holds it.
-      if (!hit || !(el.contains(hit) || hit.contains(el))) return { skipped: 'covered' };
+      if (!hit || !(el.contains(hit) || hit.contains(el) || toggleOf(el).contains(hit))) return { skipped: 'covered' };
       return { x, y };
     },
     // Move the number a control steps one step, up if there is room, so that it
@@ -238,7 +240,8 @@ function readControls({ components }) {
   const squeeze = (text) => (text || '').replace(/\s+/g, ' ').trim();
   const shown = (el) => {
     const { width, height, left, right, bottom } = el.getBoundingClientRect();
-    return el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }) && width > 0 && height > 0 && right > 0 && left < innerWidth && bottom + scrollY > 0;
+    // A control shrunk to a pixel is there for the keyboard: no one can press it.
+    return el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }) && width > 1 && height > 1 && right > 0 && left < innerWidth && bottom + scrollY > 0;
   };
   const destination = (el) => el.matches('a[href]') && !/^\s*(#?\s*$|javascript:)/i.test(el.getAttribute('href'));
   const triggers = components.map(({ kind, selectors }) => ({ kind, els: new Set(selectors.flatMap(query)) }));

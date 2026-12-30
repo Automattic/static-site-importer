@@ -221,6 +221,62 @@ export async function probedImages(frame, limit = SAVED_IMAGE_PROBES) {
   });
 }
 
+// An element's box on its whole page, wherever the page is scrolled.
+const pageBox = (element) => {
+  const { scrollX, scrollY } = element.ownerDocument.defaultView;
+  const box = element.getBoundingClientRect();
+  return [box.left + scrollX, box.top + scrollY, box.width, box.height];
+};
+
+// Whether other content hides an image completely: no part of it takes a
+// click, and the page looks the same without it. A transparent layer passes
+// the first test only, as the picture still shows through it.
+async function hidden(image) {
+  await image.scrollIntoViewIfNeeded();
+  if (await image.evaluate(uncoveredPoint)) return false;
+  const shot = () => image.screenshot({ animations: 'disabled' });
+  const shown = await shot();
+  const style = await image.evaluate((element) => {
+    const before = element.getAttribute('style');
+    element.style.setProperty('opacity', '0', 'important');
+    return before;
+  });
+  try { return shown.equals(await shot()); } finally {
+    await image.evaluate((element, before) => before === null ? element.removeAttribute('style') : element.setAttribute('style', before), style);
+  }
+}
+
+// The probed images without those the published page hides too. A source can
+// lay an opaque panel over leftover icons; the import keeps both, so nobody
+// sees the icons in the editor or on the site, and no owner would click one.
+// `openFront` opens the published page at the canvas's size, where the image
+// is the picture with the same box. An image hidden only in the editor, or
+// with no such picture, is still probed: an editor layout that moves a layer
+// over an image is the defect this check reports. So is one this cannot
+// measure; its own probe says why. Stops at `limit` images.
+export async function withoutHiddenImages(page, probes, openFront, limit = SAVED_IMAGE_PROBES) {
+  await page.evaluate(() => window.wp.data.dispatch('core/block-editor').clearSelectedBlock());
+  let front;
+  const hiddenOnSite = async (image) => {
+    front ??= await openFront(await image.evaluate(({ ownerDocument: { defaultView: view } }) => ({ width: view.innerWidth, height: view.innerHeight })));
+    const pictures = visible(front.locator('img, svg'));
+    const box = await image.evaluate(pageBox);
+    for (let at = 0; at < await pictures.count(); at++) {
+      const other = await pictures.nth(at).evaluate(pageBox);
+      if (other.every((value, side) => Math.abs(value - box[side]) <= 1)) return hidden(pictures.nth(at));
+    }
+    return false;
+  };
+  const kept = [];
+  try {
+    for (const probe of probes) {
+      if (kept.length === limit) break;
+      if (!await hidden(probe.image).then((is) => is && hiddenOnSite(probe.image)).catch(() => false)) kept.push(probe);
+    }
+  } finally { await front?.close(); }
+  return kept;
+}
+
 // Replaces an image from the Media Library as an owner does, saves, and
 // requires the front end to show the replacement. `frontPaths` loads the front
 // end and lists its images' site paths.
@@ -265,6 +321,42 @@ export async function replaceImage(page, { image, looped = false }, base, frontP
   const copies = (paths) => paths.filter((shown) => shown === path).length;
   if (!path || copies(await frontPaths()) <= copies(before)) throw new Error('Replacement image absent from frontend');
 }
+// Runs on the front end: the probed blocks that do not show the text colour,
+// font size and top padding they were given. Text inside the block that has a
+// colour setting of its own keeps it. Text only a screen reader gets (a 1px
+// clipped box, such as WordPress's `.screen-reader-text`) shows no colour.
+export function ignoredStyleControls(picked) {
+  const unseen = (node, root) => {
+    for (let n = node; n && n !== root; n = n.parentElement) {
+      const { position, overflowX, overflowY } = getComputedStyle(n);
+      if (['absolute', 'fixed'].includes(position) && overflowX !== 'visible' && overflowY !== 'visible' && n.offsetWidth <= 1 && n.offsetHeight <= 1) return true;
+    }
+    return false;
+  };
+  return picked.map((p) => {
+    const rgb = (c) => { const m = c.match(/color\(srgb ([\d.]+) ([\d.]+) ([\d.]+)/); return m ? `rgb(${m.slice(1, 4).map((v) => Math.round(v * 255)).join(', ')})` : c.replace(/rgba\((\d+), (\d+), (\d+), 1\)/, 'rgb($1, $2, $3)'); };
+    // Find the block by the color it was given, as written or as a
+    // script reserializes it (el.style rewrites hex as rgb()).
+    const el = [...document.querySelectorAll('[style]')].find((n) => { const style = n.getAttribute('style').toLowerCase(); return style.includes(p.color) || style.includes(p.rgb); });
+    if (!el) return { ...p, missing: ['rendered'] };
+    const cs = getComputedStyle(el);
+    const missing = [];
+    if (rgb(cs.color) !== p.rgb) missing.push(`color ${cs.color}`);
+    if (cs.fontSize !== '37px') missing.push(`font-size ${cs.fontSize}`);
+    if (cs.paddingTop !== '23px') missing.push(`padding-top ${cs.paddingTop}`);
+    const owned = (n) => /\bhas-[\w-]*color\b/.test(n.className || '') || /(^|;)\s*color\s*:/i.test(n.getAttribute('style') || '');
+    const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+    for (let t = walker.nextNode(); t; t = walker.nextNode()) {
+      const host = t.parentElement;
+      if (!t.textContent.trim() || !host.getClientRects().length || unseen(host, el)) continue;
+      let own = false;
+      for (let n = host; n && n !== el; n = n.parentElement) if (owned(n)) { own = true; break; }
+      if (!own && rgb(getComputedStyle(host).color) !== p.rgb) { missing.push(`text color ${getComputedStyle(host).color} on <${host.tagName.toLowerCase()} class="${host.className}">`); break; }
+    }
+    return missing.length ? { ...p, missing } : null;
+  }).filter(Boolean);
+}
+
 // Blocks of each probed type (heading, paragraph, button, group) whose style controls are set.
 const BLOCK_CONTROL_PROBES = 3;
 // Blocks whose inner blocks are another entity's (a template part, a synced
@@ -672,7 +764,12 @@ export async function editorPages(wpUrl, site, wpCli, report = () => {}, cells, 
               return frontendImagePaths(await front.locator('img').evaluateAll((list) => list.map((i) => i.src)), front.url());
             } finally { await front.close(); }
           };
-          for (const { index, image, looped } of await probedImages(frame)) {
+          const probes = await withoutHiddenImages(page, await probedImages(frame, Infinity), async (viewport) => {
+            const front = await browser.newPage({ viewport });
+            await loadFront(front, url);
+            return front;
+          });
+          for (const { index, image, looped } of probes) {
             const identity = await image.evaluate((figure) => ({ src: figure.querySelector('img')?.getAttribute('src') ?? null, anchor: figure.querySelector('a[href]')?.getAttribute('href') ?? null })).catch(() => ({}));
             await check('editor_saved_image', () => replaceImage(page, { image, looped }, wpUrl, frontPaths), imageSubject(wpUrl, identity, index));
             // A failed probe can leave the media modal open: dismiss it so the
@@ -740,28 +837,7 @@ export async function editorPages(wpUrl, site, wpCli, report = () => {}, cells, 
           const front = await browser.newPage({ viewport: { width: 1440, height: 900 } });
           try {
             await loadFront(front, url);
-            const failing = await front.evaluate((picked) => picked.map((p) => {
-              const rgb = (c) => { const m = c.match(/color\(srgb ([\d.]+) ([\d.]+) ([\d.]+)/); return m ? `rgb(${m.slice(1, 4).map((v) => Math.round(v * 255)).join(', ')})` : c.replace(/rgba\((\d+), (\d+), (\d+), 1\)/, 'rgb($1, $2, $3)'); };
-              // Find the block by the color it was given, as written or as a
-              // script reserializes it (el.style rewrites hex as rgb()).
-              const el = [...document.querySelectorAll('[style]')].find((n) => { const style = n.getAttribute('style').toLowerCase(); return style.includes(p.color) || style.includes(p.rgb); });
-              if (!el) return { ...p, missing: ['rendered'] };
-              const cs = getComputedStyle(el);
-              const missing = [];
-              if (rgb(cs.color) !== p.rgb) missing.push(`color ${cs.color}`);
-              if (cs.fontSize !== '37px') missing.push(`font-size ${cs.fontSize}`);
-              if (cs.paddingTop !== '23px') missing.push(`padding-top ${cs.paddingTop}`);
-              const owned = (n) => /\bhas-[\w-]*color\b/.test(n.className || '') || /(^|;)\s*color\s*:/i.test(n.getAttribute('style') || '');
-              const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
-              for (let t = walker.nextNode(); t; t = walker.nextNode()) {
-                const host = t.parentElement;
-                if (!t.textContent.trim() || !host.getClientRects().length) continue;
-                let own = false;
-                for (let n = host; n && n !== el; n = n.parentElement) if (owned(n)) { own = true; break; }
-                if (!own && rgb(getComputedStyle(host).color) !== p.rgb) { missing.push(`text color ${getComputedStyle(host).color} on <${host.tagName.toLowerCase()} class="${host.className}">`); break; }
-              }
-              return missing.length ? { ...p, missing } : null;
-            }).filter(Boolean), picked);
+            const failing = await front.evaluate(ignoredStyleControls, picked);
             if (failing.length) throw Object.assign(new Error(`${failing.length} of ${picked.length} blocks ignore their own style controls`), { evidence: { count: failing.length, probed: picked.length, failing: failing.map(({ name, className, missing }) => ({ name, className, missing })) } });
           } finally { await front.close(); }
         });
