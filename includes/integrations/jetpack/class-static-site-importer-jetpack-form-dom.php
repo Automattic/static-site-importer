@@ -36,10 +36,13 @@ final class Static_Site_Importer_Jetpack_Form_DOM {
 	/** Extend the portable overlay grammar with bounded provider selectors. */
 	public static function grammar( array $grammar ): array {
 		$element = '[a-z][a-z0-9-]*(?:\.[a-zA-Z][a-zA-Z0-9_-]{0,79})*';
-		$trigger = '\.(' . self::SCOPE . ')\.\1 \.' . self::NODE . '-destination-prefix \.jetpack-combobox-trigger:has\(> \.jetpack-combobox-selected:last-child:empty\)';
+		$button  = '\.(' . self::SCOPE . ')\.\1 \.' . self::NODE . '-destination-prefix \.jetpack-combobox-trigger';
+		$empty   = ':has\(> \.jetpack-combobox-selected:last-child:empty\)';
+		$flag    = $empty . ' > \.jetpack-combobox-selected:not\(:last-child\)';
+		$arrow   = ' > \.jetpack-combobox-trigger-arrow';
 		return $grammar + array(
-			// A phone field's source trigger icon, drawn while no country is selected.
-			'phone_country_icon' => '/^' . $trigger . '(?:\{gap:0\}| > \.jetpack-combobox-trigger-arrow\{margin:0 calc\(\((?<length>' . self::ICON_LENGTH . ') - 0\.6em\) \/ 2\) 0 calc\((?&length) \+ \((?&length) - 0\.6em\) \/ 2\)\}| > \.jetpack-combobox-selected:not\(:last-child\)(?:\{display:flex;align-items:center\}|::before\{content:"";flex:none;width:(?&length);height:(?&length);background-color:(?<color>[^;{}]+);mask-image:(?<image>[^;{}]+);mask-position:center;mask-size:contain;mask-repeat:no-repeat\}))$/D',
+			// A phone field's source trigger icon, drawn while no country is selected, and its arrow.
+			'phone_country_icon' => '/^' . $button . '(?:' . $empty . '\{gap:0\}|' . $empty . $arrow . '\{margin:0 calc\(\((?<length>' . self::ICON_LENGTH . ') - 0\.6em\) \/ 2\) 0 calc\((?&length) \+ \((?&length) - 0\.6em\) \/ 2\)\}|' . $flag . '\{display:flex;align-items:center\}|' . $arrow . ' > svg\{display:none\}|(?:' . $flag . '|' . $arrow . ')::before\{content:"";flex:none;width:(?&length);height:(?&length);background-color:(?<color>[^;{}]+);mask-image:(?<image>[^;{}]+);mask-position:center;mask-size:contain;mask-repeat:no-repeat\})$/D',
 			'label_reset'        => '/^\.' . self::SCOPE . ' label:where\(\[class\*="grunion-"\],\[class\*="jetpack-field"\],:not\(\[class\]\)\)\{font-weight:inherit;margin-bottom:0\}$/D',
 			'form_body_flow'     => '/^\.(' . self::SCOPE . ')\.\1:where\(:has\(> \.wp-block-group:first-child\)\)\{display:block\}$/D',
 			'dropdown_reset'     => '/^\.(' . self::SCOPE . ')(?:\.\1)? \.' . self::NODE . ' \.jetpack-field-dropdown__icon\{display:none\}$/D',

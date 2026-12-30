@@ -40,6 +40,7 @@ if ( in_array( '--json', $argv, true ) ) {
 
 $icon_rule = '/:has\(> \.jetpack-combobox-selected:last-child:empty\) > \.jetpack-combobox-selected:not\(:last-child\)::before\{([^}]*)\}/';
 $icon      = static fn( array $form ): string => preg_match( $icon_rule, $form['css'], $match ) ? $match[1] : '';
+$arrow_icon = static fn( array $form ): string => preg_match( '/ \.jetpack-combobox-trigger > \.jetpack-combobox-trigger-arrow::before\{([^}]*)\}/', $form['css'], $match ) ? $match[1] : '';
 $valid     = static fn( array $form ): bool => null !== Static_Site_Importer_Form_Presentation_Overlay::validate_overlay( $form['overlay'] );
 $change    = static function ( string $from, string $to ) use ( $fixture, $seed ): array {
 	if ( ! str_contains( $fixture, $from ) ) {
@@ -54,6 +55,8 @@ $checks = array(
 	'the icon is drawn at the source size and colour' => str_contains( $icon( $form ), 'width:24px;height:24px;background-color:rgb(0,71,255);mask-image:url("data:image/svg+xml,' ),
 	'the icon is the source drawing'                  => str_contains( rawurldecode( $icon( $form ) ), 'M2 2h20v20H2z' ),
 	'the overlay stays admitted'                      => $valid( $form ),
+	'the arrow is the source drawing at its size'     => str_contains( rawurldecode( $arrow_icon( $form ) ), 'M2 5l6 6 6-6' ) && str_contains( $arrow_icon( $form ), 'width:16px;height:16px;' ),
+	'an arrow of several colours stays the provider\'s' => '' === $arrow_icon( $change( '<path d="M2 5l6 6 6-6"/>', '<path stroke="#111" d="M2 5l6 6"/><path stroke="#eee" d="M8 11l6-6"/>' ) ),
 	'an icon with its own colour keeps it'            => str_contains( $icon( $change( 'fill="currentColor"', 'fill="#123456"' ) ), 'background-color:#123456;' ),
 	'an icon without an authored size uses its own'   => str_contains( $icon( $change( '.world{width:24px;height:24px;', '.world{' ) ), 'width:20px;height:20px;' ),
 	'an icon that inherits its colour still follows'  => str_contains( $icon( $change( '.world{width:24px;height:24px;color:rgb(0,71,255)}', '.world{width:24px;height:24px}.prefix button{color:inherit}' ) ), 'background-color:currentColor;' ),
