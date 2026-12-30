@@ -120,6 +120,12 @@ final class Static_Site_Importer_Media_Library_Materializer {
 						}
 						break;
 					}
+					// A capture with deferred media names the image by its source URL.
+					$social_id = Static_Site_Importer_Deferred_Media_Stage::featured_attachment( $state, $tag['content'], '', $queue )['id'];
+					if ( $social_id > 0 ) {
+						$attachments[ $tag['content'] ] = $social_id;
+						break;
+					}
 					// Social metadata is optional regardless of origin or producer
 					// findings. Report the loss without rejecting materialized pages.
 					$state['diagnostics'][] = array(
