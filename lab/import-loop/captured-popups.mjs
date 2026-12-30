@@ -103,7 +103,9 @@ function openState(index) {
 // Click a control. Playwright never clicks one whose styles let the pointer
 // through (`pointer-events: none`), but a visitor still clicks there: once it
 // stays so past any entrance effect, do the same at its centre, so what opens
-// is judged. Returns what the finding says about how the control was clicked.
+// is judged. Nor does it tap the right place where a phone shows only part of
+// a page wider than its screen: a touch counts from what the screen shows.
+// Returns what the finding says about how the control was clicked.
 async function clickControl(page, control, touch) {
   const passedThrough = () => control.evaluate((el) => [el, ...el.querySelectorAll('*')].every((node) => getComputedStyle(node).pointerEvents === 'none'), null, { timeout: 5_000 });
   let through = await passedThrough();
@@ -111,14 +113,18 @@ async function clickControl(page, control, touch) {
     await page.waitForTimeout(100);
     through = await passedThrough();
   }
-  const box = through && await control.boundingBox({ timeout: 5_000 });
-  if (!box) {
+  const { centre, panned, covered } = await control.evaluate((el, touch) => {
+    const { x, y, width, height } = el.getBoundingClientRect(), { offsetLeft, offsetTop } = visualViewport;
+    const at = [x + width / 2, y + height / 2], shown = touch ? [offsetLeft, offsetTop] : [0, 0];
+    return { centre: [at[0] - shown[0], at[1] - shown[1]], panned: shown.some((offset) => offset > 0), covered: !el.contains(document.elementFromPoint(...at)) };
+  }, touch, { timeout: 5_000 });
+  if (!through && !panned) {
     await (touch ? control.tap({ timeout: 5_000 }) : control.click({ timeout: 5_000 }));
     return {};
   }
-  const centre = [box.x + box.width / 2, box.y + box.height / 2];
+  if (!through && covered) throw new Error('something else is on top of the control');
   await (touch ? page.touchscreen.tap(...centre) : page.mouse.click(...centre));
-  return { pointer_events: 'none' };
+  return through ? { pointer_events: 'none' } : {};
 }
 
 // Click one control and wait for something its captured panel holds to appear.
