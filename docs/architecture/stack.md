@@ -28,7 +28,7 @@ Static Site Importer -> Blocks Engine PHP transformer
 
 SSI import reports record `blocks_engine.transformer` provenance and `blocks_engine.wordpress_site_plan`; they do not project compiled-site or materialization-plan v1 payloads. Blocks Engine schemas are the active wire contract; SSI should not call lower-level converter packages directly or re-derive semantic page-route intent when the transformer supplies it.
 
-SSI requires `automattic/blocks-engine-php-transformer` from Packagist with a stable caret range. The committed Composer lockfile records the exact version and immutable source reference used in SSI releases; the Figma transformer (`automattic/blocks-engine-figma-transformer`) uses an exact archive tag. At runtime SSI loads the transformer from `vendor/` and compiles with `new ArtifactCompiler()->compile()`. Theme export still calls `blocks_engine_php_transformer_convert_format()`.
+SSI requires `automattic/blocks-engine-php-transformer` from Packagist, in any stable release below 1.0. The committed Composer lockfile records the exact version and immutable source reference used in SSI releases; the Figma transformer (`automattic/blocks-engine-figma-transformer`) uses an exact archive tag. At runtime SSI loads the transformer from `vendor/` and compiles with `new ArtifactCompiler()->compile()`. Theme export still calls `blocks_engine_php_transformer_convert_format()`.
 
 ## Canonical site plans
 
