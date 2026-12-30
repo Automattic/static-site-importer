@@ -170,6 +170,22 @@ test('a paragraph is measured where its text sits, inside its own padding', asyn
   } finally { await browser.close(); }
 });
 
+test('a page whose paragraphs hold only invisible characters sets no text column', async () => {
+  const browser = await chromium.launch();
+  try {
+    const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+    const measure = async text => {
+      await page.setContent(`<body style="margin:0"><main><img alt="" width="400" height="300"><p style="margin:0 0 0 680px;width:55px">${text}</p></main></body>`);
+      const { contentLeft, contentWidth, contentColumns } = await page.evaluate(authoringLandmarks, 'Page');
+      return [contentLeft, contentWidth, contentColumns];
+    };
+    assert.deepEqual(await measure('Copy'), [680, 55, [[680, 55]]]);
+    for (const blank of ['&nbsp;', '&#8203;', '&#xFEFF;', '&nbsp;&#8203;', '&#8288;']) {
+      assert.deepEqual(await measure(blank), [null, null, undefined], blank);
+    }
+  } finally { await browser.close(); }
+});
+
 test('the probe compares with every sibling of the cluster, not the first listed', async () => {
   const browser = await chromium.launch();
   try {
