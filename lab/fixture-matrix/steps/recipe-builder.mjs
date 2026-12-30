@@ -838,8 +838,18 @@ function sidecarToken(value) {
   return token;
 }
 
+// The shared capture CSS rushes page animations to completion. Hold SVG CSS
+// animations at their first frame instead, on both sides of the comparison.
+// Give the paused animation a non-instant duration so time zero is its start.
+const visualParityCaptureCss = `${VISUAL_PARITY_DETERMINISTIC_CSS}
+svg, svg * {
+  animation-duration: 1s !important;
+  animation-play-state: paused !important;
+}
+`;
+
 function visualParityDeterministicCssStep(fixture) {
-  const css = Buffer.from(VISUAL_PARITY_DETERMINISTIC_CSS, 'utf8').toString('base64');
+  const css = Buffer.from(visualParityCaptureCss, 'utf8').toString('base64');
   return {
     command: 'wordpress.wp-cli',
     args: [
@@ -884,84 +894,16 @@ function isCssPath(filePath) {
 
 function injectDeterministicSourceCss(filePath, sourceRoot) {
   const html = fs.readFileSync(filePath, 'utf8');
-  const style = `<style data-ssi-visual-parity-deterministic>\n${VISUAL_PARITY_DETERMINISTIC_CSS}\n</style>`;
+  const style = `<style data-ssi-visual-parity-deterministic>\n${visualParityCaptureCss}\n</style>`;
   const fontUrl = localSourceFontStylesheetUrl(filePath, sourceRoot);
   const fontStylesheet = `<link rel="stylesheet" href="${fontUrl}" data-ssi-visual-parity-fonts>`;
-  const svgNormalization = `<script data-ssi-visual-parity-svg-normalization>
-(async function () {
-  if (document.readyState === 'loading') await new Promise((resolve) => document.addEventListener('DOMContentLoaded', resolve, { once: true }));
-  let fontCss = '';
-  try {
-    const response = await fetch(${JSON.stringify(fontUrl)});
-    if (response.ok) fontCss = await response.text();
-  } catch {}
-  await Promise.all(Array.from(document.querySelectorAll('svg')).map(async (svg) => {
-    const box = svg.getBoundingClientRect();
-    if (!(box.width > 0 && box.height > 0)) return;
-    const hasDocumentAnimation = [svg, ...svg.querySelectorAll('*')]
-      .some((element) => getComputedStyle(element).animationName !== 'none');
-    if (hasDocumentAnimation) {
-      const animations = svg.getAnimations({ subtree: true });
-      const animatedStyles = new Map();
-      for (const animation of animations) {
-        animation.currentTime = 0;
-        animation.pause();
-        const target = animation.effect && animation.effect.target;
-        if (!target) continue;
-        const properties = animatedStyles.get(target) || new Set();
-        for (const frame of animation.effect.getKeyframes()) {
-          for (const property of Object.keys(frame)) {
-            if (!['offset', 'computedOffset', 'easing', 'composite'].includes(property)) properties.add(property);
-          }
-        }
-        animatedStyles.set(target, properties);
-      }
-      for (const [target, properties] of animatedStyles) {
-        const computed = getComputedStyle(target);
-        const values = Array.from(properties, (property) => {
-          const cssProperty = property.startsWith('--') ? property : property.replace(/[A-Z]/g, (letter) => '-' + letter.toLowerCase());
-          return [cssProperty, computed.getPropertyValue(cssProperty)];
-        });
-        target.style.setProperty('animation', 'none', 'important');
-        for (const [property, value] of values) target.style.setProperty(property, value, 'important');
-      }
-      return;
-    }
-    const clone = svg.cloneNode(true);
-    clone.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
-    if (fontCss && clone.querySelector('text')) {
-      const fontStyle = document.createElementNS('http://www.w3.org/2000/svg', 'style');
-      fontStyle.textContent = fontCss;
-      clone.prepend(fontStyle);
-    }
-    const image = document.createElement('img');
-    for (const name of ['class', 'role', 'aria-label', 'aria-hidden']) {
-      if (svg.hasAttribute(name)) image.setAttribute(name, svg.getAttribute(name));
-    }
-    const computed = getComputedStyle(svg);
-    clone.style.setProperty('color', computed.color);
-    image.style.cssText = svg.getAttribute('style') || '';
-    image.style.setProperty('display', computed.display);
-    image.style.setProperty('vertical-align', computed.verticalAlign);
-    image.style.setProperty('width', box.width + 'px');
-    image.style.setProperty('height', box.height + 'px');
-    image.src = URL.createObjectURL(new Blob([new XMLSerializer().serializeToString(clone)], { type: 'image/svg+xml' }));
-    await image.decode().catch(() => undefined);
-    svg.replaceWith(image);
-  }));
-  document.documentElement.setAttribute('data-ssi-visual-parity-svg-normalized', 'true');
-}());
-</script>`;
   const withoutRemoteFontHints = html.replace(/<link\b(?=[^>]*\brel=["'][^"']*\b(?:preconnect|dns-prefetch)\b[^"']*["'])(?=[^>]*\bhref=["']https:\/\/fonts\.(?:googleapis|gstatic)\.com(?:\/[^"']*)?["'])[^>]*>\s*/gi, '');
   const withLocalFonts = withoutRemoteFontHints.replace(/<link\b(?=[^>]*\bhref=["']https:\/\/fonts\.googleapis\.com\/[^"']+["'])[^>]*>/gi, fontStylesheet);
   const withLocalizedImports = rewriteSourceFontStylesheetUrls(withLocalFonts, fontUrl);
   const withStyles = /<\/head>/i.test(withLocalizedImports)
     ? withLocalizedImports.replace(/<\/head>/i, `${style}\n</head>`)
     : `${style}\n${withLocalizedImports}`;
-  const updated = /<\/body>/i.test(withStyles)
-    ? withStyles.replace(/<\/body>/i, `${svgNormalization}\n</body>`)
-    : `${withStyles}\n${svgNormalization}`;
-  fs.writeFileSync(filePath, updated);
+  fs.writeFileSync(filePath, withStyles);
 }
 
 function localizeSourceFontStylesheets(filePath, sourceRoot) {

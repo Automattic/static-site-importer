@@ -12,6 +12,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { PNG } from 'pngjs';
+import { chromium } from 'playwright';
 
 /**
  * Internal dependencies
@@ -79,7 +80,6 @@ import {
   normalizeLossClass,
   stageFixtureSource,
   buildVisualParityEvidenceReport,
-  VISUAL_PARITY_DETERMINISTIC_CSS,
   VISUAL_PARITY_MISMATCH_KIND,
   visualParityCompareStep,
   normalizeVisualAttributionOptions,
@@ -7656,25 +7656,88 @@ test('stageFixtureSource copies the normalized fixture source into the served so
   // preserving their relative layout so assets resolve.
   assert.ok(existsSync(path.join(sourceDir, 'index.html')), 'staged source index.html should exist');
   assert.ok(existsSync(path.join(sourceDir, 'style.css')), 'staged source style.css should exist');
-  const stagedHtml = readFileSync(path.join(sourceDir, 'index.html'), 'utf8');
-  assert.match(stagedHtml, /data-ssi-visual-parity-deterministic/);
-  assert.match(stagedHtml, /animation-duration: 0\.001ms !important/);
-  assert.ok(stagedHtml.includes(VISUAL_PARITY_DETERMINISTIC_CSS.trim()));
-  assert.match(stagedHtml, /data-ssi-visual-parity-svg-normalization/);
-  assert.match(stagedHtml, /hasDocumentAnimation/);
-  assert.match(stagedHtml, /animationName !== 'none'/);
-  assert.match(stagedHtml, /svg\.getAnimations\(\{ subtree: true \}\)/);
-  assert.match(stagedHtml, /animation\.currentTime = 0/);
-  assert.match(stagedHtml, /animation\.pause\(\)/);
-  assert.match(stagedHtml, /animation\.effect\.getKeyframes\(\)/);
-  assert.match(stagedHtml, /target\.style\.setProperty\('animation', 'none', 'important'\)/);
-  assert.match(stagedHtml, /clone\.style\.setProperty\('color', computed\.color\)/);
-  assert.match(stagedHtml, /new XMLSerializer\(\)\.serializeToString\(clone\)/);
   // The import payload (artifact.json) is still written alongside, unchanged.
   assert.ok(existsSync(path.join(outputDirectory, 'simple-site', 'artifact.json')), 'artifact.json should still be written');
   assert.equal(written.metadata.source_staging.status, 'staged');
   assert.ok(written.metadata.artifact_bytes.staged_source > 0);
   assert.ok(Number.isFinite(written.metadata.performance.artifact_writing_ms));
+});
+
+test('staged visual source preserves SVG pixels and layout at the first frame', { timeout: 30_000 }, async (t) => {
+  const directory = mkdtempSync(path.join(tmpdir(), 'ssi-visual-svg-'));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const original = path.join(directory, 'original');
+  mkdirSync(original);
+
+  const pageHtml = (icons) => `<!doctype html><html><head><style>
+    body { color: #234; font: 16px sans-serif; }
+    main { display: flex; align-items: center; gap: 12px; margin: 24px; }
+    .icon { display: block; width: 32px; height: 32px; }
+    .rotated { transform: rotate(15deg); }
+    .animated { fill: red; animation: pulse 2s infinite forwards; }
+    @keyframes pulse { from { fill: green; } to { fill: blue; } }
+  </style></head><body><main>${icons}<span id="label">Read more</span></main></body></html>`;
+  writeFileSync(path.join(original, 'index.html'), pageHtml(`
+    <svg width="0" height="0" style="position:absolute" aria-hidden="true">
+      <symbol id="arrow" viewBox="0 0 32 32"><path fill="currentColor" d="M2 13h18l-6-6 4-4 12 13-12 13-4-4 6-6H2z"/></symbol>
+    </svg>
+    <svg class="icon" viewBox="0 0 32 32"><use href="#arrow"/></svg>
+    <svg class="icon rotated" viewBox="0 0 32 32"><rect width="32" height="32" fill="orange"/></svg>
+    <svg class="icon" viewBox="0 0 32 32"><rect class="animated" width="32" height="32"/></svg>
+  `));
+  writeFileSync(path.join(original, 'plain.html'), pageHtml(`
+    <span class="icon" style="background:currentColor"></span>
+    <span class="icon rotated" style="background:orange"></span>
+    <span class="icon" style="background:green"></span>
+  `));
+  writeFileSync(path.join(original, 'fixture.json'), JSON.stringify({ fixture_class: 'marketing/static' }));
+  stageFixtureSource({ id: 'svg-stills', directory: original }, directory);
+
+  // Apply the exact CSS the recipe sends to WordPress, without booting WordPress.
+  const matrix = createFixtureMatrix({ fixture_root: fixtureRoot, id: 'svg-stills' });
+  const recipe = buildFixtureMatrixRecipe({ matrix, artifactsDirectory: directory, staticSiteImporterPath: packageRoot });
+  const setup = recipe.workflow.steps.find((step) => step.metadata?.phase === 'visual-setup');
+  const [, encodedCss] = setup.args[0].match(/base64_decode\([^A-Za-z0-9+/=]*([A-Za-z0-9+/=]+)/);
+  const importCss = Buffer.from(encodedCss, 'base64').toString('utf8');
+
+  const browser = await chromium.launch().catch((error) => {
+    if (!error.message.includes("Executable doesn't exist")) throw error;
+    return chromium.launch({ channel: 'chrome' });
+  });
+  t.after(() => browser.close());
+  const page = await browser.newPage({ viewport: { width: 320, height: 120 } });
+  await page.route('http://fixture.test/**', (route) => {
+    const { pathname, search } = new URL(route.request().url());
+    if (!/^\/(original|source)\/(index|plain)\.html$/.test(pathname)) {
+      return route.fulfill({ status: 404 });
+    }
+    const file = path.join(directory, pathname);
+    if (!search) return route.fulfill({ path: file });
+    // Spell out the first keyframe independently of the matrix's capture rules.
+    const css = search === '?import' ? importCss : '.animated { animation: none; fill: green; }';
+    const html = readFileSync(file, 'utf8');
+    return route.fulfill({ contentType: 'text/html', body: html.replace('</head>', `<style>${css}</style></head>`) });
+  });
+  const capture = async (file) => {
+    await page.goto(`http://fixture.test/${file}`);
+    const pixels = PNG.sync.read(await page.screenshot()).data;
+    const boxes = await page.locator('.icon, #label').evaluateAll((elements) =>
+      elements.map((element) => element.getBoundingClientRect().toJSON()));
+    return { pixels, boxes };
+  };
+  const assertSameCapture = (actual, expected, label) => {
+    assert.deepEqual(actual.boxes, expected.boxes, `${label}: icon and label boxes`);
+    assert.ok(actual.pixels.equals(expected.pixels), `${label}: screenshot pixels`);
+  };
+
+  const originalSvg = await capture('original/index.html?still');
+  assertSameCapture(await capture('source/index.html'), originalSvg, 'staged SVG page');
+  assert.equal(await page.locator('svg.icon').count(), 3);
+  assertSameCapture(await capture('original/index.html?import'), originalSvg, 'import capture CSS');
+
+  const originalPlain = await capture('original/plain.html');
+  assertSameCapture(await capture('source/plain.html'), originalPlain, 'staged plain page');
+  assertSameCapture(await capture('original/plain.html?import'), originalPlain, 'plain page with import capture CSS');
 });
 
 test('staged visual source rebases site-root assets without changing the import artifact', () => {
@@ -7749,7 +7812,6 @@ test('staged visual source uses the runtime-materialized local font stylesheet',
   assert.doesNotMatch(html, /https:\/\/fonts\.googleapis\.com\/(?:css|css2)\?/);
   assert.match(css, /@import url\("\.\.\/assets\/css\/embedded-fonts\.css"\)/);
   assert.doesNotMatch(css, /https:\/\/fonts\.googleapis\.com\/(?:css|css2)\?/);
-  assert.match(html, /fetch\("\.\/assets\/css\/embedded-fonts\.css"\)/);
   assert.equal(new URL('./assets/css/embedded-fonts.css', pathToFileURL(path.join(fixtureDirectory, 'source', 'index.html'))).pathname, path.join(fixtureDirectory, 'source', 'assets', 'css', 'embedded-fonts.css'));
   assert.equal(new URL('../assets/css/embedded-fonts.css', pathToFileURL(path.join(fixtureDirectory, 'source', 'css', 'style.css'))).pathname, path.join(fixtureDirectory, 'source', 'assets', 'css', 'embedded-fonts.css'));
 });
