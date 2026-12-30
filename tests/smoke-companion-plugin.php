@@ -200,6 +200,12 @@ if ( ! function_exists( 'wp_register_script' ) ) {
 	}
 }
 
+if ( ! function_exists( 'wp_add_inline_script' ) ) {
+	function wp_add_inline_script( string $handle, string $data ): bool {
+		unset( $handle, $data );
+		return true;
+	}
+}
 if ( ! function_exists( 'wp_enqueue_script' ) ) {
 	function wp_enqueue_script( string $handle, string $src = '', array $deps = array(), $ver = false, $in_footer = false ): void {
 		$GLOBALS['ssi_companion_enqueued'][] = $handle;

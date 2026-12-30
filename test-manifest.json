@@ -166,6 +166,7 @@
     { "path": "tests/form-submit-native-settings.test.mjs", "environment": "operator-only", "reason": "Chromium submit native-setting regression; executed by the Editor Presentation Browser CI job." },
     { "path": "tests/form-submit-colors.test.mjs", "environment": "operator-only", "reason": "Chromium submit colour regression; executed by the Editor Presentation Browser CI job." },
     { "path": "tests/form-submit-element-default.test.mjs", "environment": "operator-only", "reason": "Chromium submit typography regression against the projected button element default; executed by the Editor Presentation Browser CI job." },
+    { "path": "tests/product-loop-editor-values.test.mjs", "environment": "operator-only", "reason": "Runs the product loop editor script in the real block editor in Chromium; executed by the Editor Presentation Browser CI job." },
     { "path": "tests/product-loop-editor-layout.test.mjs", "environment": "operator-only", "reason": "Chromium editor product loop layout regression; executed by the Editor Presentation Browser CI job." },
     { "path": "tests/smoke-option-idempotence.php", "environment": "standalone-php" },
     { "path": "tests/smoke-image-asset-records.php", "environment": "standalone-php" },

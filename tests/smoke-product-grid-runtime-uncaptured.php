@@ -106,7 +106,7 @@ function wc_placeholder_img_src(): string {
 /** Seeded post fixture. */
 class WP_Post {
 	/** Post identity. */
-	public function __construct( public int $ID ) {} // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- Core property name.
+	public function __construct( public int $ID, public string $post_type = 'product' ) {} // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- Core property name.
 }
 /** Seeded product resolution. */
 function get_page_by_path( string $slug, mixed $output, string $type ): ?WP_Post {
@@ -158,6 +158,33 @@ $assert   = static function ( bool $condition, string $label ) use ( &$failures 
 };
 $assert( 11 === $slot['template']['product_id'], 'materializer records actual template product' );
 $assert( '/images/alpha.jpg' === $slot['template']['images'][0]['src'] && 'Alpha & Item' === $slot['template']['name'], 'marker stores source values' );
+// The editor asks for the slot as the page prints it for each other product.
+/** Post lookup: 40 is a page, 41 a product the user may not read. */
+function get_post( int $id ): ?WP_Post {
+	return 99 === $id ? null : new WP_Post( $id, 40 === $id ? 'page' : 'product' );
+}
+/** Capability stub. */
+function current_user_can( string $capability, int $id = 0 ): bool {
+	return 'read_post' === $capability && 41 !== $id;
+}
+/** Loop setup stub. */
+function setup_postdata( WP_Post $item ): void {
+	$GLOBALS['ssi_current_product'] = $item->ID;
+}
+/** Loop reset stub. */
+function wp_reset_postdata(): void {
+	$GLOBALS['ssi_current_product'] = 11;
+}
+/** Request stub. */
+class WP_REST_Request extends ArrayObject {}
+$asked   = static fn( int $product ): array => array( 'block' => serialize_block( $node ), 'product' => $product );
+$fill    = array( Static_Site_Importer_Product_Grid_Runtime::class, 'render_slot' );
+add_filter( 'pre_render_block', $fill, 20, 2 );
+$printed = Static_Site_Importer_Product_Grid_Runtime::preview_slots( new WP_REST_Request( array( 'items' => array_map( $asked, array( 12, 40, 41, 99, 14 ) ) ) ) );
+remove_filter( 'pre_render_block', $fill, 20 );
+$assert( array( false, true, true, true, false ) === array_map( 'is_null', $printed ), 'only products the user may read are printed' );
+$assert( str_contains( (string) $printed[0], '/products/beta/' ) && str_contains( (string) $printed[0], '/images/beta-120.jpg' ) && str_contains( (string) $printed[4], '/images/beta-141.jpg' ), 'each slot is printed for its own product' );
+$assert( 11 === get_the_ID(), 'the loop is reset' );
 // The template need not be the first captured product in the catalog.
 $later_markup = str_replace( array( 'Alpha', 'alpha' ), array( 'Later', 'later' ), $markup );
 $card_method  = new ReflectionMethod( Static_Site_Importer_Woo_Product_Grid_Materializer::class, 'card_markup' );

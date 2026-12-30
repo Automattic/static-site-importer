@@ -93,6 +93,8 @@ final class Static_Site_Importer_Product_Grid_Runtime {
 		add_action( 'wp_enqueue_scripts', array( self::class, 'enqueue_layout' ), 20 );
 		add_filter( 'page_template_hierarchy', array( self::class, 'imported_store_page_templates' ), 20 );
 		add_action( 'enqueue_block_assets', array( self::class, 'enqueue_editor_layout' ) );
+		add_action( 'enqueue_block_editor_assets', array( self::class, 'enqueue_editor_script' ) );
+		add_action( 'rest_api_init', array( self::class, 'register_slot_route' ) );
 	}
 
 	/**
@@ -1009,6 +1011,154 @@ final class Static_Site_Importer_Product_Grid_Runtime {
 			},
 			$text
 		);
+	}
+
+	/** Serve the editor what the page prints in a template slot for one product. */
+	public static function register_slot_route(): void {
+		register_rest_route(
+			'static-site-importer/v1',
+			'/item-slots',
+			array(
+				'methods'             => 'POST',
+				'callback'            => array( self::class, 'preview_slots' ),
+				'permission_callback' => static fn(): bool => current_user_can( 'edit_posts' ),
+				'args'                => array(
+					'items' => array(
+						'type'     => 'array',
+						'required' => true,
+						'items'    => array(
+							'type'       => 'object',
+							'properties' => array(
+								'block'   => array(
+									'type'     => 'string',
+									'required' => true,
+								),
+								'product' => array(
+									'type'     => 'integer',
+									'required' => true,
+								),
+							),
+						),
+					),
+				),
+			)
+		);
+	}
+
+	/**
+	 * Render each requested slot as the loop does for its product.
+	 *
+	 * @param WP_REST_Request $request Request with `items`, each a serialized block and a product id.
+	 * @return array<int,string|null> Markup per item, null for a product the user cannot read.
+	 */
+	public static function preview_slots( WP_REST_Request $request ): array {
+		$printed = array();
+		foreach ( $request['items'] as $item ) {
+			$product = get_post( (int) $item['product'] );
+			if ( ! $product instanceof WP_Post || 'product' !== $product->post_type || ! current_user_can( 'read_post', $product->ID ) ) {
+				$printed[] = null;
+				continue;
+			}
+			$GLOBALS['post'] = $product; // phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Reset below; the slot fills from the loop's current product.
+			setup_postdata( $product );
+			$printed[] = do_blocks( $item['block'] );
+		}
+		wp_reset_postdata();
+		return $printed;
+	}
+
+	/** Load the script that shows imported product loops in the editor as the page prints them. */
+	public static function enqueue_editor_script(): void {
+		$handle = 'static-site-importer-product-grid-editor';
+		wp_register_script( $handle, false, array( 'wp-api-fetch', 'wp-block-editor', 'wp-blocks', 'wp-data', 'wp-element', 'wp-hooks' ), '1', array( 'in_footer' => true ) );
+		wp_enqueue_script( $handle );
+		wp_add_inline_script( $handle, self::editor_script() );
+	}
+
+	/**
+	 * The editor repeats a product loop's saved blocks for every product, so a
+	 * slot would show the template product's value on each card. Ask the server
+	 * for the other products' values. A selected slot shows its own blocks, so
+	 * the template stays editable from any card.
+	 */
+	public static function editor_script(): string {
+		$slot_key = (string) wp_json_encode( self::SLOT_KEY );
+		return <<<JS
+( function ( wp ) {
+	var el = wp.element.createElement, name = 'static-site-importer/product-grid', known = {}, waiting = [];
+	function send() {
+		var batch = waiting;
+		waiting = [];
+		wp.apiFetch( { path: '/static-site-importer/v1/item-slots', method: 'POST', data: { items: batch.map( function ( one ) {
+			return { block: one.block, product: one.product };
+		} ) } } ).then( function ( printed ) {
+			batch.forEach( function ( one, i ) { one.resolve( printed[ i ] ); } );
+		}, function () {
+			batch.forEach( function ( one ) { delete known[ one.key ]; one.resolve( null ); } );
+		} );
+	}
+	function printedSlot( block, product ) {
+		var key = product + ' ' + block;
+		return known[ key ] = known[ key ] || new Promise( function ( resolve ) {
+			if ( ! waiting.length ) {
+				setTimeout( send, 50 );
+			}
+			waiting.push( { key: key, block: block, product: product, resolve: resolve } );
+		} );
+	}
+	function Printed( props ) {
+		var holder = document.createElement( 'template' );
+		holder.innerHTML = props.html;
+		var root = holder.content.firstElementChild;
+		var ref = wp.element.useCallback( function ( node ) {
+			if ( node && root ) {
+				Array.from( root.attributes ).forEach( function ( one ) {
+					if ( 'style' === one.name || ! node.hasAttribute( one.name ) ) {
+						node.setAttribute( one.name, one.value );
+					}
+				} );
+			}
+		}, [ props.html ] );
+		var block = wp.blockEditor.useBlockProps( { ref: ref, className: root ? root.className : '', onClickCapture: function ( event ) {
+			if ( event.target.closest( 'a' ) ) {
+				event.preventDefault();
+			}
+		} } );
+		return root ? el( root.localName, Object.assign( block, { dangerouslySetInnerHTML: { __html: root.innerHTML } } ) ) : null;
+	}
+	function OtherProduct( props ) {
+		var id = props.edit.clientId, product = props.edit.context.postId;
+		var state = wp.data.useSelect( function ( select ) {
+			var store = select( 'core/block-editor' );
+			return { block: store.getBlock( id ), selected: props.edit.isSelected || store.hasSelectedInnerBlock( id, true ) };
+		}, [ id, props.edit.isSelected ] );
+		var saved = state.block ? wp.blocks.serialize( state.block ) : '';
+		var answer = wp.element.useState( null );
+		wp.element.useEffect( function () {
+			var current = true;
+			if ( saved ) {
+				printedSlot( saved, product ).then( function ( html ) {
+					if ( current ) {
+						answer[ 1 ]( html );
+					}
+				} );
+			}
+			return function () { current = false; };
+		}, [ saved, product ] );
+		return state.selected || 'string' !== typeof answer[ 0 ] ? el( props.BlockEdit, props.edit ) : el( Printed, { html: answer[ 0 ] } );
+	}
+	wp.hooks.addFilter( 'blocks.registerBlockType', name, function ( settings, type ) {
+		var uses = settings.usesContext || [];
+		return 0 !== type.indexOf( 'core/' ) || uses.includes( 'postId' ) ? settings : Object.assign( {}, settings, { usesContext: uses.concat( 'postId' ) } );
+	} );
+	wp.hooks.addFilter( 'editor.BlockEdit', name, function ( BlockEdit ) {
+		return function ( props ) {
+			var slot = ( props.attributes.metadata || {} )[ {$slot_key} ], product = ( props.context || {} ).postId;
+			return slot && product && slot.template && slot.template.product_id !== product ? el( OtherProduct, { BlockEdit: BlockEdit, edit: props } ) : el( BlockEdit, props );
+		};
+	} );
+} )( window.wp );
+JS;
 	}
 
 	/** Attach a plan item class when Woo constructs its native product box. */
