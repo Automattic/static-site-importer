@@ -206,16 +206,16 @@ class Static_Site_Importer_Product_Fallback_Reconciler {
 				$reports[ $id ] = array( 'product_form_binding_reason' => 'anchor_not_in_page' );
 				continue;
 			}
-			$entity                = $fallback;
-			$entity['entity_kind'] = 'add_to_cart_form';
-			$entity['slug']        = $result['slug'];
-			$entity['bindings']    = $anchors;
-			$id                    = Static_Site_Importer_Form_Fallback_Contract::reconciliation_identity( $fallback );
+			$entity                       = $fallback;
+			$entity['entity_kind']        = 'add_to_cart_form';
+			$entity['slug']               = $result['slug'];
+			$entity['bindings']           = $anchors;
+			$id                           = Static_Site_Importer_Form_Fallback_Contract::reconciliation_identity( $fallback );
 			$lifecycle['entities'][ $id ] = array(
 				'adapter'  => $adapter,
 				'manifest' => array( 'products' => array( $entity ) ),
 			);
-			$reports[ $id ] = array( 'products' => array( $result ) );
+			$reports[ $id ]               = array( 'products' => array( $result ) );
 		}
 		return $lifecycle;
 	}
