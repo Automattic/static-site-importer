@@ -13,6 +13,10 @@ use Automattic\BlocksEngine\PhpTransformer\AssetAnalysis\SrcsetParser;
 
 defined( 'ABSPATH' ) || exit;
 
+if ( ! class_exists( 'Static_Site_Importer_Embedded_Document' ) ) {
+	require_once __DIR__ . '/class-static-site-importer-embedded-document.php';
+}
+
 /** Carries verified capture records, not URL-shaped rendition guesses. */
 final class Static_Site_Importer_Image_Assets {
 	private const KINDS                  = array( 'image', 'font', 'document', 'video' );
@@ -123,7 +127,7 @@ final class Static_Site_Importer_Image_Assets {
 		}
 		$rewrites = array();
 		foreach ( $artifact['files'] as &$file ) {
-			if ( ! preg_match( '/\.html?$/i', $file['path'] ) ) {
+			if ( ! preg_match( '/\.html?$/i', $file['path'] ) || Static_Site_Importer_Embedded_Document::is_isolated_path( $file['path'] ) ) {
 				continue;
 			}
 			$html = Static_Site_Importer_Content_Policy::file_bytes( $file, $reader );

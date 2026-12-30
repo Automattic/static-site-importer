@@ -158,21 +158,43 @@ test('a baseline that measures no site errors every head and is announced once, 
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
 
-// SSI#3557: a tools head starts only while its estimated wall time fits the
-// budget; the estimate is the longest head measured so far in the run.
-test('corpus-pr defers a head whose estimated wall time exceeds the remaining budget', async () => {
+test('corpus-pr defers either kind of head without letting the queue jump ahead', async () => {
   const { admitHeads } = await import('../corpus-pr.mjs');
-  let clock = 0;
-  const started = [];
   const minutes = (n) => n * 60_000;
-  const { measured, deferred } = await admitHeads(['a', 'b', 'c'], {
-    deadline: minutes(100), defaultMs: minutes(40), now: () => clock,
-    measure: async (head) => { started.push(head); clock += minutes(45); },
-  });
-  // a fits the 40-minute default; b fits a's 45 minutes (45 + 45 <= 100); c does not (90 + 45).
-  assert.deepEqual(started, ['a', 'b']);
-  assert.deepEqual(measured.map((m) => [m.head, m.seconds]), [['a', 2700], ['b', 2700]]);
-  assert.deepEqual(deferred, ['c']);
+  const tools = { tools: true }, transformer = {}, importer = {};
+  for (const [queue, budget, started, firstDeferred] of [
+    [[tools, transformer, importer], 44, [[tools]], 1],
+    [[transformer, importer, tools], 49, [[transformer, importer]], 2],
+    [[transformer, tools, importer], 80, [[transformer], [tools], [importer]], 3],
+  ]) {
+    let clock = 0;
+    const calls = [];
+    const deferred = await admitHeads(queue, {
+      deadline: minutes(budget), toolsMs: minutes(20), productMs: minutes(30), concurrency: 2, now: () => clock,
+      measureTools: async (head) => { calls.push([head]); clock += minutes(15); },
+      measureProduct: async (heads) => { calls.push(heads); clock += minutes(30); },
+    });
+    assert.deepEqual(calls, started);
+    assert.deepEqual(deferred, queue.slice(firstDeferred));
+  }
+});
+
+test('corpus-pr estimates tools heads from matching recent replay outputs', async () => {
+  const { toolsHeadEstimate } = await import('../corpus-pr.mjs');
+  const args = { corpus: '/demo/corpus', runs: '/demo/runs' };
+  const runHomeboy = (_runs, command, id) => command === 'list' ? { entities: [
+    { workflow: 'import-corpus-pr', status: 'succeeded', instance: 'matching' },
+    { workflow: 'import-corpus-pr', status: 'succeeded', instance: 'other' },
+  ] } : {
+    inputs: { corpus: id === 'matching' ? args.corpus : '/other/corpus', runs_dir: args.runs },
+    steps: [{ key: `${id}/replay/1/1`, status: 'succeeded', output: { measured: [
+      { description: 'tools: passed', state: 'success', seconds: id === 'matching' ? 840 : 3600 },
+      { description: 'tools: could not measure', state: 'error', seconds: 3600 },
+      { description: 'product passed', state: 'success', seconds: 3600 },
+    ] } }],
+  };
+  assert.equal(toolsHeadEstimate(args, runHomeboy), 840 * 1250);
+  assert.equal(toolsHeadEstimate(args, () => { throw new Error('no history'); }), 20 * 60_000);
 });
 
 // SSI#3657: a head a loop confirm is waiting to ship is replayed first, even
@@ -206,20 +228,42 @@ test('corpus-pr replays a head a confirm is shipping first, then the longest wai
   } finally { fs.rmSync(runs, { recursive: true, force: true }); }
 });
 
+test('corpus-pr orders landings, ready heads and drafts by waiting time within each group', async () => {
+  const { orderPending } = await import('../corpus-pr.mjs');
+  const head = (id, day, isDraft, tools = false) => ({
+    repo: { github: tools ? 'Automattic/static-site-importer' : 'Automattic/blocks-engine' },
+    pr: { headRefOid: id.repeat(40), isDraft }, tools,
+    waitingSince: `2026-01-0${day}T00:00:00Z`,
+  });
+  const landing = head('a', 4, true);
+  const ready = head('b', 3, false, true);
+  const olderDraft = head('c', 1, true);
+  const newerDraft = head('d', 2, true, true);
+  const landings = [{ repo: landing.repo.github, head: landing.pr.headRefOid }];
+  for (const { label, pending, expected } of [
+    { label: 'draft landing before a ready tools head and an older draft', pending: [olderDraft, ready, landing], expected: [landing, ready, olderDraft] },
+    { label: 'ready landing before an older ready head', pending: [olderDraft, ready, { ...landing, pr: { ...landing.pr, isDraft: false } }], expected: [landing, ready, olderDraft] },
+    { label: 'drafts alone go oldest first', pending: [newerDraft, olderDraft], expected: [olderDraft, newerDraft] },
+    { label: 'newly ready head keeps its waiting time', pending: [ready, newerDraft, { ...olderDraft, pr: { ...olderDraft.pr, isDraft: false } }], expected: [olderDraft, ready, newerDraft] },
+  ]) {
+    assert.deepEqual(orderPending(pending, landings).map(({ pr }) => pr.headRefOid), expected.map(({ pr }) => pr.headRefOid), label);
+  }
+});
+
 // SSI#3657: heads replayed concurrently get the same verdicts, statuses and
 // summary order as one after another, and trunk is rechecked once per site.
 test('a concurrent corpus replay posts the same statuses as a serial one', async () => {
   const fs = await import('node:fs');
   const os = await import('node:os');
   const path = await import('node:path');
-  const { corpusCheck, corpusStatus } = await import('../corpus-check.mjs');
+  const { corpusCheck, corpusStatus, prepareCorpusCheck } = await import('../corpus-check.mjs');
   const triage = { trunk: 't'.repeat(40), bases: { 'static-site-importer': 'v1.0.0' }, transformer: '/trunk/php-transformer', reimport: { ssi_zip: '' } };
   // Each head's replays answer from its transformer: h1 regresses and repeats,
   // h2 flickers, h3 is clean, h4 regresses a cell trunk shows too.
   const answers = {
     '/h1': [['/@390'], ['/@390']], '/h2': [['/@390'], []], '/h3': [[]], '/h4': [['/@768'], ['/@768']], '/trunk/php-transformer': [['/@768']],
   };
-  const run = async (concurrency) => {
+  const run = async (concurrency, split = false) => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ssi-corpus-concurrent-'));
     const baseline = path.join(root, '.baselines', `${'t'.repeat(12)}-v1.0.0`);
     fs.mkdirSync(baseline, { recursive: true });
@@ -240,7 +284,13 @@ test('a concurrent corpus replay posts the same statuses as a serial one', async
     };
     const heads = ['/h1', '/h2', '/h3', '/h4'].map((t) => ({ verdict: { failing: [], reasons: [] }, key: t, transformer: t }));
     try {
-      const { summary } = await corpusCheck({ corpus: root, triage, here: '/x', log: () => {}, runCorpus, heads, concurrency });
+      const options = { corpus: root, triage, here: '/x', log: () => {}, runCorpus };
+      const summary = { status: 'checked', heads: [] };
+      if (split) {
+        const check = prepareCorpusCheck({ ...options, summary });
+        await check(heads.slice(0, 2), concurrency);
+        await check(heads.slice(2), concurrency);
+      } else Object.assign(summary, (await corpusCheck({ ...options, heads, concurrency })).summary);
       return { statuses: heads.map((h) => corpusStatus(h.verdict, summary.sites)), order: summary.heads.map((h) => h.pr), trunk: calls.filter((c) => c.startsWith('/trunk')).length, peak };
     } finally { fs.rmSync(root, { recursive: true, force: true }); }
   };
@@ -250,6 +300,7 @@ test('a concurrent corpus replay posts the same statuses as a serial one', async
   assert.deepEqual(concurrent.statuses, serial.statuses);
   assert.deepEqual(concurrent.order, serial.order);
   assert.equal(concurrent.trunk, 1);
+  assert.deepEqual(await run(2, true), concurrent, 'separate groups still share the trunk recheck');
   assert.deepEqual(serial.statuses.map((s) => s.state), ['failure', 'success', 'success', 'success']);
   assert.match(serial.statuses[3].description, /pre-existing on trunk: sdnunca/);
 });

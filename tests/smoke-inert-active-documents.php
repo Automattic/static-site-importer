@@ -38,6 +38,7 @@ require_once __DIR__ . '/fixtures/form-seeder-cli-stubs.php';
 require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-content-policy.php';
 require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-client-script-policy.php';
 require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-image-assets.php';
+require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-request-bundle.php';
 require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-site-plan-persistence.php';
 require_once dirname( __DIR__ ) . '/includes/integrations/jetpack/class-static-site-importer-provider-form-runtime.php';
 
@@ -301,6 +302,28 @@ $untouched  = Static_Site_Importer_Client_Script_Policy::apply(
 	$reader_for( array( 'pages/clean.html' => $clean_page ) )
 );
 $assert( isset( $untouched['artifact']['files'][0]['payload_reference'] ) && ! isset( $untouched['artifact']['files'][0]['content'] ), 'script-free-reference-backed-html-keeps-reference' );
+
+// 8. A captured frame document keeps its scripts only when Blocks Engine isolates it.
+$framed      = "<!doctype html>\r\n<script>window.count=100</script><p>\xE9</p>";
+$framed_hash = hash( 'sha256', $framed );
+$framed_path = 'website/embedded-documents/' . $framed_hash . '.html';
+$other_path  = 'website/embedded-documents/' . str_repeat( '0', 64 ) . '.html';
+$apply       = static fn( array $file ): array => Static_Site_Importer_Client_Script_Policy::apply( array( 'files' => array( $file ) ), array(), $reader_for( array( 'framed' => $framed ) ) );
+$contract    = 'Automattic\\BlocksEngine\\PhpTransformer\\Contract\\EmbeddedDocument';
+if ( ! class_exists( $contract ) ) {
+	$unsupported = $apply( array( 'path' => $framed_path, 'content' => $framed ) );
+	$assert( ! str_contains( $unsupported['artifact']['files'][0]['content'], '<script' ), 'frame-document-filtered-without-engine-isolation' );
+	eval( 'namespace Automattic\\BlocksEngine\\PhpTransformer\\Contract; final class EmbeddedDocument { public const TARGET_MIME = "text/plain"; }' );
+}
+$assert( ! Static_Site_Importer_Request_Bundle::is_read_source( substr( $framed_path, 8 ) ), 'frame-document-budgeted-as-opaque-media' );
+$assert( Static_Site_Importer_Request_Bundle::is_read_source( 'index.html' ), 'page-budgeted-as-a-read-source' );
+$inline = array( 'path' => $framed_path, 'content' => $framed );
+$kept   = $apply( $inline );
+$assert( array( $inline ) === $kept['artifact']['files'] && array() === $kept['report']['dropped'], 'frame-document-kept-byte-for-byte' );
+$backed = array( 'path' => $framed_path, 'payload_reference' => $reference( 'framed', $framed ) );
+$assert( array( $backed ) === $apply( $backed )['artifact']['files'], 'reference-backed-frame-document-kept' );
+$assert( ! str_contains( $apply( array( 'path' => $other_path, 'content' => $framed ) )['artifact']['files'][0]['content'], '<script' ), 'frame-document-with-wrong-hash-filtered' );
+$assert( ! str_contains( $apply( array( 'path' => 'website/' . $framed_hash . '.html', 'content' => $framed ) )['artifact']['files'][0]['content'], '<script' ), 'page-named-like-a-frame-document-filtered' );
 
 if ( array() !== $failures ) {
 	fwrite( STDERR, implode( "\n", array_map( static fn( string $label ): string => 'FAIL [' . $label . ']', $failures ) ) . "\n" );
