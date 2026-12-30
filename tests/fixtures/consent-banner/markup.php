@@ -14,7 +14,7 @@ require ABSPATH . WPINC . '/formatting.php';
 require ABSPATH . WPINC . '/functions.php';
 require ABSPATH . WPINC . '/kses.php';
 require_once dirname( __DIR__, 3 ) . '/includes/integrations/jetpack/module.php';
-$bytes = file_get_contents( __DIR__ . ( in_array( $argv[1] ?? '', array( 'card', 'controls' ), true ) ? '/' . $argv[1] . '.json' : ( isset( $argv[1] ) ? '/presentation.json' : '/consent-banner.json' ) ) );
+$bytes = file_get_contents( __DIR__ . ( in_array( $argv[1] ?? '', array( 'card', 'controls', 'capped' ), true ) ? '/' . $argv[1] . '.json' : ( isset( $argv[1] ) ? '/presentation.json' : '/consent-banner.json' ) ) );
 $artifact = array( 'files' => array( array( 'path' => 'website/consent-banner.json', 'content_base64' => base64_encode( $bytes ) ), array( 'path' => 'website/index.html', 'content' => '<h1>Example</h1>' ) ) );
 $args = array();
 Static_Site_Importer_Consent_Banner::extract( $artifact, $args );
@@ -88,7 +88,7 @@ if ( 'policy-link' === ( $argv[1] ?? '' ) ) {
 	echo Static_Site_Importer_Jetpack_Consent_Banner::markup( $fact ) . Static_Site_Importer_Jetpack_Consent_Banner::stylesheet( $fact );
 } elseif ( 'card' === ( $argv[1] ?? '' ) ) {
 	echo Static_Site_Importer_Jetpack_Consent_Banner::markup( $args['consent_banner'] ) . "\n---\n" . Static_Site_Importer_Jetpack_Consent_Banner::stylesheet( $args['consent_banner'] );
-} elseif ( 'controls' === ( $argv[1] ?? '' ) ) {
+} elseif ( in_array( $argv[1] ?? '', array( 'controls', 'capped' ), true ) ) {
 	$fact = $args['consent_banner'];
 	echo implode( "\n---\n", array( Static_Site_Importer_Jetpack_Consent_Banner::markup( $fact ), Static_Site_Importer_Jetpack_Consent_Banner::stylesheet( $fact ), "<?php\n" . Static_Site_Importer_Jetpack_Consent_Banner::bootstrap( '', $fact ) ) );
 } elseif ( 'modal' === ( $argv[1] ?? '' ) ) {
