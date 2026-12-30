@@ -57,19 +57,16 @@ test('copies visible at disjoint widths are one duplicate; copies visible togeth
   assert.deepEqual(duplicatedContent(cards, [{ width: 390, device: 'mobile', matches: [all] }]), { duplicates: [], unmeasured: [] });
 });
 
-test('a rendered count mismatch reports the affected key and device as unmeasured', () => {
+test('a rendered count mismatch lists the affected key and device without a gap in the check', () => {
   const copies = contentOccurrences(breakpointCopies);
   const [key] = repeatedKeys(copies);
   const result = duplicatedContent(copies, [
     { width: 390, device: 'mobile', matches: [{ ...key, visible: [true] }] },
     { width: 1440, device: 'desktop', matches: [{ ...key, visible: [true, false] }] },
   ]);
-  const [finding] = duplicatedContentFindings(result, '/');
-  assert.equal(finding.check, 'block_duplicated_content');
-  assert.equal(finding.measured, false);
-  assert.deepEqual(finding.evidence, { unmeasured: [
-    { ...key, saved_count: 2, mismatches: [{ width: 390, device: 'mobile', rendered_count: 1 }] },
-  ] });
+  assert.equal(result.duplicates.length, 0);
+  assert.deepEqual(result.unmeasured.map(({ mismatches }) => mismatches.map(({ device }) => device)), [['mobile']]);
+  assert.deepEqual(duplicatedContentFindings(result, '/'), [], 'one text that cannot be matched must not leave the site unmeasured');
 });
 
 test('a duplicate is one blocker per owner and route, linked to any source device document finding', () => {

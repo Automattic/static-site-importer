@@ -1884,8 +1884,9 @@ block path, visible widths, and visible devices. A copy marked `device-only`
 by capture (including through an ancestor) routes its duplicate to
 `data-liberation-agent`; otherwise the owner is `blocks-engine`. A route with
 a `source_device_documents` finding carries its signature as a cross-reference.
-Keys whose saved and rendered counts disagree are reported separately as
-unmeasured, with counts for the affected widths and devices.
+Keys whose saved and rendered counts disagree cannot be matched copy to copy.
+The check's coverage lists them as `not_judged`, with the counts for the
+affected widths and devices.
 
 `tabs_do_not_switch` (`captured-tabs.mjs`, a blocker) clicks the source's tabs
 on the imported page, because every other front-end comparison sees a page only
