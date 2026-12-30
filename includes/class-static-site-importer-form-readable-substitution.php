@@ -1391,7 +1391,7 @@ class Static_Site_Importer_Form_Readable_Substitution {
 				continue;
 			}
 			$styles  = $node['presentation']['styles'] ?? $node['layout'] ?? array();
-			$padding = array_intersect_key( $styles, array_flip( preg_grep( '/^padding(?:_|$)/', array_keys( $styles ) ) ) );
+			$padding = array_filter( $styles, static fn( string $property ): bool => 1 === preg_match( '/^padding(?:_|$)/', $property ), ARRAY_FILTER_USE_KEY );
 			if ( array() === $padding ) {
 				return array();
 			}

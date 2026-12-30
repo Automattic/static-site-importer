@@ -38,7 +38,7 @@ final class Static_Site_Importer_Jetpack_Form_Presentation {
 		if ( $fills ) {
 			$overlay['overlay'] = Static_Site_Importer_Form_Presentation_Overlay::with_rules( $overlay['overlay'], self::editor_fill_rules( $scope ), Static_Site_Importer_Form_Presentation_Overlay::SURFACE_EDITOR );
 		}
-		$overlay['css']     = $overlay['overlay']['css'];
+		$overlay['css'] = $overlay['overlay']['css'];
 		return $overlay;
 	}
 

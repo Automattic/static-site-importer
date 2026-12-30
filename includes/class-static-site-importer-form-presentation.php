@@ -385,12 +385,12 @@ final class Static_Site_Importer_Form_Presentation {
 	public static function fills_its_box( mixed $graph, string $id ): bool {
 		$facts = array();
 		foreach ( is_array( $graph ) ? $graph['nodes'] ?? array() : array() as $node ) {
-			if ( $id === ( $node['id'] ?? null ) ) {
+			if ( ( $node['id'] ?? null ) === $id ) {
 				$facts[] = $node['layout'] ?? array();
 			}
 		}
 		foreach ( is_array( $graph ) ? $graph['variants'] ?? array() : array() as $variant ) {
-			if ( $id === ( $variant['node'] ?? null ) ) {
+			if ( ( $variant['node'] ?? null ) === $id ) {
 				$facts[] = $variant['layout_patch'] ?? array();
 			}
 		}
