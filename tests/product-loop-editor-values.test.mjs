@@ -1,0 +1,71 @@
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import test from 'node:test';
+import { build } from 'esbuild';
+import { chromium } from 'playwright';
+
+// The block editor itself, around a stand-in for WooCommerce's product loop:
+// the first product's card holds the real blocks, the others preview them.
+const entry = `
+import * as element from '@wordpress/element';
+import * as data from '@wordpress/data';
+import * as hooks from '@wordpress/hooks';
+import * as blocks from '@wordpress/blocks';
+import * as blockEditor from '@wordpress/block-editor';
+import * as paragraph from '@wordpress/block-library/build-module/paragraph/index.mjs';
+const el = element.createElement;
+window.requests = [];
+window.wp = { element, data, hooks, blocks, blockEditor, apiFetch: ( { path, data } ) => {
+	window.requests.push( { path, items: data.items } );
+	return Promise.resolve( data.items.map( ( { product } ) => window.prices[ product ] === undefined ? null : '<p class="price wide" style="letter-spacing:2px" data-price>' + window.prices[ product ] + '</p>' ) );
+} };
+window.start = ( products, markup ) => {
+	const { useBlockProps, useInnerBlocksProps, BlockContextProvider, BlockEditorProvider, BlockList, __experimentalUseBlockPreview: usePreview, store } = blockEditor;
+	const Card = ( { blocks: list } ) => el( 'li', usePreview( { blocks: list } ) );
+	const Active = () => el( 'li', useInnerBlocksProps( {}, { __unstableDisableLayoutClassNames: true } ) );
+	blocks.registerBlockType( 'test/loop', { apiVersion: 3, title: 'Loop', category: 'text', attributes: {}, save: () => el( blockEditor.InnerBlocks.Content ), edit: ( { clientId } ) => {
+		const list = data.useSelect( ( select ) => select( store ).getBlocks( clientId ), [ clientId ] );
+		return el( 'ul', useBlockProps(), products.map( ( postId, i ) => el( BlockContextProvider, { key: postId, value: { postId, postType: 'product' } }, el( i ? Card : Active, { blocks: list } ) ) ) );
+	} } );
+	blocks.registerBlockType( paragraph.metadata, paragraph.settings );
+	element.createRoot( document.getElementById( 'root' ) ).render( el( BlockEditorProvider, { value: blocks.parse( markup ), settings: {}, useSubRegistry: false }, el( BlockList ) ) );
+};`;
+const script = execFileSync( 'php', [ '-r', 'define( "ABSPATH", __DIR__ . "/" ); function wp_json_encode( $value ) { return json_encode( $value ); } require "includes/integrations/woocommerce/class-static-site-importer-product-grid-runtime.php"; echo json_encode( array( Static_Site_Importer_Product_Grid_Runtime::SLOT_KEY, Static_Site_Importer_Product_Grid_Runtime::editor_script() ) );' ], { encoding: 'utf8' } );
+const [ slotKey, runtime ] = JSON.parse( script );
+const bundle = ( await build( { stdin: { contents: entry, resolveDir: process.cwd() }, bundle: true, write: false, format: 'iife', loader: { '.css': 'empty' }, define: { 'process.env.NODE_ENV': '"production"', 'globalThis.IS_GUTENBERG_PLUGIN': 'false', 'globalThis.IS_WORDPRESS_CORE': 'false', 'globalThis.SCRIPT_DEBUG': 'false' }, logLevel: 'error' } ) ).outputFiles[ 0 ].text;
+
+test( 'each card of an imported product loop shows its own product in the editor', async () => {
+	const slot = ( template ) => ( { metadata: { [ slotKey ]: { role: 'field', optional: false, values: [], ...( template ? { template: { product_id: 13, name: 'First', price: '30' } } : {} ) } } } );
+	const markup = `<!-- wp:test/loop --><!-- wp:paragraph ${ JSON.stringify( { className: 'price', ...slot( true ) } ) } --><p class="price">30</p><!-- /wp:paragraph --><!-- wp:paragraph --><p>each</p><!-- /wp:paragraph --><!-- /wp:test/loop -->`;
+	const browser = await chromium.launch( { headless: true } );
+	try {
+		const page = await browser.newPage();
+		const errors = [];
+		page.on( 'pageerror', ( error ) => errors.push( error.message ) );
+		await page.setContent( '<!doctype html><div id="root"></div>' );
+		await page.addScriptTag( { content: bundle } );
+		await page.addScriptTag( { content: runtime } );
+		// The site has no product 15 the user may read.
+		await page.evaluate( ( saved ) => { window.prices = { 12: '20', 14: '45,50' }; window.start( [ 13, 12, 14, 15 ], saved ); }, markup );
+		await page.waitForFunction( () => document.querySelectorAll( 'li' ).length === 4 );
+		const cards = () => page.locator( 'li' ).evaluateAll( ( items ) => items.map( ( item ) => [ ...item.querySelectorAll( 'p' ) ].map( ( text ) => text.textContent.trim() ) ) );
+		await page.waitForTimeout( 500 );
+		assert.deepEqual( await cards(), [ [ '30', 'each' ], [ '20', 'each' ], [ '45,50', 'each' ], [ '30', 'each' ] ] );
+		const requests = await page.evaluate( () => window.requests );
+		assert.deepEqual( requests.map( ( { path, items } ) => [ path, items.map( ( { product } ) => product ) ] ), [ [ '/static-site-importer/v1/item-slots', [ 12, 14, 15 ] ] ], 'one request, and none for the template product' );
+		assert.match( requests[ 0 ].items[ 0 ].block, new RegExp( `^<!-- wp:paragraph .*"${ slotKey }"[^]*<p class="price">30</p>` ) );
+		const second = page.locator( 'li' ).nth( 1 ).locator( 'p' ).first();
+		assert.deepEqual( await second.evaluate( ( node ) => [ node.classList.contains( 'wide' ), node.style.letterSpacing, node.hasAttribute( 'data-price' ), node.classList.contains( 'wp-block' ) ] ), [ true, '2px', true, true ], 'as the page prints it, and still a block' );
+		// An owner's edit of the template reaches the other cards.
+		await page.evaluate( () => {
+			const { select, dispatch } = window.wp.data, store = select( 'core/block-editor' );
+			window.prices = { 12: '21', 14: '46' };
+			dispatch( 'core/block-editor' ).updateBlockAttributes( store.getBlocks()[ 0 ].innerBlocks[ 0 ].clientId, { content: '30 net' } );
+		} );
+		await page.waitForTimeout( 500 );
+		assert.deepEqual( ( await cards() ).map( ( [ price ] ) => price ), [ '30 net', '21', '46', '30 net' ] );
+		assert.deepEqual( errors, [] );
+	} finally {
+		await browser.close();
+	}
+} );
