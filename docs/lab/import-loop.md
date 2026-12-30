@@ -1553,6 +1553,10 @@ route; the other pages keep their measurements. A reason must be
 a non-empty object of booleans, finite numbers or strings; a string reason is
 never earned. An applicable check with no findings can record `status: "measured"`.
 
+A page that lists posts as static cards is measured without the text it quotes
+from the posts it links to, so a card's column is never expected of a new page.
+Text of its own that wraps still counts.
+
 A check that throws while measuring gets one isolated retry after the other checks finish.
 Only the final attempt determines the findings and coverage. Retried findings carry both
 `attempts`, and `check_attempts` in `findings.json` and the scoreboard keeps the history
