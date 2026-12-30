@@ -295,6 +295,7 @@ final class Static_Site_Importer_Form_Field_Markup {
 			$options        = array();
 			$checked_labels = array();
 			$required       = false;
+			$enabled        = 0;
 			foreach ( $members as $control_index ) {
 				$control = $controls[ $control_index ] ?? null;
 				if ( ! is_array( $control ) || 'input' !== strtolower( trim( (string) ( $control['tag'] ?? '' ) ) ) || strtolower( trim( (string) ( $control['type'] ?? '' ) ) ) !== $choice_type || ( 'radio' === $choice_type && trim( (string) ( $control['name'] ?? '' ) ) !== $name ) ) {
@@ -310,6 +311,7 @@ final class Static_Site_Importer_Form_Field_Markup {
 					$checked_labels[] = $option;
 				}
 				$options[] = $option;
+				$enabled  += empty( $control['disabled'] ) ? 1 : 0;
 				$required  = $required || ! empty( $control['required'] ) || 'true' === strtolower( trim( (string) ( $control['aria-required'] ?? $control['aria_required'] ?? '' ) ) );
 			}
 			if ( ! $unambiguous_shape || ( 'radio' === $choice_type && '' === $name ) || ( ! $explicit_group && count( $all_radio_names[ $name ] ?? array() ) !== count( $members ) ) ) {
@@ -326,7 +328,7 @@ final class Static_Site_Importer_Form_Field_Markup {
 
 			$group_control = $first;
 			// The first option's label presentation does not name the group.
-			unset( $group_control['label_class'], $group_control['label_classes'], $group_control['label_marker'] );
+			unset( $group_control['label_class'], $group_control['label_classes'], $group_control['label_marker'], $group_control['disabled'], $group_control['required'] );
 			$group_control['text']    = $group_label;
 			$group_control['label']   = $group_label;
 			$group_control['options'] = $options;
@@ -335,7 +337,8 @@ final class Static_Site_Importer_Form_Field_Markup {
 			if ( 1 === count( $checked_labels ) ) {
 				$group_control['checked_option'] = $checked_labels[0];
 			}
-			if ( $required ) {
+			// No choice can answer a question whose choices are all disabled.
+			if ( $required && 0 < $enabled ) {
 				$group_control['required'] = true;
 			}
 			$result['groups'][ $members[0] ] = $group_control + array( 'radio_members' => $members );
@@ -534,7 +537,10 @@ final class Static_Site_Importer_Form_Field_Markup {
 		if ( '' !== $label && isset( $control['required_text'] ) && is_scalar( $control['label'] ?? null ) && 1 === preg_match( '/\s$/u', (string) $control['label'] ) ) {
 			$label = rtrim( $label ) . ' ';
 		}
-		if ( ! empty( $control['required'] ) || 'true' === strtolower( trim( (string) ( $control['aria-required'] ?? $control['aria_required'] ?? '' ) ) ) ) {
+		// Jetpack has no disabled state. The runtime reads this class and disables
+		// the rendered control, which a browser then neither checks nor sends.
+		$disabled_class = empty( $control['disabled'] ) ? '' : ' ' . Static_Site_Importer_Provider_Form_Runtime_V1::DISABLED_CLASS;
+		if ( '' === $disabled_class && ( ! empty( $control['required'] ) || 'true' === strtolower( trim( (string) ( $control['aria-required'] ?? $control['aria_required'] ?? '' ) ) ) ) ) {
 			$attrs['required'] = true;
 		}
 		if ( false === ( $control['required_indicator'] ?? null ) && '' === trim( (string) ( $control['required_text'] ?? '' ) ) ) {
@@ -664,7 +670,7 @@ final class Static_Site_Importer_Form_Field_Markup {
 						'isStandalone' => true,
 					),
 					self::required_marker_attrs( $control, $label, ! empty( $attrs['required'] ) ),
-					array( 'className' => trim( $control_class . ' ' . $label_class ) )
+					array( 'className' => trim( $control_class . ' ' . $label_class . $disabled_class ) )
 				) ),
 			);
 		} elseif ( '' !== $label ) {
@@ -748,7 +754,7 @@ final class Static_Site_Importer_Form_Field_Markup {
 			$source_id   = isset( $control['id'] ) && is_string( $control['id'] ) && 1 === preg_match( '/^[A-Za-z][A-Za-z0-9_-]*$/D', $control['id'] ) ? 'blocks-engine-editor-anchor-' . $control['id'] : '';
 			$width_count = $control['intrinsic_width_count'] ?? '';
 			$width_class = is_string( $width_count ) && preg_match( '/^[1-9][0-9]{0,8}$/D', $width_count ) ? 'ssi-intrinsic-width-' . $width_count : '';
-			$input_class = trim( $source_class . ' ' . $source_id . ' ' . $control_class . ( '' === $width_class ? '' : ' ' . $width_class ) );
+			$input_class = trim( $source_class . ' ' . $source_id . ' ' . $control_class . ( '' === $width_class ? '' : ' ' . $width_class ) . $disabled_class );
 			if ( '' !== $input_class ) {
 				$input_attrs['className'] = $input_class;
 			}

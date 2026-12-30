@@ -1256,6 +1256,9 @@ class Static_Site_Importer_Form_Seeder {
 			}
 			foreach ( $inner['innerBlocks'] as $position => &$option ) {
 				$option['attrs']['className'] = Static_Site_Importer_Form_Presentation_Descriptor::presentation_node_class( $state->scope, $members[ $position ], 'option' );
+				if ( ! empty( $state->controls[ $members[ $position ] ]['disabled'] ) ) {
+					$option['attrs']['className'] .= ' ' . Static_Site_Importer_Provider_Form_Runtime_V1::DISABLED_CLASS;
+				}
 			}
 			unset( $option );
 			$state->radio_option_groups[] = array(
