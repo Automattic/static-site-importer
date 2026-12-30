@@ -17,6 +17,50 @@ final class Static_Site_Importer_Product_Layout {
 	/** Fields each drawing of the page needs before other products can use it. */
 	private const FRAME_FIELDS = array( 'core/post-title', 'woocommerce/product-price', 'woocommerce/product-image-gallery', 'woocommerce/add-to-cart-form' );
 
+	/**
+	 * Give a captured product page the place where WooCommerce answers a
+	 * purchase: without it, "Add to cart" adds the product and says nothing.
+	 * WooCommerce prints a message once, so one block above everything a screen
+	 * size draws on its own serves them all: at the top of the page's main
+	 * region, or else of the block that holds every purchase form.
+	 */
+	public static function with_store_notices( string $markup ): string {
+		if ( ! str_contains( $markup, 'wp:woocommerce/add-to-cart-form' ) || str_contains( $markup, 'wp:woocommerce/store-notices' ) ) {
+			return $markup;
+		}
+		return serialize_blocks( self::place_store_notices( parse_blocks( $markup ) ) );
+	}
+
+	private static function place_store_notices( array $blocks ): array {
+		$notices = parse_blocks( '<!-- wp:woocommerce/store-notices /-->' )[0];
+		$forms   = array();
+		foreach ( $blocks as $index => $block ) {
+			if ( self::count_field( array( $block ), 'woocommerce/add-to-cart-form' ) ) {
+				$forms[] = $index;
+			}
+		}
+		$block = $blocks[ $forms[0] ];
+		// A bound form is recorded with the product block around it: keep both as they are.
+		if ( 1 < count( $forms ) || in_array( $block['blockName'], array( 'woocommerce/single-product', 'woocommerce/add-to-cart-form' ), true ) ) {
+			array_splice( $blocks, $forms[0], 0, array( $notices ) );
+			return $blocks;
+		}
+		$placed = 'main' === ( $block['attrs']['tagName'] ?? '' ) ? array_merge( array( $notices ), $block['innerBlocks'] ) : self::place_store_notices( $block['innerBlocks'] );
+		// One child more than before: its slot goes where the child did.
+		$at    = 0;
+		$count = count( $block['innerBlocks'] );
+		while ( $at < $count && $placed[ $at ] === $block['innerBlocks'][ $at ] ) {
+			++$at;
+		}
+		if ( count( $placed ) > $count ) {
+			$slots = array_keys( $block['innerContent'], null, true );
+			array_splice( $block['innerContent'], $slots[ $at ], 0, array( null ) );
+		}
+		$block['innerBlocks']   = $placed;
+		$blocks[ $forms[0] ]    = $block;
+		return $blocks;
+	}
+
 	/** Captured breadcrumb labels resolve by route. Only the remaining document is shared. */
 	public static function without_trail( string $markup ): string {
 		return preg_replace_callback(
