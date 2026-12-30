@@ -633,7 +633,7 @@ final class Static_Site_Importer_Public_Error_Projection {
 	 * Redact free text into a bounded single-line detail: URLs, absolute
 	 * filesystem paths, and credential-shaped values never leave this boundary.
 	 */
-	private static function project_public_detail( $value, int $bytes = self::FAILURE_DIAGNOSTIC_MAX_BYTES ): string {
+	public static function project_public_detail( $value, int $bytes = self::FAILURE_DIAGNOSTIC_MAX_BYTES ): string {
 		if ( ! is_scalar( $value ) || is_bool( $value ) ) {
 			return '';
 		}

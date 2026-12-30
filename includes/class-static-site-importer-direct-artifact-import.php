@@ -417,6 +417,7 @@ final class Static_Site_Importer_Direct_Artifact_Import {
 			return new WP_Error( 'static_site_importer_direct_artifact_worker_pages_invalid', 'The compile worker page shard is not part of the retained run.' );
 		}
 
+		$plan = null;
 		try {
 			$shared_state = self::read_checkpoint( $workspace, $run, $run['refs']['shared'], 'shared' );
 			if ( is_wp_error( $shared_state ) ) {
@@ -430,6 +431,7 @@ final class Static_Site_Importer_Direct_Artifact_Import {
 			}
 			$published = 0;
 			foreach ( $page_ids as $page_id ) {
+				$plan     = null;
 				$existing = self::existing_checkpoint_ref( $workspace, $run, self::page_file( 'receipts', $page_id ), 'receipt' );
 				if ( is_wp_error( $existing ) ) {
 					return $existing;
@@ -438,15 +440,15 @@ final class Static_Site_Importer_Direct_Artifact_Import {
 				if ( is_wp_error( $page_state ) ) {
 					return $page_state;
 				}
+				$plan = $page_state['plan'];
 				if ( ! empty( $existing ) ) {
 					$receipt_state = self::read_checkpoint( $workspace, $run, $existing, 'receipt' );
-					$valid         = is_wp_error( $receipt_state ) ? $receipt_state : self::validate_receipt( $receipt_state['receipt'], $page_state['plan'], $shared );
+					$valid         = is_wp_error( $receipt_state ) ? $receipt_state : self::validate_receipt( $receipt_state['receipt'], $plan, $shared );
 					if ( is_wp_error( $valid ) ) {
 						return $valid;
 					}
 					continue;
 				}
-				$plan          = $page_state['plan'];
 				$worker_reader = self::payload_reader( $workspace );
 				$journals      = self::chrome_journals( $workspace );
 				$cpu_start     = self::cpu_clock_us();
@@ -481,8 +483,25 @@ final class Static_Site_Importer_Direct_Artifact_Import {
 				'peak_memory_bytes' => memory_get_peak_usage( true ),
 			);
 		} catch ( Throwable $error ) {
-			return new WP_Error( 'static_site_importer_direct_artifact_worker_failed', $error->getMessage() );
+			return new WP_Error( 'static_site_importer_direct_artifact_worker_failed', self::compile_exception_message( $error, $plan ) );
 		}
+	}
+
+	/** Keep context ahead of the message for the worker stderr tail and public failure limits. */
+	private static function compile_exception_message( Throwable $error, ?array $plan ): string {
+		$paths = array();
+		foreach ( $plan['artifact']['files'] ?? array() as $file ) {
+			if ( 'html' === ( $file['kind'] ?? '' ) ) {
+				$paths[] = $file['path'];
+			}
+		}
+		$page = Static_Site_Importer_Public_Error_Projection::project_public_detail( empty( $paths ) ? ( $plan['page_id'] ?? '' ) : implode( ', ', $paths ) );
+		// For PHP exceptions (e.g. JsonException), getFile/getLine name the PHP call site.
+		$class    = explode( "\0", get_class( $error ), 2 )[0];
+		$file     = basename( str_replace( '\\', '/', $error->getFile() ) );
+		$location = sprintf( '%s at %s:%d', $class, $file, $error->getLine() );
+		$message  = Static_Site_Importer_Public_Error_Projection::project_public_detail( $error->getMessage() );
+		return ( '' === $page ? $location : $location . ' compiling ' . $page ) . ': ' . $message;
 	}
 
 	/** Continue the phase machine until its server-owned work boundary. */
@@ -905,8 +924,13 @@ final class Static_Site_Importer_Direct_Artifact_Import {
 						$batch    = array();
 						$page_cpu = array();
 						foreach ( $plans as $page_id => $plan ) {
-							$cpu_start            = self::cpu_clock_us();
-							$compiled_page        = call_user_func( $compile_pages, $shared, array( $plan ), $payload_reader, $chrome_journals );
+							$cpu_start = self::cpu_clock_us();
+							try {
+								$compiled_page = call_user_func( $compile_pages, $shared, array( $plan ), $payload_reader, $chrome_journals );
+							} catch ( Throwable $error ) {
+								$failure = new WP_Error( 'static_site_importer_direct_artifact_phase_failed', self::compile_exception_message( $error, $plan ) );
+								return self::fail( $workspace, $run, 'compile_pages', $failure, array( $page_id ) );
+							}
 							$page_cpu[ $page_id ] = self::cpu_elapsed_ms( $cpu_start, self::cpu_clock_us() );
 							if ( ! is_array( $compiled_page ) || array( $page_id ) !== array_keys( $compiled_page ) ) {
 								return self::fail( $workspace, $run, 'compile_pages', new WP_Error( 'static_site_importer_direct_artifact_receipt_set_mismatch', 'Blocks Engine did not return the exact requested compiled page receipt.' ), $batch_ids );
