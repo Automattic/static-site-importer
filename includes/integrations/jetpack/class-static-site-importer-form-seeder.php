@@ -511,9 +511,8 @@ class Static_Site_Importer_Form_Seeder {
 			$choices['control_containers']
 		);
 		// Native radio groups paint their options, and their row lays out the option list.
-		$radios                          = self::radio_group_presentation( $state );
-		$state->presentation_descriptors = array_replace( $state->presentation_descriptors, $radios['descriptors'] );
-
+		$radios                                  = self::radio_group_presentation( $state );
+		$state->presentation_descriptors         = array_replace( $state->presentation_descriptors, $radios['descriptors'] );
 		$presentation_form['presentation_graph'] = self::with_option_boxes( $presentation_form['presentation_graph'], array_merge( array(), ...array_column( $state->radio_option_groups, 'controls' ) ) );
 		$presentation_form['presentation_graph']['controls']           = array_merge(
 			array_values( array_filter( $presentation_form['presentation_graph']['controls'], static fn( array $control ): bool => ! isset( $radios['descriptors'][ $control['index'] ] ) ) ),
