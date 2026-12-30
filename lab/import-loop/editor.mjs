@@ -265,6 +265,42 @@ export async function replaceImage(page, { image, looped = false }, base, frontP
   const copies = (paths) => paths.filter((shown) => shown === path).length;
   if (!path || copies(await frontPaths()) <= copies(before)) throw new Error('Replacement image absent from frontend');
 }
+// Runs on the front end: the probed blocks that do not show the text colour,
+// font size and top padding they were given. Text inside the block that has a
+// colour setting of its own keeps it. Text only a screen reader gets (a 1px
+// clipped box, such as WordPress's `.screen-reader-text`) shows no colour.
+export function ignoredStyleControls(picked) {
+  const unseen = (node, root) => {
+    for (let n = node; n && n !== root; n = n.parentElement) {
+      const { position, overflowX, overflowY } = getComputedStyle(n);
+      if (['absolute', 'fixed'].includes(position) && overflowX !== 'visible' && overflowY !== 'visible' && n.offsetWidth <= 1 && n.offsetHeight <= 1) return true;
+    }
+    return false;
+  };
+  return picked.map((p) => {
+    const rgb = (c) => { const m = c.match(/color\(srgb ([\d.]+) ([\d.]+) ([\d.]+)/); return m ? `rgb(${m.slice(1, 4).map((v) => Math.round(v * 255)).join(', ')})` : c.replace(/rgba\((\d+), (\d+), (\d+), 1\)/, 'rgb($1, $2, $3)'); };
+    // Find the block by the color it was given, as written or as a
+    // script reserializes it (el.style rewrites hex as rgb()).
+    const el = [...document.querySelectorAll('[style]')].find((n) => { const style = n.getAttribute('style').toLowerCase(); return style.includes(p.color) || style.includes(p.rgb); });
+    if (!el) return { ...p, missing: ['rendered'] };
+    const cs = getComputedStyle(el);
+    const missing = [];
+    if (rgb(cs.color) !== p.rgb) missing.push(`color ${cs.color}`);
+    if (cs.fontSize !== '37px') missing.push(`font-size ${cs.fontSize}`);
+    if (cs.paddingTop !== '23px') missing.push(`padding-top ${cs.paddingTop}`);
+    const owned = (n) => /\bhas-[\w-]*color\b/.test(n.className || '') || /(^|;)\s*color\s*:/i.test(n.getAttribute('style') || '');
+    const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+    for (let t = walker.nextNode(); t; t = walker.nextNode()) {
+      const host = t.parentElement;
+      if (!t.textContent.trim() || !host.getClientRects().length || unseen(host, el)) continue;
+      let own = false;
+      for (let n = host; n && n !== el; n = n.parentElement) if (owned(n)) { own = true; break; }
+      if (!own && rgb(getComputedStyle(host).color) !== p.rgb) { missing.push(`text color ${getComputedStyle(host).color} on <${host.tagName.toLowerCase()} class="${host.className}">`); break; }
+    }
+    return missing.length ? { ...p, missing } : null;
+  }).filter(Boolean);
+}
+
 // Blocks of each probed type (heading, paragraph, button, group) whose style controls are set.
 const BLOCK_CONTROL_PROBES = 3;
 // Blocks whose inner blocks are another entity's (a template part, a synced
@@ -737,28 +773,7 @@ export async function editorPages(wpUrl, site, wpCli, report = () => {}, cells, 
           const front = await browser.newPage({ viewport: { width: 1440, height: 900 } });
           try {
             await loadFront(front, url);
-            const failing = await front.evaluate((picked) => picked.map((p) => {
-              const rgb = (c) => { const m = c.match(/color\(srgb ([\d.]+) ([\d.]+) ([\d.]+)/); return m ? `rgb(${m.slice(1, 4).map((v) => Math.round(v * 255)).join(', ')})` : c.replace(/rgba\((\d+), (\d+), (\d+), 1\)/, 'rgb($1, $2, $3)'); };
-              // Find the block by the color it was given, as written or as a
-              // script reserializes it (el.style rewrites hex as rgb()).
-              const el = [...document.querySelectorAll('[style]')].find((n) => { const style = n.getAttribute('style').toLowerCase(); return style.includes(p.color) || style.includes(p.rgb); });
-              if (!el) return { ...p, missing: ['rendered'] };
-              const cs = getComputedStyle(el);
-              const missing = [];
-              if (rgb(cs.color) !== p.rgb) missing.push(`color ${cs.color}`);
-              if (cs.fontSize !== '37px') missing.push(`font-size ${cs.fontSize}`);
-              if (cs.paddingTop !== '23px') missing.push(`padding-top ${cs.paddingTop}`);
-              const owned = (n) => /\bhas-[\w-]*color\b/.test(n.className || '') || /(^|;)\s*color\s*:/i.test(n.getAttribute('style') || '');
-              const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
-              for (let t = walker.nextNode(); t; t = walker.nextNode()) {
-                const host = t.parentElement;
-                if (!t.textContent.trim() || !host.getClientRects().length) continue;
-                let own = false;
-                for (let n = host; n && n !== el; n = n.parentElement) if (owned(n)) { own = true; break; }
-                if (!own && rgb(getComputedStyle(host).color) !== p.rgb) { missing.push(`text color ${getComputedStyle(host).color} on <${host.tagName.toLowerCase()} class="${host.className}">`); break; }
-              }
-              return missing.length ? { ...p, missing } : null;
-            }).filter(Boolean), picked);
+            const failing = await front.evaluate(ignoredStyleControls, picked);
             if (failing.length) throw Object.assign(new Error(`${failing.length} of ${picked.length} blocks ignore their own style controls`), { evidence: { count: failing.length, probed: picked.length, failing: failing.map(({ name, className, missing }) => ({ name, className, missing })) } });
           } finally { await front.close(); }
         });
