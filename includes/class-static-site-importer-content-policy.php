@@ -154,8 +154,9 @@ final class Static_Site_Importer_Content_Policy {
 	 *   not static content either: it has no page content until a browser
 	 *   runs its scripts;
 	 * - the entrypoint (the declared one, or a root index/default/home
-	 *   document) and the root `_redirects` manifest fail closed, because
-	 *   the site cannot be imported without them.
+	 *   document; only the HTML one when there is one) and the root
+	 *   `_redirects` manifest fail closed, because the site cannot be
+	 *   imported without them.
 	 *
 	 * Every file admitted here may be published on the site origin, so no
 	 * admitted file is an active document: an SVG is replaced by its inert
@@ -174,14 +175,9 @@ final class Static_Site_Importer_Content_Policy {
 			return new WP_Error( 'static_site_importer_artifact_files_invalid', 'Website artifacts must declare files as an array.' );
 		}
 		$entrypoint     = is_scalar( $artifact['entrypoint'] ?? null ) ? (string) $artifact['entrypoint'] : '';
-		$has_html_entry = false;
-		foreach ( $files as $file ) {
-			$path = is_array( $file ) && is_scalar( $file['path'] ?? null ) ? (string) $file['path'] : '';
-			if ( in_array( strtolower( pathinfo( $path, PATHINFO_EXTENSION ) ), array( 'html', 'htm' ), true ) && self::fails_closed( $path, $entrypoint ) ) {
-				$has_html_entry = true;
-				break;
-			}
-		}
+		$paths          = array_map( static fn( mixed $file ): string => is_array( $file ) && is_scalar( $file['path'] ?? null ) ? (string) $file['path'] : '', $files );
+		$has_html_home  = self::has_html_home( $paths );
+		$has_html_entry = $has_html_home || ( self::is_html_path( $entrypoint ) && in_array( self::site_path( $entrypoint ), array_map( self::site_path( ... ), $paths ), true ) );
 
 		$admitted         = array();
 		$findings         = array();
@@ -223,7 +219,7 @@ final class Static_Site_Importer_Content_Policy {
 			if ( null !== $format && ! self::has_server_page_extension( $path ) && ! Static_Site_Importer_Runtime_Capabilities::supports_source_format( $format ) ) {
 				// Unsupported source twins are optional when HTML supplies the entry
 				// document. An explicitly declared unsupported entry still fails.
-				if ( self::fails_closed( $path, $entrypoint ) && ( ! $has_html_entry || ( '' !== $entrypoint && self::site_path( $entrypoint ) === self::site_path( $path ) ) ) ) {
+				if ( self::fails_closed( $path, $entrypoint, $has_html_entry ) ) {
 					return new WP_Error(
 						'static_site_importer_source_format_unsupported',
 						sprintf( 'The current runtime does not include the %s conversion capability required by %s.', $format, $path ),
@@ -240,7 +236,7 @@ final class Static_Site_Importer_Content_Policy {
 			$sanitized = null;
 			$reason    = self::exclusion_reason( $file, $path, $payload_reader, $retain_text_payload, Static_Site_Importer_Request_Bundle::is_declared_report( $path, $reports ), $metrics, $sanitized );
 			if ( $reason instanceof WP_Error ) {
-				if ( $preview_path === $path && ! self::fails_closed( $path, $entrypoint ) && in_array( $reason->get_error_code(), array( 'static_site_importer_payload_reader_missing', 'static_site_importer_payload_reference_unavailable' ), true ) ) {
+				if ( $preview_path === $path && ! self::fails_closed( $path, $entrypoint, $has_html_home ) && in_array( $reason->get_error_code(), array( 'static_site_importer_payload_reader_missing', 'static_site_importer_payload_reference_unavailable' ), true ) ) {
 					// Preserve the optional preview diagnostic without passing unchecked bytes downstream.
 					$preview_evidence = Static_Site_Importer_Theme_Screenshot::unavailable_reference_evidence( $path );
 					continue;
@@ -257,7 +253,7 @@ final class Static_Site_Importer_Content_Policy {
 				$admitted[] = $file;
 				continue;
 			}
-			if ( self::fails_closed( $path, $entrypoint ) && self::APP_SHELL === $reason ) {
+			if ( self::fails_closed( $path, $entrypoint, $has_html_home ) && self::APP_SHELL === $reason ) {
 				return new WP_Error(
 					'static_site_importer_client_rendered_app_shell',
 					sprintf( '%s only mounts a JavaScript app, so it has no page content until a browser runs its scripts. Send it as HTML that contains the page content: prerender it to static HTML, or write it as plain HTML.', $path ),
@@ -267,7 +263,7 @@ final class Static_Site_Importer_Content_Policy {
 					)
 				);
 			}
-			if ( self::fails_closed( $path, $entrypoint ) ) {
+			if ( self::fails_closed( $path, $entrypoint, $has_html_home ) ) {
 				return new WP_Error(
 					'static_site_importer_executable_source_rejected',
 					sprintf( 'Untrusted artifact file %s is not static content, and the site cannot be imported without it.', $path ),
@@ -309,15 +305,31 @@ final class Static_Site_Importer_Content_Policy {
 	}
 
 	/**
+	 * Whether the site root has an HTML home page (index, default or home).
+	 *
+	 * @param array<int|string,string> $paths Artifact paths.
+	 */
+	public static function has_html_home( array $paths ): bool {
+		foreach ( $paths as $path ) {
+			if ( self::is_html_path( $path ) && self::fails_closed( $path ) ) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/**
 	 * Whether a file that is not static content fails the whole import.
 	 *
 	 * Only the entrypoint and the root redirects manifest do: every other file
-	 * is left out with a finding.
+	 * is left out with a finding. A root `index.xml` feed or `index.php` beside
+	 * an HTML home page only shares its name, so it is left out too.
 	 *
-	 * @param string $path       Artifact path.
-	 * @param string $entrypoint Declared artifact entrypoint, or '' when none is known yet.
+	 * @param string $path          Artifact path.
+	 * @param string $entrypoint    Declared artifact entrypoint, or '' when none is known yet.
+	 * @param bool   $has_html_home Whether HTML supplies the home page (has_html_home()).
 	 */
-	public static function fails_closed( string $path, string $entrypoint = '' ): bool {
+	public static function fails_closed( string $path, string $entrypoint = '', bool $has_html_home = false ): bool {
 		if ( self::is_redirects_manifest_path( $path ) ) {
 			return true;
 		}
@@ -325,8 +337,16 @@ final class Static_Site_Importer_Content_Policy {
 		if ( '' !== $entrypoint && self::site_path( $entrypoint ) === $site_path ) {
 			return true;
 		}
+		if ( $has_html_home && ! self::is_html_path( $path ) ) {
+			return false;
+		}
 
 		return ! str_contains( $site_path, '/' ) && in_array( strtolower( pathinfo( $site_path, PATHINFO_FILENAME ) ), self::ENTRY_DOCUMENT_NAMES, true );
+	}
+
+	/** Whether a path names an HTML document. */
+	private static function is_html_path( string $path ): bool {
+		return in_array( strtolower( pathinfo( $path, PATHINFO_EXTENSION ) ), array( 'html', 'htm' ), true );
 	}
 
 	/**

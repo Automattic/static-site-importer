@@ -286,24 +286,12 @@ final class Static_Site_Importer_Site_Plan_Preparation {
 			// Before entity bindings: they pair each template's serializations block by block.
 			$resolved = Static_Site_Importer_Footer_Overlay_Order::apply( $resolved );
 
-			$consent_stylesheet = Static_Site_Importer_Entity_Materializer_Registry::operation( 'consent_banner_stylesheet' );
-			$consent_css        = null !== $consent_stylesheet ? $consent_stylesheet( '', $args['consent_banner'] ?? array() ) : '';
-			if ( '' !== $consent_css ) {
-				foreach ( $resolved['writes'] as &$write ) {
-					if ( in_array( $write['target_path'] ?? '', array( 'style.css', 'assets/css/editor-style.css' ), true ) ) {
-						$data = (string) ( $write['payload']['data'] ?? '' );
-						if ( 'base64' === ( $write['payload']['encoding'] ?? '' ) ) {
-							$data = (string) base64_decode( $data, true ); // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_decode -- Declared stylesheet payload.
-						}
-						$write['payload']      = array(
-							'encoding' => 'utf8',
-							'data'     => $data . $consent_css,
-						);
-						$write['payload_hash'] = hash( 'sha256', $data . $consent_css );
-					}
-				}
-				unset( $write );
-			}
+			$consent_fact = $args['consent_banner'] ?? array();
+			$consent_css  = Static_Site_Importer_Entity_Materializer_Registry::filter( 'consent_banner_stylesheet', '', $consent_fact );
+			$consent_php  = Static_Site_Importer_Entity_Materializer_Registry::filter( 'consent_banner_bootstrap', '', $consent_fact );
+			$resolved     = self::with_appended_payload( $resolved, array( 'style.css', 'assets/css/editor-style.css' ), $consent_css );
+			$resolved     = self::with_appended_payload( $resolved, array( 'functions.php' ), $consent_php );
+
 			$state['base_resolved']                     = $resolved;
 			$state['prepared_resolved_projection_hash'] = self::prepared_resolved_projection_hash( $resolved );
 			$state['resolved']                          = $resolved;
@@ -365,6 +353,29 @@ final class Static_Site_Importer_Site_Plan_Preparation {
 			return true;
 		}
 		return ( Static_Site_Importer_Content_Policy::is_static_path( $target ) || str_ends_with( $target, '.bin' ) ) && ! preg_match( '/\.(?:php\d*|phtml|phar)\./i', basename( $target ) );
+	}
+
+	/** Append generated text to the theme files the plan already writes. */
+	private static function with_appended_payload( array $resolved, array $targets, string $append ): array {
+		if ( '' === $append ) {
+			return $resolved;
+		}
+		foreach ( $resolved['writes'] as &$write ) {
+			if ( ! in_array( $write['target_path'] ?? '', $targets, true ) ) {
+				continue;
+			}
+			$data = (string) ( $write['payload']['data'] ?? '' );
+			if ( 'base64' === ( $write['payload']['encoding'] ?? '' ) ) {
+				$data = (string) base64_decode( $data, true ); // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_decode -- Declared theme file payload.
+			}
+			$write['payload']      = array(
+				'encoding' => 'utf8',
+				'data'     => $data . $append,
+			);
+			$write['payload_hash'] = hash( 'sha256', $data . $append );
+		}
+		unset( $write );
+		return $resolved;
 	}
 
 	/** Add the importer-owned report targets before canonical destination preflight. */
