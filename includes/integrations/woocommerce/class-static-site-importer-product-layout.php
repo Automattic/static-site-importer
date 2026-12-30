@@ -33,6 +33,7 @@ final class Static_Site_Importer_Product_Layout {
 
 	private static function place_store_notices( array $blocks ): array {
 		$notices = parse_blocks( '<!-- wp:woocommerce/store-notices /-->' )[0];
+		$blocks  = array_values( $blocks );
 		$forms   = array();
 		foreach ( $blocks as $index => $block ) {
 			if ( self::count_field( array( $block ), 'woocommerce/add-to-cart-form' ) ) {
@@ -56,8 +57,8 @@ final class Static_Site_Importer_Product_Layout {
 			$slots = array_keys( $block['innerContent'], null, true );
 			array_splice( $block['innerContent'], $slots[ $at ], 0, array( null ) );
 		}
-		$block['innerBlocks']   = $placed;
-		$blocks[ $forms[0] ]    = $block;
+		$block['innerBlocks'] = $placed;
+		$blocks[ $forms[0] ]  = $block;
 		return $blocks;
 	}
 
