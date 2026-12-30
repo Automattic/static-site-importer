@@ -38,9 +38,9 @@ jobs:
     env:
       NODE_VERSION: '24'
       PHP_VERSION: '8.3'
-      HOMEBOY_VERSION: v0.454.3
-      HOMEBOY_SHA256: 66602c37885bd76824066ee33cd8d5393f8620429a6619af17082ee60c6dc784
-      HOMEBOY_EXTENSIONS_REF: 7c3784ac6818a554ecabef7704504cbce7490564
+      HOMEBOY_VERSION: v0.575.25
+      HOMEBOY_SHA256: 968a4b021c999d5067ec2e7e5205ab389b0e527731de9f9f62c0110fc83f718c
+      HOMEBOY_EXTENSIONS_REF: b63623e9fc579a5076dd429a82cfc890bb3134e8
       WP_CODEBOX_VERSION: v0.33.2
       WP_CODEBOX_WORKSPACE_ASSET: wp-codebox-workspace-0.33.2.tgz
       WP_CODEBOX_SHA256: 244674ee07718768a6710f31ba36489fac1157fb1991afa405723e4b581860df
@@ -205,13 +205,13 @@ jobs:
             --visual-parity-max-vertical-shift 0 \
             --visual-parity-max-horizontal-shift 0 \
             --run-id "$RUN_ID" \
-            --output "$ARTIFACT_ROOT/homeboy-bench-result.json" \
+            --output "$ARTIFACT_ROOT/homeboy-workload-result.json" \
             --shared-state "$RUN_DIR/homeboy-shared-state" \
             --artifact-root "$ARTIFACT_ROOT" | tee "$ARTIFACT_ROOT/operator-output.log"
           matrix_status=${PIPESTATUS[0]}
           # wp-codebox writes the full failure envelope (including the cause
           # behind a runtime-creation failure) to its own output file under
-          # the Homeboy run directory; the bench result only keeps a stderr tail.
+          # the Homeboy run directory; the workload result only keeps a stderr tail.
           mkdir -p "$ARTIFACT_ROOT/wp-codebox-output"
           find "$HOME" "$RUNNER_TEMP" -name 'wp-codebox-output-*.json' -type f -not -path "$ARTIFACT_ROOT/*" \
             -exec cp {} "$ARTIFACT_ROOT/wp-codebox-output/" \; 2>/dev/null || true
@@ -224,6 +224,8 @@ jobs:
           STATIC_SITE_IMPORTER_SHA: ${{ inputs.static-site-importer-sha }}
           BLOCKS_ENGINE_SHA: ${{ inputs.blocks-engine-sha }}
         run: |
+          test "$MATRIX_STATUS" -eq 0
+          "$HOMEBOY_BIN" --placement local runs artifacts "$RUN_ID" --output "$ARTIFACT_ROOT/homeboy-run-artifacts.json" > /dev/null
           mapfile -t matrix_results < <(find "$ARTIFACT_ROOT" -name '*static-site-fixture-matrix-result.json' -type f)
           mapfile -t registries < <(find "$ARTIFACT_ROOT" -name '*gutenberg-incompatibility-registry.json' -type f)
           test "${#matrix_results[@]}" -eq 1
@@ -243,7 +245,6 @@ jobs:
             --artifact-url "https://github.com/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}#artifacts" \
             --output "$ARTIFACT_ROOT/solved-site-promotion-receipt.json" \
             --manifest-output "$ARTIFACT_ROOT/solved-site-artifact-manifest.json"
-          test "$MATRIX_STATUS" -eq 0
 
       - name: Upload promotion evidence
         if: always()
