@@ -1259,7 +1259,7 @@ class Static_Site_Importer_Form_Seeder {
 				if ( ! empty( $state->controls[ $members[ $position ] ]['disabled'] ) ) {
 					$option['attrs']['className'] .= ' ' . Static_Site_Importer_Provider_Form_Runtime_V1::DISABLED_CLASS;
 				}
-				$option['attrs']              = self::with_native_caption_color( $state, $members[ $position ], $state->form['controls'][ $members[ $position ] ] ?? array(), $option['attrs'] );
+				$option['attrs'] = self::with_native_caption_color( $state, $members[ $position ], $state->form['controls'][ $members[ $position ] ] ?? array(), $option['attrs'] );
 			}
 			unset( $option );
 			$state->radio_option_groups[] = array(
