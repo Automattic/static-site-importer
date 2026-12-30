@@ -569,7 +569,9 @@ class Static_Site_Importer_Client_Script_Policy {
 			return $html;
 		}
 		$rest = (string) preg_replace( '~\sclass\s*=\s*(?:"[^"]*"|\'[^\']*\'|[^\s"\'>]+)~i', '', $root[1][0], 1 );
-		$tag  = '<' . $tag_name . ' class="' . htmlspecialchars( trim( $own . ' ' . implode( ' ', $added ) ), ENT_QUOTES, 'UTF-8' ) . '"' . $rest . '>';
+		// Blocks Engine reads which classes of the document root only this script set.
+		$named = 'html' === $tag_name ? ' ' . Static_Site_Importer_Capture_Evidence::SCRIPT_CLASS . '="' . htmlspecialchars( implode( ' ', $added ), ENT_QUOTES, 'UTF-8' ) . '"' : '';
+		$tag   = '<' . $tag_name . ' class="' . htmlspecialchars( trim( $own . ' ' . implode( ' ', $added ) ), ENT_QUOTES, 'UTF-8' ) . '"' . $named . $rest . '>';
 		return substr_replace( $html, $tag, $root[0][1], strlen( $root[0][0] ) );
 	}
 
