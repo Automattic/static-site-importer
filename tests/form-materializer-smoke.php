@@ -155,7 +155,7 @@ foreach ( $radio_groups as $case => $group ) {
 	}
 	$checks[ $case . ' radio group maps to one radio field' ] = 'mapped' === $radio['status'] && 1 === count( $fields );
 	$checks[ $case . ' radio field carries one option per input' ] = $expected_options === ( $fields[0]['attrs']['options'] ?? null ) && $expected_options === array_map( static fn( array $option ): string => (string) ( $option['attrs']['label'] ?? '' ), $fields[0]['innerBlocks'][1]['innerBlocks'] ?? array() );
-	$checks[ $case . ' radio options carry the saved block class' ] = "\n<ul class=\"wp-block-jetpack-options\">" === ( $fields[0]['innerBlocks'][1]['innerContent'][0] ?? null );
+	$checks[ $case . ' radio options carry the saved block class' ] = 1 === preg_match( '/^\n<ul class="wp-block-jetpack-options(?: ssi-form__[a-z0-9_-]+)?">$/D', $fields[0]['innerBlocks'][1]['innerContent'][0] ?? '' );
 	$checks[ $case . ' radio field is named by the group label' ] = array( 'label' => $expected_label ) === ( $fields[0]['innerBlocks'][0]['attrs'] ?? null );
 }
 

@@ -705,9 +705,10 @@ class Static_Site_Importer_Form_Presentation_Overlay {
 					$pass['losses'][] = self::presentation_loss( 'control_container_unsupported', is_int( $index ) ? $index : 0, 'control_container' );
 					continue;
 				}
+				// Together, as in the base pass: a fact one destination leaves to another is no loss.
+				$styles = self::resolve_presentation_cascade( $variant['style_patch'], $variant['provenance'] ?? array(), $variant['precedence'] ?? array() );
+				self::present( $pass, $destinations, $styles, $index, 'control_container', $condition, false );
 				foreach ( $destinations as $destination ) {
-					$styles = self::resolve_presentation_cascade( $variant['style_patch'], $variant['provenance'] ?? array(), $variant['precedence'] ?? array() );
-					self::present( $pass, array( $destination ), $styles, $index, 'control_container', $condition, false );
 					self::control_container_chrome( $pass['declared'], $destination, $variant['style_patch'], $index, $condition, $pass['chrome'], $pass['losses'] );
 				}
 				continue;

@@ -57,8 +57,34 @@ if ( 'checkboxes' === ( $argv[1] ?? '' ) ) {
 		. $group( 'list', 'plain', '<span class="box"></span>', array( 'Drawing', 'Painting' ) )
 		. '<label>Your name<input type="text" name="n" required></label><button type="submit">Send</button></form>';
 }
+// `rows`: radio groups the source sets side by side without a frame of their
+// own (#4569), in every way a row can come about, and three it does not.
+if ( 'rows' === ( $argv[1] ?? '' ) ) {
+	$css   = 'body{margin:0;font-family:Arial,sans-serif;font-size:16px;line-height:1.5}fieldset:not(.bare){border:0;margin:0 0 20px;padding:0}'
+		. '.halves label{display:inline-block;width:50%}.inline-flex label{display:inline-flex;align-items:center;gap:8px;margin-right:24px}.inline-block label{display:inline-block}'
+		. '.flex-fieldset{display:flex;gap:20px}.flex{display:flex;gap:20px}.wrap{display:flex;flex-wrap:wrap;gap:8px 20px}.grid{display:grid;grid-template-columns:1fr 1fr}'
+		. '.narrow-column{display:flex;gap:20px}.wide-row label{margin-right:9px}.block label{display:block}.column{display:flex;flex-direction:column;gap:6px}'
+		. '@media (max-width:600px){.narrow-column{flex-direction:column}.narrow-label label{display:block}}.wide-halves label{display:inline-block}@media (min-width:700px){.wide-halves label{width:50%}.wide-grid{display:grid;grid-template-columns:1fr 1fr}}.wide-grid label{display:block}.set-inline label{display:inline}.three{display:flex;flex-wrap:wrap;gap:8px}.three label{min-width:150px}';
+	$form  = '<form action="" method="post">';
+	$radio = static fn( string $name ): string => '<label><input type="radio" name="' . $name . '" value="room" checked> A room</label><label><input type="radio" name="' . $name . '" value="table"> A table</label>';
+	foreach ( array( 'inline-flex', 'inline-block', 'plain', 'flex-fieldset', 'wide-row', 'narrow-label', 'block' ) as $name ) {
+		$form .= '<fieldset class="' . $name . '"><legend>What?</legend>' . $radio( $name ) . '</fieldset>';
+	}
+	foreach ( array( 'flex', 'wrap', 'grid', 'narrow-column', 'wide-grid', 'column' ) as $name ) {
+		$form .= '<fieldset><legend>What?</legend><div class="' . $name . '">' . $radio( $name ) . '</div></fieldset>';
+	}
+	// No layout of any kind, white space between the choices, two halves at every width or only a wide one, a third choice that wraps.
+	$form .= '<fieldset class="bare"><legend>What?</legend>' . $radio( 'bare' ) . '</fieldset>'
+		. '<fieldset><legend>What?</legend>' . str_replace( '</label><label>', "</label>\n<label>", $radio( 'spaced' ) ) . '</fieldset>'
+		. '<fieldset class="set-inline"><legend>What?</legend>' . $radio( 'set-inline' ) . '</fieldset>'
+		. '<fieldset class="halves"><legend>What?</legend>' . $radio( 'halves' ) . '</fieldset>'
+		. '<fieldset class="wide-halves"><legend>What?</legend>' . $radio( 'wide-halves' ) . '</fieldset>'
+		. '<fieldset><legend>What?</legend><div class="three">' . $radio( 'three' ) . '<label><input type="radio" name="three" value="hall"> A hall</label></div></fieldset>';
+	$form .= '<fieldset><legend>What?</legend><div><label><input type="radio" name="own" value="room"> A room</label></div><div><label><input type="radio" name="own" value="table"> A table</label></div></fieldset>'
+		. '<label>Your name<input type="text" name="n" required></label><button type="submit">Send</button></form>';
+}
 // The form sits in a 576px column, as on the page the issue measured.
-$wrap   = '<div style="width:576px">';
+$wrap   = 'rows' === ( $argv[1] ?? '' ) ? '<div style="max-width:576px">' : '<div style="width:576px">';
 $source = '<style>' . $css . '</style><main>' . $wrap . $form . '</div></main>';
 
 $compiled = ( new Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler() )->compile( array( 'entrypoint' => 'index.html', 'files' => array( 'index.html' => $source ) ) )->toArray();
