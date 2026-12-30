@@ -20,6 +20,9 @@ use Automattic\BlocksEngine\PhpTransformer\WordPress\RenderMetadataVocabulary;
 class Static_Site_Importer_Form_Readable_Substitution {
 	private const LABEL_TEXT_FACTS = array( 'color', 'font', 'font_family', 'font_size', 'font_style', 'font_variant', 'font_weight', 'letter_spacing', 'line_height', 'text_align', 'text_decoration', 'text_transform' );
 
+	/** How a source row arranges its choices, on the provider's option list. */
+	private const CHOICE_ROW_PROPERTIES = array( 'display', 'flex_direction', 'flex_wrap', 'grid_template_columns', 'grid_template_rows', 'gap', 'row_gap', 'column_gap', 'align_items', 'justify_content' );
+
 	/** How a field-box label arranges its caption and control. */
 	private const FIELD_BOX_ARRANGEMENT_FACTS = array( 'display', 'flex_direction', 'gap', 'align_items', 'justify_content' );
 
@@ -3409,10 +3412,11 @@ class Static_Site_Importer_Form_Readable_Substitution {
 	 * own (the provider stacks its options in a flex column), so the row states
 	 * the initial values its source box leaves implicit.
 	 *
-	 * @param mixed $layout The row's captured layout facts.
+	 * @param mixed                    $layout     The row's captured layout facts.
+	 * @param array<string,mixed>|null $source_row The producer's own fact for the row, when it reports one.
 	 * @return array{styles:array<string,string>,destination:array<string,mixed>}|null
 	 */
-	public static function choice_row_presentation( Static_Site_Importer_Form_Plan_State $state, mixed $layout, string $row_id ): ?array {
+	public static function choice_row_presentation( Static_Site_Importer_Form_Plan_State $state, mixed $layout, string $row_id, ?array $source_row = null ): ?array {
 		$display = is_array( $layout ) ? ( $layout['display'] ?? null ) : null;
 		if ( 'flex' === $display ) {
 			$layout    += array(
@@ -3442,14 +3446,28 @@ class Static_Site_Importer_Form_Readable_Substitution {
 				'align_items'     => 'align_items',
 				'justify_content' => 'justify_content',
 			);
-		} else {
+		} elseif ( null === $source_row ) {
 			return null;
+		} else {
+			$properties = array();
 		}
 		$styles = array();
 		foreach ( $properties as $fact => $property ) {
 			if ( is_string( $layout[ $fact ] ?? null ) && '' !== $layout[ $fact ] ) {
 				$styles[ $property ] = $layout[ $fact ];
 			}
+		}
+		if ( null !== $source_row ) {
+			// Every fact is stated, so a width that changes one starts from the
+			// browser's default rather than from the provider's column of options.
+			$defaults = array(
+				'display'        => 'block',
+				'flex_direction' => 'row',
+				'flex_wrap'      => 'nowrap',
+				'gap'            => '0',
+				'align_items'    => 'stretch',
+			);
+			$styles   = array_merge( $defaults, array_intersect_key( $source_row['styles'], array_flip( self::CHOICE_ROW_PROPERTIES ) ), $styles );
 		}
 		$hook = Static_Site_Importer_Form_Presentation::layout_node_class( $state->scope, $row_id );
 		return array(
@@ -3458,7 +3476,7 @@ class Static_Site_Importer_Form_Readable_Substitution {
 				'part'       => 'choice_row',
 				'role'       => 'control_container',
 				'selector'   => '.' . $state->scope . ' .' . $hook,
-				'properties' => array_keys( $styles ),
+				'properties' => null === $source_row ? array_keys( $styles ) : self::CHOICE_ROW_PROPERTIES,
 				'resets'     => array(),
 				'priority'   => 'important',
 				// The editor list is the options block, which carries the same class.
