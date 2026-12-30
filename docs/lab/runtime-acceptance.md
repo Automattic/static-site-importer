@@ -157,7 +157,7 @@ test-only source override is verification machinery, not production integration.
 
 Proves the [generated-theme runtime](../architecture/companion-blocks.md#generated-theme-runtime-ownership) lifecycle. Run on a host with Docker, PHP, Node, Composer dependencies, npm dependencies and Playwright Chromium available. Never run against a host WordPress installation. The runner owns two disposable WordPress/MySQL volumes and cleans them on exit. It copies this page into its evidence directory as the acceptance record.
 
-The first command uses Git and GNU `timeout` to fetch a PHP-only WordPress fixture (about 5 MB transferred) for standalone tests. It does not install the WordPress runtime used by the editor gate.
+The first command uses Git to fetch a PHP-only WordPress fixture (about 5 MB transferred) for standalone tests. It does not install the WordPress runtime used by the editor gate.
 
 Exact commands:
 

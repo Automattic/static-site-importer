@@ -29,14 +29,19 @@ trap 'rm -rf "$work"' EXIT
   export GIT_TERMINAL_PROMPT=0
   export GIT_HTTP_LOW_SPEED_LIMIT=1024 GIT_HTTP_LOW_SPEED_TIME=30
 
-  # Checkout lazily fetches the selected blobs, so bound both network steps.
+  # Checkout lazily fetches the selected blobs. Cap both steps when timeout
+  # is available; otherwise Git's low-speed check still bounds stalled transfers.
   # Do not retry: the next invocation starts fresh if provisioning fails.
   bounded_git() {
     local step="$1" status
+    local -a runner=(git)
     shift
-    timeout --kill-after=5s 120s git "$@" || {
+    if command -v timeout >/dev/null 2>&1; then
+      runner=(timeout --kill-after=5s 120s git)
+    fi
+    "${runner[@]}" "$@" || {
       status=$?
-      if [[ "$status" == 124 || "$status" == 137 ]]; then
+      if [[ "${runner[0]}" == timeout && ( "$status" == 124 || "$status" == 137 ) ]]; then
         printf 'WordPress fixture %s timed out after 120 seconds; check network access to GitHub and try again.\n' "$step" >&2
       else
         printf 'WordPress fixture %s failed (exit %s); check the Git error above.\n' "$step" "$status" >&2

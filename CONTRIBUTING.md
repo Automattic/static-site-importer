@@ -23,7 +23,7 @@ The plugin itself requires WordPress 7.1 or later. Runtime dependencies (the [Bl
 
 ### WordPress core fixture
 
-Standalone PHP tests use WordPress core's PHP files without bootstrapping a site or database. `bash tools/prepare-wordpress-core-fixture.sh` uses Git and GNU `timeout` to fetch the pinned WordPress **7.2-beta3** commit and check out only PHP files under `wp-includes` and `wp-admin/includes` into `vendor/wordpress-core`. The transfer was about 5 MB in a local measurement, rather than the roughly 65 MiB source archive. The fixture contains no Git metadata and is not a WordPress installation.
+Standalone PHP tests use WordPress core's PHP files without bootstrapping a site or database. `bash tools/prepare-wordpress-core-fixture.sh` uses Git to fetch the pinned WordPress **7.2-beta3** commit and check out only PHP files under `wp-includes` and `wp-admin/includes` into `vendor/wordpress-core`. The transfer was about 5 MB in a local measurement, rather than the roughly 65 MiB source archive. The fixture contains no Git metadata and is not a WordPress installation.
 
 `npm test` runs the script before the standalone PHP lane and sets `STATIC_SITE_IMPORTER_WP_ROOT` to the fixture, so isolated `HOME` directories do not change resolution. The script honors an explicit `STATIC_SITE_IMPORTER_WP_ROOT` and fails if it is unavailable. When it is unset, the core HTML API fixture next uses `HOMEBOY_WORDPRESS_CORE_ROOT` before the vendored locations. An incomplete existing fixture directory is rejected rather than overwritten.
 
