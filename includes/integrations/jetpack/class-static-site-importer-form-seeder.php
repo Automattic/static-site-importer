@@ -517,7 +517,7 @@ class Static_Site_Importer_Form_Seeder {
 			array_values( array_filter( $presentation_form['presentation_graph']['controls'], static fn( array $control ): bool => ! isset( $radios['descriptors'][ $control['index'] ] ) ) ),
 			$radios['controls']
 		);
-		$presentation_form['presentation_graph']['variants']           = array_merge( $presentation_form['presentation_graph']['variants'] ?? array(), $radios['variants'] );
+		$presentation_form['presentation_graph']['variants']           = array_merge( $presentation_form['presentation_graph']['variants'], $radios['variants'] );
 		$presentation_form['presentation_graph']['control_containers'] = array_merge(
 			array_values( array_filter( $presentation_form['presentation_graph']['control_containers'], static fn( array $container ): bool => ! isset( $radios['descriptors'][ $container['index'] ] ) ) ),
 			$radios['control_containers']
