@@ -84,7 +84,10 @@ test('folder launch stages a revision and capture trusts only its own server', (
   // enqueue a paid Cook. The capture client stub fetches the real files.
   const loop = path.join(h.runs, 'checkout/lab/import-loop');
   fs.mkdirSync(loop, { recursive: true });
-  for (const file of ['run.sh', 'git-network.sh', 'upload.mjs', 'entry.mjs', 'loop.json']) fs.copyFileSync(path.resolve(import.meta.dirname, '..', file), path.join(loop, file));
+  const sourceLoop = path.resolve(import.meta.dirname, '..');
+  for (const file of [...fs.globSync('*.mjs', { cwd: sourceLoop }), 'run.sh', 'git-network.sh', 'loop.json']) {
+    fs.copyFileSync(path.join(sourceLoop, file), path.join(loop, file));
+  }
   h.write(path.join(loop, 'tools.sh'), `echo '{"dir":"${loop}"}'`);
   fs.mkdirSync(path.join(h.runs, 'clones/blocks-engine/.git'), { recursive: true });
   h.write(path.join(h.bin, 'homeboy'), '#!/bin/bash\nprintf "%s\\n" "$@"\n');

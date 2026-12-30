@@ -11,6 +11,13 @@ import { readCaptureHtml } from '../capture-includes.mjs';
 import { issueEffects } from '../triage-issues.mjs';
 import { importedSourceRoutes } from '../site-metadata.mjs';
 
+function copyLoopModules(destination) {
+  const loop = fileURLToPath(new URL('../', import.meta.url));
+  for (const file of fs.globSync('*.mjs', { cwd: loop })) {
+    fs.copyFileSync(path.join(loop, file), path.join(destination, file));
+  }
+}
+
 test('capture and import retry failures but stop the pass on a budget overrun', (t) => {
   const loopDir = fileURLToPath(new URL('../', import.meta.url));
   const { inputs, steps } = JSON.parse(fs.readFileSync(path.join(loopDir, 'loop.json')));
@@ -93,7 +100,7 @@ test('triage inlines a finding’s source route when WordPress changes the slug'
   fs.writeFileSync(document, html);
   const here = path.join(root, 'loop');
   fs.mkdirSync(path.join(here, 'predicates'), { recursive: true });
-  for (const file of ['inline.mjs', 'capture-includes.mjs']) fs.copyFileSync(new URL(`../${file}`, import.meta.url), path.join(here, file));
+  copyLoopModules(here);
   // Triage should complete even when the page predicate cannot reproduce the finding.
   fs.writeFileSync(path.join(here, 'predicates', 'non_core_block.mjs'), 'process.exit(1);');
   const work = path.join(root, 'triage');
@@ -121,7 +128,7 @@ test('reduceAndFile reduces findings concurrently and files the same results in 
   fs.writeFileSync(path.join(capture, 'website', 'index.html'), '<p>Keep me</p>');
   const here = path.join(root, 'loop');
   fs.mkdirSync(path.join(here, 'predicates'), { recursive: true });
-  for (const file of ['inline.mjs', 'capture-includes.mjs']) fs.copyFileSync(new URL(`../${file}`, import.meta.url), path.join(here, file));
+  copyLoopModules(here);
   fs.writeFileSync(path.join(here, 'predicates', 'delayed.mjs'), `
     import fs from 'node:fs';
     import { setTimeout } from 'node:timers/promises';
