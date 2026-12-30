@@ -28,11 +28,36 @@ window.start = ( products, markup ) => {
 		return el( 'ul', useBlockProps(), products.map( ( postId, i ) => el( BlockContextProvider, { key: postId, value: { postId, postType: 'product' } }, el( i ? Card : Active, { blocks: list } ) ) ) );
 	} } );
 	blocks.registerBlockType( paragraph.metadata, paragraph.settings );
+	// WooCommerce's picture block, which leaves the picture's size out in the editor.
+	blocks.registerBlockType( 'woocommerce/product-image', { apiVersion: 3, title: 'Image', category: 'text', attributes: { url: { type: 'string' } }, save: () => null, edit: ( { attributes } ) => el( 'div', useBlockProps(), el( 'a', null, el( 'img', { src: attributes.url, alt: '' } ) ) ) } );
 	element.createRoot( document.getElementById( 'root' ) ).render( el( BlockEditorProvider, { value: blocks.parse( markup ), settings: {}, useSubRegistry: false }, el( BlockList ) ) );
 };`;
 const script = execFileSync( 'php', [ '-r', 'define( "ABSPATH", __DIR__ . "/" ); function wp_json_encode( $value ) { return json_encode( $value ); } require "includes/integrations/woocommerce/class-static-site-importer-product-grid-runtime.php"; echo json_encode( array( Static_Site_Importer_Product_Grid_Runtime::SLOT_KEY, Static_Site_Importer_Product_Grid_Runtime::editor_script() ) );' ], { encoding: 'utf8' } );
 const [ slotKey, runtime ] = JSON.parse( script );
 const bundle = ( await build( { stdin: { contents: entry, resolveDir: process.cwd() }, bundle: true, write: false, format: 'iife', loader: { '.css': 'empty' }, define: { 'process.env.NODE_ENV': '"production"', 'globalThis.IS_GUTENBERG_PLUGIN': 'false', 'globalThis.IS_WORDPRESS_CORE': 'false', 'globalThis.SCRIPT_DEBUG': 'false' }, logLevel: 'error' } ) ).outputFiles[ 0 ].text;
+
+const open = async ( browser, products, markup, prices = {} ) => {
+	const page = await browser.newPage();
+	await page.setContent( '<!doctype html><div id="root"></div>' );
+	await page.addScriptTag( { content: bundle } );
+	await page.addScriptTag( { content: runtime } );
+	await page.evaluate( ( [ ids, saved, values ] ) => { window.prices = values; window.start( ids, saved ); }, [ products, markup, prices ] );
+	return page;
+};
+
+test( 'an imported card picture has its size in the editor, as on the page', async () => {
+	const picture = `data:image/svg+xml,${ encodeURIComponent( '<svg xmlns="http://www.w3.org/2000/svg" width="88" height="79"/>' ) }`;
+	const image = ( className ) => `<!-- wp:woocommerce/product-image ${ JSON.stringify( { className, url: picture } ) } /-->`;
+	const browser = await chromium.launch( { headless: true } );
+	try {
+		const page = await open( browser, [ 13, 12 ], `<!-- wp:test/loop -->${ image( 'photo ssi-item-template-card' ) }${ image( 'photo' ) }<!-- /wp:test/loop -->` );
+		await page.waitForFunction( () => document.querySelectorAll( 'img' ).length === 4 && [ ...document.images ].every( ( one ) => one.complete ) );
+		await page.waitForTimeout( 200 );
+		assert.deepEqual( await page.locator( 'img' ).evaluateAll( ( all ) => all.map( ( one ) => [ one.getAttribute( 'width' ), one.getAttribute( 'height' ) ] ) ), [ [ '88', '79' ], [ null, null ], [ '88', '79' ], [ null, null ] ], 'only the imported card pictures' );
+	} finally {
+		await browser.close();
+	}
+} );
 
 test( 'each card of an imported product loop shows its own product in the editor', async () => {
 	const slot = ( template ) => ( { metadata: { [ slotKey ]: { role: 'field', optional: false, values: [], ...( template ? { template: { product_id: 13, name: 'First', price: '30' } } : {} ) } } } );
