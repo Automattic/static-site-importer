@@ -269,7 +269,9 @@ function ssi_role_box_render_block( array $block ): string {
 		$class = trim( 'wp-block-' . $slug . ' ' . (string) ( $block['attrs']['className'] ?? '' ) . ' ' . ssi_role_box_layout_classes( $slug, (array) ( $block['attrs']['layout'] ?? array() ), 'buttons' === $slug ? 'flex' : 'flow' ) );
 		// Blocks Engine's runtime attributes put a source `hidden` back on the group.
 		$hidden = isset( $block['attrs']['metadata']['blocksEngineRuntimeAttributes']['hidden'] ) ? ' hidden' : '';
-		return '<div class="' . ssi_role_box_esc( $class ) . '"' . $hidden . '>' . $inner . '</div>';
+		// A static block keeps the inline style it saved.
+		$style = 1 === preg_match( '/^\s*<div\b[^>]*?\s(style="[^"]*")/', $block['innerHTML'], $saved ) ? ' ' . $saved[1] : '';
+		return '<div class="' . ssi_role_box_esc( $class ) . '"' . $style . $hidden . '>' . $inner . '</div>';
 	}
 	// Blocks Engine's generated layout shell saves its authored wrapper
 	// chain (LayoutShellBlockGenerator savedContent()) around its children.
