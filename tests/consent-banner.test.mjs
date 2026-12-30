@@ -172,6 +172,12 @@ test('the close control closes without consenting, and the insets hold per width
  assert.ok(rules('(min-width:751px)').includes(`${selector}{padding:16px 48px 16px 20px!important;}`), css);
  assert.ok(rules('(min-width:751px)').includes('{top:50%;transform:translateY(-50%);right:12px;width:24px;height:24px;}'), css);
 });
+test('content capped by a centred container keeps its width in a wider panel', () => {
+ const css = execFileSync('php', ['tests/fixtures/consent-banner/markup.php', 'capped'], { encoding: 'utf8' }).split('\n---\n')[1];
+ const wide = css.split('\n').find(line => line.startsWith('@media (min-width:1313px){')) ?? '';
+ assert.ok(wide.includes('{padding-right:max(16px,(100% - 1248px)/2)!important;padding-left:max(0px,(100% - 1248px)/2)!important;}'), css);
+ assert.equal(css.split('100% - 1248px').length, 3, css);
+});
 test('controls the import cannot keep working are reported, not shipped', () => {
  const fact = JSON.parse(readFileSync('tests/fixtures/consent-banner/controls.json', 'utf8'));
  const run = mode => JSON.parse(execFileSync('php', ['tests/fixtures/consent-banner/markup.php', 'materialize', JSON.stringify(fact), mode], { encoding: 'utf8' }));

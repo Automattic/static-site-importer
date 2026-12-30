@@ -1,0 +1,53 @@
+{
+  "schema": "static-site-importer/consent-banner/v1",
+  "text": "This example uses cookies for analytics & preferences. Choose Accept cookies to allow them on this device.",
+  "accept_label": "Accept cookies",
+  "position": "bottom",
+  "colors": {
+    "background": "rgb(255, 255, 255)",
+    "text": "rgb(0, 0, 0)",
+    "button_background": "rgb(0, 0, 0)",
+    "button_text": "rgb(255, 255, 255)"
+  },
+  "presentation": {
+    "span": "full",
+    "gap": "16px 24px",
+    "edge_offset": "0px",
+    "padding": "0px",
+    "font_family": "Arial, sans-serif",
+    "font_size": "14px",
+    "line_height": "18.2px",
+    "text_margin": "0px",
+    "layout": [
+      {
+        "max_width": 1312,
+        "direction": "row",
+        "text_margin": "0px",
+        "button_align": "end",
+        "edge_offset": "0px",
+        "padding": "24px 16px",
+        "gap": "24px",
+        "span": "full"
+      },
+      {
+        "min_width": 1313,
+        "direction": "row",
+        "text_margin": "0px",
+        "button_align": "end",
+        "edge_offset": "0px",
+        "padding": "24px 16px 24px 0",
+        "content_max_width": 1248,
+        "gap": "24px",
+        "span": "full"
+      }
+    ],
+    "button": {
+      "border_radius": "0px",
+      "padding": "0px 16px",
+      "font_family": "Arial, sans-serif",
+      "font_size": "14px",
+      "min_height": "32px",
+      "margin": "0px 6px"
+    }
+  }
+}
