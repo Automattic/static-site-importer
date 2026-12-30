@@ -1330,12 +1330,9 @@ final class Static_Site_Importer_Product_Presentation {
 				if ( in_array( $fit, array( 'cover', 'contain' ), true ) ) {
 					$box['objectFit'] = $fit;
 				}
-				$devices = self::device_boxes( $block );
-				if ( $devices ) {
-					$box['devices'] = $devices;
-				}
 				if ( $ratio || ( str_ends_with( $box['width'], 'px' ) && str_ends_with( $box['height'], 'px' ) ) ) {
-					$boxes[] = $box;
+					$devices = self::device_boxes( $block );
+					$boxes[] = $devices ? $box + array( 'devices' => $devices ) : $box;
 				}
 			}
 			foreach ( $block['innerBlocks'] ?? array() as $child ) {
