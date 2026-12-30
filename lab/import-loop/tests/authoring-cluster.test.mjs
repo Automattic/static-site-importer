@@ -159,13 +159,20 @@ test('a new page still has to match a column two pages share, and a page or post
   assert.equal(failing(posts).length, 1);
 });
 
-test('the page header is recorded, not the header of an entry', async () => {
+test('the page header is recorded, as an element or as a menu of loose links', async () => {
   const browser = await chromium.launch();
   try {
     const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
-    const header = async html => { await page.setContent(html); return (await page.evaluate(authoringLandmarks, 'Page')).header; };
+    let html;
+    await page.route('http://parity.test/**', route => route.fulfill({ contentType: 'text/html', body: `<!doctype html><body style="margin:0">${html}` }));
+    const header = async body => { html = body; await page.goto('http://parity.test/about/'); return (await page.evaluate(authoringLandmarks, 'About')).header; };
+    const menu = (style, ...paths) => `<main><div style="${style}">${paths.map(path => `<p><a style="display:contents" href="${path}">Link</a></p>`).join('')}</div><p>Text</p></main>`;
     assert.equal(await header('<header>Menu</header><main><p>Text</p></main>'), true);
+    assert.equal(await header(menu('', '/', '/about/', '/contact/')), true);
     assert.equal(await header('<header style="display:none">Menu</header><main><article><header>Entry</header><p>Text</p></article></main>'), false);
+    assert.equal(await header(menu('display:none', '/', '/contact/')), false, 'a hidden menu');
+    assert.equal(await header(menu('margin-top:600px', '/', '/contact/')), false, 'links further down');
+    assert.equal(await header(menu('', '/contact/', '/contact/#form', '/about/', 'http://other.test/')), false, 'links to one other page');
   } finally { await browser.close(); }
 });
 

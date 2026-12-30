@@ -54,9 +54,10 @@ with one exception. When at least two imported pages have a text column and no
 two of them share one, in any template, a new page is not expected to match a
 column. Its column must then have space at both edges of the page, and be at
 least 320 pixels wide and no narrower than the narrowest imported page's widest
-column. The new page must show a header if any imported page does (`header`; a
-missing value fails), and still match all other landmarks. This applies to
-pages, not to posts or other types.
+column. The new page must show a header if any imported page does, and still
+match all other landmarks. `header` is true for a visible header element, or for
+links to at least two other pages of the site in the first 200 pixels; a missing
+value fails. This applies to pages, not to posts or other types.
 
 The import-loop collector publishes a fresh item with its sibling's taxonomy
 terms, compares both at 1440×900, and removes the probe in a finally block. Fresh
