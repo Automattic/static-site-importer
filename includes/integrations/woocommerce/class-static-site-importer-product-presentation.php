@@ -8,22 +8,30 @@ defined( 'ABSPATH' ) || exit;
 
 final class Static_Site_Importer_Product_Presentation {
 	private const SELECTORS = array(
-		'variation'       => 'select',
-		'quantity'        => 'input.qty',
-		'quantity-frame'  => 'form.cart .quantity',
-		'quantity-button' => 'form.cart .quantity .wc-block-components-quantity-selector__button',
-		'submit'          => '.single_add_to_cart_button',
-		'submit-host'     => '.single_add_to_cart_button',
-		'submit-layer'    => '.single_add_to_cart_button::before',
-		'submit-row'      => '.single_add_to_cart_button',
-		'submit-before'   => '.single_add_to_cart_button::before',
-		'submit-after'    => '.single_add_to_cart_button::after',
-		'gallery'         => '.woocommerce-product-gallery',
-		'viewport'        => '.flex-viewport',
-		'image'           => '.woocommerce-product-gallery__image img',
-		'thumbs'          => '.flex-control-thumbs',
-		'thumb'           => '.flex-control-thumbs li',
-		'thumbimg'        => '.flex-control-thumbs img',
+		'variation'        => 'select',
+		'quantity'         => 'input.qty',
+		'quantity-frame'   => 'form.cart .quantity',
+		'quantity-button'  => 'form.cart .quantity .wc-block-components-quantity-selector__button',
+		'quantity-minus'   => 'form.cart .quantity .wc-block-components-quantity-selector__button--minus',
+		'quantity-plus'    => 'form.cart .quantity .wc-block-components-quantity-selector__button--plus',
+		'quantity-icons'   => 'form.cart .quantity .wc-block-components-quantity-selector__button',
+		'minus-icon'       => 'form.cart .quantity .wc-block-components-quantity-selector__button--minus::before',
+		'plus-icon'        => 'form.cart .quantity .wc-block-components-quantity-selector__button--plus::before',
+		'quantity-caption' => 'form.cart .ssi-purchase-quantity-label',
+		'submit'           => '.single_add_to_cart_button',
+		'submit-host'      => '.single_add_to_cart_button',
+		'submit-layer'     => '.single_add_to_cart_button::before',
+		'submit-row'       => '.single_add_to_cart_button',
+		'submit-before'    => '.single_add_to_cart_button::before',
+		'submit-after'     => '.single_add_to_cart_button::after',
+		// Outranks the in-flow button's own rules, which the copy also matches.
+		'pinned'           => 'form.cart .single_add_to_cart_button.ssi-pinned-button',
+		'gallery'          => '.woocommerce-product-gallery',
+		'viewport'         => '.flex-viewport',
+		'image'            => '.woocommerce-product-gallery__image img',
+		'thumbs'           => '.flex-control-thumbs',
+		'thumb'            => '.flex-control-thumbs li',
+		'thumbimg'         => '.flex-control-thumbs img',
 	);
 
 	private const LAYOUT_SELECTORS = array(
@@ -40,6 +48,8 @@ final class Static_Site_Importer_Product_Presentation {
 		'variation-wrap'   => '.single_variation_wrap',
 		'purchase-row'     => '.woocommerce-variation-add-to-cart',
 		'simple-row'       => 'form.cart:not(.variations_form)',
+		'quantity-row'     => 'form.cart .ssi-purchase-quantity',
+		'quantity-caption' => 'form.cart .ssi-purchase-quantity-label',
 		'quantity-box'     => 'form.cart .quantity',
 		'purchase-button'  => 'form.cart .single_add_to_cart_button',
 	);
@@ -59,7 +69,10 @@ final class Static_Site_Importer_Product_Presentation {
 		$scope = '.' . $overlay['className'] . ':has(' . $path . ' > img.wp-post-image.ssi-frame-height)';
 		$chain = ':is(.woocommerce-product-gallery,.woocommerce-product-gallery__wrapper,.woocommerce-product-gallery__image,.woocommerce-product-gallery__image > a)';
 
-		$overlay['context_css'] = ':where(' . $scope . ',' . $scope . ' ' . $chain . '){height:100%}';
+		// The source frame held the photo alone, so Woo's space below its own
+		// gallery would make every imported frame taller than the source.
+		$overlay['context_css'] = ':where(' . $scope . ',' . $scope . ' ' . $chain . '){height:100%}'
+			. str_repeat( '.' . $overlay['className'], 3 ) . '>.woocommerce-product-gallery{margin-bottom:0}';
 		return $overlay;
 	}
 
@@ -73,6 +86,7 @@ final class Static_Site_Importer_Product_Presentation {
 		$stepper     = self::quantity_stepper( $entity );
 		$buttons     = $stepper ? array_column( $stepper['members'], 'index' ) : array();
 		$action      = self::purchase_action( $entity );
+		$pinned      = null === $action ? self::pinned_submits( $entity ) : array();
 
 		$purchase_wording = array();
 		foreach ( $entity['controls'] ?? array() as $index => $control ) {
@@ -98,9 +112,24 @@ final class Static_Site_Importer_Product_Presentation {
 			}
 			$styles  = $control['styles'] ?? self::block_styles( $control['presentation']['style'] ?? array() );
 			$caption = array();
+			$label   = array();
+			// The source's own wording for the quantity caption and the button. A
+			// pinned copy still names the action.
+			$text = 'submit' === $role ? ( $control['text'] ?? '' ) : ( 'quantity' === $role && false !== ( $control['label_visible'] ?? true ) ? ( $control['label'] ?? '' ) : '' );
+			$text = is_string( $text ) ? trim( (string) preg_replace( '/\s+/u', ' ', $text ) ) : '';
+			foreach ( 'quantity' === $role ? array( self::marked_caption( $text, $control['required_text'] ?? '' ), $text ) : array( $text ) as $wording ) {
+				if ( '' !== $wording && self::validate_wording( array( $role => array( 'label' => $wording ) ) ) ) {
+					$purchase_wording[ $role ] = array( 'label' => $wording );
+					break;
+				}
+			}
+			if ( 'submit' === $role && in_array( $index, $pinned, true ) ) {
+				continue;
+			}
 			foreach ( $entity['presentation_graph']['controls'] ?? array() as $row ) {
 				if ( ( $row['index'] ?? null ) === $index ) {
 					$styles  = isset( $row['control']['styles'] ) ? self::resolve_urls( $row['control']['styles'], $row['control']['provenance'] ?? array() ) : $styles;
+					$label   = is_array( $row['label']['styles'] ?? null ) ? $row['label']['styles'] : array();
 					$caption = 'submit' === $role && isset( $row['caption']['styles'] ) ? self::resolve_urls( $row['caption']['styles'], $row['caption']['provenance'] ?? array() ) : array();
 					break;
 				}
@@ -120,17 +149,16 @@ final class Static_Site_Importer_Product_Presentation {
 				$layers = self::icon_rules( $entity['presentation_graph']['visual_parts'] ?? array(), $index, $styles );
 			}
 			// Woo's floor for the number gives way to the source's width.
-			if ( 'quantity' === $role && self::stepper_fits_members( $stepper ) ) {
+			if ( 'quantity' === $role && ( isset( $stepper['styles']['width'] ) || self::stepper_fits_members( $stepper ) ) ) {
 				$styles['min_width'] ??= '0';
 			}
 			$purchase[ $role ] = $styles;
 			$indexes[ $role ]  = $index;
 			$declarations      = self::declarations( $styles );
-			// The source's own wording for the quantity caption and the button.
-			$text = 'submit' === $role ? ( $control['text'] ?? '' ) : ( 'quantity' === $role && false !== ( $control['label_visible'] ?? true ) ? ( $control['label'] ?? '' ) : '' );
-			$text = is_string( $text ) ? trim( (string) preg_replace( '/\s+/u', ' ', $text ) ) : '';
-			if ( '' !== $text && self::validate_wording( array( $role => array( 'label' => $text ) ) ) ) {
-				$purchase_wording[ $role ] = array( 'label' => $text );
+			// The runtime prints the quantity caption; it keeps the source's text style.
+			if ( 'quantity' === $role && '' !== $text && isset( $purchase_wording['quantity'] ) ) {
+				$rules['quantity-caption'] = self::caption_declarations( $label, (bool) $stepper );
+				$conditional               = array_merge( $conditional, self::conditional_rules( $entity['presentation_graph']['variants'] ?? array(), $index, 'quantity-caption', false, (bool) $stepper ) );
 			}
 			// Each variation may have its own captured design; do not flatten
 			// several source selects onto the last control's presentation.
@@ -147,9 +175,12 @@ final class Static_Site_Importer_Product_Presentation {
 		} elseif ( isset( $purchase['quantity'] ) && self::stepper_fits_members( $stepper ) ) {
 			unset( $purchase['quantity']['width'] );
 		}
-		$layout  = self::purchase_layout( $purchase, $entity['presentation_graph'] ?? array(), $indexes );
+		$caption_row = isset( $purchase_wording['quantity'] ) ? self::caption_row( $entity['presentation_graph'] ?? array(), $indexes['quantity'] ) : null;
+
+		$rules   = array_filter( $rules, static fn( string $declarations ): bool => '' !== $declarations );
+		$layout  = self::purchase_layout( $purchase, $entity['presentation_graph'] ?? array(), $indexes, $caption_row );
 		$frames  = $stepper ? self::stepper_rules( $entity, $stepper ) : array();
-		$overlay = self::artifact( array_merge( $rules, $layout, $frames, $layers, $conditional, self::gallery_rules( $entity['gallery'] ?? array() ) ) );
+		$overlay = self::artifact( array_merge( $rules, $layout, $frames, $layers, $conditional, self::pinned_rules( $entity ), self::gallery_rules( $entity['gallery'] ?? array() ) ) );
 		$wording = self::validate_wording( $entity['variation_wording'] ?? array() );
 		if ( $wording ) {
 			$overlay                      = $overlay ? $overlay : self::artifact( array(), true );
@@ -160,6 +191,12 @@ final class Static_Site_Importer_Product_Presentation {
 			$overlay['purchase_wording'] = $purchase_wording;
 		}
 		return $overlay;
+	}
+
+	/** The caption followed by the source's required marker, unless it already ends with it. */
+	private static function marked_caption( string $caption, mixed $marker ): string {
+		$marker = is_string( $marker ) && strlen( $marker ) <= 32 ? trim( $marker ) : '';
+		return '' === $caption || '' === $marker || str_ends_with( $caption, $marker ) ? $caption : $caption . ' ' . $marker;
 	}
 
 	/** Recognise a dedicated three-control row by position, never source classes or wording. */
@@ -182,9 +219,11 @@ final class Static_Site_Importer_Product_Presentation {
 			$type    = $quantity['type'] ?? 'text';
 			$pattern = trim( (string) ( $quantity['pattern'] ?? '' ), '^$' );
 			$numeric = 'number' === $type || ( in_array( $type, array( 'tel', 'text' ), true ) && ( 'numeric' === ( $quantity['inputmode'] ?? '' ) || in_array( $pattern, array( '[0-9]*', '[0-9]+', '\\d*', '\\d+' ), true ) ) );
+			// A plain text field that submits the quantity holds a number too.
+			$numeric = $numeric || ( in_array( $type, array( 'tel', 'text' ), true ) && in_array( strtolower( (string) ( $quantity['name'] ?? '' ) ), array( 'quantity', 'qty' ), true ) );
 			// The quantity is an input, or a readout the producer typed as a number:
 			// text between the buttons that the source's script updates.
-			if ( ( 'input' !== ( $quantity['tag'] ?? '' ) && 'number' !== $type ) || ! $numeric || 'button' !== ( $before['tag'] ?? '' ) || 'button' !== ( $after['tag'] ?? '' ) ) {
+			if ( ( 'input' !== ( $quantity['tag'] ?? '' ) && 'number' !== $type ) || ! $numeric || ! self::is_step_button( $before ) || ! self::is_step_button( $after ) ) {
 				continue;
 			}
 			// A producer-marked cart action settles which control purchases:
@@ -217,6 +256,12 @@ final class Static_Site_Importer_Product_Presentation {
 		return array();
 	}
 
+	/** A button element, or a link the producer typed as a button because it leads nowhere. */
+	private static function is_step_button( array $control ): bool {
+		$tag = $control['tag'] ?? '';
+		return 'button' === $tag || ( 'a' === $tag && 'button' === ( $control['type'] ?? '' ) );
+	}
+
 	/**
 	 * The control the producer marked as the region's cart action, when exactly
 	 * one is marked. A formless purchase region has no submit semantics, so the
@@ -228,9 +273,141 @@ final class Static_Site_Importer_Product_Presentation {
 	}
 
 	/**
+	 * Submits pinned to the viewport beside one that stays in the form's flow.
+	 *
+	 * A phone layout often repeats the purchase button in a fixed bar. The
+	 * native form has one button, in the flow, so the copy must not style it.
+	 *
+	 * @return list<int> Control indexes.
+	 */
+	private static function pinned_submits( array $entity ): array {
+		$pinned = array();
+		$flow   = false;
+		$styles = array_column( $entity['presentation_graph']['controls'] ?? array(), 'control', 'index' );
+		foreach ( $entity['controls'] ?? array() as $index => $control ) {
+			$type = strtolower( (string) ( $control['type'] ?? '' ) );
+			if ( 'submit' !== $type && ! ( 'button' === strtolower( (string) ( $control['tag'] ?? '' ) ) && '' === $type ) && 'button' !== strtolower( (string) ( $control['role'] ?? '' ) ) ) {
+				continue;
+			}
+			if ( 'fixed' === ( $styles[ $index ]['styles']['position'] ?? $control['styles']['position'] ?? '' ) ) {
+				$pinned[] = $index;
+			} else {
+				$flow = true;
+			}
+		}
+		return $flow ? $pinned : array();
+	}
+
+	/**
+	 * How the source shows one pinned copy of its in-flow purchase button.
+	 *
+	 * A copy that rests outside the viewport edge it is pinned to comes into
+	 * view by script, once the in-flow button has scrolled away.
+	 *
+	 * @return string `always`, `after-scroll`, or empty without one placed copy.
+	 */
+	public static function pinned_purchase( array $entity ): string {
+		$pinned = null === self::purchase_action( $entity ) ? self::pinned_submits( $entity ) : array();
+		if ( 1 !== count( $pinned ) ) {
+			return '';
+		}
+		$states = array_column( self::pinned_states( $entity, $pinned[0] ), 'styles' );
+		$placed = array_filter( $states, static fn( array $styles ): bool => isset( $styles['top'] ) || isset( $styles['bottom'] ) );
+		if ( ! $placed ) {
+			return '';
+		}
+		foreach ( $states as $styles ) {
+			foreach ( array( 'top', 'bottom' ) as $edge ) {
+				if ( str_starts_with( (string) ( $styles[ $edge ] ?? '' ), '-' ) ) {
+					return 'after-scroll';
+				}
+			}
+		}
+		return 'always';
+	}
+
+	/**
+	 * The pinned copy's styles at rest, then per media query.
+	 *
+	 * @return list<array{query:string,styles:array<string,string>}>
+	 */
+	private static function pinned_states( array $entity, int $index ): array {
+		$graph  = $entity['presentation_graph'] ?? array();
+		$styles = $entity['controls'][ $index ]['styles'] ?? array();
+		foreach ( $graph['controls'] ?? array() as $row ) {
+			if ( ( $row['index'] ?? null ) === $index && isset( $row['control']['styles'] ) ) {
+				$styles = self::resolve_urls( $row['control']['styles'], $row['control']['provenance'] ?? array() );
+				break;
+			}
+		}
+		$states = array(
+			array(
+				'query'  => '',
+				'styles' => is_array( $styles ) ? $styles : array(),
+			),
+		);
+		foreach ( $graph['variants'] ?? array() as $variant ) {
+			$query = self::media_query( $variant['condition'] ?? null );
+			if ( '' !== $query && 'control' === ( $variant['role'] ?? '' ) && ( $variant['index'] ?? null ) === $index && is_array( $variant['style_patch'] ?? null ) ) {
+				$states[] = array(
+					'query'  => $query,
+					'styles' => self::resolve_urls( $variant['style_patch'], is_array( $variant['provenance'] ?? null ) ? array_values( array_filter( $variant['provenance'], 'is_array' ) ) : array() ),
+				);
+			}
+		}
+		return $states;
+	}
+
+	/** @return array<string,string> Slot => declarations. */
+	private static function pinned_rules( array $entity ): array {
+		if ( '' === self::pinned_purchase( $entity ) ) {
+			return array();
+		}
+		$rules = array();
+		foreach ( self::pinned_states( $entity, self::pinned_submits( $entity )[0] ) as $state ) {
+			$styles = $state['styles'];
+			if ( '' === $state['query'] ) {
+				// The copy starts from the in-flow button's rules; undo what the source copy does not have.
+				$styles += array(
+					'border'  => '0',
+					'display' => 'block',
+				);
+			}
+			$slot           = 'pinned' . ( '' === $state['query'] ? '' : '@' . $state['query'] );
+			$rules[ $slot ] = ( $rules[ $slot ] ?? '' ) . self::pinned_declarations( $styles, '' === $state['query'] );
+		}
+		return array_filter( $rules );
+	}
+
+	/** The pinned copy's paint, and only the placement a pinned button can have. */
+	private static function pinned_declarations( array $styles, bool $base ): string {
+		$styles = array_combine( array_map( static fn( $key ) => str_replace( '-', '_', $key ), array_keys( $styles ) ), $styles );
+		// A gradient is no border: browsers drop the whole declaration.
+		if ( str_contains( (string) ( $styles['border'] ?? '' ), 'gradient(' ) ) {
+			$styles['border'] = '0';
+		}
+		$css = self::declarations( $styles ) . ( $base ? 'position:fixed !important;margin:0 !important;' : '' );
+		foreach ( array( 'top', 'right', 'bottom', 'left' ) as $edge ) {
+			$value = $styles[ $edge ] ?? '';
+			// A negative edge is the resting place of a copy the runtime brings into view.
+			if ( 'auto' === $value || '' !== self::length( $value ) ) {
+				$css .= $edge . ':' . $value . ' !important;';
+			}
+		}
+		if ( is_string( $styles['z_index'] ?? null ) && preg_match( '/^\d{1,10}$/D', $styles['z_index'] ) ) {
+			$css .= 'z-index:' . $styles['z_index'] . ' !important;';
+		}
+		if ( isset( $styles['display'] ) ) {
+			$css .= 'display:' . ( 'none' === $styles['display'] ? 'none' : 'block' ) . ' !important;';
+		}
+		return $css;
+	}
+
+	/**
 	 * Whether the captured purchase form shows no quantity control: beside its
-	 * marked cart action it holds only product options. Any other control may be
-	 * a quantity or one of its steppers.
+	 * marked cart action it holds only product options. A button naming a choice
+	 * (`19"`, `Gloss Black`) is an option too; any other control may be a
+	 * quantity or one of its steppers.
 	 */
 	public static function lacks_quantity( array $entity ): bool {
 		$action = self::purchase_action( $entity );
@@ -241,6 +418,10 @@ final class Static_Site_Importer_Product_Presentation {
 			$tag  = strtolower( (string) ( $control['tag'] ?? '' ) );
 			$type = strtolower( (string) ( $control['type'] ?? '' ) );
 			$name = strtolower( (string) ( $control['name'] ?? '' ) );
+			$text = (string) ( $control['text'] ?? '' );
+			if ( 'button' === $tag && preg_match( '/[\\p{L}\\p{N}]/u', $text ) && ! preg_match( '/quantity|qty|^\\s*\\d+\\s*$|increase|decrease|^\\s*(?:plus|minus)\\s*$/iu', $text . ' ' . ( $control['label'] ?? '' ) ) ) {
+				continue;
+			}
 			if ( $index !== $action && ( 'quantity' === $name || ! ( 'select' === $tag || ( 'input' === $tag && in_array( $type, array( 'radio', 'checkbox' ), true ) ) ) ) ) {
 				return false;
 			}
@@ -335,21 +516,122 @@ final class Static_Site_Importer_Product_Presentation {
 	 * @param array<mixed> $variants Presentation graph variants.
 	 * @return array<string,string> Slot@query => declarations.
 	 */
-	private static function conditional_rules( array $variants, int $index, string $slot, bool $layer ): array {
+	private static function conditional_rules( array $variants, int $index, string $slot, bool $layer, bool $caption_box = true ): array {
 		$rules = array();
+		$roles = 'quantity-caption' === $slot ? array( 'label' ) : ( $layer ? array( 'control', 'caption' ) : array( 'control' ) );
 		foreach ( $variants as $variant ) {
 			$role  = $variant['role'] ?? '';
 			$query = self::media_query( $variant['condition'] ?? null );
-			if ( ( $variant['index'] ?? null ) !== $index || '' === $query || ! is_array( $variant['style_patch'] ?? null ) || ! ( 'control' === $role || ( 'caption' === $role && $layer ) ) ) {
+			if ( ( $variant['index'] ?? null ) !== $index || '' === $query || ! is_array( $variant['style_patch'] ?? null ) || ! in_array( $role, $roles, true ) ) {
 				continue;
 			}
 			$styles       = self::resolve_urls( $variant['style_patch'], is_array( $variant['provenance'] ?? null ) ? array_values( array_filter( $variant['provenance'], 'is_array' ) ) : array() );
-			$declarations = 'caption' === $role ? self::layer_paint( $styles ) : self::declarations( $styles );
+			$declarations = 'caption' === $role ? self::layer_paint( $styles ) : ( 'label' === $role ? self::caption_declarations( $styles, $caption_box ) : self::declarations( $styles ) );
 			if ( '' !== $declarations ) {
 				$rules[ ( 'caption' === $role ? 'submit-layer' : $slot ) . '@' . $query ] = $declarations;
 			}
 		}
 		return $rules;
+	}
+
+	/**
+	 * The quantity caption's text style and, above or beside a stepper, its
+	 * padding. A label may wrap a lone input, and its padding then surrounds
+	 * both; it cannot wrap a stepper's three controls.
+	 */
+	private static function caption_declarations( array $styles, bool $box = true ): string {
+		$styles  = array_combine( array_map( static fn( $key ) => str_replace( '-', '_', $key ), array_keys( $styles ) ), $styles );
+		$css     = self::declarations( array_intersect_key( $styles, array_flip( array( 'color', 'font_family', 'font_size', 'font_weight', 'font_style', 'line_height', 'letter_spacing', 'text_transform' ) ) ) );
+		$css    .= $box ? self::declarations( array_filter( $styles, static fn( $key ): bool => str_starts_with( $key, 'padding' ), ARRAY_FILTER_USE_KEY ) ) : '';
+		$opacity = $styles['opacity'] ?? '';
+		return $css . ( is_string( $opacity ) && preg_match( '/^(?:0|1|0?\.\d+|1\.0+)$/D', $opacity ) ? 'opacity:' . $opacity . ' !important;' : '' );
+	}
+
+	/**
+	 * The row the source's quantity caption shares with its stepper, at rest
+	 * (key '') and per media query. Empty when the caption sits above it.
+	 *
+	 * @return array<string,array<string,string>> Query => layout styles.
+	 */
+	private static function caption_row( array $graph, int $index ): array {
+		$rows = array_values( array_filter( $graph['label_rows'] ?? array(), static fn( $row ): bool => is_array( $row ) && ( $row['index'] ?? null ) === $index && is_array( $row['styles'] ?? null ) ) );
+		if ( ! $rows ) {
+			return array();
+		}
+		$styles = $rows[0]['styles'];
+		$inline = 'inline' === ( $rows[0]['flow'] ?? null );
+		// A shared text line sets its members a word space apart on one baseline.
+		$rules = array(
+			'' => self::caption_row_styles(
+				$inline ? array(
+					'display'     => 'flex',
+					'align_items' => 'baseline',
+					'gap'         => '0.25em',
+				) : array_merge( array( 'display' => 'block' ), $styles )
+			),
+		);
+		foreach ( $graph['variants'] ?? array() as $variant ) {
+			$query = self::media_query( $variant['condition'] ?? null );
+			$patch = $variant['style_patch'] ?? null;
+			if ( '' === $query || 'label_row' !== ( $variant['role'] ?? '' ) || ( $variant['index'] ?? null ) !== $index || ! is_array( $patch ) ) {
+				continue;
+			}
+			if ( $inline ) {
+				// Row properties do nothing on a text line until the row gets a layout.
+				if ( ! isset( $patch['display'] ) ) {
+					continue;
+				}
+				$patch = array_merge(
+					array(
+						'align_items' => 'normal',
+						'gap'         => '0',
+					),
+					$styles,
+					$patch
+				);
+			}
+			$rules[ $query ] = array_merge( $rules[ $query ] ?? array(), self::caption_row_styles( $patch ) );
+		}
+		return array_filter( $rules );
+	}
+
+	/** Captured row styles as layout styles for the box around the caption and the native quantity. */
+	private static function caption_row_styles( array $styles ): array {
+		$row     = array();
+		$display = $styles['display'] ?? '';
+		if ( '' !== $display && 'none' !== $display ) {
+			$inner          = str_replace( 'inline-', '', $display );
+			$row['display'] = in_array( $inner, array( 'flex', 'grid' ), true ) ? $inner : 'block';
+			$row['width']   = str_starts_with( $display, 'inline-' ) ? 'fit-content' : '100%';
+		}
+		foreach ( array( 'flex_direction', 'flex_wrap', 'grid_template_columns', 'align_items', 'justify_content' ) as $property ) {
+			if ( isset( $styles[ $property ] ) ) {
+				$row[ str_replace( '_', '-', $property ) ] = $styles[ $property ];
+			}
+		}
+		foreach ( array( 'gap', 'column_gap' ) as $property ) {
+			$gap = self::row_gap( $styles[ $property ] ?? '' );
+			if ( '' !== $gap ) {
+				$row[ str_replace( '_', '-', $property ) ] = $gap;
+			}
+		}
+		return $row;
+	}
+
+	/** One captured gap, or a row and column pair, as plain lengths. */
+	private static function row_gap( mixed $value ): string {
+		$gap = self::scaled_length( $value );
+		if ( '' === $gap && is_string( $value ) ) {
+			$parts = explode( ' ', $value );
+			$gap   = count( $parts ) <= 2 && ! array_filter( $parts, static fn( string $part ): bool => '' === self::length( $part ) ) ? $value : '';
+		}
+		return $gap;
+	}
+
+	/** Only track sizes and their functions, with balanced parentheses. */
+	private static function is_track_list( mixed $value ): bool {
+		return is_string( $value ) && substr_count( $value, '(' ) === substr_count( $value, ')' )
+			&& 1 === preg_match( '/^(?:(?:repeat|minmax|fit-content)\(|auto-fit|auto-fill|auto|min-content|max-content|\d*\.?\d+(?:px|rem|em|fr|%|vw|vh)?|[),\s])++$/D', $value );
 	}
 
 	/** Only paint changes under a condition; the base rule owns the layer box. */
@@ -359,32 +641,53 @@ final class Static_Site_Importer_Product_Presentation {
 
 	/**
 	 * Draw the one icon the source shows beside the button's caption. Woo prints
-	 * the caption as text, so the icon is a generated box in a flex row. An icon
-	 * painted only in `currentColor` is a mask, which keeps following the
-	 * button's text color; any other icon is an image with its own colors.
+	 * the caption as text, so the icon is a generated box in a flex row.
 	 *
 	 * @param array<mixed>         $parts  Presentation graph visual parts.
 	 * @param array<string,string> $button Captured button styles.
 	 * @return array<string,string> Slot => declarations.
 	 */
 	private static function icon_rules( array $parts, int $index, array $button ): array {
+		$part = self::control_icon( $parts, $index );
+		$icon = self::icon_paint( $part );
+		$gap  = self::scaled_length( $button['column_gap'] ?? $button['gap'] ?? '' );
+		$flex = in_array( $button['display'] ?? '', array( 'flex', 'inline-flex' ), true );
+		$row  = self::icon_row_declarations( $flex ? ( '' !== $gap ? $gap : '0' ) : '.25em', $flex ? (string) ( $button['justify_content'] ?? 'flex-start' ) : 'center' );
+		return '' === $icon ? array() : array(
+			'submit-row' => $row,
+			( 'after' === ( $part['label_side'] ?? '' ) ? 'submit-after' : 'submit-before' ) => $icon,
+		);
+	}
+
+	/**
+	 * The only visual a control shows, when it is an inline icon.
+	 *
+	 * @param array<mixed> $parts Presentation graph visual parts.
+	 * @return array<string,mixed>
+	 */
+	private static function control_icon( array $parts, int $index ): array {
 		$parts = array_values( array_filter( $parts, static fn( $part ): bool => is_array( $part ) && ( $part['index'] ?? null ) === $index ) );
-		if ( 1 !== count( $parts ) || 'inline_svg' !== ( $parts[0]['kind'] ?? '' ) || ! is_string( $parts[0]['markup'] ?? null ) ) {
-			return array();
-		}
-		$part   = $parts[0];
-		$markup = trim( $part['markup'] );
+		return 1 === count( $parts ) && 'inline_svg' === ( $parts[0]['kind'] ?? '' ) ? $parts[0] : array();
+	}
+
+	/**
+	 * An inline icon as a generated box, or '' when its markup or size is not
+	 * known. An icon painted only in `currentColor` is a mask, which keeps
+	 * following the button's text color; any other icon is an image with its
+	 * own colors.
+	 *
+	 * @param array<string,mixed> $part Presentation graph visual part.
+	 */
+	private static function icon_paint( array $part ): string {
+		$markup = is_string( $part['markup'] ?? null ) ? trim( $part['markup'] ) : '';
 		if ( ! preg_match( '/^<svg\b[^>]*>/i', $markup, $root ) ) {
-			return array();
+			return '';
 		}
-		$styles = is_array( $part['source_css']['styles'] ?? null ) ? $part['source_css']['styles'] : array();
-		$box    = array();
+		$box = array();
 		foreach ( array( 'width', 'height' ) as $side ) {
-			$size         = self::scaled_length( $styles[ $side ] ?? '' );
-			$intrinsic    = $part['intrinsic_size'][ $side ] ?? null;
-			$box[ $side ] = '' !== $size ? $size : ( is_numeric( $intrinsic ) && $intrinsic > 0 ? (float) $intrinsic . 'px' : '' );
+			$box[ $side ] = self::icon_length( $part, $side );
 			if ( '' === $box[ $side ] ) {
-				return array();
+				return '';
 			}
 		}
 		if ( ! preg_match( '/\sxmlns\s*=/i', $root[0] ) ) {
@@ -392,18 +695,43 @@ final class Static_Site_Importer_Product_Presentation {
 		}
 		preg_match_all( '/\b(?:fill|stroke|stop-color|flood-color)\s*[=:]\s*["\']?\s*([^"\';>]+)/i', $markup, $paints );
 		$paints = array_diff( array_unique( array_map( static fn( string $paint ): string => strtolower( trim( $paint ) ), $paints[1] ) ), array( 'none', 'transparent' ) );
-		$icon   = self::icon_declarations( array( 'currentcolor' ) === array_values( $paints ), $box['width'], $box['height'], rawurlencode( $markup ) );
-		$gap    = self::scaled_length( $button['column_gap'] ?? $button['gap'] ?? '' );
-		$flex   = in_array( $button['display'] ?? '', array( 'flex', 'inline-flex' ), true );
-		$row    = self::icon_row_declarations( $flex ? ( '' !== $gap ? $gap : '0' ) : '.25em', $flex ? (string) ( $button['justify_content'] ?? 'flex-start' ) : 'center' );
-		return '' === $icon ? array() : array(
-			'submit-row' => $row,
-			( 'after' === ( $part['label_side'] ?? '' ) ? 'submit-after' : 'submit-before' ) => $icon,
+		return self::icon_declarations( array( 'currentcolor' ) === array_values( $paints ), $box['width'], $box['height'], rawurlencode( $markup ) );
+	}
+
+	/**
+	 * Draw the source's minus and plus icons on Woo's stepper buttons. Both or
+	 * neither: one drawn icon beside one of Woo's glyphs matches no source.
+	 *
+	 * @param array<mixed>        $parts   Presentation graph visual parts.
+	 * @param array<string,mixed> $stepper Recognised stepper row.
+	 * @return array<string,string> Slot => declarations.
+	 */
+	private static function stepper_icon_rules( array $parts, array $stepper ): array {
+		$minus = self::icon_paint( self::control_icon( $parts, $stepper['members'][0]['index'] ) );
+		$plus  = self::icon_paint( self::control_icon( $parts, $stepper['members'][2]['index'] ) );
+		return '' === $minus || '' === $plus ? array() : array(
+			'quantity-icons' => self::stepper_icon_declarations(),
+			'minus-icon'     => $minus,
+			'plus-icon'      => $plus,
 		);
 	}
 
-	/** A captured length, with a framework's `calc(<length> * <number>)` scale step worked out. */
+	/**
+	 * The button holds its icon, and Woo's glyph takes no room and no paint. The
+	 * glyph stays in the markup, and the button's `aria-label` still names it.
+	 */
+	private static function stepper_icon_declarations(): string {
+		return 'display:inline-grid !important;flex:none !important;grid-template-columns:auto 0 !important;align-items:center !important;justify-content:center !important;-webkit-text-fill-color:transparent !important;';
+	}
+
+	/**
+	 * A captured length, with a framework's scale step worked out:
+	 * `calc(<length> * <number>)` or `calc((<number>/<number>) * <length>)`.
+	 */
 	private static function scaled_length( mixed $value ): string {
+		if ( is_string( $value ) && preg_match( '#^calc\(\s*\(\s*(\d*\.?\d+)\s*/\s*(\d*\.?\d+)\s*\)\s*\*\s*(\d*\.?\d+)(px|rem|em)\s*\)$#D', trim( $value ), $ratio ) && (float) $ratio[2] > 0 ) {
+			return round( (float) $ratio[1] / (float) $ratio[2] * (float) $ratio[3], 4 ) . $ratio[4];
+		}
 		if ( ! is_string( $value ) || ! preg_match( '/^(?:(\d*\.?\d+)(px|rem|em)|calc\(\s*(\d*\.?\d+)(px|rem|em)\s*\*\s*(\d*\.?\d+)\s*\)|0)$/D', trim( $value ), $match ) ) {
 			return '';
 		}
@@ -428,7 +756,9 @@ final class Static_Site_Importer_Product_Presentation {
 
 	/** Rebuild an icon slot from its own values; null when it is not one this class wrote. */
 	private static function validated_icon( string $slot, string $css ): ?string {
-		if ( 'submit-row' === $slot ) {
+		if ( 'quantity-icons' === $slot ) {
+			$valid = self::stepper_icon_declarations();
+		} elseif ( 'submit-row' === $slot ) {
 			$valid = preg_match( '/justify-content:([a-z-]+) !important;gap:(0|\d*\.?\d+(?:px|rem|em)) !important;$/D', $css, $row ) ? self::icon_row_declarations( $row[2], $row[1] ) : '';
 		} else {
 			$valid = preg_match( '/;width:(0|\d*\.?\d+(?:px|rem|em)) !important;height:(0|\d*\.?\d+(?:px|rem|em)) !important;background:(currentColor)?.*?url\(data:image\/svg\+xml,([^)]+)\)/', $css, $icon ) ? self::icon_declarations( '' !== $icon[3], $icon[1], $icon[2], $icon[4] ) : '';
@@ -496,8 +826,8 @@ final class Static_Site_Importer_Product_Presentation {
 	}
 
 	/**
-	 * The stepper row's own frame (base and media variants) and the paint its
-	 * flanking buttons project onto Woo's native stepper buttons.
+	 * The stepper row's own frame (base and media variants) and the paint and
+	 * icons its flanking buttons project onto Woo's native stepper buttons.
 	 *
 	 * @return array<string,string> Slot => declarations.
 	 */
@@ -521,8 +851,12 @@ final class Static_Site_Importer_Product_Presentation {
 				$rules[ 'quantity-frame@' . $query ] = $declarations;
 			}
 		}
-		$flanks = array();
-		foreach ( array( 0, 2 ) as $position ) {
+		$flanks  = array();
+		$borders = array();
+		foreach ( array(
+			'quantity-minus' => 0,
+			'quantity-plus'  => 2,
+		) as $slot => $position ) {
 			$index  = $stepper['members'][ $position ]['index'];
 			$styles = $entity['controls'][ $index ]['styles'] ?? self::block_styles( $entity['controls'][ $index ]['presentation']['style'] ?? array() );
 			foreach ( $entity['presentation_graph']['controls'] ?? array() as $row ) {
@@ -531,13 +865,59 @@ final class Static_Site_Importer_Product_Presentation {
 					break;
 				}
 			}
-			$flanks += is_array( $styles ) ? $styles : array();
+			$styles           = is_array( $styles ) ? $styles : array();
+			$borders[ $slot ] = self::border_declarations( $styles );
+			$flanks          += $styles;
 		}
-		$buttons = self::button_declarations( $flanks );
+		// Joined buttons each drop the border the field already draws, so one
+		// button's sides must not reach the other.
+		$own_borders = $borders['quantity-minus'] !== $borders['quantity-plus'];
+		// Such cells draw the whole outline: Woo's frame must not add a second one.
+		if ( $own_borders && ! array_filter( array_keys( $frame ), static fn( $property ): bool => str_starts_with( (string) $property, 'border' ) ) ) {
+			$frame['border']         = '0';
+			$rules['quantity-frame'] = self::frame_declarations( $frame );
+		}
+		$flanks  = self::glyph_metrics( $entity, $stepper, $flanks );
+		$buttons = self::button_declarations( $own_borders ? array_filter( $flanks, static fn( $property ): bool => ! str_starts_with( (string) $property, 'border' ), ARRAY_FILTER_USE_KEY ) : $flanks );
 		if ( '' !== $buttons ) {
 			$rules['quantity-button'] = $buttons;
 		}
-		return $rules;
+		$rules = $own_borders ? array_merge( $rules, array_filter( $borders ) ) : $rules;
+		return array_merge( $rules, self::stepper_icon_rules( $entity['presentation_graph']['visual_parts'] ?? array(), $stepper ) );
+	}
+
+	/** Only the border of one button. */
+	private static function border_declarations( array $styles ): string {
+		return self::declarations( array_filter( $styles, static fn( $property ): bool => str_starts_with( (string) $property, 'border' ), ARRAY_FILTER_USE_KEY ) );
+	}
+
+	/**
+	 * The text metrics that give Woo's glyph the source glyph's line. A flank
+	 * that inherits its font does so from an element the capture does not
+	 * report; the stepper's caption is the nearest reported size. An icon-only
+	 * flank is as tall as its icon.
+	 */
+	private static function glyph_metrics( array $entity, array $stepper, array $flanks ): array {
+		if ( 'inherit' === ( $flanks['font'] ?? '' ) && ! isset( $flanks['font_size'] ) ) {
+			$labels              = array_column( $entity['presentation_graph']['controls'] ?? array(), 'label', 'index' );
+			$size                = self::scaled_length( $labels[ $stepper['members'][1]['index'] ]['styles']['font_size'] ?? '' );
+			$flanks['font_size'] = '' === $size ? 'inherit' : $size;
+		}
+		$icons = array_values( array_filter( $entity['presentation_graph']['visual_parts'] ?? array(), static fn( $part ): bool => is_array( $part ) && ( $part['index'] ?? null ) === $stepper['members'][0]['index'] ) );
+		if ( 1 === count( $icons ) && 'inline_svg' === ( $icons[0]['kind'] ?? '' ) && ! isset( $flanks['height'] ) ) {
+			$height = self::icon_length( $icons[0], 'height' );
+			if ( '' !== $height ) {
+				$flanks['line_height'] = $height;
+			}
+		}
+		return $flanks;
+	}
+
+	/** One side of an inline icon: its captured length, else its intrinsic size. */
+	private static function icon_length( array $part, string $side ): string {
+		$size      = self::scaled_length( $part['source_css']['styles'][ $side ] ?? '' );
+		$intrinsic = $part['intrinsic_size'][ $side ] ?? null;
+		return '' !== $size ? $size : ( is_numeric( $intrinsic ) && $intrinsic > 0 ? (float) $intrinsic . 'px' : '' );
 	}
 
 	/** A frame that declares no width, around three controls that each declare theirs, is as wide as they are. */
@@ -586,6 +966,10 @@ final class Static_Site_Importer_Product_Presentation {
 				$frame[ $property ] = $value;
 			}
 		}
+		// Woo floors its stepper at 107px; the captured width replaces that floor.
+		if ( isset( $frame['width'] ) ) {
+			$frame['min_width'] = $styles['min_width'] ?? $styles['min-width'] ?? '0';
+		}
 		return self::declarations( $frame );
 	}
 
@@ -633,10 +1017,15 @@ final class Static_Site_Importer_Product_Presentation {
 	 * Container-relative button widths cannot size a row track: use the captured
 	 * absolute quantity width (or auto) and give the button the remaining space.
 	 * Never invent a source gap from the remaining column space.
+	 * A caption beside the quantity shares its track and takes its outer space;
+	 * one above it (an empty caption row) gets its own line over the tracks.
 	 */
-	private static function purchase_layout( array $controls, array $graph = array(), array $indexes = array() ): array {
+	private static function purchase_layout( array $controls, array $graph = array(), array $indexes = array(), ?array $caption_row = null ): array {
 		$styles = array();
-		$full   = array(
+		foreach ( $caption_row ?? array() as $query => $row ) {
+			$styles[ 'layout:quantity-row' . ( '' === $query ? '' : '@' . $query ) ] = $row;
+		}
+		$full = array(
 			'width'      => '100%',
 			'min-width'  => '0',
 			'box-sizing' => 'border-box',
@@ -652,7 +1041,7 @@ final class Static_Site_Importer_Product_Presentation {
 		}
 		if ( isset( $controls['submit'], $controls['quantity'] ) ) {
 			$width    = self::absolute_length( $controls['submit']['width'] ?? '' );
-			$quantity = self::absolute_length( $controls['quantity']['width'] ?? '' );
+			$quantity = $caption_row ? '' : self::absolute_length( $controls['quantity']['width'] ?? '' );
 			$row      = array_merge(
 				$full,
 				array(
@@ -668,13 +1057,46 @@ final class Static_Site_Importer_Product_Presentation {
 			$fact     = self::purchase_row_fact( $graph, $indexes );
 			if ( 'stacked' === ( $fact['flow'] ?? null ) ) {
 				// Block flow gives each control its own line; the button keeps its captured width.
-				$styles['layout:purchase-row']    = array_merge( $full, array( 'display' => 'block' ) );
-				$styles['layout:simple-row']      = $styles['layout:purchase-row'];
+				$styles['layout:purchase-row'] = array_merge( $full, array( 'display' => 'block' ) );
+				$styles['layout:simple-row']   = $styles['layout:purchase-row'];
+				// The source's wrappers are gone, so each control takes the space they put around it.
+				$box    = $caption_row ? 'layout:quantity-row' : 'layout:quantity-box';
+				$margin = array( 'margin' => self::stacked_margin( $fact['items'][ $indexes['quantity'] ] ) );
+
 				$styles['layout:quantity-box']    = array(
 					'display' => 'flex',
 					'margin'  => '0',
 				);
-				$styles['layout:purchase-button'] = array( 'margin' => '0' );
+				$styles[ $box ]                   = array_merge( $styles[ $box ], $margin );
+				$styles['layout:purchase-button'] = array( 'margin' => self::stacked_margin( $fact['items'][ $indexes['submit'] ] ) );
+				$slots                            = array(
+					$box                     => $indexes['quantity'],
+					'layout:purchase-button' => $indexes['submit'],
+				);
+				foreach ( $slots as $slot => $member ) {
+					$patches = array();
+					foreach ( $graph['variants'] ?? array() as $variant ) {
+						$query = self::media_query( $variant['condition'] ?? null );
+						if ( '' === $query || 'control_row_item' !== ( $variant['role'] ?? '' ) || ( $variant['index'] ?? null ) !== $fact['index'] || ( $variant['member_index'] ?? null ) !== $member || ! is_array( $variant['style_patch'] ?? null ) ) {
+							continue;
+						}
+						$patch = array_intersect_key( $variant['style_patch'], array_flip( array( 'margin_top', 'margin_bottom' ) ) );
+						if ( $patch ) {
+							$patches[ $query ] = array_merge( $patches[ $query ] ?? array(), $patch );
+						}
+					}
+					foreach ( $patches as $query => $patch ) {
+						$margins = array_filter(
+							array(
+								'margin-top'    => isset( $patch['margin_top'] ) ? self::block_margin( $patch['margin_top'] ) : '',
+								'margin-bottom' => isset( $patch['margin_bottom'] ) ? self::block_margin( $patch['margin_bottom'] ) : '',
+							),
+							static fn( string $value ): bool => '' !== $value
+						);
+
+						$styles[ $slot . '@' . $query ] = array_merge( $styles[ $slot . '@' . $query ] ?? array(), $margins );
+					}
+				}
 				return array_map( array( self::class, 'layout_declarations' ), $styles );
 			}
 			if ( $fact ) {
@@ -706,10 +1128,26 @@ final class Static_Site_Importer_Product_Presentation {
 					}
 				}
 			}
-			$styles['layout:quantity-box']    = array_merge( $full, array( 'margin' => '0' ) );
+			if ( array() === $caption_row ) {
+				$styles['layout:quantity-caption'] = array( 'grid-column' => '1/-1' );
+			}
+			$styles['layout:quantity-box']    = array_merge( $caption_row ? array_diff_key( $full, array( 'width' => true ) ) : $full, array( 'margin' => '0' ) );
 			$styles['layout:purchase-button'] = array_merge( $full, array( 'margin' => '0' ) );
 		}
 		return array_map( array( self::class, 'layout_declarations' ), $styles );
+	}
+
+	/** The block space a stacked control's source wrappers put around it. */
+	private static function stacked_margin( array $item ): string {
+		$top    = self::block_margin( $item['margin_top'] ?? '0' );
+		$bottom = self::block_margin( $item['margin_bottom'] ?? '0' );
+		return '0' === $top && '0' === $bottom ? '0' : $top . ' 0 ' . $bottom;
+	}
+
+	/** A captured block margin in pixels; anything else, including a negative one, is no space. */
+	private static function block_margin( mixed $value ): string {
+		$length = self::absolute_length( $value );
+		return '' === $length || 0.0 === (float) $length ? '0' : $length;
 	}
 
 	/**
@@ -783,21 +1221,26 @@ final class Static_Site_Importer_Product_Presentation {
 		$css = '';
 		foreach ( $styles as $property => $value ) {
 			$allowed = array(
-				'width'      => array( '100%' ),
-				'max-width'  => array( 'none' ),
-				'min-width'  => array( '0', 'min(100%,20rem)' ),
-				'flex-wrap'  => array( 'wrap' ),
-				'flex-grow'  => array( '1' ),
-				'box-sizing' => array( 'border-box' ),
-				'display'    => array( 'block', 'flex', 'grid' ),
-				'padding'    => array( '0' ),
-				'margin'     => array( '0' ),
-				'overflow'   => array( 'visible' ),
+				'width'           => array( '100%', 'fit-content' ),
+				'max-width'       => array( 'none' ),
+				'min-width'       => array( '0', 'min(100%,20rem)' ),
+				'flex-direction'  => array( 'row', 'row-reverse', 'column', 'column-reverse' ),
+				'flex-wrap'       => array( 'nowrap', 'wrap', 'wrap-reverse' ),
+				'flex-grow'       => array( '1' ),
+				'align-items'     => array( 'normal', 'stretch', 'baseline', 'start', 'flex-start', 'center', 'end', 'flex-end' ),
+				'justify-content' => array( 'normal', 'start', 'flex-start', 'center', 'end', 'flex-end', 'space-between', 'space-around', 'space-evenly' ),
+				'box-sizing'      => array( 'border-box' ),
+				'display'         => array( 'block', 'flex', 'grid' ),
+				'padding'         => array( '0' ),
+				'margin'          => array( '0' ),
+				'overflow'        => array( 'visible' ),
+				'grid-column'     => array( '1/-1' ),
 			);
-			$track   = 'grid-template-columns' === $property && is_string( $value ) && ( 'auto minmax(0,1fr)' === $value || preg_match( '/^(?:minmax\\(0,1fr\\) minmax\\(0,(?:0|\\d+(?:\\.\\d+)?px)\\)|(?:0|\\d+(?:\\.\\d+)?px) minmax\\(0,1fr\\))$/D', $value ) );
-			$track   = $track || ( 'grid-template-columns' === $property && is_string( $value ) && preg_match( '/^minmax\\((?:0|\\d+(?:\\.\\d+)?px),(?:\\d+(?:\\.\\d+)?|\\.\\d+)fr\\) minmax\\((?:0|\\d+(?:\\.\\d+)?px),(?:\\d+(?:\\.\\d+)?|\\.\\d+)fr\\)$/D', $value ) && ! preg_match( '/,0(?:\\.0+)?fr\\)/', $value ) );
-			$gap     = 'column-gap' === $property && '' !== self::length( $value );
-			if ( $track || $gap || in_array( $value, $allowed[ $property ] ?? array(), true ) ) {
+			$track   = 'grid-template-columns' === $property && self::is_track_list( $value );
+			$gap     = in_array( $property, array( 'gap', 'column-gap' ), true ) && ( '' !== self::length( $value ) || ( '' !== $value && self::row_gap( $value ) === $value ) );
+			$margin  = 'margin' === $property && is_string( $value ) && preg_match( '/^(\\S+) 0 (\\S+)$/D', $value, $sides ) && '' !== self::absolute_length( $sides[1] ) && '' !== self::absolute_length( $sides[2] );
+			$margin  = $margin || ( in_array( $property, array( 'margin-top', 'margin-bottom' ), true ) && '' !== self::absolute_length( $value ) );
+			if ( $track || $gap || $margin || in_array( $value, $allowed[ $property ] ?? array(), true ) ) {
 				$css .= $property . ':' . $value . ' !important;';
 			}
 		}
@@ -830,6 +1273,10 @@ final class Static_Site_Importer_Product_Presentation {
 
 	/** Admit only positive numeric ratios, including the cascade's spaced form. */
 	private static function aspect_ratio( mixed $value ): string {
+		// A square ratio may be written as one number: `1` is `1/1`.
+		if ( is_string( $value ) && preg_match( '/^\d+(?:\.\d+)?$/D', $value ) ) {
+			$value .= '/1';
+		}
 		if ( ! is_string( $value ) || ! preg_match( '/^(\d+(?:\.\d+)?)\s*\/\s*(\d+(?:\.\d+)?)$/D', $value, $parts ) || (float) $parts[1] <= 0 || (float) $parts[2] <= 0 ) {
 			return '';
 		}
@@ -1175,9 +1622,9 @@ final class Static_Site_Importer_Product_Presentation {
 		$frames   = array();
 		foreach ( $overlay['rules'] as $slot => $css ) {
 			list( $base_slot, $media ) = array_pad( explode( '@', $slot, 2 ), 2, '' );
-			$is_conditional            = '' !== $media && 1 === preg_match( '/^(?:variation:\d+|quantity|quantity-frame|submit|submit-layer)$/D', $base_slot );
+			$is_conditional            = 'pinned' === $base_slot || ( '' !== $media && 1 === preg_match( '/^(?:variation:\d+|quantity|quantity-frame|quantity-caption|submit|submit-layer)$/D', $base_slot ) );
 			$is_gallery                = in_array( $base_slot, array( 'gallery', 'viewport', 'image', 'thumbs', 'thumb', 'thumbimg' ), true );
-			if ( '' !== $media && ( ! ( $is_gallery || $is_conditional || in_array( $base_slot, array( 'layout:purchase-row', 'layout:simple-row' ), true ) ) || '' === self::media_query(
+			if ( '' !== $media && ( ! ( $is_gallery || $is_conditional || in_array( $base_slot, array( 'layout:purchase-row', 'layout:simple-row', 'layout:quantity-row', 'layout:quantity-box', 'layout:purchase-button' ), true ) ) || '' === self::media_query(
 				array(
 					'kind'  => 'media',
 					'query' => $media,
@@ -1185,7 +1632,7 @@ final class Static_Site_Importer_Product_Presentation {
 			) ) ) {
 				return null;
 			}
-			if ( in_array( $slot, array( 'submit-row', 'submit-before', 'submit-after' ), true ) ) {
+			if ( in_array( $slot, array( 'submit-row', 'submit-before', 'submit-after', 'quantity-icons', 'minus-icon', 'plus-icon' ), true ) ) {
 				$icon = is_string( $css ) ? self::validated_icon( $slot, $css ) : null;
 				if ( null === $icon ) {
 					return null;
@@ -1194,7 +1641,7 @@ final class Static_Site_Importer_Product_Presentation {
 				continue;
 			}
 			$is_layout = str_starts_with( $slot, 'layout:' ) && isset( self::LAYOUT_SELECTORS[ substr( $base_slot, 7 ) ] );
-			if ( ! is_string( $css ) || ( ! $is_gallery && ! $is_layout && ! $is_conditional && ! preg_match( '/^(?:variation:\d+|quantity|quantity-frame|quantity-button|submit|submit-host|submit-layer)$/D', $slot ) ) ) {
+			if ( ! is_string( $css ) || ( ! $is_gallery && ! $is_layout && ! $is_conditional && ! preg_match( '/^(?:variation:\d+|quantity|quantity-frame|quantity-button|quantity-minus|quantity-plus|quantity-caption|submit|submit-host|submit-layer)$/D', $slot ) ) ) {
 				return null;
 			}
 			$styles = array();
@@ -1208,17 +1655,29 @@ final class Static_Site_Importer_Product_Presentation {
 				}
 				$styles[ $pair[0] ] = substr( $pair[1], 0, -11 );
 			}
+			if ( 'pinned' === $base_slot ) {
+				$frames[ $slot ] = self::pinned_declarations( $styles, '' === $media );
+				continue;
+			}
 			if ( $is_conditional ) {
 				$styles          = array_combine( array_map( static fn( $key ) => str_replace( '-', '_', $key ), array_keys( $styles ) ), $styles );
-				$frames[ $slot ] = 'submit-layer' === $base_slot ? self::layer_paint( $styles ) : ( 'quantity-frame' === $base_slot ? self::frame_declarations( $styles ) : self::declarations( $styles ) );
+				$frames[ $slot ] = 'submit-layer' === $base_slot ? self::layer_paint( $styles ) : ( 'quantity-frame' === $base_slot ? self::frame_declarations( $styles ) : ( 'quantity-caption' === $base_slot ? self::caption_declarations( $styles ) : self::declarations( $styles ) ) );
 				continue;
 			}
 			if ( 'quantity-frame' === $slot ) {
 				$frames[ $slot ] = self::frame_declarations( $styles );
 				continue;
 			}
+			if ( 'quantity-caption' === $slot ) {
+				$frames[ $slot ] = self::caption_declarations( $styles );
+				continue;
+			}
 			if ( 'quantity-button' === $slot ) {
 				$frames[ $slot ] = self::button_declarations( $styles );
+				continue;
+			}
+			if ( 'quantity-minus' === $slot || 'quantity-plus' === $slot ) {
+				$frames[ $slot ] = self::border_declarations( $styles );
 				continue;
 			}
 			if ( 'submit-host' === $slot ) {

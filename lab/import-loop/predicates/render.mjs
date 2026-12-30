@@ -17,6 +17,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { NAVIGATION_TIMEOUT_MS } from '../navigation.mjs';
 
 const transform = new URL('../../reduce-finding/proofs/transform.php', import.meta.url).pathname;
 
@@ -51,6 +52,6 @@ echo do_blocks( preg_replace_callback( '#(<!-- /?wp:)custom/([a-z0-9-]+)#', stat
 
 // Load the imported output of `candidate` into a Playwright page.
 export async function loadOutput(page, transformer, candidate, route = '/') {
-  if (process.env.PREDICATE_SITE_URL) await page.goto(new URL(route, process.env.PREDICATE_SITE_URL).href, { waitUntil: 'load' });
+  if (process.env.PREDICATE_SITE_URL) await page.goto(new URL(route, process.env.PREDICATE_SITE_URL).href, { waitUntil: 'load', timeout: NAVIGATION_TIMEOUT_MS });
   else await page.setContent(renderOutput(transformer, candidate), { waitUntil: 'load' });
 }

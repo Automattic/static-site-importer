@@ -7,15 +7,20 @@ import { fileURLToPath } from 'node:url';
 import { spawn } from 'node:child_process';
 import { parseArgs } from 'node:util';
 import { captureRoutes } from './checks.mjs';
-import { compareInvocation, visualCells } from './visual.mjs';
-import { assertClientBrowser, installClient } from './playwright.mjs';
+import { addCorpusSite, corpusSites, publicReport } from './corpus-sites.mjs';
+import { copyCorpusImport, corpusImportReceipt } from './corpus-import.mjs';
+import { WIDTHS, compareInvocation, visualCells } from './visual.mjs';
+import { assertClientBrowser, clientCommand, installClient } from './playwright.mjs';
+import { logSourceObservations, sourceObservationsFor } from './source-observations.mjs';
 import { classCounts, visualScoreRegressed } from './progress.mjs';
-import { mergeRuns, metricRegressions, metricUnmeasured, routeCss, siteStructure } from './corpus-metrics.mjs';
+import { mergeRuns, metricRegressions, metricUnmeasured, phpMatches, routeCss, siteStructure } from './corpus-metrics.mjs';
 import { routeWeight, siteImportTime } from './performance.mjs';
 import { captureProvenance } from './provenance.mjs';
 import { STUDIO_WP, deleteSite, stopSite, useWordPress, wordpressVersion } from './studio.mjs';
 import { privateGateEnv } from './gate-env.mjs';
 import { isEntry } from './entry.mjs';
+import { UPLOAD_FILES, UPLOAD_MARKER } from './upload.mjs';
+import { uploadId } from './public-text.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const json = file => JSON.parse(fs.readFileSync(file, 'utf8'));
@@ -63,21 +68,29 @@ function run(command, args, env = process.env, timeout = 30 * 60_000, log) {
     child.on('close', status => resolve({ status, stdout, stderr, timedOut: child.killed }));
   });
 }
-async function checked(command, args, env) {
-  const result = await run(command, args, env);
+async function checked(command, args, env, timeout) {
+  const result = await run(command, args, env, timeout);
+  if (result.timedOut) throw new Error(`${path.basename(args[0])} ${args[1] ?? ''} timed out after ${Math.round((timeout ?? 30 * 60_000) / 60_000)} min: ${(result.stderr || result.stdout).slice(-2000)}`);
   if (result.status !== 0) throw new Error(`${command}: ${result.stderr || result.stdout}`);
   return result.stdout.trim();
 }
 // A capture's identity: the digest of its capture receipt, which every
-// capture writes anew. A baseline records the identity of the capture it
-// measured, so a recaptured site's older baselines no longer match it.
-export function captureIdentity(capture) {
-  return `sha256:${crypto.createHash('sha256').update(fs.readFileSync(path.join(capture, 'capture-receipt.json'))).digest('hex')}`;
+// capture writes anew, plus the route selection when one was set. A baseline
+// or refusal stops matching if either changes.
+export function captureIdentity(capture, routes) {
+  const hash = crypto.createHash('sha256').update(fs.readFileSync(path.join(capture, 'capture-receipt.json')));
+  if (routes) {
+    hash.update('\0').update(JSON.stringify(routes));
+    // A baseline of the old full import cannot measure a scoped import.
+    if (!fs.existsSync(path.join(capture, UPLOAD_MARKER))) hash.update('\0scoped-import-v1');
+  }
+  return `sha256:${hash.digest('hex')}`;
 }
 // Whether a baseline was recorded from this capture. A baseline recorded
 // before baselines named their capture is matched by its client package.
-export function baselineMatches(expected, capture) {
-  if (expected?.capture) return expected.capture === captureIdentity(capture);
+// `routes` are those the corpus compares of a site that is no public demo.
+export function baselineMatches(expected, capture, routes) {
+  if (expected?.capture) return expected.capture === captureIdentity(capture, routes);
   if (expected?.client_package) return expected.client_package === captureProvenance(capture).package;
   return true;
 }
@@ -91,20 +104,17 @@ export function wordpressMatches(expected, wordpress = wordpressVersion()) {
 }
 // The corpus baseline for a Blocks Engine trunk and an importer release.
 export const baselineDir = (corpus, trunk, release) => path.join(path.resolve(corpus), '.baselines', `${String(trunk).slice(0, 12)}-${String(release).slice(0, 12)}`);
-// Whether a baseline's instruction count was made by `php`, the build a replay
-// just counted with: another build runs other instructions for the same code.
-// A replay that counted nothing names no build and matches any baseline.
-export const phpMatches = (expected, php) => !php || expected?.metrics?.import?.php === php;
 // Sites whose baseline under `baseline` was recorded from another capture than
 // the corpus now holds (a recapture made them stale), on another WordPress
 // version than `wordpress` (a rebaseline), or, given `php`, with another PHP
 // build or no instruction count. A site without a readable capture or
 // baseline is not stale; replay reports it.
 export function staleBaselines(corpus, baseline, sites, wordpress = wordpressVersion(), php) {
+  const known = corpusSites(corpus);
   return sites.filter((site) => {
     try {
       const expected = json(path.join(baseline, `${site}.json`));
-      return !wordpressMatches(expected, wordpress) || !phpMatches(expected, php) || !baselineMatches(expected, path.join(path.resolve(corpus), site, 'capture'));
+      return !wordpressMatches(expected, wordpress) || !phpMatches(expected, php) || !baselineMatches(expected, path.join(path.resolve(corpus), site, 'capture'), known[site]?.routes);
     } catch {
       return false;
     }
@@ -141,9 +151,9 @@ export async function replayCorpus(mode, args, evaluate) {
   const expectedPath = site => args.baseline ? path.join(path.resolve(args.baseline), `${site}.json`) : path.join(corpus, site, 'expected.json');
   if (args.baseline) fs.mkdirSync(path.resolve(args.baseline), { recursive: true });
   const transformer = transformerDir(be);
-  const known = json(path.join(here, 'sites.json'));
+  const known = corpusSites(corpus);
   const sites = args.sites ? args.sites.split(',') : fs.readdirSync(corpus).filter(s => known[s]);
-  if (!sites.length || sites.some(s => !known[s] || s === '_comment')) throw new Error('unknown or empty site selection');
+  if (!sites.length || sites.some(s => !known[s])) throw new Error('unknown or empty site selection');
   const jobs = Number(args.jobs || Math.max(1, Math.floor(os.availableParallelism() / 2)));
   if (!Number.isInteger(jobs) || jobs < 1) throw new Error('jobs must be a positive integer');
   const keepFailures = args['keep-failures'];
@@ -185,9 +195,7 @@ export async function replayCorpus(mode, args, evaluate) {
     try {
       const { pkg: client, entry: clientEntry, error } = siteClients.get(site);
       if (error) throw error;
-      // A baseline recorded from another capture (the site was recaptured since) measures nothing about this one.
       const expected = mode === 'replay' ? json(expectedPath(site)) : null;
-      if (expected && !baselineMatches(expected, path.join(corpus, site, 'capture'))) throw new Error(`stale_baseline: ${expectedPath(site)} was recorded from another capture of ${site} (${expected.capture || expected.client_package}); record it again`);
       // A baseline measured on another WordPress version is a rebaseline, never
       // a regression or an improvement: nothing is compared with it.
       if (expected && !wordpressMatches(expected, wordpress)) {
@@ -196,10 +204,19 @@ export async function replayCorpus(mode, args, evaluate) {
       }
       const capture = path.join(dir, 'capture');
       fs.cpSync(path.join(corpus, site, 'capture'), capture, { recursive: true, dereference: true });
+      const selection = known[site].routes;
+      if (expected && !baselineMatches(expected, capture, selection)) throw new Error(`stale_baseline: ${expectedPath(site)} was recorded from another capture or other routes of ${site}; record it again`);
+      const routes = selection ?? captureRoutes(capture);
       // no-box-tree withholds box-tree evidence from the import only: the
       // compare still proves the frozen reference from the full capture.
       let input = capture;
-      if (args.variant) {
+      const isUpload = Boolean(uploadId(known[site].url));
+      const withoutTrees = Boolean(args.variant && !isUpload);
+      const importReceipt = selection && !isUpload && corpusImportReceipt(capture, selection);
+      if (importReceipt) {
+        input = path.join(dir, 'import-capture');
+        copyCorpusImport(capture, input, importReceipt, selection, { withoutTrees });
+      } else if (withoutTrees) {
         input = path.join(dir, 'import-capture');
         fs.cpSync(capture, input, { recursive: true });
         removeTrees(input);
@@ -208,17 +225,17 @@ export async function replayCorpus(mode, args, evaluate) {
       const importLog = path.join(dir, 'reimport.log');
       fs.writeFileSync(importLog, '');
       const imported = await run('bash', [path.join(here, 'gates/reimport.sh'), transformer, input, wp], env, undefined, importLog);
-      if (imported.status !== 0) throw new Error(importFailure(imported.stderr, importLog));
+      if (imported.status !== 0) throw new Error(known[site].id ? `import failed (${importLog})` : importFailure(imported.stderr, importLog));
       const url = imported.stdout.trim().split('\n').at(-1);
       if (evaluate) {
-        result.evaluation = await evaluate({ site, capture, wp, url, sourceUrl: known[site].url, dir, env, clientEntry });
+        result.evaluation = await evaluate({ site, capture, wp, url, sourceUrl: known[site].url, routes: selection, dir, env, clientEntry });
         return result;
       }
       // Structure and weight of the import; a failure to measure them never hides the cells.
       try {
         const { stylesheet, ...structure } = await siteStructure(STUDIO_WP, wp);
         const receipt = siteImportTime(wp);
-        result.metrics = { ...structure, stylesheet, css: await routeCss(url, captureRoutes(capture)), page: await routeWeight(url, captureRoutes(capture)), import: receipt };
+        result.metrics = { ...structure, stylesheet, css: await routeCss(url, routes), page: await routeWeight(url, routes), import: receipt };
       } catch (error) {
         result.metrics_error = `metrics: ${error.message}`;
       }
@@ -228,17 +245,23 @@ export async function replayCorpus(mode, args, evaluate) {
         result.rebaseline = { baseline: was, measured: php, php };
         throw new Error(`rebaseline: ${expectedPath(site)} was measured with ${was}, this replay runs PHP ${php}; record it again`);
       }
-      const { command: [program, ...argv], reportPath, timeoutMs } = compareInvocation(capture, url, clientEntry);
+      const { command, reportPath, timeoutMs } = compareInvocation(capture, url, clientEntry);
+      // A site with chosen routes compares only those (scoped-compare.mjs).
+      const scopeFile = selection && path.join(dir, 'compare-scope.json');
+      if (scopeFile) save(scopeFile, [{ cells: routes.flatMap(route => WIDTHS.map(width => ({ route, width }))) }]);
+      const [program, ...argv] = scopeFile ? clientCommand(clientEntry, '--scoped-compare', capture, url, scopeFile, ...[sourceObservationsFor(clientEntry)].filter(Boolean)) : command;
       fs.rmSync(reportPath, { force: true });
       const log = path.join(dir, 'compare.log');
       fs.writeFileSync(log, '');
       const compared = await run(program, argv, env, timeoutMs, log);
+      if (!known[site].id) logSourceObservations(compared.stderr);
       if (compared.timedOut) throw new Error(`compare_timeout: budget ${Math.round(timeoutMs / 60_000)} min (${log})`);
       assertClientBrowser(compared, null, log);
-      if (![0, 1].includes(compared.status)) throw new Error(`compare failed (${log}): ${(compared.stderr || compared.stdout).trim().slice(-500)}`);
+      // The client exits 1 when a cell differs; a scoped compare exits 0 once it reported.
+      if (!(scopeFile ? [0] : [0, 1]).includes(compared.status)) throw new Error(`compare failed (${log})${known[site].id ? '' : `: ${(compared.stderr || compared.stdout).trim().slice(-500)}`}`);
       const parity = json(reportPath);
       assertClientBrowser(compared, parity, log);
-      result.cells = visualCells(capture, captureRoutes(capture), parity, known[site].url).cells.map(c => ({ ...c, pass: c.verified && c.scores.every(s => s.pass), classes: Object.fromEntries(classCounts(c.scores.flatMap(s => s.failures || []))) }));
+      result.cells = visualCells(capture, routes, parity, known[site].url).cells.map(c => ({ ...c, pass: c.verified && c.scores.every(s => s.pass), classes: Object.fromEntries(classCounts(c.scores.flatMap(s => s.failures || []))) }));
       if (!result.cells.some(c => c.verified)) throw new Error('no measured cells');
       // Frozen source readiness failures cannot be measured by any candidate.
       // Keep their original reasons in expected.json, rather than masking a
@@ -249,10 +272,11 @@ export async function replayCorpus(mode, args, evaluate) {
       if (mode !== 'replay') {
         result.unmeasured = result.cells.filter(c => !c.verified).map(c => `${c.route}@${c.width}`);
         // A recording is saved once every replay measured all it can (measure below).
-        if (mode === 'record') result.recordable = { client, capture: captureIdentity(capture), complete: result.unmeasured.length === frozenUnready.length };
+        if (mode === 'record') result.recordable = { client, capture: captureIdentity(capture, selection), complete: result.unmeasured.length === frozenUnready.length };
       } else {
         Object.assign(result, compareCells(expected.cells, result.cells));
         result.baseline_metrics = expected.metrics ?? null;
+        result.capture = expected.capture;
         // Page weight and import instructions worse than the baseline's beyond their noise floor.
         result.regressions.push(...metricRegressions(result.baseline_metrics, result.metrics));
         result.unmeasured.push(...metricUnmeasured({ baseline: result.baseline_metrics, head: result.metrics }));
@@ -288,7 +312,7 @@ export async function replayCorpus(mode, args, evaluate) {
   else for (let i = 1; i <= clients.size; i++) fs.rmSync(path.join(work, `capture-client-${i}`, 'node_modules'), { recursive: true, force: true });
   const regressed = results.some(s => s.regressions.length > 0);
   const rebaseline = results.filter(s => s.rebaseline).map(s => s.site);
-  return { blocks_engine_sha: sha, ssi_release: release, wordpress, sites: results, regressed, ...(kept ? { kept_path: work } : {}), ...(rebaseline.length ? { rebaseline } : {}) };
+  return publicReport(known, { blocks_engine_sha: sha, ssi_release: release, wordpress, sites: results, regressed, ...(kept ? { kept_path: work } : {}), ...(rebaseline.length ? { rebaseline } : {}) });
 }
 
 // A baseline's score: its measured and passing cells.
@@ -299,10 +323,13 @@ export function baselineScore(expected) {
 const readJson = file => { try { return json(file); } catch { return null; } };
 const clientVersion = capture => readJson(path.join(capture, 'capture-receipt.json'))?.producer?.version || 'unknown';
 
+// A template sample of 40 routes takes over half an hour on a busy machine.
+const CAPTURE_TIMEOUT_MS = 3 * 60 * 60_000;
+
 // The loop's capture (capture.sh): the latest released client with compare-client.json's arguments.
 export const loopCapture = {
   package: () => checked('bash', [path.join(here, 'capture.sh'), 'package']),
-  run: (pkg, url, scratch) => checked('bash', [path.join(here, 'capture.sh'), 'run', pkg, url, scratch, path.dirname(scratch)]).then(out => out.split('\n').at(-1)),
+  run: (pkg, url, scratch, upload) => checked('bash', [path.join(here, 'capture.sh'), 'run', pkg, url, scratch, path.dirname(scratch), ...(upload ? [upload] : [])], process.env, CAPTURE_TIMEOUT_MS).then(out => out.split('\n').at(-1)),
 };
 
 // The current trunk's baseline directory: the --blocks-engine checkout and the
@@ -332,15 +359,15 @@ export async function trunkBaseline(args) {
 export async function recaptureCorpus(args, { capture = loopCapture, record = recordArgs => replayCorpus('record', recordArgs), trunk = trunkBaseline } = {}) {
   if (!args.corpus || !args['blocks-engine'] || !args.sites) throw new Error('usage: corpus.mjs recapture --corpus <dir> --sites a,b --blocks-engine <trunk checkout> [--importer-source <dir>] [--ssi-zip <zip>] [--baseline <dir>] [--repeat N] [--out <dir>] [--wp-version <version>]');
   const corpus = path.resolve(args.corpus);
-  const known = json(path.join(here, 'sites.json'));
+  const known = corpusSites(corpus);
   const sites = args.sites.split(',');
-  if (sites.some(s => !known[s] || s === '_comment')) throw new Error('unknown site selection');
+  if (sites.some(s => !known[s])) throw new Error('unknown site selection');
   const client = json(path.join(here, 'compare-client.json'));
   const wordpress = useWordPress(args['wp-version']);
   const pkg = await capture.package();
   const current = args.baseline ? { baseline: path.resolve(args.baseline), cleanup: () => {} } : await trunk(args);
   try {
-    return { wordpress, ...await recaptureSites(args, { corpus, known, sites, client, pkg, capture, record, baseline: current.baseline, zip: current.zip }) };
+    return publicReport(known, { wordpress, ...await recaptureSites(args, { corpus, known, sites, client, pkg, capture, record, baseline: current.baseline, zip: current.zip }) });
   } finally {
     current.cleanup();
   }
@@ -368,7 +395,8 @@ async function recaptureSites(args, { corpus, known, sites, client, pkg, capture
     let moved = false, created = false;
     try {
       if (fs.existsSync(siteDir) && fs.existsSync(previous)) throw new Error(`${previous} already exists`);
-      const kept = await capture.run(pkg, known[site].url, path.join(scratch, 'capture'));
+      const upload = uploadId(known[site].url) ? path.join(old, UPLOAD_FILES) : undefined;
+      const kept = await capture.run(pkg, known[site].url, path.join(scratch, 'capture'), upload);
       if (!fs.existsSync(path.join(kept, 'capture-receipt.json'))) throw new Error(`the capture client kept no capture for ${known[site].url}`);
       result.new_client = clientVersion(kept);
       // The new site directory: the new capture, and the previous directory's other files.
@@ -398,8 +426,12 @@ async function recaptureSites(args, { corpus, known, sites, client, pkg, capture
 }
 
 async function main() {
-  const { values: args, positionals } = parseArgs({ allowPositionals: true, options: { ...Object.fromEntries(['corpus', 'blocks-engine', 'importer-source', 'sites', 'jobs', 'out', 'variant', 'ssi-zip', 'baseline', 'repeat', 'wp-version'].map(k => [k, { type: 'string' }])), 'keep-failures': { type: 'boolean' } } });
+  const { values: args, positionals } = parseArgs({ allowPositionals: true, options: { ...Object.fromEntries(['corpus', 'blocks-engine', 'importer-source', 'sites', 'jobs', 'out', 'variant', 'ssi-zip', 'baseline', 'repeat', 'wp-version', 'pass', 'routes'].map(k => [k, { type: 'string' }])), 'keep-failures': { type: 'boolean' } } });
   if (positionals[0] === 'tools') throw new Error('Use gates/tools.mjs for tools replay');
+  if (positionals[0] === 'add') {
+    console.log(JSON.stringify(addCorpusSite(args)));
+    return;
+  }
   if (positionals[0] === 'recapture') {
     const result = await recaptureCorpus(args);
     console.log(JSON.stringify(result));

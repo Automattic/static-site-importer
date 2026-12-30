@@ -72,6 +72,7 @@ final class Static_Site_Importer_Media_Library_Materializer {
 
 		$attachments = array();
 		$by_hash     = array();
+		$queue       = null;
 		foreach ( $state['ordered_pages'] ?? array() as $page ) {
 			if ( ! empty( $page['skip_materialization'] ) && empty( $page['provider_owned'] ) ) {
 				continue;
@@ -88,9 +89,15 @@ final class Static_Site_Importer_Media_Library_Materializer {
 				$featured_path = $featured_image['target_path'];
 				$featured_alt  = is_string( $featured_image['alt'] ?? null ) ? $featured_image['alt'] : '';
 			}
+			// An image the plan does not own is named by its source URL instead.
+			$featured_url = '';
+			if ( '' === $featured_path && empty( $featured_image['asset_token'] ) && is_string( $featured_image['source_url'] ?? null ) && preg_match( '#^https?://#i', $featured_image['source_url'] ) ) {
+				$featured_url = $featured_image['source_url'];
+				$featured_alt = is_string( $featured_image['alt'] ?? null ) ? $featured_image['alt'] : '';
+			}
 			$social_id  = 0;
 			$social_tag = null;
-			if ( '' === $featured_path ) {
+			if ( '' === $featured_path && '' === $featured_url ) {
 				foreach ( Static_Site_Importer_Route_Head_Metadata::from_page( $page, $state['resolved'] ) as $tag ) {
 					if ( ! in_array( $tag['key'], array( 'og:image', 'og:image:url', 'og:image:secure_url', 'twitter:image', 'twitter:image:src' ), true ) ) {
 						continue;
@@ -129,7 +136,7 @@ final class Static_Site_Importer_Media_Library_Materializer {
 					return new WP_Error( 'route_social_image_write_failed' );
 				}
 			}
-			if ( ! is_string( $content ) || ( ! self::content_references_media( $content ) && '' === $featured_path ) ) {
+			if ( ! is_string( $content ) || ( ! self::content_references_media( $content ) && '' === $featured_path && '' === $featured_url ) ) {
 				continue;
 			}
 
@@ -203,6 +210,25 @@ final class Static_Site_Importer_Media_Library_Materializer {
 					if ( (int) get_post_thumbnail_id( $post_id ) !== $featured ) {
 						return new WP_Error( 'provider_featured_image_write_failed', 'The native provider image was not persisted.' );
 					}
+				}
+			}
+			if ( '' !== $featured_url ) {
+				$fallback = self::bind_source_featured_image( $state, $page, $post_id, $featured_url, $featured_alt, $queue, $attachments );
+				if ( '' !== $fallback && isset( $page['served_template'] ) ) {
+					// The template holds the whole document; the image leads the post's own content.
+					$own     = (string) Static_Site_Importer_Site_Plan_Persistence::served_document( $state, array( 'source_path' => $source_path ) );
+					$updated = wp_update_post(
+						array(
+							'ID'           => $post_id,
+							'post_content' => wp_slash( $fallback . $own ),
+						),
+						true
+					);
+					if ( is_wp_error( $updated ) ) {
+						return $updated;
+					}
+				} else {
+					$rewritten = $fallback . $rewritten;
 				}
 			}
 			if ( $rewritten === $content ) {
@@ -865,6 +891,39 @@ final class Static_Site_Importer_Media_Library_Materializer {
 			}
 		}
 		return $families;
+	}
+
+	/**
+	 * Set the featured image a page names by source URL from the capture's media
+	 * queue. An image that cannot be imported stays visible from its source URL.
+	 *
+	 * @param array<mixed>                            $state       Materialization state.
+	 * @param array<string,mixed>                     $page        Ordered page.
+	 * @param array<string,array<string,mixed>>|null $queue       Capture media queue, read on first use.
+	 * @param array<string,int>                       $attachments Attachments this import binds.
+	 * @param-out array<string,array<string,mixed>> $queue
+	 * @return string Image block to lead the post content, empty once the thumbnail is set.
+	 */
+	private static function bind_source_featured_image( array &$state, array $page, int $post_id, string $url, string $alt, ?array &$queue, array &$attachments ): string {
+		$featured = Static_Site_Importer_Deferred_Media_Stage::featured_attachment( $state, $url, $alt, $queue );
+		if ( $featured['id'] ) {
+			set_post_thumbnail( $post_id, $featured['id'] );
+			if ( (int) get_post_thumbnail_id( $post_id ) === $featured['id'] ) {
+				$attachments[ $url ] = $featured['id'];
+				return '';
+			}
+			$featured['reason'] = 'thumbnail_not_supported';
+		}
+		$source_path = (string) ( $page['source_path'] ?? '' );
+		$state['media_library_unavailable'][ 'featured-image:' . $source_path ] = array_merge(
+			self::asset_unavailable( $page, $featured['reason'] ),
+			array(
+				'resolution' => 'source_url',
+				'url'        => $url,
+				'message'    => sprintf( 'The featured image %1$s of %2$s could not be added to the Media Library (%3$s); it leads the post content from its source URL instead.', $url, $source_path, $featured['reason'] ),
+			)
+		);
+		return '<!-- wp:image --><figure class="wp-block-image"><img src="' . esc_attr( $url ) . '" alt="' . esc_attr( $alt ) . '"/></figure><!-- /wp:image -->' . "\n\n";
 	}
 
 	/**

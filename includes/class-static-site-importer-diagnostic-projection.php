@@ -33,6 +33,9 @@ if ( ! class_exists( 'Static_Site_Importer_Diagnostic_Normalizer' ) ) {
 if ( ! class_exists( 'Static_Site_Importer_Finding_Packets' ) ) {
 	require_once __DIR__ . '/class-static-site-importer-finding-packets.php';
 }
+if ( ! class_exists( 'Static_Site_Importer_Client_Script_Policy_Report' ) ) {
+	require_once __DIR__ . '/class-static-site-importer-client-script-policy-report.php';
+}
 if ( ! class_exists( 'Static_Site_Importer_Theme_Hygiene' ) ) {
 	require_once __DIR__ . '/class-static-site-importer-theme-hygiene.php';
 }
@@ -398,8 +401,9 @@ final class Static_Site_Importer_Diagnostic_Projection {
 			$warnings[] = $check;
 		}
 
-		$reasons = is_array( $quality['failure_reasons'] ?? null ) ? array_values( $quality['failure_reasons'] ) : array();
-		$summary = array(
+		$reasons     = is_array( $quality['failure_reasons'] ?? null ) ? array_values( $quality['failure_reasons'] ) : array();
+		$page_impact = Static_Site_Importer_Diagnostic_Loss_Classes::page_impact_counts( $diagnostics, $source_documents );
+		$summary     = array(
 			'schema'                                  => 'static-site-importer/import-metrics/v1',
 			'version'                                 => 1,
 			'report_version'                          => (int) ( $report['version'] ?? 0 ),
@@ -425,6 +429,7 @@ final class Static_Site_Importer_Diagnostic_Projection {
 			'gutenberg_save_validation'               => (string) ( $quality['gutenberg_save_validation'] ?? 'unverified' ),
 			'image_missing_source_count'              => (int) ( $quality['image_missing_source_count'] ?? 0 ),
 			'interaction_candidate_count'             => (int) ( $quality['interaction_candidate_count'] ?? 0 ),
+			'removed_script_count'                    => Static_Site_Importer_Client_Script_Policy_Report::removed_script_count( $report['client_script_policy'] ?? null ),
 			'choice_submission_form_count'            => (int) ( $quality['choice_submission_form_count'] ?? 0 ),
 			'runtime_dependency_parity_issue_count'   => (int) ( $quality['runtime_dependency_parity_issue_count'] ?? 0 ),
 			'semantic_parity_failure_count'           => (int) ( $quality['semantic_parity_failure_count'] ?? 0 ),
@@ -445,6 +450,8 @@ final class Static_Site_Importer_Diagnostic_Projection {
 			'loss_count'                              => array_sum( Static_Site_Importer_Diagnostic_Loss_Classes::loss_counts( $diagnostics ) ),
 			'loss_counts'                             => Static_Site_Importer_Diagnostic_Loss_Classes::loss_counts( $diagnostics ),
 			'omitted_page_count'                      => count( Static_Site_Importer_Diagnostic_Loss_Classes::omitted_page_paths( $diagnostics ) ),
+			'affected_page_count'                     => $page_impact['affected_page_count'],
+			'unattributed_loss_count'                 => $page_impact['unattributed_loss_count'],
 			'warning_summaries'                       => self::compact_import_report_diagnostic_summaries_by_severity( $warnings, 'warning' ),
 			'error_summaries'                         => self::compact_import_report_diagnostic_summaries_by_severity( $diagnostics, 'error' ),
 			'diagnostics'                             => self::compact_import_report_diagnostics( $diagnostics ),

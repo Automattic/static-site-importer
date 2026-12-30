@@ -8,7 +8,7 @@
  * directory with WordPress's block parser.
  */
 define( 'ABSPATH', __DIR__ . '/' );
-function apply_filters( $hook, $value, ...$args ) { return $value; }
+function apply_filters( $hook, $value, ...$args ) { return isset( $GLOBALS['scorecard_filters'][ $hook ] ) ? $GLOBALS['scorecard_filters'][ $hook ]( $value ) : $value; }
 function wp_json_encode( $value, $flags = 0, $depth = 512 ) { return json_encode( $value, $flags, $depth ); }
 require_once __DIR__ . '/fixtures/core-block-parser.php';
 ssi_test_require_core_block_parser( require __DIR__ . '/fixtures/wordpress-core-root.php' );
@@ -71,6 +71,17 @@ try {
 	theme_checks_assert( 'pass' === $checks['template_hierarchy']['status'], 'Front page resolves to page' );
 	$checks = theme_checks_score( $dir, array( 'home' => $shell, 'index' => $shell ), $nav, array_slice( $pages, 0, 1 ) );
 	theme_checks_assert( array( '/' => 'index' ) === $checks['template_hierarchy']['measured']['uncovered_page_types'][0]['resolved'], 'Front page served by index fails' );
+	// A theme can choose its own template for new pages. It serves pages once
+	// theme.json declares it for them, and is unknown until then.
+	$GLOBALS['scorecard_filters']['page_template_hierarchy'] = static fn( array $slugs ): array => array_merge( array( 'new-page' ), $slugs );
+	$templates = array( 'index' => $shell, 'page' => $shell, 'new-page' => $shell );
+	foreach ( array( 'post' => 'fail', 'page' => 'pass' ) as $post_type => $status ) {
+		file_put_contents( $dir . '/theme.json', json_encode( array( 'version' => 3, 'customTemplates' => array( array( 'name' => 'new-page', 'title' => 'New page', 'postTypes' => array( $post_type ) ) ) ) ) );
+		$checks = theme_checks_score( $dir, $templates, $nav, array_slice( $pages, 1, 1 ) );
+		theme_checks_assert( $status === $checks['template_hierarchy']['status'], "A chosen template declared for {$post_type} must {$status} page coverage" );
+	}
+	unlink( $dir . '/theme.json' );
+	$GLOBALS['scorecard_filters'] = array();
 
 	// Navigation: a navigation block without a saved menu fails, whether it has
 	// no ref or references a menu that is not saved.
@@ -93,6 +104,14 @@ try {
 	theme_checks_assert( array( array( 'value' => '#e6a756', 'count' => 2 ), array( 'value' => '2.5rem', 'count' => 1 ) ) === $tokens['top_literal_values'], 'Most frequent literal values' );
 	theme_checks_assert( 0.1 === $checks['design_tokens']['pass_threshold']['literal_style_share_max'], 'Literal share limit' );
 
+	// A tint theme.json computes from a palette color follows that color, as a
+	// preset does. A custom color with a fixed value, or none, is a literal.
+	$custom = static fn( string $slug ): string => '<!-- wp:paragraph {"style":{"color":{"text":"var(--wp--custom--color--' . $slug . ')"}}} --><p>C</p><!-- /wp:paragraph -->';
+	file_put_contents( $dir . '/theme.json', json_encode( array( 'settings' => array( 'custom' => array( 'color' => array( 'accent-1-alpha-60' => 'color-mix(in srgb, var(--wp--preset--color--accent-1) 60%, transparent)', 'fixed' => '#123456' ) ) ) ) ) );
+	$tokens = theme_checks_score( $dir, $templates, $nav, array( array( 'route' => '/', 'post_type' => 'page', 'slug' => 'home', 'content' => $custom( 'accent-1-alpha-60' ) . $custom( 'fixed' ) . $custom( 'missing' ) ) ) )['design_tokens']['measured'];
+	unlink( $dir . '/theme.json' );
+	theme_checks_assert( 1 === $tokens['preset_style_values'] && 2 === $tokens['literal_style_values'], 'Only a tint of a preset counts as a preset reference: ' . json_encode( $tokens ) );
+
 	// Shell landmarks: a page carrying its own site header fails; an article's
 	// or section's own header is content, and so is a page's introductory
 	// header that holds the page title and no site navigation or identity.
@@ -103,7 +122,21 @@ try {
 	$with_nav = str_replace( '<!-- wp:paragraph --><p>Intro</p><!-- /wp:paragraph -->', $nav, $intro );
 	$logo     = str_replace( '<!-- wp:paragraph --><p>Intro</p><!-- /wp:paragraph -->', '<!-- wp:site-logo /-->', $intro );
 	$subtitle = str_replace( array( '"level":1', 'h1' ), array( '"level":2', 'h2' ), $intro );
-	foreach ( array( array( $landmark, 'fail', array( '/' => array( 'header' ) ) ), array( $section, 'pass', array() ), array( $intro, 'pass', array() ), array( $with_nav, 'fail', array( '/' => array( 'header' ) ) ), array( $logo, 'fail', array( '/' => array( 'header' ) ) ), array( $subtitle, 'fail', array( '/' => array( 'header' ) ) ) ) as list( $content, $status, $landmarks ) ) {
+	// A header after the page title that heads a later section is content too,
+	// unless it carries a site header's navigation, identity or home link.
+	$fails    = array( '/' => array( 'header' ) );
+	$home     = str_replace( '<p>Intro</p>', '<p><a href="https://example.test/">Site</a></p>', $subtitle );
+	$hero     = '<!-- wp:group {"tagName":"section"} --><section class="wp-block-group">' . $title . '</section><!-- /wp:group -->';
+	$sections = array(
+		array( $intro . $subtitle, 'pass', array() ),
+		array( $hero . $subtitle, 'pass', array() ),
+		array( $subtitle . $intro, 'fail', $fails ),
+		array( $intro . $landmark, 'fail', $fails ),
+		array( $intro . $home, 'fail', $fails ),
+		array( $intro . str_replace( '<!-- wp:paragraph --><p>Intro</p><!-- /wp:paragraph -->', $nav, $subtitle ), 'fail', $fails ),
+		array( $intro . str_replace( array( '"tagName":"header"', '<header', '</header>' ), array( '"tagName":"footer"', '<footer', '</footer>' ), $subtitle ), 'fail', array( '/' => array( 'footer' ) ) ),
+	);
+	foreach ( array_merge( $sections, array( array( $landmark, 'fail', array( '/' => array( 'header' ) ) ), array( $section, 'pass', array() ), array( $intro, 'pass', array() ), array( $with_nav, 'fail', array( '/' => array( 'header' ) ) ), array( $logo, 'fail', array( '/' => array( 'header' ) ) ), array( $subtitle, 'fail', array( '/' => array( 'header' ) ) ) ) ) as list( $content, $status, $landmarks ) ) {
 		$checks = theme_checks_score( $dir, $templates, $nav, array( array( 'route' => '/', 'post_type' => 'page', 'slug' => 'home', 'content' => $content ) ) );
 		theme_checks_assert( $status === $checks['shared_shell']['status'] && $landmarks === $checks['shared_shell']['measured']['page_shell_landmarks'], 'Page shell landmarks: ' . json_encode( $checks['shared_shell']['measured'] ) );
 	}

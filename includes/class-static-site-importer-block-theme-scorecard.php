@@ -203,12 +203,12 @@ final class Static_Site_Importer_Block_Theme_Scorecard {
 			'schema' => 'static-site-importer/block-theme-scorecard/v1',
 			'gating' => false,
 			'checks' => array(
-				'template_hierarchy'   => self::template_hierarchy( $templates, $routes, $context ),
+				'template_hierarchy'   => self::template_hierarchy( $templates, $routes, $context, $json ),
 				'shared_shell'         => self::shared_shell( $template_blocks, $parts, $json, $routes, $route_blocks, $context ),
 				'navigation'           => self::navigation( $template_blocks, $part_blocks, $route_blocks, $context ),
 				'design_tokens'        => self::design_tokens( $json, $context, $template_blocks, $part_blocks, $route_blocks ),
 				'design_scale'         => self::design_scale( $json ),
-				'theme_json'           => self::theme_json( $json, $template_blocks, $part_blocks, $route_blocks ),
+				'theme_json'           => self::theme_json( $json, $template_blocks, $parts, $route_blocks, $routes, $context ),
 				'proportionate_assets' => self::proportionate_assets( $theme_dir, $context ),
 				'content_quality'      => self::content_quality( $routes, $route_blocks ),
 				'theme_metadata'       => self::theme_metadata( $theme_dir, $context ),
@@ -222,16 +222,19 @@ final class Static_Site_Importer_Block_Theme_Scorecard {
 	 * Measure template coverage: every source page type is served by a
 	 * template of its own (more specific `<slug>-*` templates count too), as
 	 * WordPress's template hierarchy resolves each route against the theme's
-	 * templates. A page type whose routes resolve to a generic fallback
+	 * templates. A template `theme.json` declares for a post type serves it
+	 * too: a theme can choose one for new entries through WordPress's
+	 * hierarchy filters. A page type whose routes resolve to a generic fallback
 	 * (`index`, or `single`) cannot be edited in one place. A
 	 * route the site plan does not name is a page.
 	 *
 	 * @param array<string,string> $templates Theme templates keyed by slug.
 	 * @param array<array-key,mixed> $routes  Materialized routes.
 	 * @param array<string,mixed>  $context   Scorecard context (`site_plan`, `registered_templates`).
+	 * @param array<string,mixed>  $json      Decoded theme.json.
 	 * @return array<string,mixed>
 	 */
-	private static function template_hierarchy( array $templates, array $routes, array $context ): array {
+	private static function template_hierarchy( array $templates, array $routes, array $context, array $json ): array {
 		$plan = $context['site_plan'] ?? array();
 		if ( empty( $plan['pages'] ) ) {
 			$plan['pages'] = array();
@@ -245,8 +248,14 @@ final class Static_Site_Importer_Block_Theme_Scorecard {
 		}
 		$available = array_values( array_unique( array_merge( array_map( 'strval', array_keys( $templates ) ), $context['registered_templates'] ?? array() ) ) );
 		$paths     = array_merge( array_column( $plan['pages'], 'route' ), array_column( $plan['archives'] ?? array(), 'route' ), array_filter( array( $plan['posts_index'] ?? null ), 'is_string' ) );
-		$types     = array();
-		$seen      = array();
+		$declared  = array();
+		foreach ( $json['customTemplates'] ?? array() as $template ) {
+			foreach ( $template['postTypes'] ?? array( 'page' ) as $post_type ) {
+				$declared[ $post_type ][] = (string) ( $template['name'] ?? '' );
+			}
+		}
+		$types = array();
+		$seen  = array();
 		foreach ( $paths as $path ) {
 			$key = self::route_key( (string) $path );
 			if ( isset( $seen[ $key ] ) ) {
@@ -286,7 +295,8 @@ final class Static_Site_Importer_Block_Theme_Scorecard {
 		foreach ( $types as $type ) {
 			$failing = array();
 			foreach ( $type['routes'] as $index => $path ) {
-				if ( ! self::serves_type( $type['expected'], $type['resolved'][ $index ] ) ) {
+				$slug = $type['resolved'][ $index ];
+				if ( ! self::serves_type( $type['expected'], $slug ) && ! in_array( $slug, $declared[ $type['page_type'] ] ?? array(), true ) ) {
 					$failing[ $path ] = $type['resolved'][ $index ];
 				}
 			}
@@ -453,7 +463,19 @@ final class Static_Site_Importer_Block_Theme_Scorecard {
 		foreach ( $routes as $key => $route ) {
 			$path    = (string) ( $route['route'] ?? $key );
 			$content = (string) ( $route['post_content'] ?? '' );
+			$served  = self::served_template( $route, $template_blocks, $context );
+			// A header or footer in page content duplicates the site shell on any
+			// route. Another part shares markup some templates have in common: it
+			// is duplicated only where the route's own template renders it too,
+			// and only when it shows something: two empty boxes are not a copy.
+			$rendered = array();
+			foreach ( null === $served ? array() : self::part_references( $template_blocks[ $served ], $parts ) as $block ) {
+				$rendered[ (string) ( $block['attrs']['slug'] ?? '' ) ] = true;
+			}
 			foreach ( $parts as $slug => $markup ) {
+				if ( ! isset( $variants[ self::part_area( $slug, $json ) ] ) && ( ! isset( $rendered[ $slug ] ) || ! self::shows_content( parse_blocks( $markup ) ) ) ) {
+					continue;
+				}
 				$needle = preg_replace( '/\s+/', '', trim( $markup ) );
 				if ( '' !== $needle && str_contains( preg_replace( '/\s+/', '', $content ), $needle ) ) {
 					$duplicates[ $path ][] = $slug;
@@ -593,7 +615,7 @@ final class Static_Site_Importer_Block_Theme_Scorecard {
 		$missing = array();
 		foreach ( $context['diagnostics'] ?? array() as $diagnostic ) {
 			$area = (string) ( $diagnostic['area'] ?? '' );
-			if ( 'wordpress_site_plan_shell_extracted' !== ( $diagnostic['code'] ?? '' ) || ! in_array( $area, array( 'header', 'footer' ), true ) ) {
+			if ( ! in_array( $diagnostic['code'] ?? '', array( 'wordpress_site_plan_shell_extracted', 'wordpress_site_plan_shell_entry_extracted' ), true ) || ! in_array( $area, array( 'header', 'footer' ), true ) ) {
 				continue;
 			}
 			foreach ( $diagnostic['exclusions'] ?? array() as $exclusion ) {
@@ -607,12 +629,8 @@ final class Static_Site_Importer_Block_Theme_Scorecard {
 		}
 		$served = array();
 		foreach ( $routes as $key => $route ) {
-			$template = (string) ( $route['template'] ?? '' );
-			if ( '' === $template && '' !== (string) ( $route['slug'] ?? '' ) ) {
-				$type     = (string) ( $route['post_type'] ?? 'page' );
-				$template = ( 'page' === $type ? 'page-' : 'single-' . $type . '-' ) . $route['slug'];
-			}
-			if ( '' !== $template && isset( $template_blocks[ $template ] ) ) {
+			$template = self::served_template( $route, $template_blocks, $context );
+			if ( null !== $template && ! in_array( $template, array( 'page', 'single', 'single-' . ( $route['post_type'] ?? 'page' ), 'singular', 'index' ), true ) ) {
 				$served[ $template ][] = (string) ( $route['route'] ?? $key );
 			}
 		}
@@ -720,16 +738,18 @@ final class Static_Site_Importer_Block_Theme_Scorecard {
 	 * Header and footer landmark blocks (`tagName` header/footer) a page
 	 * carries outside sectioning content and `main`. A header that holds the
 	 * page title and no site navigation or identity introduces the page (a
-	 * hero), so it is content, not the site shell. A landmark whose text
+	 * hero), so it is content, not the site shell. So is a header after the
+	 * page title that heads a later section. A landmark whose text
 	 * matches one the capture saw unrendered at rest is skipped with its
 	 * subtree and recorded in `$skipped`.
 	 *
 	 * @param array<int,array<string,mixed>>     $blocks     Parsed blocks.
 	 * @param array<string,array<string,true>>   $unrendered Unrendered landmark fingerprints by area.
 	 * @param array<string,true>                 $skipped    Areas of skipped landmarks.
+	 * @param bool                               $titled     Whether a level-1 heading precedes the blocks.
 	 * @return list<string>
 	 */
-	private static function shell_landmarks( array $blocks, array $unrendered = array(), array &$skipped = array() ): array {
+	private static function shell_landmarks( array $blocks, array $unrendered = array(), array &$skipped = array(), bool $titled = false ): array {
 		$areas = array();
 		foreach ( $blocks as $block ) {
 			if ( empty( $block['blockName'] ) ) {
@@ -740,31 +760,50 @@ final class Static_Site_Importer_Block_Theme_Scorecard {
 				$skipped[ $tag ] = true;
 				continue;
 			}
-			if ( 'footer' === $tag || ( 'header' === $tag && ! self::introduces_page( $block['innerBlocks'] ?? array() ) ) ) {
+			if ( 'footer' === $tag || ( 'header' === $tag && ! self::introduces_content( $block['innerBlocks'] ?? array(), $titled ) ) ) {
 				$areas[ $tag ] = true;
 			}
 			if ( ! in_array( $tag, array( 'article', 'section', 'aside', 'main', 'nav' ), true ) ) {
-				$areas += array_fill_keys( self::shell_landmarks( $block['innerBlocks'] ?? array(), $unrendered, $skipped ), true );
+				$areas += array_fill_keys( self::shell_landmarks( $block['innerBlocks'] ?? array(), $unrendered, $skipped, $titled ), true );
 			}
+			$titled = $titled || self::holds_heading( array( $block ), true );
 		}
 		return array_keys( $areas );
 	}
 
 	/**
-	 * Whether a header's blocks hold the page title (a level-1 heading) and
-	 * no site navigation or identity block.
+	 * Whether a header introduces page content: it holds the page title (a
+	 * level-1 heading) or, after that title, the heading of a later section,
+	 * and no site navigation or identity block. A site header comes before the
+	 * page title, so a later one that links to the site root still counts as
+	 * a leftover copy.
 	 *
 	 * @param array<int,array<string,mixed>> $blocks Parsed header inner blocks.
+	 * @param bool                           $titled Whether the page title precedes the header.
 	 */
-	private static function introduces_page( array $blocks ): bool {
-		$title = false;
+	private static function introduces_content( array $blocks, bool $titled ): bool {
 		foreach ( self::flatten( $blocks ) as $block ) {
 			if ( in_array( $block['blockName'], array( 'core/navigation', 'core/page-list', 'core/home-link', 'core/site-logo', 'core/site-title' ), true ) || 'nav' === ( $block['attrs']['tagName'] ?? '' ) ) {
 				return false;
 			}
-			$title = $title || ( 'core/heading' === $block['blockName'] && 1 === ( $block['attrs']['level'] ?? 2 ) );
 		}
-		return $title;
+		return self::holds_heading( $blocks, true )
+			|| ( $titled && self::holds_heading( $blocks ) && ! preg_match( '~\shref=["\'](?:https?://[^/"\']+)?/?["\']~i', self::block_html( $blocks ) ) );
+	}
+
+	/**
+	 * Whether the blocks hold a heading, or a level-1 heading when `$title`.
+	 *
+	 * @param array<int,array<string,mixed>> $blocks Parsed blocks.
+	 * @param bool                           $title  Look for a page title only.
+	 */
+	private static function holds_heading( array $blocks, bool $title = false ): bool {
+		foreach ( self::flatten( $blocks ) as $block ) {
+			if ( 'core/heading' === $block['blockName'] && ( ! $title || 1 === ( $block['attrs']['level'] ?? 2 ) ) ) {
+				return true;
+			}
+		}
+		return false;
 	}
 
 	/** Text fingerprint of parsed blocks as they save, matching the capture's. */
@@ -772,6 +811,22 @@ final class Static_Site_Importer_Block_Theme_Scorecard {
 		$html = self::block_html( $blocks );
 		$text = function_exists( 'wp_strip_all_tags' ) ? wp_strip_all_tags( $html ) : strip_tags( $html ); // phpcs:ignore WordPress.WP.AlternativeFunctions.strip_tags_strip_tags -- Fallback only for runtime-free smoke tests.
 		return Static_Site_Importer_Unrendered_Landmarks::text_fingerprint( html_entity_decode( $text, ENT_QUOTES | ENT_HTML5, 'UTF-8' ) );
+	}
+
+	/** Whether blocks show text, media, a control, an image or a rendered block. */
+	private static function shows_content( array $blocks ): bool {
+		foreach ( self::flatten( $blocks ) as $block ) {
+			// A block that saves no markup is rendered by the server.
+			if ( ! empty( $block['blockName'] ) && '' === trim( implode( '', array_filter( $block['innerContent'] ?? array(), 'is_string' ) ) ) && empty( $block['innerBlocks'] ) ) {
+				return true;
+			}
+		}
+		$html = self::block_html( $blocks );
+		if ( preg_match( '/<(?:img|svg|picture|video|audio|canvas|iframe|embed|object|input|select|textarea|button|hr)\b|url\(/i', $html ) ) {
+			return true;
+		}
+		$text = html_entity_decode( (string) preg_replace( '/<[^>]*>/', '', $html ), ENT_QUOTES | ENT_HTML5, 'UTF-8' );
+		return 1 === preg_match( '/[^\s\p{Z}\p{Cf}]/u', $text );
 	}
 
 	/** Saved HTML of parsed blocks, inner blocks in place. */
@@ -860,13 +915,14 @@ final class Static_Site_Importer_Block_Theme_Scorecard {
 	private static function design_tokens( array $json, array $context, array ...$block_groups ): array {
 		$preset_values = 0;
 		$literals      = array();
+		$derived       = self::preset_derived_colors( $json );
 		foreach ( $block_groups as $group ) {
 			foreach ( $group as $parsed ) {
 				foreach ( self::flatten( $parsed ) as $block ) {
 					$attrs          = is_array( $block['attrs'] ?? null ) ? $block['attrs'] : array();
 					$preset_values += count( array_intersect_key( $attrs, array_flip( array( 'textColor', 'backgroundColor', 'gradient', 'borderColor', 'fontSize', 'fontFamily' ) ) ) );
 					if ( isset( $attrs['style'] ) ) {
-						self::style_values( $attrs['style'], 'style', $preset_values, $literals );
+						self::style_values( $attrs['style'], 'style', $derived, $preset_values, $literals );
 					}
 				}
 			}
@@ -937,18 +993,38 @@ final class Static_Site_Importer_Block_Theme_Scorecard {
 	}
 
 	/**
+	 * The `settings.custom.color` properties whose value is computed from a
+	 * palette preset (a tint or shade). A block reading one follows its palette
+	 * color when the owner changes it, as a preset reference does.
+	 *
+	 * @param array<string,mixed> $json Parsed theme.json.
+	 * @return array<string,true> CSS custom property names.
+	 */
+	private static function preset_derived_colors( array $json ): array {
+		$derived = array();
+		$custom  = $json['settings']['custom']['color'] ?? array();
+		foreach ( is_array( $custom ) ? $custom : array() as $slug => $value ) {
+			if ( is_string( $value ) && str_contains( $value, 'var(--wp--preset--color--' ) ) {
+				$derived[ '--wp--custom--color--' . $slug ] = true;
+			}
+		}
+		return $derived;
+	}
+
+	/**
 	 * Count a block style object's color, border color and font values as
 	 * preset references or literals.
 	 *
 	 * @param mixed               $value    Style value.
 	 * @param string              $path     Dotted path from `style`.
+	 * @param array<string,true>  $derived  Custom color properties derived from a preset.
 	 * @param int                 $presets  Preset reference count.
 	 * @param array<string,int>   $literals Literal value counts.
 	 */
-	private static function style_values( $value, string $path, int &$presets, array &$literals ): void {
+	private static function style_values( $value, string $path, array $derived, int &$presets, array &$literals ): void {
 		if ( is_array( $value ) ) {
 			foreach ( $value as $key => $child ) {
-				self::style_values( $child, $path . '.' . $key, $presets, $literals );
+				self::style_values( $child, $path . '.' . $key, $derived, $presets, $literals );
 			}
 			return;
 		}
@@ -958,7 +1034,7 @@ final class Static_Site_Importer_Block_Theme_Scorecard {
 		if ( in_array( strtolower( trim( $value ) ), array( 'inherit', 'initial', 'unset', 'revert', 'currentcolor', 'transparent' ), true ) ) {
 			return;
 		}
-		if ( preg_match( '/^var:preset\||var\(--wp--preset--/', $value ) ) {
+		if ( preg_match( '/^var:preset\||var\(--wp--preset--/', $value ) || ( preg_match( '/^var\((--wp--custom--color--[\w-]+)\)$/', trim( $value ), $custom ) && isset( $derived[ $custom[1] ] ) ) ) {
 			++$presets;
 		} else {
 			$literals[ $value ] = ( $literals[ $value ] ?? 0 ) + 1;
@@ -976,21 +1052,62 @@ final class Static_Site_Importer_Block_Theme_Scorecard {
 	 * them itself (button, image) are not text links. Block style count is
 	 * reported, not required: no source evidence implies a per-block style.
 	 *
+	 * A page's button that the capture saw unrendered at rest, such as a pager
+	 * link the source hides, is reported and not counted as used. A template's
+	 * or part's button is judged by the routes that render it: it is skipped
+	 * only when every template that places it serves routes, and all of them
+	 * record it as unrendered.
+	 *
 	 * The editor's appearance controls (margin, padding, border, line height,
 	 * link color, position) are required: without `settings.appearanceTools`
 	 * core hides them, however well the theme is styled. Layout sizes are
 	 * reported, not required: a source need not have one content width.
 	 *
 	 * @param array<string,mixed>    $json            Parsed theme.json.
-	 * @param array<array-key,mixed> ...$block_groups Parsed templates, parts and routes, each keyed by file or route.
+	 * @param array<array-key,mixed> $template_blocks Parsed templates by file.
+	 * @param array<string,string>   $parts           Template part markup by file.
+	 * @param array<array-key,mixed> $route_blocks    Parsed route content, keyed as `$routes`.
+	 * @param array<array-key,mixed> $routes          Measured routes.
+	 * @param array<string,mixed>    $context         Scorecard context.
 	 * @return array<string,mixed>
 	 */
-	private static function theme_json( array $json, array ...$block_groups ): array {
-		$used   = array();
-		$blocks = array();
-		foreach ( $block_groups as $group ) {
-			foreach ( $group as $parsed ) {
-				array_push( $blocks, ...self::flatten( $parsed ) );
+	private static function theme_json( array $json, array $template_blocks, array $parts, array $route_blocks, array $routes, array $context ): array {
+		$used       = array();
+		$blocks     = array();
+		$unrendered = array();
+		$sources    = array();
+		$served     = array();
+		foreach ( $route_blocks as $key => $parsed ) {
+			$hidden = array();
+			foreach ( $routes[ $key ]['unrendered_landmarks'] ?? array() as $row ) {
+				if ( 'button' === ( $row['area'] ?? '' ) ) {
+					$hidden[ (string) ( $row['text_fingerprint'] ?? '' ) ] = true;
+				}
+			}
+			$sources[] = array( (string) ( $routes[ $key ]['route'] ?? $key ), $parsed, $hidden );
+			$served[ (string) self::served_template( $routes[ $key ], $template_blocks, $context ) ][] = $hidden;
+		}
+		// Buttons hidden on every route a template serves, and in a part on
+		// every route of every template that places it.
+		$part_hidden = array();
+		foreach ( $template_blocks as $slug => $parsed ) {
+			$hidden    = isset( $served[ $slug ] ) ? array_intersect_key( ...$served[ $slug ] ) : array();
+			$sources[] = array( 'templates/' . $slug, $parsed, $hidden );
+			foreach ( self::part_references( $parsed, $parts ) as $reference ) {
+				$part                 = (string) ( $reference['attrs']['slug'] ?? '' );
+				$part_hidden[ $part ] = array_intersect_key( $part_hidden[ $part ] ?? $hidden, $hidden );
+			}
+		}
+		foreach ( $parts as $slug => $markup ) {
+			$sources[] = array( 'parts/' . $slug, parse_blocks( $markup ), $part_hidden[ $slug ] ?? array() );
+		}
+		foreach ( $sources as list( $source, $parsed, $hidden ) ) {
+			foreach ( self::flatten( $parsed ) as $block ) {
+				if ( $hidden && 'core/button' === $block['blockName'] && isset( $hidden[ self::block_fingerprint( array( $block ) ) ] ) ) {
+					$unrendered[ $source ] = ( $unrendered[ $source ] ?? 0 ) + 1;
+					continue;
+				}
+				$blocks[] = $block;
 			}
 		}
 		foreach ( $blocks as $block ) {
@@ -1018,12 +1135,13 @@ final class Static_Site_Importer_Block_Theme_Scorecard {
 		$unstyled = array_keys( array_filter( $elements, static fn( array $element ): bool => $element['used'] && ! $element['styled'] ) );
 		return self::check(
 			array(
-				'elements'          => $elements,
-				'unstyled_used'     => $unstyled,
-				'block_style_count' => count( $json['styles']['blocks'] ?? array() ),
-				'appearance_tools'  => $controls,
-				'content_size'      => $layout['contentSize'] ?? null,
-				'wide_size'         => $layout['wideSize'] ?? null,
+				'elements'           => $elements,
+				'unstyled_used'      => $unstyled,
+				'unrendered_buttons' => $unrendered,
+				'block_style_count'  => count( $json['styles']['blocks'] ?? array() ),
+				'appearance_tools'   => $controls,
+				'content_size'       => $layout['contentSize'] ?? null,
+				'wide_size'          => $layout['wideSize'] ?? null,
 			),
 			array(
 				'unstyled_used'    => 0,
@@ -1218,9 +1336,9 @@ final class Static_Site_Importer_Block_Theme_Scorecard {
 				++$custom;
 				$custom_fingerprints[ $fingerprint ] = true;
 			}
-			// Collect subtrees; the reduction below excludes nested double counting and part references.
+			// Collect subtrees; the reduction below excludes nested double counting and unshareable markup.
 			foreach ( self::flatten( $blocks ) as $block ) {
-				if ( in_array( $block['blockName'], array( 'core/template-part', 'core/post-content' ), true ) ) {
+				if ( ! self::shareable( $block ) ) {
 					continue;
 				}
 				$chunk                     = serialize_block( $block );
@@ -1257,6 +1375,31 @@ final class Static_Site_Importer_Block_Theme_Scorecard {
 			),
 			$custom <= count( $custom_fingerprints ) && 0 === $repeated
 		);
+	}
+
+	/**
+	 * Whether a shorter shared form could spare the owner a second edit.
+	 *
+	 * A reference already is the shared form, and a block without settings,
+	 * markup or inner blocks has nothing to edit. A layout container that
+	 * opens before the post content and closes after it cannot be a template
+	 * part, and the Site Editor inlines a pattern into each template. The
+	 * blocks beside the content are still measured one by one. A box that shows
+	 * nothing (an empty spacer, a zero-width character) has nothing to edit, and
+	 * a part for it would only fill the Site Editor's list of parts.
+	 */
+	private static function shareable( array $block ): bool {
+		if ( in_array( $block['blockName'], array( 'core/template-part', 'core/pattern', 'core/block', 'core/post-content' ), true ) ) {
+			return false;
+		}
+		if ( array() === ( $block['attrs'] ?? array() ) && array() === ( $block['innerBlocks'] ?? array() ) && '' === trim( $block['innerHTML'] ?? '' ) ) {
+			return false;
+		}
+		if ( ! self::shows_content( array( $block ) ) ) {
+			return false;
+		}
+		return ! in_array( $block['blockName'], array( 'core/group', 'core/columns', 'core/column' ), true )
+			|| ! in_array( 'core/post-content', array_column( self::flatten( $block['innerBlocks'] ?? array() ), 'blockName' ), true );
 	}
 
 	/**

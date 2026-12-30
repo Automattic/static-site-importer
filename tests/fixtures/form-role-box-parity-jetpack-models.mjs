@@ -402,6 +402,8 @@ export function editorBlockHtml( block, parent = null ) {
 			return `<div ${ blockProps( name, attrs, 'jetpack-field jetpack-field-checkbox', 'block-editor-block-list__layout' ) }>${ inner() }</div>`;
 		// blocks/field-single-choice/edit.jsx (field-radio): useInnerBlocksProps( blockProps ).
 		case 'jetpack/field-radio':
+		// blocks/field-multiple-choice/edit.jsx (field-checkbox-multiple) renders the same box.
+		case 'jetpack/field-checkbox-multiple':
 			return `<div ${ blockProps( name, attrs, 'jetpack-field jetpack-field-multiple', 'block-editor-block-list__layout' ) }>${ inner() }</div>`;
 		// blocks/field-select/edit.jsx.
 		case 'jetpack/field-select':

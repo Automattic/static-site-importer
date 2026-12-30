@@ -243,6 +243,16 @@ namespace {
 			'<div style="width:284px;padding:0 16px">',
 			false,
 		),
+		// The form's column has no width, so it is as wide as its content asks:
+		// the full-width controls' `size` and `cols` fill the row. Jetpack's
+		// editor renders neither attribute, so only the front end is compared.
+		'percentage_width_column' => array(
+			'*,::before,::after{box-sizing:border-box}.row{display:flex;flex-wrap:wrap;width:360px}input[type=text],textarea{display:block;width:100%;margin:0;font-size:20px;padding:12px 30px}',
+			'<form><input type="text" name="n" size="40" aria-label="Name"><textarea name="m" cols="40" rows="3" aria-label="Message"></textarea><button type="submit">Send</button></form>',
+			'<div class="row"><div>',
+			false,
+			array( 'close' => '</div></div>' ),
+		),
 		// A one-line signup row: the form is a flex row of an email input with a
 		// minimum width and its submit. The provider field wrapper stands where
 		// the input stood, so it is the row's item and keeps the input's size.
@@ -383,12 +393,20 @@ namespace {
 				'close' => '<div class="terms">Read the full terms <a href="/terms/">here</a></div></div></div>',
 			),
 		),
+		// A full-width email that shrinks beside its submit without growing:
+		// the input fills the row, so the submit stays at the row's end.
+		'full_width_email_row' => array(
+			'*,::before,::after{box-sizing:border-box}input,button{margin:0}.wrap{width:384px}.line{display:flex;align-items:center;border-bottom:1px solid #999}'
+				. '.entry{width:100%;padding:12px 0;border:0;background:transparent;font-size:14px;line-height:20px}.go{margin-left:12px;padding:12px 0;border:0;background:transparent;font-size:11px;line-height:16px}',
+			'<form><div class="line"><input class="entry" type="email" name="email" placeholder="your@email.com"><button type="submit" class="go">Subscribe</button></div></form>',
+			'<div class="wrap">',
+		),
 	);
 
 	$forms = array();
 	foreach ( $cases as $name => list( $css, $form_html ) ) {
 		$wrap     = (string) ( $cases[ $name ][2] ?? '' );
-		$close    = '' === $wrap ? '' : '</div>';
+		$close    = str_repeat( '</div>', substr_count( $wrap, '<div' ) );
 		$source   = '<style>' . $base . $css . '</style><main>' . $wrap . $form_html . $close . '</main>';
 		$compiled = ( new Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler() )->compile( array( 'entrypoint' => 'contact.html', 'files' => array( 'contact.html' => $source ) ) )->toArray();
 		$fallback = $compiled['fallbacks'][0] ?? array();

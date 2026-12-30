@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Start the import loop on a site: every other input has a default.
 #
-#   LOOP_COOK_MODEL=<model route> lab/import-loop/run.sh <site name | url> [slug] [homeboy workflow run options]
+#   LOOP_COOK_MODEL=<model route> lab/import-loop/run.sh <folder | site name | url> [slug] [homeboy workflow run options]
 #
 # A site name reads its URL from sites.json, and the slug defaults to the name.
 # Otherwise the slug defaults to the URL's host and path. Reusing a slug continues that
@@ -19,22 +19,37 @@
 # The run follows $LOOP_TOOLS_REF (default origin/main) of this checkout: each
 # pass pins that ref's current commit (tools.sh), so merged tool changes reach
 # a running chain on its next pass. A commit is a ref too, and holds a run on
-# fixed tools. A change to loop.json itself takes effect on the next launch.
+# fixed tools. The chain runs its own copy of loop.json, <runs>/<slug>-loop.json,
+# which a pass replaces when loop.json changes on the ref, so that change
+# reaches the chain one pass later, with the tools it was written for. A launch
+# replaces the slug's copy.
 set -euo pipefail
 # shellcheck source=lab/import-loop/git-network.sh
 . "$(dirname "$0")/git-network.sh"
-url=${1:?usage: run.sh <site name | url> [slug] [homeboy workflow run options]}; shift
-if [ "${url#*://}" = "$url" ]; then
+url=${1:?usage: run.sh <folder | site name | url> [slug] [homeboy workflow run options]}; shift
+: "${LOOP_COOK_MODEL:?set LOOP_COOK_MODEL to the model route Cook uses}"
+runs=${LOOP_RUNS_DIR:-$HOME/loop-runs}
+upload=
+if [ -d "$url" ]; then
+  key=
+  if [ $# -gt 0 ] && [ "${1#-}" = "$1" ]; then key=$1; shift; fi
+  snapshot=$(node "$(dirname "$0")/upload.mjs" snapshot "$url" "$runs" "$key")
+  url=$(jq -er .url <<< "$snapshot")
+  upload=$(jq -er .upload <<< "$snapshot")
+  slug=$(jq -er .id <<< "$snapshot")
+  label=$slug
+elif [ "${url#*://}" = "$url" ]; then
   slug=$url
   url=$(jq -er --arg name "$url" '.[$name].url' "$(dirname "$0")/sites.json") || { echo "run.sh: no site '$slug' in sites.json" >&2; exit 2; }
 else
   # shellcheck disable=SC2016 # JavaScript template literal, not shell expansion.
   slug=$(node -e 'const u = new URL(process.argv[1]); console.log(`${u.hostname}${u.pathname}`.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 60))' "$url")
 fi
-if [ $# -gt 0 ] && [ "${1#-}" = "$1" ]; then slug=$1; shift; fi
-: "${LOOP_COOK_MODEL:?set LOOP_COOK_MODEL to the model route Cook uses}"
+if [ -z "$upload" ]; then
+  if [ $# -gt 0 ] && [ "${1#-}" = "$1" ]; then slug=$1; shift; fi
+  label=$url
+fi
 repo=$(cd "$(dirname "$0")/../.." && pwd)
-runs=${LOOP_RUNS_DIR:-$HOME/loop-runs}
 ref=${LOOP_TOOLS_REF:-origin/main}
 # tools.sh writes to $HOMEBOY_STEP_OUTPUT when set; launched from a Homeboy step
 # (the supervisor), its answer belongs on stdout here.
@@ -43,6 +58,7 @@ be="$runs/clones/blocks-engine"
 mkdir -p "$runs/clones"
 [ -d "$be/.git" ] || git_network clone -q https://github.com/Automattic/blocks-engine.git "$be"
 optional=()
+[ -z "$upload" ] || optional+=(--input "upload=$upload")
 [ -n "${LOOP_BLOCKS_ENGINE_SHA:-}" ] && optional+=(--input "blocks_engine_sha=$LOOP_BLOCKS_ENGINE_SHA")
 [ -n "${LOOP_COOK_PLACEMENT:-}" ] && optional+=(--input "cook_placement=$LOOP_COOK_PLACEMENT")
 [ -n "${LOOP_CORPUS:-}" ] && optional+=(--input "corpus=$LOOP_CORPUS")
@@ -52,7 +68,10 @@ optional=()
 # loop.json admits these, and Homeboy refuses a declared name that is unset.
 # Empty means the default (studio.sh): the pin's Studio CLI and the shared home.
 export IMPORT_LOOP_STUDIO=${IMPORT_LOOP_STUDIO-} IMPORT_LOOP_STUDIO_HOME=${IMPORT_LOOP_STUDIO_HOME-}
-echo "import loop: $url as $slug in $runs, tools following $ref" >&2
-exec homeboy workflow run "$here/loop.json" \
+definition="$runs/$slug-loop.json"
+cp "$here/loop.json" "$definition.tmp.$$"
+mv -f "$definition.tmp.$$" "$definition"
+echo "import loop: $label as $slug in $runs, tools following $ref" >&2
+exec homeboy workflow run "$definition" --input "definition=$definition" \
   --input "url=$url" --input "slug=$slug" --input "loop_dir=$here" --input "tools_repo=$repo" --input "tools_ref=$ref" --input "runs_dir=$runs" \
   --input "blocks_engine=$be" --input "cook_model=$LOOP_COOK_MODEL" ${optional[@]+"${optional[@]}"} "$@"

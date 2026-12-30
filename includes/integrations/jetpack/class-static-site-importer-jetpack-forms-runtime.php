@@ -79,6 +79,20 @@ final class Static_Site_Importer_Jetpack_Forms_Runtime {
 		return array_values( array_unique( array_merge( array( 'jetpack/contact-form', 'jetpack/field-checkbox-multiple', 'jetpack/input', 'jetpack/label', 'jetpack/option', 'jetpack/options', 'jetpack/phone-input' ), array_values( self::field_block_map() ) ) ) );
 	}
 
+	/** Whether the installed provider registers its multi-step form blocks. */
+	public static function form_steps_available(): bool {
+		if ( ! class_exists( 'WP_Block_Type_Registry' ) ) {
+			return false;
+		}
+		$registry = WP_Block_Type_Registry::get_instance();
+		foreach ( array( 'jetpack/form-step', 'jetpack/form-step-container', 'jetpack/form-step-navigation', 'jetpack/form-progress-indicator' ) as $block_name ) {
+			if ( ! $registry->is_registered( $block_name ) ) {
+				return false;
+			}
+		}
+		return true;
+	}
+
 	/**
 	 * Return whether jetpack/input can carry a source attribute for this control type.
 	 *

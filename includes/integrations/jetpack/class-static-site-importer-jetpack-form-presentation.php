@@ -24,15 +24,16 @@ final class Static_Site_Importer_Jetpack_Form_Presentation {
 	 * Collapse each field's inactive provider error. Jetpack renders it as a
 	 * zero-height flex item, which still takes a gap slot in a flex field box.
 	 *
-	 * @param array<string,mixed> $overlay Compiled provider overlay.
-	 * @param string              $scope   Provider form scope.
+	 * @param array<string,mixed> $overlay  Compiled provider overlay.
+	 * @param string              $scope    Provider form scope.
+	 * @param bool                $is_steps Whether the form pages through provider steps.
 	 * @return array<string,mixed>
 	 */
-	public static function collapse_inactive_field_errors( array $overlay, string $scope ): array {
+	public static function collapse_inactive_field_errors( array $overlay, string $scope, bool $is_steps = false ): array {
 		if ( ! isset( $overlay['overlay'] ) || ! is_array( $overlay['overlay'] ) || ! is_string( $overlay['css'] ?? null ) || ! preg_match( '/^' . Static_Site_Importer_Form_Fallback_Contract::SCOPE_PATTERN . '$/D', $scope ) ) {
 			return $overlay;
 		}
-		$overlay['overlay'] = Static_Site_Importer_Form_Presentation_Overlay::with_front_end_rules( $overlay['overlay'], self::provider_base_rules( $scope ) );
+		$overlay['overlay'] = Static_Site_Importer_Form_Presentation_Overlay::with_front_end_rules( $overlay['overlay'], self::provider_base_rules( $scope, $is_steps ) );
 		$overlay['css']     = $overlay['overlay']['css'];
 		return $overlay;
 	}
@@ -44,9 +45,118 @@ final class Static_Site_Importer_Jetpack_Form_Presentation {
 	 * no default bottom margin. Authored node weights and margins still win
 	 * by specificity. Source labels with their own classes stay with the
 	 * source cascade, whose class rules already follow the provider stylesheet.
+	 * A step button the provider hides stays hidden over its authored display.
+	 * The provider's flex form body holds only the source form's box; as a block
+	 * it lets that box's first and last margins collapse out as they do in the
+	 * source.
 	 */
-	private static function provider_base_rules( string $scope ): array {
-		return array( '.' . $scope . ' .grunion-field-wrap .contact-form__input-error:not(.has-errors){display:none}', '.' . $scope . ' .grunion-field-wrap .grunion-field::placeholder{color:revert}', '.' . $scope . ' label:where([class*="grunion-"],[class*="jetpack-field"],:not([class])){font-weight:inherit;margin-bottom:0}' );
+	private static function provider_base_rules( string $scope, bool $is_steps ): array {
+		$rules = array( '.' . $scope . ' .grunion-field-wrap .contact-form__input-error:not(.has-errors){display:none}', '.' . $scope . ' .grunion-field-wrap .grunion-field::placeholder{color:revert-layer}', '.' . $scope . ' label:where([class*="grunion-"],[class*="jetpack-field"],:not([class])){font-weight:inherit;margin-bottom:0}' );
+		if ( $is_steps ) {
+			$rules[] = '.' . $scope . ' .wp-block-jetpack-form-step-navigation .wp-block-button.is-hidden{display:none}';
+		} else {
+			$rules[] = '.' . $scope . '.' . $scope . ':where(:has(> .wp-block-group:first-child)){display:block}';
+		}
+		return $rules;
+	}
+
+	/**
+	 * The leading icon of a consumed phone country trigger, as the front-end
+	 * rules' values, or null when the trigger states none.
+	 *
+	 * A trigger drawing exactly two parts shows an icon and then its arrow. A
+	 * lone part may be either, so it names no icon. A part painted in several
+	 * colours can be a country's flag, which is a selection rather than the
+	 * "no country" icon, so only a single-colour icon is carried.
+	 *
+	 * @param array<string,mixed> $graph   Source presentation graph.
+	 * @param int                 $trigger Source trigger control index.
+	 * @return array{width:string,height:string,color:string,image:string,arrow:string,gap:string}|null
+	 */
+	public static function phone_country_icon( array $graph, int $trigger ): ?array {
+		$parts = array_values( array_filter( is_array( $graph['visual_parts'] ?? null ) ? $graph['visual_parts'] : array(), static fn( $part ): bool => is_array( $part ) && ( $part['index'] ?? null ) === $trigger && 'inline_svg' === ( $part['kind'] ?? null ) && is_string( $part['markup'] ?? null ) ) );
+		if ( 2 !== count( $parts ) ) {
+			return null;
+		}
+		preg_match_all( '/\b(?:fill|stroke|stop-color|flood-color)\s*=\s*["\']\s*([^"\']+)/i', $parts[0]['markup'], $paints );
+		$paints = array_values( array_diff( array_unique( array_map( static fn( string $paint ): string => strtolower( trim( $paint ) ), $paints[1] ) ), array( 'none', 'transparent' ) ) );
+		if ( count( $paints ) > 1 ) {
+			return null;
+		}
+		$group = array();
+		foreach ( is_array( $graph['visual_groups'] ?? null ) ? $graph['visual_groups'] : array() as $candidate ) {
+			if ( is_array( $candidate ) && in_array( $parts[0]['id'] ?? '', $candidate['part_ids'] ?? array(), true ) ) {
+				$group = $candidate['source_css']['styles'] ?? array();
+			}
+		}
+		$color = $paints[0] ?? 'black';
+		if ( 'currentcolor' === $color ) {
+			$control = array();
+			foreach ( is_array( $graph['controls'] ?? null ) ? $graph['controls'] : array() as $row ) {
+				if ( is_array( $row ) && ( $row['index'] ?? null ) === $trigger ) {
+					$control = $row['control']['styles'] ?? array();
+				}
+			}
+			// A button without an authored colour paints the browser's button text.
+			$color = $parts[0]['source_css']['styles']['color'] ?? $group['color'] ?? $control['color'] ?? 'buttontext';
+			$color = is_string( $color ) && ! in_array( strtolower( $color ), array( 'inherit', 'unset' ), true ) ? $color : 'currentColor';
+		}
+		$markup = Static_Site_Importer_Provider_Form_Runtime_V1::sanitized_inline_svg( trim( $parts[0]['markup'] ) ) ?? '';
+		$markup = preg_replace( '/^<svg\b([^>]*?)\sxmlns=(["\'])[^"\']*\2/', '<svg$1', $markup ) ?? '';
+		$gap    = in_array( $group['display'] ?? '', array( 'flex', 'inline-flex', 'grid', 'inline-grid' ), true ) ? (string) ( $group['column_gap'] ?? $group['gap'] ?? '' ) : '';
+		return array(
+			'width'  => self::visual_part_length( $parts[0], 'width' ),
+			'height' => self::visual_part_length( $parts[0], 'height' ),
+			'color'  => $color,
+			'image'  => Static_Site_Importer_Form_Presentation_Overlay::glyph_image( '<svg xmlns="http://www.w3.org/2000/svg"' . substr( $markup, 4 ) ),
+			'arrow'  => self::visual_part_length( $parts[1], 'width' ),
+			'gap'    => preg_match( '/(?:^|\s)(' . Static_Site_Importer_Jetpack_Form_DOM::ICON_LENGTH . ')$/D', $gap, $length ) ? $length[1] : '0px',
+		);
+	}
+
+	/** A captured part's authored length, else its intrinsic one, else ''. */
+	private static function visual_part_length( array $part, string $side ): string {
+		$authored = $part['source_css']['styles'][ $side ] ?? '';
+		if ( is_string( $authored ) && preg_match( '/^' . Static_Site_Importer_Jetpack_Form_DOM::ICON_LENGTH . '$/D', $authored ) && substr_count( $authored, '(' ) === substr_count( $authored, ')' ) ) {
+			return $authored;
+		}
+		$intrinsic = $part['intrinsic_size'][ $side ] ?? null;
+		return is_numeric( $intrinsic ) && $intrinsic > 0 ? $intrinsic . 'px' : '';
+	}
+
+	/**
+	 * Draw a phone field's source trigger icon while no country is selected.
+	 *
+	 * Jetpack prints the selected country's flag before the arrow and its dial
+	 * code after it, and leaves the dial code empty without a selection. The
+	 * rules apply only while it is empty, so a chosen country's flag shows
+	 * alone. They also give the arrow the space the source arrow held.
+	 *
+	 * @param array<string,mixed>  $overlay Compiled provider overlay.
+	 * @param string               $scope   Provider form scope.
+	 * @param string               $hook    The field's generated prefix hook.
+	 * @param array<string,string> $icon    Icon from phone_country_icon().
+	 * @return array<string,mixed>|null Null when the overlay cannot admit the icon.
+	 */
+	public static function with_phone_country_icon( array $overlay, string $scope, string $hook, array $icon ): ?array {
+		$trigger = '.' . $scope . '.' . $scope . ' .' . $hook . ' .jetpack-combobox-trigger:has(> .jetpack-combobox-selected:last-child:empty)';
+		$flag    = $trigger . ' > .jetpack-combobox-selected:not(:last-child)';
+		$rules   = array(
+			$flag . '{display:flex;align-items:center}',
+			$flag . '::before{content:"";flex:none;width:' . $icon['width'] . ';height:' . $icon['height'] . ';background-color:' . $icon['color'] . ';mask-image:' . $icon['image'] . ';mask-position:center;mask-size:contain;mask-repeat:no-repeat}',
+		);
+		if ( '' !== $icon['arrow'] ) {
+			$space   = '(' . $icon['arrow'] . ' - 0.6em) / 2';
+			$rules[] = $trigger . '{gap:0}';
+			$rules[] = $trigger . ' > .jetpack-combobox-trigger-arrow{margin:0 calc(' . $space . ') 0 calc(' . $icon['gap'] . ' + ' . $space . ')}';
+		}
+		$result = Static_Site_Importer_Form_Presentation_Overlay::with_front_end_rules( $overlay['overlay'], $rules );
+		if ( null === Static_Site_Importer_Form_Presentation_Overlay::validate_overlay( $result ) ) {
+			return null;
+		}
+		$overlay['overlay'] = $result;
+		$overlay['css']     = $result['css'];
+		return $overlay;
 	}
 
 	public static function provider_layout_target_map( array $form, string $scope, array $presentation_descriptors ): array {

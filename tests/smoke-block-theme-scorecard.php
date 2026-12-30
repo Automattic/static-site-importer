@@ -179,6 +179,29 @@ try {
 		'materialization_receipt' => array( 'theme' => array( 'dir' => $dir ), 'wordpress' => array_values( $wordpress ) ),
 	) )['checks']['shared_shell'];
 	scorecard_assert( 'pass' === $shell['status'], 'A template serving only source shell-less routes passes: ' . json_encode( $shell['measured'] ) );
+	// A homepage whose source has no header renders through front-page.html,
+	// which omits it too. page.html serves pages added later, so it needs the
+	// header even when the homepage is the only imported page.
+	$dir = $root . '/header-less homepage'; mkdir( $dir . '/templates', 0777, true ); mkdir( $dir . '/parts' );
+	file_put_contents( $dir . '/parts/header.html', $header ); file_put_contents( $dir . '/parts/footer.html', $footer );
+	$footer_only = '<!-- wp:post-content /--><!-- wp:template-part {"slug":"footer","area":"footer"} /-->';
+	foreach ( array( 'index', 'single' ) as $slug ) { file_put_contents( $dir . '/templates/' . $slug . '.html', $template ); }
+	$GLOBALS['scorecard_posts'][21] = (object) array( 'post_type' => 'page', 'post_name' => 'home', 'post_content' => '<!-- wp:paragraph --><p>Home</p><!-- /wp:paragraph -->' );
+	foreach ( array(
+		'front-page.html omits the header the homepage lacks' => array( 'wordpress_site_plan_shell_extracted', array( 'website/index.html' ), $template, $footer_only, array() ),
+		'the header came from one post'                      => array( 'wordpress_site_plan_shell_entry_extracted', array( 'website/index.html' ), $template, $footer_only, array() ),
+		'the homepage source has the header'                 => array( 'wordpress_site_plan_shell_extracted', array(), $template, $footer_only, array( 'front-page' ) ),
+		'page.html omits the header'                         => array( 'wordpress_site_plan_shell_extracted', array( 'website/index.html' ), $footer_only, null, array( 'page' ) ),
+	) as $name => list( $code, $missing, $page_template, $front_template, $expected_missing ) ) {
+		file_put_contents( $dir . '/templates/page.html', $page_template );
+		if ( null === $front_template ) { unlink( $dir . '/templates/front-page.html' ); } else { file_put_contents( $dir . '/templates/front-page.html', $front_template ); }
+		$shell = Static_Site_Importer_Block_Theme_Scorecard::from_import( array(
+			'diagnostics'             => array( array( 'code' => $code ) + $extracted( 'header', $missing ) ),
+			'source_of_truth'         => array( 'desired' => array( 'pages' => array( array( 'route' => '/', 'post_type' => 'page', 'slug' => 'home' ) ) ) ),
+			'materialization_receipt' => array( 'theme' => array( 'dir' => $dir ), 'wordpress' => array( array( 'id' => 21, 'source_path' => 'website/index.html' ) ) ),
+		) )['checks']['shared_shell'];
+		scorecard_assert( $expected_missing === $shell['measured']['templates_missing_shell'], $name . ': templates missing shell ' . json_encode( $shell['measured']['templates_missing_shell'] ) );
+	}
 	$good = Static_Site_Importer_Block_Theme_Scorecard::measure( $root . '/good', $routes, $context );
 	foreach ( $good['checks'] as $name => $check ) { scorecard_assert( 'pass' === $check['status'], 'Good theme: ' . $name ); }
 	scorecard_assert( 1 === $good['checks']['navigation']['measured']['navigation_blocks_with_ref'], 'Navigation in part measured once' );
@@ -267,6 +290,33 @@ try {
 	Static_Site_Importer_Diagnostic_Projection::refresh_projections( $report, array(), false );
 	scorecard_assert( array( 'class_naming' ) === $report['compact_summary']['block_theme_scorecard']['failing_checks'] && 1 === $report['finding_packets']['count'], 'Renamed engine classes become one finding' );
 	scorecard_assert( false === $report['block_theme_scorecard']['gating'] && empty( $report['quality']['fail_import'] ) && empty( $report['import_validation_result']['fail_import'] ), 'Class naming never fails an import' );
+	// A part that is no header or footer is duplicated only where the route's own
+	// template renders it too; a header in page content is, on any route.
+	$shared_theme = $root . '/shared'; mkdir( $shared_theme . '/templates', 0777, true ); mkdir( $shared_theme . '/parts' );
+	foreach ( array( 'theme.json', 'style.css', 'screenshot.png', 'functions.php', 'templates/index.html', 'templates/page.html', 'parts/header.html', 'parts/footer.html' ) as $file ) { copy( $root . '/good/' . $file, $shared_theme . '/' . $file ); }
+	$byline = '<!-- wp:paragraph --><p>Shared byline</p><!-- /wp:paragraph -->';
+	file_put_contents( $shared_theme . '/parts/chrome-1.html', $byline );
+	file_put_contents( $shared_theme . '/templates/single-post.html', $template . '<!-- wp:template-part {"slug":"chrome-1"} /-->' );
+	$shared_routes = array(
+		array( 'route' => '/about', 'post_type' => 'page', 'post_content' => $byline ),
+		array( 'route' => '/contact', 'post_type' => 'page', 'post_content' => $byline . $header ),
+		array( 'route' => '/news', 'post_type' => 'post', 'post_content' => $byline ),
+	);
+	$duplicated = Static_Site_Importer_Block_Theme_Scorecard::measure( $shared_theme, $shared_routes, $context )['checks']['shared_shell']['measured']['duplicated_parts_by_route'];
+	scorecard_assert( array( '/contact' => array( 'header' ), '/news' => array( 'chrome-1' ) ) === $duplicated, 'Only parts the route renders, and headers and footers, are duplicated: ' . json_encode( $duplicated ) );
+	// An empty box or a zero-width character shows nothing, so a page that has one
+	// too repeats no chrome. A part with an image or a server-rendered block does.
+	$shown = array(
+		'<!-- wp:group {"className":"spacer"} --><div class="wp-block-group spacer"></div><!-- /wp:group -->' => false,
+		"<!-- wp:paragraph --><p><mark>\u{200B}</mark></p><!-- /wp:paragraph -->" => false,
+		'<!-- wp:group --><div class="wp-block-group"><!-- wp:image --><figure class="wp-block-image"><img src="a.png" alt=""/></figure><!-- /wp:image --></div><!-- /wp:group -->' => true,
+		'<!-- wp:group --><div class="wp-block-group"><!-- wp:site-title /--></div><!-- /wp:group -->' => true,
+	);
+	foreach ( $shown as $part => $counts ) {
+		file_put_contents( $shared_theme . '/parts/chrome-1.html', $part );
+		$measured = Static_Site_Importer_Block_Theme_Scorecard::measure( $shared_theme, array( array( 'route' => '/news', 'post_type' => 'post', 'post_content' => $part ) ), $context )['checks']['shared_shell']['measured']['duplicated_parts_by_route'];
+		scorecard_assert( ( $counts ? array( '/news' => array( 'chrome-1' ) ) : array() ) === $measured, 'Only a part that shows something is duplicated: ' . $part . json_encode( $measured ) );
+	}
 	file_put_contents( $root . '/bad/parts/footer-unused.html', $footer );
 	$repeated = '<!-- wp:group --><div><!-- wp:paragraph --><p>Sidebar</p><!-- /wp:paragraph --></div><!-- /wp:group -->';
 	for ( $i = 1; $i <= 3; ++$i ) { file_put_contents( $root . '/bad/templates/page-' . $i . '.html', $template . $repeated . '<!-- wp:heading {"anchor":"id-' . $i . '"} --><h2>Page ' . $i . '</h2><!-- /wp:heading -->' ); }
@@ -278,6 +328,25 @@ try {
 	$economy = $bad['checks']['template_economy'];
 	scorecard_assert( 'fail' === $economy['status'] && 3 === $economy['measured']['custom_template_count'] && 1 === $economy['measured']['distinct_custom_template_structures'] && 2 === $economy['measured']['distinct_template_structures'], 'Template structure ignores text and IDs' );
 	scorecard_assert( 2 * strlen( $repeated ) === $economy['measured']['repeated_block_markup_bytes'], 'Repeated bytes exclude nested double counting' );
+	// A frame around the post content, a reference and a bare dynamic block
+	// have no shorter shared form. A section copied into two templates does,
+	// also when it sits inside that frame.
+	$section = '<!-- wp:group {"className":"offer"} --><div class="wp-block-group offer"><!-- wp:heading --><h2 class="wp-block-heading">Visit us</h2><!-- /wp:heading --><!-- wp:paragraph --><p>Open every day.</p><!-- /wp:paragraph --><!-- wp:image --><figure class="wp-block-image"><img src="/a.jpg" alt=""/></figure><!-- /wp:image --><!-- wp:buttons --><div class="wp-block-buttons"><!-- wp:button --><div class="wp-block-button"><a class="wp-block-button__link wp-element-button" href="/book">Book</a></div><!-- /wp:button --></div><!-- /wp:buttons --></div><!-- /wp:group -->';
+	foreach ( array( 'frame-only' => '', 'frame-with-section' => $section ) as $name => $copied ) {
+		$dir = $root . '/' . $name; mkdir( $dir . '/templates', 0777, true );
+		foreach ( array( 'page', 'single' ) as $slug ) {
+			file_put_contents( $dir . '/templates/' . $slug . '.html', '<!-- wp:group {"tagName":"main","layout":{"type":"constrained"}} --><main class="wp-block-group">' . $template . $copied . '</main><!-- /wp:group --><!-- wp:pattern {"slug":"theme/more-posts"} /--><!-- wp:post-date /-->' );
+		}
+		$economy = Static_Site_Importer_Block_Theme_Scorecard::measure( $dir, $routes, $context )['checks']['template_economy'];
+		scorecard_assert( strlen( $copied ) === $economy['measured']['repeated_block_markup_bytes'] && ( '' === $copied ? 'pass' : 'fail' ) === $economy['status'], $name . ': only the copied section counts as repeated: ' . json_encode( $economy ) );
+	}
+	// Nor does a copied box that shows nothing: there is nothing to edit in it.
+	foreach ( $shown as $box => $counts ) {
+		$dir = $root . '/copied-box-' . md5( $box ); mkdir( $dir . '/templates', 0777, true );
+		foreach ( array( 'page', 'single' ) as $slug ) { file_put_contents( $dir . '/templates/' . $slug . '.html', $template . $box ); }
+		$measured = Static_Site_Importer_Block_Theme_Scorecard::measure( $dir, $routes, $context )['checks']['template_economy']['measured']['repeated_block_markup_bytes'];
+		scorecard_assert( ( $counts ? strlen( $box ) : 0 ) === $measured, 'Only a copied box that shows something counts as repeated: ' . $box . $measured );
+	}
 	$report = Static_Site_Importer_Import_Report::from_array( array( 'materialization_receipt' => array( 'theme' => array( 'dir' => $root . '/good' ), 'scorecard_context' => $context ) ) );
 	Static_Site_Importer_Diagnostic_Projection::refresh_projections( $report, array(), false );
 	scorecard_assert( 'pass' === $report['block_theme_scorecard']['checks']['shared_shell']['status'], 'Projection measures theme' );

@@ -141,9 +141,13 @@ class Static_Site_Importer_Canonical_Import_Service {
 			} elseif ( 'files' === $type ) {
 				$runtime_source['files'] = isset( $source['files'] ) && is_array( $source['files'] ) ? $source['files'] : array();
 			} elseif ( ! empty( $source['zip']['staged_path'] ) ) {
-				$runtime_source['files'] = static_site_importer_staged_archive_files( $source['zip'], true, $intake_findings );
+				$archive_reports         = isset( $runtime_source['metadata']['reports'] ) ? (array) $runtime_source['metadata']['reports'] : null;
+				$runtime_source['files'] = static_site_importer_staged_archive_files( $source['zip'], true, $intake_findings, $archive_reports );
 				if ( is_wp_error( $runtime_source['files'] ) ) {
 					return self::error( (string) $runtime_source['files']->get_error_code(), $runtime_source['files']->get_error_message(), $runtime_source['files']->get_error_data() );
+				}
+				if ( null !== $archive_reports && ! isset( $runtime_source['metadata']['reports'] ) ) {
+					$runtime_source['metadata']['reports'] = $archive_reports;
 				}
 				$payload_reader = static_site_importer_staged_archive_payload_reader( $source['zip'] );
 				if ( is_wp_error( $payload_reader ) ) {

@@ -19,6 +19,8 @@ import { captureName } from './capture-dir.mjs';
 import { isEntry } from './entry.mjs';
 import { args, canonicalSiteUrl, gh, linksPull, owningPulls } from './lib.mjs';
 import { captureProvenance } from './provenance.mjs';
+import { UPLOAD_FILES, UPLOAD_MARKER } from './upload.mjs';
+import { uploadId } from './public-text.mjs';
 
 export const RECAPTURE = {
   none: 'no_kept_capture',
@@ -160,9 +162,24 @@ if (isEntry(import.meta.url)) {
   const maxAgeDays = Number(args['max-age-days'] || DEFAULT_MAX_AGE_DAYS);
   if (!Number.isFinite(maxAgeDays) || maxAgeDays < 0) throw new Error(`capture: invalid maximum age ${args['max-age-days']}`);
   const runs = path.dirname(path.resolve(args.pass));
-  const decision = decideCapture({ runs, url: args.url, capture: args.capture || siteCapture(runs, args.url), maxAgeDays });
+  const upload = uploadId(canonicalSiteUrl(args.url));
+  if (Boolean(upload) !== Boolean(args.upload)) throw new Error('capture: expected an upload snapshot for an upload site');
+  const revision = args.upload && path.basename(args.upload);
+  if (revision && !/^[0-9a-f]{64}$/.test(revision)) throw new Error('capture: invalid upload revision');
+  const kept = upload
+    ? path.join(path.dirname(keptCapture(runs, args.url)), revision, 'capture')
+    : siteCapture(runs, args.url);
+  const capture = args.capture || kept;
+  const decision = decideCapture({ runs, url: args.url, capture, maxAgeDays: upload ? Infinity : maxAgeDays });
+  if (upload) {
+    const marker = path.join(capture, UPLOAD_MARKER);
+    const saved = fs.existsSync(marker) ? fs.readFileSync(marker, 'utf8').trim() : null;
+    if (saved !== revision || !fs.statSync(path.join(capture, UPLOAD_FILES), { throwIfNoEntry: false })?.isDirectory()) {
+      Object.assign(decision, { reused: false, recapture_reason: saved && saved !== revision ? 'upload_files_changed' : RECAPTURE.none });
+    }
+  }
   // Retention (retain.mjs) expires a site's captures by their last use.
-  const home = path.dirname(decision.capture);
+  const home = path.dirname(upload ? keptCapture(runs, args.url) : decision.capture);
   if (!args.capture && fs.existsSync(home)) fs.utimesSync(home, new Date(), new Date());
   fs.mkdirSync(runs, { recursive: true });
   fs.writeFileSync(`${args.pass}-capture.json`, `${JSON.stringify({ instance: process.env.HOMEBOY_WORKFLOW_INSTANCE || null, ...decision })}\n`);

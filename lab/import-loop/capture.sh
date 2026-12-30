@@ -6,7 +6,7 @@
 # Usage:
 #   capture.sh package
 #     Prints the newest released client package URL (the asset uploaded).
-#   capture.sh run <package> <url> <scratch prefix> <gate dir>
+#   capture.sh run <package> <url> <scratch prefix> <gate dir> [upload snapshot]
 #     Captures <url> into <scratch prefix>-source (log: <scratch prefix>.log),
 #     resuming matching scratch work across calls and retrying missing routes
 #     while each resume makes progress. Prints the
@@ -27,12 +27,20 @@ package)
   echo "$package"
   ;;
 run)
-  [ $# -eq 5 ] || { echo 'usage: capture.sh run <package> <url> <scratch prefix> <gate dir>' >&2; exit 2; }
-  package=$2; url=$3; first=$4; gate=$5
+  [ "$#" -eq 5 ] || [ "$#" -eq 6 ] || exit 2
+  package=$2; url=$3; first=$4; gate=$5; upload=${6:-}
+  if [ -n "$upload" ]; then
+    exec node "$here/upload.mjs" serve "$upload" bash "$here/capture.sh" export "$package" '{origin}' "$first" "$gate" "$upload"
+  fi
+  exec bash "$here/capture.sh" export "$package" "$url" "$first" "$gate"
+  ;;
+export)
+  package=$2; url=$3; first=$4; gate=$5; upload=${6:-}
   mkdir -p "$(dirname "$first")"
   # A workflow retry must keep DLA's work, even before it has exported a
   # receipt. Never mix artifacts from different URLs, packages or options.
   identity=$(jq -nc --arg package "$package" --arg url "$url" --argjson args "$(jq -c '.capture_args' "$client")" '[$package, $url, $args]')
+  if [ -n "$upload" ]; then identity=$(jq -c --arg upload "$upload" '. + [$upload]' <<< "$identity"); fi
   resume_args=()
   if [ -d "$first-source" ] && [ -f "$first-inputs.json" ] && [ "$(< "$first-inputs.json")" = "$identity" ]; then
     resume_args=(--resume)
@@ -43,8 +51,13 @@ run)
     : > "$first.log"
   fi
   capture_args=(--producer-package "$package"); while IFS= read -r arg; do capture_args+=("$arg"); done < <(jq -r '.capture_args[]' "$client")
+  if [ -n "$upload" ]; then
+    [[ "$url" =~ ^http://127\.0\.0\.1:[0-9]+$ ]] || exit 2
+    capture_args+=(--trusted-origin "$url")
+  fi
+  package_file=$(node "$here/client-cache.mjs" "$package" 2> >(tee -a "$first.log" >&2))
   capture_source() {
-    node "$here/gate-env.mjs" "$gate" npx --yes "--package=$package" -- node "$here/playwright.mjs" \
+    node "$here/gate-env.mjs" "$gate" npx --yes "--package=$package_file" -- node "$here/playwright.mjs" \
       "$(jq -r .executable "$client")" "$url" --output "$first-source" "${capture_args[@]}" "$@" 2>&1 | tee -a "$first.log" >&2
   }
   status=0
@@ -66,7 +79,13 @@ run)
     capture_source --resume
     [ "$(missing)" -lt "$before" ] || break
   done
-  dirname "$receipt"
+  kept=$(dirname "$receipt")
+  if [ -n "$upload" ]; then
+    rm -rf "$kept/.loop-upload"
+    cp -R "$upload" "$kept/.loop-upload"
+    printf '%s\n' "$(basename "$upload")" > "$kept/.loop-upload-input"
+  fi
+  echo "$kept"
   ;;
 *)
   echo 'usage: capture.sh package | run <package> <url> <scratch prefix> <gate dir>' >&2; exit 2

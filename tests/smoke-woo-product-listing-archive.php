@@ -76,6 +76,9 @@ $GLOBALS['ssi_listing_products'] = array(
 	'alpha-item' => array( 22, 7 ),
 );
 function get_post_meta( int $id, string $key, bool $single ): string {
+	if ( isset( $GLOBALS['ssi_document_posts'][ $id ] ) ) {
+		return $GLOBALS['ssi_document_posts'][ $id ][ $key ] ?? '';
+	}
 	return Static_Site_Importer_Woo_Product_Seeder::OWNERSHIP_META_KEY === $key && $single && $id > 0 ? '1' : '';
 }
 function get_page_by_path( string $slug ): ?WP_Post {
@@ -136,7 +139,7 @@ function is_shop(): bool {
 function is_product_taxonomy(): bool {
 	return $GLOBALS['ssi_archive_taxonomy'] ?? false; }
 function wc_get_page_id( string $name ): int {
-	return 'shop' === $name ? 6 : 0; }
+	return $GLOBALS['ssi_store_pages'][ $name ] ?? ( 'shop' === $name ? 6 : 0 ); }
 
 /** A block's saved markup, as rendered without dynamic callbacks. */
 function render_block_stub( array $block ): string {
@@ -433,6 +436,21 @@ $layout = parse_blocks( $markup )[0] ?? array();
 $outer  = $layout['innerBlocks'][0] ?? array();
 // The source layout keeps its place among its siblings, so sibling combinators still reach it.
 $assert( 'shop-layout' === ( $layout['attrs']['className'] ?? '' ) && 1 === count( $layout['innerBlocks'] ?? array() ) && 'woocommerce/product-collection' === ( $outer['blockName'] ?? '' ) && true === ( $outer['attrs']['query']['inherit'] ?? null ), 'region-holds-an-archive-collection-around-its-children', (string) json_encode( $layout['attrs'] ?? null ) );
+// A region laid out as a flex row keeps its columns: the collection box takes
+// the plan's transparent transport class. Without one it keeps its plain box.
+$assert( ! isset( $outer['attrs']['className'] ) && str_starts_with( (string) ( $outer['innerContent'][0] ?? '' ), '<div class="wp-block-woocommerce-product-collection">' ), 'collection-without-transport-keeps-its-plain-box', (string) json_encode( $outer['innerContent'][0] ?? null ) );
+$transported = $adopted['entities'][ $list_id ]['manifest']['product_listings'][0];
+$transported['grid']['collection_layout'] = array(
+	'wrapper_display' => 'contents',
+	'wrapper_classes' => \Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\ListingQueryPresentation::COLLECTION_WRAPPERS,
+);
+foreach ( array(
+	'page'    => Static_Site_Importer_Woo_Product_Listing_Materializer::binding_block_markup( $transported, array( 'status' => 'mapped' ) ),
+	'archive' => Static_Site_Importer_Woo_Product_Listing_Materializer::archive_block_markup( $transported ),
+) as $kind => $transported_markup ) {
+	$box = parse_blocks( $transported_markup )[0]['innerBlocks'][0] ?? array();
+	$assert( 'woocommerce/product-collection' === ( $box['blockName'] ?? '' ) && 'blocks-engine-collection-transport' === ( $box['attrs']['className'] ?? '' ) && '<div class="wp-block-woocommerce-product-collection blocks-engine-collection-transport">' === trim( (string) ( $box['innerContent'][0] ?? '' ) ), $kind . '-collection-box-is-transparent', (string) json_encode( $box['attrs']['className'] ?? null ) );
+}
 $aside        = $outer['innerBlocks'][0] ?? array();
 $filters      = $aside['innerBlocks'] ?? array();
 $filter_names = array_column( $filters, 'blockName' );
@@ -459,18 +477,20 @@ $assert(
 );
 $assert(
 	array(
-		'param'  => 'filter_shade',
-		'shape'  => 'select',
-		'values' => array( '', 'Deep', 'pale' ),
+		'param'   => 'filter_shade',
+		'shape'   => 'select',
+		'values'  => array( '', 'Deep', 'pale' ),
+		'sources' => array( 'any', 'Deep', 'pale' ),
 	) === $wire( $filters[3] ),
 	'select-facet-keeps-its-source-select-wired-to-the-attribute-filter',
 	(string) json_encode( $wire( $filters[3] ) )
 );
 $assert(
 	array(
-		'param'  => 'filter_tone',
-		'shape'  => 'radio',
-		'values' => array( 'warm', 'cool' ),
+		'param'   => 'filter_tone',
+		'shape'   => 'radio',
+		'values'  => array( 'warm', 'cool' ),
+		'sources' => array( 'warm', 'cool' ),
 	) === $wire( $filters[4] ),
 	'radio-facet-keeps-its-source-radios-wired-to-the-attribute-filter',
 	(string) json_encode( $wire( $filters[4] ) )
@@ -493,9 +513,10 @@ $assert(
 );
 $assert(
 	array(
-		'param'  => 'orderby',
-		'shape'  => 'select',
-		'values' => array( 'menu_order', 'date', 'price', 'price-desc', 'title-asc' ),
+		'param'   => 'orderby',
+		'shape'   => 'select',
+		'values'  => array( 'menu_order', 'date', 'price', 'price-desc', 'title-asc' ),
+		'sources' => array( 'featured', 'new', 'cheap', 'dear', 'az' ),
 	) === $wire( $toolbar_blocks[1] ) && str_contains( (string) ( $toolbar_blocks[1]['innerHTML'] ?? '' ), 'data-sort' ),
 	'sort-keeps-its-source-select-wired-to-the-catalog-order',
 	(string) json_encode( $wire( $toolbar_blocks[1] ) )
@@ -578,13 +599,45 @@ $assert( str_contains( $catalog_data, '<!-- wp:query-title {"level":1,"type":"ar
 $brand_archive = Static_Site_Importer_Woo_Plan::project_archive( $catalog_plan, array( 'sun/index.html' => array( 'index' => 0 ) ), array( $catalog_listing( 'sun/index.html', 'Sun', 24, '' ) ) );
 $brand_data    = (string) ( array_values( array_filter( $brand_archive['writes'], static fn( array $write ): bool => 'templates/archive-product.html' === $write['target_path'] ) )[0]['payload']['data'] ?? '' );
 $assert( str_contains( $brand_data, '<!-- wp:query-title {"level":1,"type":"archive","showPrefix":false} /-->' ) && ! str_contains( $brand_data, '>Sun</h1>' ), 'archive-from-a-brand-listing-titles-itself-in-place-of-the-brand-heading', $brand_data );
+// The archive title is the shop page's own title, so the page takes the
+// heading it shows rather than its document title.
+$assert( 'Sun' === $brand_archive['pages'][0]['title'], 'archive-page-is-titled-by-its-visible-heading', (string) $brand_archive['pages'][0]['title'] );
+// A homepage that lists the products keeps its own title, and a heading
+// broken over two lines keeps the space between its words.
+foreach ( array( 'Home' => true, 'Made to live with.' => false ) as $expected => $entrypoint ) {
+	$heading              = 'Made to<br><em>live</em> with.';
+	$markup               = $catalog_page( $heading );
+	$headline             = $catalog_plan;
+	$headline['pages'][0] = array(
+		'source_path'            => 'sun/index.html',
+		'title'                  => 'Home',
+		'entrypoint'             => $entrypoint,
+		'resolved_block_markup'  => $markup,
+		'canonical_block_markup' => $markup,
+	);
+	$headline             = Static_Site_Importer_Woo_Plan::project_archive( $headline, array( 'sun/index.html' => array( 'index' => 0 ) ), array( $catalog_listing( 'sun/index.html', $heading, 24, '' ) ) );
+	$assert( $expected === $headline['pages'][0]['title'], 'homepage-keeps-its-title-and-a-shop-page-takes-its-heading', (string) $headline['pages'][0]['title'] );
+}
 
 // --- 6. The archive pages through the catalog at the source listing's page size.
 $assert( 12 === Static_Site_Importer_Woo_Product_Listing_Materializer::archive_per_page( 12 ), 'theme-without-an-archive-design-keeps-woocommerce-defaults' );
 $GLOBALS['ssi_listing_theme_file'] = (string) tempnam( sys_get_temp_dir(), 'ssi-archive' );
-file_put_contents( $GLOBALS['ssi_listing_theme_file'], $data );
 $source_size = count( $grid['items'] );
-$assert( $source_size > 0 && $source_size === Static_Site_Importer_Woo_Product_Listing_Materializer::archive_per_page( 12 ) && str_contains( $data, '<!-- wp:query-pagination ' ), 'designed-archive-pages-at-the-source-page-size', (string) Static_Site_Importer_Woo_Product_Listing_Materializer::archive_per_page( 12 ) );
+// The source shows two products: one page of a longer list, or all there are.
+// A complete list's length is no page size, or three products take two pages.
+foreach ( array(
+	'24 items'     => $source_size,
+	'1–2 of 24'    => $source_size,
+	'2 items'      => 9,
+	'All 2 items'  => 9,
+	'Our products' => $source_size,
+) as $label => $page_size ) {
+	$sized             = $adopted['entities'][ $list_id ]['manifest']['product_listings'][0];
+	$sized['controls'] = array_map( static fn( array $control ): array => 'result_count' === $control['kind'] ? array( 'label' => $label ) + $control : $control, $sized['controls'] );
+	file_put_contents( $GLOBALS['ssi_listing_theme_file'], Static_Site_Importer_Woo_Product_Listing_Materializer::archive_block_markup( $sized ) );
+	$assert( 2 === $source_size && $page_size === Static_Site_Importer_Woo_Product_Listing_Materializer::archive_per_page( 12 ), 'designed-archive-page-size: ' . $label, (string) Static_Site_Importer_Woo_Product_Listing_Materializer::archive_per_page( 12 ) );
+}
+$assert( str_contains( $data, '<!-- wp:query-pagination ' ), 'designed-archive-pages' );
 unlink( $GLOBALS['ssi_listing_theme_file'] );
 $GLOBALS['ssi_listing_theme_file'] = __FILE__;
 

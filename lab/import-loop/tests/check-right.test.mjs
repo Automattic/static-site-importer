@@ -10,8 +10,8 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { checkRightTarget, decide, destination, TOOLS_LANE } from '../decide.mjs';
-import { checkRight, checkWrong, cookHistory, designScope, rerouteCause, rerouteOf, rerouteScope, COOK_NOTE, DESIGN_NOTICE, REROUTE_NOTICE } from '../lib.mjs';
-import { issueEffects, toolsChoices } from '../triage-issues.mjs';
+import { checkRight, checkWrong, cookHistory, designScope, loopCookNote, rerouteCause, rerouteOf, rerouteScope, COOK_NOTE, DESIGN_NOTICE, REROUTE_NOTICE } from '../lib.mjs';
+import { cookChoices, issueEffects, toolsChoices } from '../triage-issues.mjs';
 
 const here = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const repos = JSON.parse(fs.readFileSync(path.join(here, 'repos.json'), 'utf8'));
@@ -76,9 +76,14 @@ test('check-right is read only on a tools record, and a design round elsewhere d
   // A design round's Cook from another site does not count.
   const other = cookHistory([at('01', `${DESIGN_NOTICE}\n${designScope({ site: 'https://b.test/', instance: 'wf-a' })}\nDesign round 1 of 2.`), toolsCook(checkRightNote, 'wf-a-cook-i1-n0-a1')], site);
   assert.equal(other.rerouted, undefined);
+  // Nor does a tools Cook whose note names another site.
+  for (const [noted, decided] of [[site, true], ['https://b.test/', false]]) {
+    const note = at('02', loopCookNote('wf-t-cook-i1-n0-a1', checkRightNote, { site: noted, instance: 'wf-t' }));
+    assert.equal(cookHistory([note], site).rerouted?.checkRight ?? false, decided, noted);
+  }
 });
 
-test('triage dry-run writes measured owner and bisect attribution for a blocker', (t) => {
+test('triage dry-run writes the measured owner for a blocker', (t) => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'triage-evidence-'));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   // Replay a retained pass so the CLI can run without Studio or live GitHub.
@@ -97,7 +102,6 @@ esac
   };
   const repo = 'static-site-importer';
   const commit = 'a'.repeat(40);
-  const pr = `https://github.com/Automattic/${repo}/pull/123`;
   const bases = { 'blocks-engine': 'b'.repeat(40), [repo]: commit };
   const { signature, owner_repo: measuredOwner } = finding;
   const findings = fixture('findings', { url: site, findings: [{ ...finding, severity: 'blocker', evidence: { measured_owner: measuredOwner } }] });
@@ -105,16 +109,13 @@ esac
     trunk: bases['blocks-engine'], bases, reimport: { capture: root, studio: null },
     tracked: [{ signature, status: 'tracked', repo: measuredOwner, issue_url: ownerUrl, number: owner.number, cells: finding.occurrences }],
   });
-  const bisect = fixture('bisect', { status: 'complete', repo, culprit: { commit, pr }, signatures: [{ signature, before: 0 }], after: { [signature]: 1 } });
   const work = path.join(root, 'work');
-  const run = spawnSync(process.execPath, [path.join(here, 'triage.mjs'), '--dry-run', '--replay-triage', retained, '--findings', findings, '--bisect', bisect, '--iteration', '1', '--work', work], {
+  const run = spawnSync(process.execPath, [path.join(here, 'triage.mjs'), '--dry-run', '--replay-triage', retained, '--findings', findings, '--iteration', '1', '--work', work], {
     encoding: 'utf8', env: { ...process.env, PATH: `${root}${path.delimiter}${process.env.PATH}`, LOOP_RUNS_DIR: root },
   });
   assert.equal(run.status, 0, run.stderr || run.error?.message);
   const evidence = JSON.parse(fs.readFileSync(path.join(work, 'decision-evidence.json'), 'utf8'));
-  assert.deepEqual(evidence[signature], {
-    bases, measuredOwner, attribution: { repo, commit, note: `The import-loop bisect reproduced the regression at ${pr} (\`${commit}\`).` },
-  });
+  assert.deepEqual(evidence[signature], { bases, measuredOwner });
 });
 
 test('triage and the Cook workflow keep acceptance, repro and suite gates separate', async (t) => {
@@ -175,6 +176,10 @@ esac
     const [item] = items;
     assert.equal(item.lane, measured ? 'product' : 'tools');
     if (flag !== 'verify') assert.deepEqual(item.verify, []);
+    // An ordinary product Cook may move the finding, not except it; a tools Cook gets its own choices.
+    const prompt = fs.readFileSync(item.prompt.slice(1), 'utf8');
+    for (const line of cookChoices(repos, item.repo)) assert.equal(prompt.includes(line), measured, line);
+    assert.ok(!prompt.includes('Decision: accept'));
     const field = flag.replaceAll('-', '_');
     assert.equal(cook[flag], `{{item.${field}}}`);
     assert.equal(item[field].length, 1);
@@ -182,6 +187,55 @@ esac
     if (flag !== 'repro') assert.deepEqual(item.repro, []);
     assert.equal(item.verify_require_pass, undefined);
     assert.equal(cook['verify-require-pass'], undefined);
+  });
+  await t.test('a Blocks Engine prompt gives the command that compiles the finding\'s routes', () => {
+    const imported = path.join(root, 'site');
+    const run = path.join(imported, 'wp-content/static-site-importer/direct-artifact-imports/.ssi-artifact-run-direct-test');
+    for (const dir of ['page-plans', 'receipts']) fs.mkdirSync(path.join(run, dir), { recursive: true });
+    for (const name of ['workspace.json', 'artifact.json', 'shared-plan.json']) fs.writeFileSync(path.join(run, name), '{}');
+    fs.writeFileSync(path.join(run, 'run.json'), JSON.stringify({ payload: { refs: { pages: { 'website/index.html': {}, 'website/about/index.html': {} } } } }));
+    fs.writeFileSync(path.join(run, 'final-response.json'), JSON.stringify({ kind: 'final', payload: { response: { artifact_run: { state: 'completed', progress: { page_count: 2 }, phase_timings: { compile_pages_seconds: 9 } } } } }));
+    fs.writeFileSync(scoreboard, '');
+    fs.mkdirSync(path.join(capture, 'website/about'), { recursive: true });
+    fs.writeFileSync(path.join(capture, 'website/about/index.html'), '<h1>About</h1>');
+    const gh = path.join(root, 'gh');
+    const answers = fs.readFileSync(gh, 'utf8');
+    for (const [owner_repo, given] of [['blocks-engine', true], [TOOLS_LANE.repo, false]]) {
+      // The finding's issue is in the repository that owns it.
+      fs.writeFileSync(gh, answers.replaceAll('Automattic/static-site-importer', `Automattic/${owner_repo}`).replaceAll('"name":"static-site-importer"', `"name":"${owner_repo}"`));
+      fs.writeFileSync(findings, JSON.stringify({ url: site, site: imported, findings: [{
+        signature, stage: 'materialization', check: 'visual_parity', subject: 'layout',
+        owner_repo, severity: 'blocker', measured: true, occurrences: [{ route: '/about/', width: 1440, evidence: {} }],
+      }] }));
+      const triaged = spawnSync(process.execPath, [path.join(here, 'triage.mjs'), '--dry-run', '--findings', findings,
+        '--source', root, '--blocks-engine', engine, '--trunk', commit, '--ssi-zip', zip,
+        '--corpus', corpus, '--scoreboard', scoreboard, '--iteration', '2', '--work', work], {
+        encoding: 'utf8', env: { ...process.env, PATH: `${root}${path.delimiter}${process.env.PATH}`, LOOP_RUNS_DIR: root, IMPORT_LOOP_STUDIO: path.join(root, 'studio') },
+      });
+      assert.equal(triaged.status, 0, triaged.stderr || triaged.error?.message);
+      const { cook_items: [item] } = JSON.parse(triaged.stdout);
+      assert.ok(item, triaged.stdout + triaged.stderr);
+      const prompt = fs.readFileSync(item.prompt.slice(1), 'utf8');
+      assert.equal(/gates\/compile-routes\.sh.*'php-transformer'.*'website\/about\/index\.html'/.test(prompt), given, owner_repo);
+      assert.equal(item.provider_evidence.some((entry) => JSON.parse(entry).id === 'retained-replay'), given, owner_repo);
+    }
+    fs.writeFileSync(gh, answers);
+  });
+  await t.test('a client Cook runs its declared checks, not the inferred suite', () => {
+    fs.writeFileSync(findings, JSON.stringify({ url: site, findings: [{
+      signature, stage: 'capture', check: 'capture_routes', subject: 'routes',
+      owner_repo: client.owner_repo, severity: 'blocker', measured: true, occurrences: [{ evidence: {} }],
+    }] }));
+    fs.writeFileSync(scoreboard, '');
+    const run = spawnSync(process.execPath, [path.join(here, 'triage.mjs'), '--dry-run', '--findings', findings,
+      '--source', root, '--blocks-engine', engine, '--trunk', commit, '--ssi-zip', zip,
+      '--corpus', corpus, '--scoreboard', scoreboard, '--iteration', '2', '--work', work], {
+      encoding: 'utf8', env: { ...process.env, PATH: `${root}${path.delimiter}${process.env.PATH}`, LOOP_RUNS_DIR: root, IMPORT_LOOP_STUDIO: path.join(root, 'studio') },
+    });
+    assert.equal(run.status, 0, run.stderr || run.error?.message);
+    const { cook_items: [item] } = JSON.parse(run.stdout);
+    assert.equal(item.repro.length, 1);
+    assert.deepEqual(item.verify, repos[client.owner_repo].verify);
   });
   await t.test('repository suites use ordinary verify in both Cook steps', () => {
     for (const id of ['cook', 'cook_import_failed']) {

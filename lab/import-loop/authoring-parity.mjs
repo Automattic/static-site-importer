@@ -1,8 +1,9 @@
 #!/usr/bin/env node
 import { chromium } from 'playwright';
-import { collectAuthoringParity, notApplicable } from '../../lib/authoring-parity.mjs';
+import { collectAuthoringParity, notApplicable, withAuthoringProbe } from '../../lib/authoring-parity.mjs';
 import { wordpressRunner } from './wordpress.mjs';
 import { isEntry } from './entry.mjs';
+import { listingNewPost } from './listing-new-post.mjs';
 
 // Only an empty, successful collection can use this exemption. Verify the
 // published inventory, not the number of capture routes or a failed probe.
@@ -14,11 +15,19 @@ export function frontPageOnly(site, wpCli) {
   return inventory.front_page_only && inventory.pages === 1 ? { pages: 1 } : null;
 }
 
-export async function authoringParity(site, wpCli, routes) {
-  if (routes?.length === 0) return [];
+export async function authoringParity(site, wpCli) {
   const browser = await chromium.launch();
-  try { return await collectAuthoringParity({ wp: wordpressRunner(site, wpCli), browser, routes }); }
+  try { return await collectAuthoringParity({ wp: wordpressRunner(site, wpCli), browser }); }
   finally { await browser.close(); }
+}
+
+export async function authoringListing(site, wpCli, inputs) {
+  const browser = await chromium.launch();
+  try {
+    const { result } = await withAuthoringProbe({ wp: wordpressRunner(site, wpCli), browser },
+      (page, endpoint) => listingNewPost({ ...inputs, browser, page, endpoint }));
+    return result;
+  } finally { await browser.close(); }
 }
 
 if (isEntry(import.meta.url)) {

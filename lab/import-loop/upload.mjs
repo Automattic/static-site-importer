@@ -1,0 +1,116 @@
+// A folder launch snapshots the input before starting the workflow. The URL
+// is only a site key; the capture client sees a short-lived loopback origin.
+import { spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
+import fs from 'node:fs';
+import http from 'node:http';
+import path from 'node:path';
+import { pipeline } from 'node:stream/promises';
+import { isEntry } from './entry.mjs';
+
+// Beside the client's evidence, never in its website or receipt. The marker
+// lets reimport fail closed if a gate bundle is missing the original files.
+export const UPLOAD_FILES = '.loop-upload';
+export const UPLOAD_MARKER = '.loop-upload-input';
+const hash = (value) => createHash('sha256').update(value).digest('hex');
+
+// Hash the copied bytes, not the caller's timestamps, absolute path or mode.
+function digestTree(root) {
+  const digest = createHash('sha256');
+  function visit(relative) {
+    for (const entry of fs.readdirSync(path.join(root, relative), { withFileTypes: true }).sort((a, b) => a.name < b.name ? -1 : Number(a.name > b.name))) {
+      const file = path.join(relative, entry.name);
+      if (entry.isDirectory()) { digest.update(JSON.stringify(['dir', file])); visit(file); }
+      else if (entry.isFile()) digest.update(JSON.stringify(['file', file, hash(fs.readFileSync(path.join(root, file)))]));
+      else throw new Error('uploads must contain only regular files and directories');
+    }
+  }
+  visit('');
+  return digest.digest('hex');
+}
+
+function snapshot(folder, runs, slug) {
+  const source = fs.realpathSync(folder), home = path.resolve(runs, 'uploads');
+  // Do not recurse into the loop's own staging directory.
+  if (home === source || home.startsWith(source + path.sep)) throw new Error('keep the runs directory outside the upload');
+  fs.mkdirSync(home, { recursive: true, mode: 0o700 });
+  const staged = fs.mkdtempSync(path.join(home, '.stage-'));
+  try {
+    const copy = path.join(staged, 'files');
+    fs.cpSync(source, copy, { recursive: true, filter: (file) => {
+      const stat = fs.lstatSync(file);
+      if (!stat.isFile() && !stat.isDirectory()) throw new Error('uploads must contain only regular files and directories');
+      return true;
+    } });
+    const digest = digestTree(copy);
+    const upload = path.join(home, digest);
+    try { fs.renameSync(copy, upload); }
+    catch (error) { if (!['EEXIST', 'ENOTEMPTY'].includes(error.code)) throw error; }
+    // An explicit key identifies revisions of the same upload across machines.
+    // Otherwise remember the first revision's identity for this local folder.
+    let id = `site-${hash(slug ? `slug:${slug}` : `upload:${digest}`).slice(0, 12)}`;
+    if (!slug) {
+      const key = path.join(home, `folder-${hash(source)}`);
+      const record = path.join(staged, 'id');
+      fs.writeFileSync(record, id);
+      try { fs.linkSync(record, key); } catch (error) { if (error.code !== 'EEXIST') throw error; }
+      id = fs.readFileSync(key, 'utf8');
+    }
+    return { url: `https://${id}.upload.invalid/`, id, upload };
+  } finally { fs.rmSync(staged, { recursive: true, force: true }); }
+}
+
+const MIME = new Map(Object.entries({
+  '.html': 'text/html; charset=utf-8', '.htm': 'text/html; charset=utf-8', '.css': 'text/css; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8', '.json': 'application/json',
+  '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif',
+  '.webp': 'image/webp', '.avif': 'image/avif', '.ico': 'image/x-icon', '.woff': 'font/woff', '.woff2': 'font/woff2',
+  '.ttf': 'font/ttf', '.mp4': 'video/mp4', '.webm': 'video/webm', '.xml': 'application/xml', '.txt': 'text/plain',
+}));
+
+async function serve(folder, command, args) {
+  const root = fs.realpathSync(folder);
+  let origin;
+  const server = http.createServer(async (req, res) => {
+    try {
+      if (req.headers.host !== new URL(origin).host || !['GET', 'HEAD'].includes(req.method)) { res.writeHead(403).end(); return; }
+      const url = new URL(req.url, origin);
+      const file = path.resolve(root, `.${decodeURIComponent(url.pathname)}`);
+      if (file !== root && !file.startsWith(root + path.sep)) { res.writeHead(404).end(); return; }
+      let resolved = fs.realpathSync(file);
+      if (resolved !== root && !resolved.startsWith(root + path.sep)) { res.writeHead(404).end(); return; }
+      if (fs.statSync(resolved).isDirectory()) {
+        if (!url.pathname.endsWith('/')) { res.writeHead(302, { Location: `${origin}${url.pathname}/${url.search}` }).end(); return; }
+        resolved = fs.realpathSync(path.join(resolved, 'index.html'));
+      }
+      if (!resolved.startsWith(root + path.sep) || !fs.statSync(resolved).isFile()) { res.writeHead(404).end(); return; }
+      res.writeHead(200, { 'Content-Type': MIME.get(path.extname(resolved).toLowerCase()) || 'application/octet-stream' });
+      if (req.method === 'HEAD') res.end();
+      else await pipeline(fs.createReadStream(resolved), res);
+    } catch { if (!res.headersSent) res.writeHead(404).end(); else res.destroy(); }
+  });
+  await new Promise((resolve, reject) => server.once('error', reject).listen(0, '127.0.0.1', resolve));
+  origin = `http://127.0.0.1:${server.address().port}`;
+  try {
+    const child = spawn(command, args.map((arg) => arg === '{origin}' ? origin : arg), { stdio: 'inherit' });
+    const stop = () => { server.closeAllConnections(); server.close(); child.kill(); };
+    process.once('SIGINT', stop);
+    process.once('SIGTERM', stop);
+    try {
+      return await new Promise((resolve, reject) => { child.once('error', reject); child.once('exit', (status) => resolve(status ?? 1)); });
+    } finally { process.removeListener('SIGINT', stop); process.removeListener('SIGTERM', stop); }
+  } finally { server.close(); server.closeAllConnections(); }
+}
+
+if (isEntry(import.meta.url)) {
+  const [, , mode, ...args] = process.argv;
+  try {
+    if (mode === 'snapshot') console.log(JSON.stringify(snapshot(...args)));
+    else if (mode === 'serve') process.exitCode = await serve(args[0], args[1], args.slice(2));
+    else throw new Error('expected snapshot or serve');
+  } catch (error) {
+    // Filesystem errors can include the caller's folder name.
+    console.error(`upload ${mode} failed: ${error.code || error.message}`);
+    process.exitCode = 1;
+  }
+}

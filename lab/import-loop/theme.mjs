@@ -7,13 +7,15 @@
 // presets, element styles, literal style values) are measured once, by the
 // plugin's block theme scorecard; checks.mjs reads its findings from the
 // import report.
-import { themeCss, QUALITY } from './quality.mjs';
-import { sourceCss, themeCssProvenance, themeCssWeight } from './source-css.mjs';
+import { NAVIGATION_TIMEOUT_MS } from './navigation.mjs';
+import { inlinedSource, themeCss, QUALITY } from './quality.mjs';
+import { captureRoutes } from './checks.mjs';
+import { sourceCssOrLightest, themeCssProvenance, themeCssWeight } from './source-css.mjs';
 
 export async function themeChecks(page, wpUrl, routes, report, captureRoot, site, sourceRoutes = new Map(), tabs = Number(process.env.IMPORT_LOOP_EDITOR_TABS) || 4) {
   // The Site Editor boots in the editor pages' budget, not the tab's 10 s
   // default: it timed out on a loaded host whose editor pages all loaded.
-  await page.goto(new URL('/wp-admin/site-editor.php', wpUrl).href, { waitUntil: 'load', timeout: 120_000 });
+  await page.goto(new URL('/wp-admin/site-editor.php', wpUrl).href, { waitUntil: 'load', timeout: NAVIGATION_TIMEOUT_MS });
   await page.waitForFunction(() => window.wp?.apiFetch, null, { timeout: 120_000 });
   // apiFetch rejects with a plain REST error object, which Playwright reduces
   // to "Object": surface its path, code and message instead.
@@ -45,7 +47,7 @@ export async function themeChecks(page, wpUrl, routes, report, captureRoot, site
       const front = await frontContext.newPage();
       while (next < routes.length) {
         const at = next++;
-        await front.goto(new URL(routes[at], wpUrl).href);
+        await front.goto(new URL(routes[at], wpUrl).href, { timeout: NAVIGATION_TIMEOUT_MS });
         results[at] = await measure(front);
       }
       await front.close();
@@ -61,6 +63,7 @@ export async function themeChecks(page, wpUrl, routes, report, captureRoot, site
     // changes Global Styles.
     const before = await onRoutes(async (front) => ({
       styles: await snapshot(front),
+      shop: await front.evaluate(() => document.body.classList.contains('post-type-archive-product')),
       css: await front.evaluate(async () => {
         // A loaded site server can drop a connection; that says nothing about
         // the file, so ask again before giving up.
@@ -73,12 +76,23 @@ export async function themeChecks(page, wpUrl, routes, report, captureRoot, site
         };
         return [
           ...await Promise.all([...document.querySelectorAll('link[rel=stylesheet]')].map(async (l) => ({ href: l.href, bytes: await size(l.href) }))),
-          ...[...document.querySelectorAll('style')].map((s) => ({ id: s.id, bytes: new TextEncoder().encode(s.textContent).byteLength })),
+          ...[...document.querySelectorAll('style')].map((s) => ({ id: s.id, runtime: s.hasAttribute('data-wp-hash'), css: s.textContent })),
         ];
       }),
     }));
+    // The source pages that list products, which a generated shop page stands for.
+    const listings = async () => {
+      const pages = [];
+      for (let number = 1, batch = { length: 100 }; batch.length === 100; number++) {
+        batch = await api(`/wp/v2/pages?context=edit&per_page=100&page=${number}&_fields=link,content`).catch((error) => { if (number === 1) throw error; return []; });
+        pages.push(...batch);
+      }
+      return pages.filter((p) => p.content.raw.includes('<!-- wp:woocommerce/product-collection ')).map((p) => new URL(p.link).pathname).map((route) => sourceRoutes.get(route) ?? route);
+    };
+    const productPages = before.some(({ shop }) => shop) ? await listings() : [];
+    const sourcePages = captureRoutes(captureRoot);
     routes.forEach((route, at) => {
-      const evidence = themeCssWeight(themeCss(before[at].css, provenance), sourceCss(captureRoot, sourceRoutes.get(route) ?? route));
+      const evidence = themeCssWeight(themeCss(before[at].css.map(({ css, ...sheet }) => (css === undefined ? sheet : { ...sheet, ...inlinedSource(css, wpUrl), bytes: Buffer.byteLength(css) })), provenance), sourceCssOrLightest(captureRoot, sourceRoutes.get(route) ?? route, sourcePages, before[at].shop ? productPages : []));
       if (evidence.kb > evidence.limit_kb) report({ stage: 'theme', check: 'theme_css_weight', owner_repo: evidence.measured_owner ?? 'blocks-engine', subject: 'theme_css_weight', route, evidence });
     });
     const styles = restyledStyles(original.styles);

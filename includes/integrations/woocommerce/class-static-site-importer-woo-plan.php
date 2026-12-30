@@ -83,11 +83,20 @@ final class Static_Site_Importer_Woo_Plan {
 		// resolved through the plan's portable template projection. The page's
 		// resolved markup holds build-host Media Library and theme URLs, which
 		// only the database search-replace rewrites on export.
-		$content = self::archive_title_markup( Static_Site_Importer_Site_Plan_Preparation::splice_canonical_markup( $plan, (string) ( $page['resolved_block_markup'] ?? '' ), (string) ( $page['canonical_block_markup'] ?? '' ), $patches ), $term );
-		$count   = 0;
-		$markup  = (string) preg_replace_callback( '/<!-- wp:post-content(?:\s+\{.*?\})?\s*\/-->/s', static fn(): string => $content, $template, 1, $count );
+		$canonical = Static_Site_Importer_Site_Plan_Preparation::splice_canonical_markup( $plan, (string) ( $page['resolved_block_markup'] ?? '' ), (string) ( $page['canonical_block_markup'] ?? '' ), $patches );
+		$content   = self::archive_title_markup( $canonical, $term );
+		$count     = 0;
+		$markup    = (string) preg_replace_callback( '/<!-- wp:post-content(?:\s+\{.*?\})?\s*\/-->/s', static fn(): string => $content, $template, 1, $count );
 		if ( 1 !== $count || '' === $content ) {
 			return;
+		}
+		// The archive title shows the page's own title where no category is
+		// open, so the page takes its visible heading, not its document title.
+		// A homepage that lists the products is not the shop page: its heading
+		// is a headline, and it keeps its own title.
+		$heading = '' === trim( $term ) && empty( $page['entrypoint'] ) ? self::page_heading( $canonical ) : '';
+		if ( '' !== $heading ) {
+			$plan['pages'][ $index ]['title'] = $heading;
 		}
 		// The source page's portable identity travels with the template as block
 		// metadata on its first block, never a destination-specific post ID.
@@ -133,6 +142,22 @@ final class Static_Site_Importer_Woo_Plan {
 	}
 
 
+	/** The text of a page's first `h1` heading block. */
+	private static function page_heading( string $markup ): string {
+		if ( 1 !== preg_match( '/<!-- wp:heading(?:\s+\{.*?\})?\s+-->\s*(<h1\b.*?)<!-- \/wp:heading -->/is', $markup, $heading ) ) {
+			return '';
+		}
+		return self::heading_text( $heading[1] );
+	}
+
+
+	/** A heading's text on one line, with a line break read as a space. */
+	private static function heading_text( string $html ): string {
+		$text = wp_strip_all_tags( (string) preg_replace( '/<br\b[^>]*>/i', ' ', $html ) );
+		return trim( (string) preg_replace( '/\s+/u', ' ', html_entity_decode( $text, ENT_QUOTES | ENT_HTML5, 'UTF-8' ) ) );
+	}
+
+
 	/**
 	 * Title the archive with the category it shows. The source page's heading
 	 * naming its own category becomes the archive title, keeping the heading's
@@ -145,15 +170,10 @@ final class Static_Site_Importer_Woo_Plan {
 	 */
 	private static function archive_title_markup( string $markup, string $term ): string {
 		$pattern = '/<!-- wp:heading(?:\s+(\{.*?\}))?\s+-->(.*?)<!-- \/wp:heading -->/s';
-		$text    = static fn( string $heading ): string => strtolower( trim( html_entity_decode( wp_strip_all_tags( $heading ), ENT_QUOTES | ENT_HTML5, 'UTF-8' ) ) );
+		$text    = static fn( string $heading ): string => strtolower( self::heading_text( $heading ) );
 		$name    = strtolower( trim( $term ) );
-		if ( '' === $name && preg_match_all( $pattern, $markup, $headings, PREG_SET_ORDER ) ) {
-			foreach ( $headings as $heading ) {
-				if ( 1 === preg_match( '/^\s*<h1\b/i', $heading[2] ) ) {
-					$name = $text( $heading[2] );
-					break;
-				}
-			}
+		if ( '' === $name ) {
+			$name = strtolower( self::page_heading( $markup ) );
 		}
 		if ( '' === $name ) {
 			return $markup;
@@ -242,7 +262,8 @@ final class Static_Site_Importer_Woo_Plan {
 	 * capture never visited renders in the site's own chrome. That default
 	 * serves other products, so a layout that still names one of its own
 	 * products literally (an unbound image alt, description or share link)
-	 * never becomes it. A one-off layout that is product neutral too and
+	 * never becomes it. Without a neutral layout, the default is the captured
+	 * frame: its wrappers and live fields only. A one-off layout that is product neutral too and
 	 * shows nothing the default lacks is a rendition of the same design
 	 * (capture geometry, carousel anchors, content-length controls), so the
 	 * default serves its product as well. Every other repeated layout becomes
@@ -252,14 +273,17 @@ final class Static_Site_Importer_Woo_Plan {
 	public static function share_product_templates( array &$state ) {
 		$groups    = array();
 		$documents = array();
+		$served    = array();
 		foreach ( $state['ordered_pages'] as $index => $page ) {
 			if ( 'product' !== ( $page['post_type'] ?? '' ) || empty( $page['product_data'] ) || empty( $page['served_template'] ) ) {
 				continue;
 			}
-			$markup             = Static_Site_Importer_Site_Plan_Persistence::served_document( $state, $page );
-			$hash               = hash( 'sha256', $markup );
+			$markup = Static_Site_Importer_Site_Plan_Persistence::served_document( $state, $page );
+			// Captured trails resolve by route, so they never make a document unique.
+			$hash               = hash( 'sha256', Static_Site_Importer_Product_Layout::without_trail( $markup ) );
 			$groups[ $hash ][]  = $index;
-			$documents[ $hash ] = $markup;
+			$documents[ $hash ] = $documents[ $hash ] ?? $markup;
+			$served[]           = $markup;
 		}
 		// The most common layout is the default; ties are stable in source order.
 		uasort( $groups, static fn( $a, $b ) => count( $b ) <=> count( $a ) );
@@ -290,7 +314,11 @@ final class Static_Site_Importer_Woo_Plan {
 			}
 		}
 		if ( null === $default && $groups ) {
-			$frame = Static_Site_Importer_Product_Layout::shared_default( $documents, $state );
+			$frame = Static_Site_Importer_Product_Layout::shared_default( $served, $state );
+			if ( null === $frame ) {
+				$members = array_merge( ...array_values( $groups ) );
+				$frame   = Static_Site_Importer_Product_Layout::live_frame( $served, static fn( string $markup ): bool => self::names_no_product( $state, $members, $markup ) );
+			}
 			if ( null !== $frame ) {
 				$source = $state['ordered_pages'][ reset( $groups )[0] ]['source_path'];
 				$result = self::write_product_template( $state, 'templates/single-product.html', $source, $frame );
@@ -348,6 +376,11 @@ final class Static_Site_Importer_Woo_Plan {
 				return false;
 			}
 		}
+		return self::names_no_product( $state, $members, $markup );
+	}
+
+	/** @param int[] $members Page indexes of the products to look for. */
+	private static function names_no_product( array $state, array $members, string $markup ): bool {
 		$text = html_entity_decode( $markup, ENT_QUOTES, 'UTF-8' );
 		foreach ( $members as $index ) {
 			$name = trim( (string) ( $state['ordered_pages'][ $index ]['product_data']['name'] ?? '' ) );

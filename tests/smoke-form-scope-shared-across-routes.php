@@ -89,4 +89,76 @@ if ( $expected !== Static_Site_Importer_Provider_Form_Runtime_V1::project_form_c
 	fwrite( STDERR, "FAIL: only the mapped form's class can select its container overlay\n" );
 	exit( 1 );
 }
+// The scope is repeated in every overlay selector, so the length of the source
+// form's id must not decide whether the form fits the overlay's CSS budget.
+$long_form = static function ( string $id, int $size = 14 ): string {
+	$html = '<main><form id="' . $id . '">';
+	for ( $i = 0; $i < 10; ++$i ) {
+		$html .= '<div><label for="f' . $i . '">Field ' . $i . '</label><input id="f' . $i . '" name="f' . $i . '" type="text" style="font-size:' . ( $size + $i ) . 'px;padding:' . ( 1 + $i ) . 'px 8px;border:1px solid #333;color:#123456;background-color:#fafafa"></div>';
+	}
+	// A plain button needs several rules of its own, each repeating the scope.
+	for ( $i = 0; $i < 12; ++$i ) {
+		$html .= '<button type="button" style="font-size:' . ( $size + $i ) . 'px;padding:' . ( 1 + $i ) . 'px 8px;border:1px solid #333;color:#123456">Choice ' . $i . '</button>';
+	}
+	return $html . '<button type="submit">Send</button></form></main>';
+};
+$seed = static function ( string ...$pages ): array {
+	$forms = array();
+	foreach ( $pages as $html ) {
+		$fallback = ( new Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler() )->compile( array( 'entrypoint' => 'index.html', 'files' => array( 'index.html' => $html ) ) )->toArray()['fallbacks'][0];
+		$forms[]  = Static_Site_Importer_Form_Manifest_Validator::validate_forms_manifest( array( 'forms' => array( $fallback ) ) )['forms'][0];
+	}
+	return Static_Site_Importer_Form_Seeder::seed( array( 'forms' => $forms ) )['forms'];
+};
+$scope_of = static fn( array $row ): string => preg_match( '/\bssi-form-[a-z0-9-]+--[0-9]+\b/', $row['block_markup'] ?? '', $match ) ? $match[0] : '';
+$generated = 'form-0a1b2c3d-4e5f-6071-8293-a4b5c6d7e8f9';
+$rows      = array_merge(
+	$seed( $long_form( 'quote' ) ),
+	$seed( $long_form( $generated ), $long_form( $generated . '-copy', 15 ) ),
+	$seed( $long_form( 'request-a-quote-for-the-north-office' ) ),
+	$seed( $long_form( 'requestaquoteforthenorthoffice' ) )
+);
+$bytes     = array_map( static fn( array $row ): int => strlen( $row['provider_layout_overlay_css']['editor_css'] ?? '' ), $rows );
+$checks    = array(
+	'a long form with a short id maps'                       => 'mapped' === $rows[0]['status'] && $bytes[0] > 0,
+	'the same form with a long generated id maps too'        => 'mapped' === $rows[1]['status'] && $bytes[1] > 0,
+	'different forms whose ids start alike keep own classes' => '' !== $scope_of( $rows[1] ) && $scope_of( $rows[1] ) !== $scope_of( $rows[2] ),
+	'a long readable id is cut between words'                => 'ssi-form-request-a-quote-for--1' === $scope_of( $rows[3] ),
+	'a long single word is cut to the same length'           => 'ssi-form-requestaquoteforthen--1' === $scope_of( $rows[4] ),
+);
+foreach ( $checks as $label => $ok ) {
+	if ( ! $ok ) {
+		fwrite( STDERR, "FAIL: {$label} (editor CSS bytes: " . implode( ', ', $bytes ) . ")\n" );
+		exit( 1 );
+	}
+}
+// One form repeated on a page (a header dialog and content dialogs, say) is
+// styled once. Under a sibling rule the engine marks each copy's button by
+// its place, and a copy may differ in wording; neither changes the form's CSS.
+$quote_form = static fn( string $title, string $padding = '11px' ): string => '<dialog><form class="quote"><h2>' . $title . '</h2><label>Name <input name="name" style="padding:' . $padding . '"></label><button class="send" type="submit">Send</button></form></dialog>';
+$repeated   = '<!doctype html><html><head><style>.quote input{border:1px solid #bbc2c7;border-radius:10px;width:100%}.send{background:#142e43;border:1px solid #142e43}button{border:0}section~dialog{margin:0}</style></head><body><header>'
+	. $quote_form( 'Ask us' ) . '</header><main><h1>Services</h1><section><p>What we do.</p></section>' . $quote_form( 'Ask us' ) . $quote_form( 'Ask us' ) . $quote_form( 'Request a visit' ) . $quote_form( 'Ask us', '23px' ) . '</main></body></html>';
+$plan        = ( new Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler() )->compile( array( 'entrypoint' => 'index.html', 'files' => array( 'index.html' => $repeated ) ) )->toArray()['source_reports']['wordpress_site_plan'];
+$declaration = current( array_filter( $plan['runtime_declarations'], static fn( array $row ): bool => 'forms' === ( $row['type'] ?? null ) ) );
+$entities    = Static_Site_Importer_Entity_Materializer_Registry::with_form_source_html( $declaration['payload']['entities'], $plan );
+$rows        = Static_Site_Importer_Form_Seeder::seed( Static_Site_Importer_Form_Manifest_Validator::validate_forms_manifest( array( 'forms' => $entities ) ) )['forms'];
+$markers = array_map( static fn( array $row ): string => preg_match( '/\bblocks-engine-control-[a-f0-9]{12}-[0-9]+\b/', $row['block_markup'] ?? '', $match ) ? $match[0] : '', $rows );
+$scopes  = array_map( $scope_of, $rows );
+$own     = array_filter( $rows, static fn( array $row ): bool => str_contains( $row['provider_layout_overlay_css']['css'] ?? '', 'padding:23px' ) );
+$writes  = Static_Site_Importer_Stylesheet_Materializer::stylesheet_writes( '/theme', 'Theme', '', array(), array(), array_column( $rows, 'provider_layout_overlay_css' ) );
+$sheets  = array_filter( $writes, static fn( string $path ): bool => str_contains( $path, '/form-overlays-' ), ARRAY_FILTER_USE_KEY );
+$checks  = array(
+	'five forms map with styles'                            => 5 === count( array_filter( $rows, static fn( array $row ): bool => 'mapped' === $row['status'] && '' !== ( $row['provider_layout_overlay_css']['css'] ?? '' ) ) ),
+	'the engine marks each repeated button by its place'    => ! in_array( '', $markers, true ) && 5 === count( array_unique( $markers ) ),
+	'one form has its own styles'                           => 1 === count( $own ),
+	'forms with the same styles share one class'            => 1 === count( array_unique( array_diff_key( $scopes, $own ) ) ),
+	'a form with other styles keeps its own class'          => 1 === count( array_keys( $scopes, current( array_intersect_key( $scopes, $own ) ), true ) ),
+	'each distinct style is delivered in one stylesheet'    => 2 === count( $sheets ),
+);
+foreach ( $checks as $label => $ok ) {
+	if ( ! $ok ) {
+		fwrite( STDERR, "FAIL: {$label} (classes: " . implode( ', ', $scopes ) . '; markers: ' . implode( ', ', $markers ) . '; stylesheets: ' . count( $sheets ) . ")\n" );
+		exit( 1 );
+	}
+}
 echo "OK\n";

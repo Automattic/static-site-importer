@@ -44,6 +44,8 @@ test('a single Woo photo respects its frame without resizing other gallery conte
       @media (max-width:500px) { .frame img { height:auto } }
       .crop, .padded { width:300px; overflow:hidden }
       .crop { height:200px }
+      /* Woo's own gallery rule. */
+      .woocommerce div.product div.images { margin-bottom:2em }
       .center { display:flex; align-items:center; width:300px; height:600px }
       .center img { width:100%; height:auto }
       .zoom .woocommerce-product-gallery__image { overflow:hidden }
@@ -65,6 +67,7 @@ test('a single Woo photo respects its frame without resizing other gallery conte
       </div>
       <div class="center">${gallery(slide)}</div>
       <div class="crop zoom" style="overflow:visible">${gallery(slide)}</div>
+      <div class="plain" style="display:flow-root;width:300px">${gallery(slide)}</div>
     </div></main>`);
     await page.addScriptTag({ content: script });
     const positions = await page.evaluate(() => {
@@ -85,7 +88,10 @@ test('a single Woo photo respects its frame without resizing other gallery conte
       [300, 300, 'cover'],
       [300, 300, 'fill'],
       [300, 300, 'fill'],
+      [300, 300, 'fill'],
     ]);
+    // Woo's own space below the gallery is not part of the source frame.
+    assert.equal(await page.locator('.plain').evaluate(frame => frame.offsetHeight), 300);
     assert.equal(await page.locator('.zoomImg').first().evaluate(image => image.offsetHeight), 900);
     await page.setViewportSize({ width: 390, height: 800 });
     await page.waitForFunction(() => document.querySelector('.frame .woocommerce-product-gallery__image').offsetHeight === 302);

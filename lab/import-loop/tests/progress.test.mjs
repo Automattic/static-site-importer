@@ -4,7 +4,7 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { compareImports, occurrences, progressSummary } from '../progress.mjs';
+import { compareImports, improvedSignatures, occurrences, progressSummary } from '../progress.mjs';
 const finding = (signature, count, route = '/') => ({ signature, severity: 'blocker', occurrences: [{ route, width: 1440, evidence: { count } }] });
 const visual = [{ route: '/', width: 1440, verified: true, scores: [{ state: 'baseline', failures: [] }] }];
 const result = (...findings) => ({ findings, visual });
@@ -17,6 +17,12 @@ test('partial 7 to 5 counts as progress, not disappearance', () => {
   const v = compareImports(result(finding('image', 7)), result(finding('image', 5)), 'image');
   assert.equal(v.pass, true);
   assert.deepEqual(v.own, { before: 7, after: 5 });
+});
+test('a reduction of less than a fifth is listed as removed but is no improvement, and any growth regresses', () => {
+  for (const [before, after, list, improved] of [[1104, 1101, 'removed', false], [10, 8, 'removed', true], [1, 0, 'removed', true], [1101, 1104, 'regressed', false]]) {
+    const v = compareImports(result(finding('a', before)), result(...(after ? [finding('a', after)] : [])), 'a');
+    assert.deepEqual([v.blockers[list].map((f) => f.signature), v.pass, improvedSignatures(v.blockers)], [['a'], improved, improved ? ['a'] : []], `${before} -> ${after}`);
+  }
 });
 test('product acceptance cannot treat an unmeasured finding as fixed', () => {
   const own = finding('a', 7);

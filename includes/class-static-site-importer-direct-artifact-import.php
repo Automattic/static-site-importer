@@ -142,6 +142,10 @@ final class Static_Site_Importer_Direct_Artifact_Import {
 			}
 			$args = Static_Site_Importer_Content_Policy::with_intake_findings( $args, is_array( $catalog['findings'] ?? null ) ? $catalog['findings'] : array() );
 		}
+		// A second address of a product's page redirects to the product.
+		$product_twins                = Static_Site_Importer_Redirects_Manifest::product_twins( $artifact, $payload_reader );
+		$artifact                     = $product_twins['artifact'];
+		$redirects['aliases']         = array_merge( $redirects['aliases'], $product_twins['aliases'] );
 		$args['source_route_aliases'] = Static_Site_Importer_Content_Index::append_aliases( $redirects['aliases'], $content_index['aliases'] );
 		$args['product_categories']   = $content_index['product_categories'];
 		$args['store_pages']          = $content_index['store_pages'];
@@ -413,6 +417,7 @@ final class Static_Site_Importer_Direct_Artifact_Import {
 			return new WP_Error( 'static_site_importer_direct_artifact_worker_pages_invalid', 'The compile worker page shard is not part of the retained run.' );
 		}
 
+		$plan = null;
 		try {
 			$shared_state = self::read_checkpoint( $workspace, $run, $run['refs']['shared'], 'shared' );
 			if ( is_wp_error( $shared_state ) ) {
@@ -426,6 +431,7 @@ final class Static_Site_Importer_Direct_Artifact_Import {
 			}
 			$published = 0;
 			foreach ( $page_ids as $page_id ) {
+				$plan     = null;
 				$existing = self::existing_checkpoint_ref( $workspace, $run, self::page_file( 'receipts', $page_id ), 'receipt' );
 				if ( is_wp_error( $existing ) ) {
 					return $existing;
@@ -434,15 +440,15 @@ final class Static_Site_Importer_Direct_Artifact_Import {
 				if ( is_wp_error( $page_state ) ) {
 					return $page_state;
 				}
+				$plan = $page_state['plan'];
 				if ( ! empty( $existing ) ) {
 					$receipt_state = self::read_checkpoint( $workspace, $run, $existing, 'receipt' );
-					$valid         = is_wp_error( $receipt_state ) ? $receipt_state : self::validate_receipt( $receipt_state['receipt'], $page_state['plan'], $shared );
+					$valid         = is_wp_error( $receipt_state ) ? $receipt_state : self::validate_receipt( $receipt_state['receipt'], $plan, $shared );
 					if ( is_wp_error( $valid ) ) {
 						return $valid;
 					}
 					continue;
 				}
-				$plan          = $page_state['plan'];
 				$worker_reader = self::payload_reader( $workspace );
 				$journals      = self::chrome_journals( $workspace );
 				$cpu_start     = self::cpu_clock_us();
@@ -477,8 +483,31 @@ final class Static_Site_Importer_Direct_Artifact_Import {
 				'peak_memory_bytes' => memory_get_peak_usage( true ),
 			);
 		} catch ( Throwable $error ) {
-			return new WP_Error( 'static_site_importer_direct_artifact_worker_failed', $error->getMessage() );
+			$diagnostics = Static_Site_Importer_Public_Error_Projection::project_public_diagnostics(
+				array(
+					array(
+						'code'                => 'static_site_importer_direct_artifact_worker_failed',
+						'phase'               => 'compile_pages',
+						'source_path'         => self::compile_source_path( $plan ),
+						'exception_class'     => get_class( $error ),
+						'exception_locations' => self::exception_locations( $error, true ),
+						'message'             => $error->getMessage(),
+					),
+				)
+			);
+			return new WP_Error( 'static_site_importer_direct_artifact_worker_failed', $diagnostics[0]['message'] );
 		}
+	}
+
+	/** Use the document path, or the compilation scope ID when it owns multiple documents. */
+	private static function compile_source_path( ?array $plan ): string {
+		$paths = array();
+		foreach ( $plan['artifact']['files'] ?? array() as $file ) {
+			if ( in_array( $file['kind'] ?? '', array( 'html', 'markdown', 'mdx' ), true ) ) {
+				$paths[] = $file['path'];
+			}
+		}
+		return 1 === count( $paths ) ? $paths[0] : ( $plan['page_id'] ?? '' );
 	}
 
 	/** Continue the phase machine until its server-owned work boundary. */
@@ -901,8 +930,12 @@ final class Static_Site_Importer_Direct_Artifact_Import {
 						$batch    = array();
 						$page_cpu = array();
 						foreach ( $plans as $page_id => $plan ) {
-							$cpu_start            = self::cpu_clock_us();
-							$compiled_page        = call_user_func( $compile_pages, $shared, array( $plan ), $payload_reader, $chrome_journals );
+							$cpu_start = self::cpu_clock_us();
+							try {
+								$compiled_page = call_user_func( $compile_pages, $shared, array( $plan ), $payload_reader, $chrome_journals );
+							} catch ( Throwable $error ) {
+								return self::fail( $workspace, $run, 'compile_pages', $error, array( $page_id ), self::compile_source_path( $plan ) );
+							}
 							$page_cpu[ $page_id ] = self::cpu_elapsed_ms( $cpu_start, self::cpu_clock_us() );
 							if ( ! is_array( $compiled_page ) || array( $page_id ) !== array_keys( $compiled_page ) ) {
 								return self::fail( $workspace, $run, 'compile_pages', new WP_Error( 'static_site_importer_direct_artifact_receipt_set_mismatch', 'Blocks Engine did not return the exact requested compiled page receipt.' ), $batch_ids );
@@ -1854,26 +1887,28 @@ final class Static_Site_Importer_Direct_Artifact_Import {
 	}
 
 	/** Keep the throw site and first three owned call sites, without arguments or host paths. */
-	private static function exception_locations( Throwable $error ): array {
+	private static function exception_locations( Throwable $error, bool $filenames_only = false ): array {
 		$root      = str_replace( '\\', '/', dirname( __DIR__ ) ) . '/';
 		$locations = array();
-		$sites     = array_merge( array(
+		// For PHP exceptions such as JsonException, the throw site is the PHP call site.
+		$sites = array_merge( array(
 			array(
 				'file' => $error->getFile(),
 				'line' => $error->getLine(),
 			),
 		), $error->getTrace() );
 		foreach ( $sites as $index => $site ) {
-			$file = str_replace( '\\', '/', (string) ( $site['file'] ?? '' ) );
-			if ( ! str_starts_with( $file, $root ) || empty( $site['line'] ) ) {
+			$file  = str_replace( '\\', '/', (string) ( $site['file'] ?? '' ) );
+			$owned = str_starts_with( $file, $root );
+			if ( empty( $site['line'] ) || ( ! $owned && ( 0 !== $index || ! $filenames_only ) ) ) {
 				continue;
 			}
-			$path = substr( $file, strlen( $root ) );
+			$path = $owned ? substr( $file, strlen( $root ) ) : $file;
 			if ( 0 !== $index && ! preg_match( '#^(?:includes|lib|vendor)/#', $path ) ) {
 				continue;
 			}
 			$locations[] = array(
-				'path' => $path,
+				'path' => $filenames_only ? basename( $path ) : $path,
 				'line' => (int) $site['line'],
 			);
 			if ( 4 <= count( $locations ) ) {
@@ -1883,7 +1918,7 @@ final class Static_Site_Importer_Direct_Artifact_Import {
 		return $locations;
 	}
 
-	private static function fail( Static_Site_Importer_Artifact_Run_Workspace $workspace, array $run, string $phase, Throwable|WP_Error $error, array $page_ids = array() ) {
+	private static function fail( Static_Site_Importer_Artifact_Run_Workspace $workspace, array $run, string $phase, Throwable|WP_Error $error, array $page_ids = array(), string $source_path = '' ) {
 		if ( is_wp_error( $error ) ) {
 			$code    = (string) $error->get_error_code();
 			$message = $error->get_error_message();
@@ -1909,7 +1944,8 @@ final class Static_Site_Importer_Direct_Artifact_Import {
 							'reason_code'         => $code,
 							'phase'               => $phase,
 							'exception_class'     => $error instanceof Throwable ? get_class( $error ) : '',
-							'exception_locations' => $error instanceof Throwable ? self::exception_locations( $error ) : array(),
+							'exception_locations' => $error instanceof Throwable ? self::exception_locations( $error, 'compile_pages' === $phase ) : array(),
+							'source_path'         => $source_path,
 							'message'             => $message,
 						),
 						$evidence

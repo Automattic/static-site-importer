@@ -37,7 +37,7 @@ class Static_Site_Importer_Stylesheet_Materializer {
 	 * @param array<string,string>|null         $existing_stylesheets Existing stylesheet contents by path.
 	 * @param array<string,mixed>               $artifact_provenance Producer artifact provenance, when carried.
 	 * @return array<string,string> Absolute stylesheet write paths mapped to file contents: style.css,
-	 *                              editor-style.css, and the frontend form overlays when present.
+	 *                              editor-style.css, and the frontend form and product overlays when present.
 	 */
 	public static function stylesheet_writes(
 		string $theme_dir,
@@ -49,19 +49,23 @@ class Static_Site_Importer_Stylesheet_Materializer {
 		?array $existing_stylesheets = null,
 		array $artifact_provenance = array()
 	): array {
-		// Deliver each form's rules after the source and provider styles; keep
-		// product CSS in style.css.
+		// Deliver each form's rules, and the product rules, after the source and
+		// provider styles, in stylesheets only the pages that show them load.
 		$partition = self::partition_overlays( $provider_layout_overlays );
 		// Overlays carry site-root asset paths (a captured button sprite, say);
 		// publish them as asset URLs relative to the stylesheet that serves them.
-		$provider = static fn( array $overlays, string $field, string $theme_base ): string => self::rewrite_css_asset_urls( self::provider_layout_overlay_css( $overlays, $field ), $assets, $theme_base );
-		$shared   = $partition['shared'];
-		$form_css = array();
+		$provider    = static fn( array $overlays, string $field, string $theme_base ): string => self::rewrite_css_asset_urls( self::provider_layout_overlay_css( $overlays, $field ), $assets, $theme_base );
+		$shared      = $partition['shared'];
+		$overlay_css = array();
 		foreach ( $partition['forms'] as $scope => $overlays ) {
 			$content = $provider( $overlays, 'context_css', '../../' ) . $provider( $overlays, 'css', '../../' );
 			if ( '' !== trim( $content ) ) {
-				$form_css[ $theme_dir . '/' . self::form_overlay_stylesheet( $scope ) ] = ltrim( $content );
+				$overlay_css[ $theme_dir . '/' . self::form_overlay_stylesheet( $scope ) ] = ltrim( $content );
 			}
+		}
+		$product_css = $provider( $partition['products'], 'context_css', '../../' ) . $provider( $partition['products'], 'css', '../../' );
+		if ( '' !== trim( $product_css ) ) {
+			$overlay_css[ $theme_dir . '/' . self::PRODUCT_OVERLAY_STYLESHEET ] = ltrim( $product_css );
 		}
 		if ( null !== $existing_stylesheets ) {
 			$writes = array();
@@ -72,7 +76,7 @@ class Static_Site_Importer_Stylesheet_Materializer {
 					? $provider( $provider_layout_overlays, 'editor_context_css', $base ) . self::preserve_form_placeholders( $content, $provider_layout_overlays ) . $provider( $provider_layout_overlays, 'css', $base ) . $provider( $provider_layout_overlays, 'editor_css', $base )
 					: $provider( $shared, 'context_css', $base ) . self::preserve_form_placeholders( $content, $provider_layout_overlays ) . $provider( $shared, 'css', $base );
 			}
-			return array_merge( $writes, $form_css );
+			return array_merge( $writes, $overlay_css );
 		}
 		// A source led by a theme header is the plan's style.css scaffold. Its
 		// header is written once: kept when it names this theme, otherwise
@@ -94,9 +98,12 @@ class Static_Site_Importer_Stylesheet_Materializer {
 				$theme_dir . '/style.css' => $style,
 				$theme_dir . '/assets/css/editor-style.css' => $editor,
 			),
-			$form_css
+			$overlay_css
 		);
 	}
+
+	/** Theme-relative frontend stylesheet for the captured product rules. */
+	public const PRODUCT_OVERLAY_STYLESHEET = 'assets/css/product-overlays.css';
 
 	/**
 	 * Theme-relative frontend stylesheet for a validated form scope.
@@ -125,15 +132,16 @@ class Static_Site_Importer_Stylesheet_Materializer {
 	}
 
 	/**
-	 * Split admitted overlays into shared overlays and per-form overlays.
+	 * Split admitted overlays into shared, product and per-form overlays.
 	 *
 	 * @param array<int,array<string,mixed>> $overlays Provider overlays.
-	 * @return array{shared:array<int,array<string,mixed>>,forms:array<string,array<int,array<string,mixed>>>}
+	 * @return array{shared:array<int,array<string,mixed>>,products:array<int,array<string,mixed>>,forms:array<string,array<int,array<string,mixed>>>}
 	 */
 	public static function partition_overlays( array $overlays ): array {
 		$partition = array(
-			'shared' => array(),
-			'forms'  => array(),
+			'shared'   => array(),
+			'products' => array(),
+			'forms'    => array(),
 		);
 		foreach ( $overlays as $overlay ) {
 			$validated = Static_Site_Importer_Form_Presentation_Overlay::validate_overlay( $overlay );
@@ -141,7 +149,9 @@ class Static_Site_Importer_Stylesheet_Materializer {
 				continue;
 			}
 			$scope = self::form_overlay_scope( $validated );
-			if ( null === $scope ) {
+			if ( 'static-site-importer/product-presentation/v1' === ( $validated['schema'] ?? null ) ) {
+				$partition['products'][] = $validated;
+			} elseif ( null === $scope ) {
 				$partition['shared'][] = $validated;
 			} else {
 				$partition['forms'][ $scope ][] = $validated;
@@ -171,8 +181,9 @@ class Static_Site_Importer_Stylesheet_Materializer {
 	/**
 	 * Keep authored placeholder rules above provider chrome and fallback resets.
 	 *
-	 * `revert` is still useful for controls without authored placeholder styles,
-	 * but it rolls back the whole author origin, not just the provider's `inherit`.
+	 * The provider reset is `revert-layer`: it drops the provider's unlayered
+	 * `inherit` and lands on the source's layered rule, or on the browser default
+	 * when there is none. An unlayered source rule would be dropped with it.
 	 * Add scoped alternatives to the source rules instead of capturing a colour:
 	 * variables, state, conditions and subsequent source edits remain live.
 	 * The scope is attached to the subject so source ancestor selectors still work.

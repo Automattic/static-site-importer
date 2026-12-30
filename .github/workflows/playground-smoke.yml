@@ -54,7 +54,7 @@ jobs:
         run: |
           # Studio's trunk nightly (the standalone CLI every trunk build publishes), so a
           # Studio change that breaks the loop fails here before it ships in a release.
-          # The Lab loop pins a released wp-studio (tools.sh).
+          # The Lab loop pins the nightly current when a pass starts (tools.sh).
           mkdir -p .studio-cli/nightly
           curl -fsSL https://appscdn.wordpress.com/downloads/wordpress-com-studio-cli/linux-x64/nightly/full-install | tar xz -C .studio-cli/nightly
           IMPORT_LOOP_STUDIO="$PWD/.studio-cli/nightly/bin/studio" node --test lab/import-loop/tests/editor-smoke.test.mjs

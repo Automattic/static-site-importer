@@ -212,8 +212,10 @@ final class Static_Site_Importer_Form_Presentation {
 	 * control a no-op. A colour moves onto the block only when the overlay would
 	 * have stated one plain value unconditionally: every source fact for it is
 	 * unconditional, no responsive variant restates it, and no interaction
-	 * state rule addresses the role's own source classes, since a saved inline
-	 * colour would outrank that state's paint. Anything else stays CSS.
+	 * state rule on the role's own source classes can change it, since a saved
+	 * inline colour would outrank that state's paint. The graph's
+	 * `unsupported_rules` name what such a rule sets; a rule without a row
+	 * could set the colour. Anything else stays CSS.
 	 *
 	 * @param array<string,mixed> $graph   Presentation graph.
 	 * @param int                 $index   Control index.
@@ -244,9 +246,16 @@ final class Static_Site_Importer_Form_Presentation {
 				return null;
 			}
 		}
-		$tokens = array_values( array_filter( $tokens, static fn( string $token ): bool => '' !== $token ) );
+		$tokens    = array_values( array_filter( $tokens, static fn( string $token ): bool => '' !== $token ) );
+		$colorless = array();
+		foreach ( is_array( $graph['unsupported_rules'] ?? null ) ? $graph['unsupported_rules'] : array() as $rule ) {
+			// A custom property can change any colour that reads it.
+			if ( ! preg_grep( '/^(?:color|all|--.*)$/i', $rule['properties'] ) ) {
+				$colorless[ 'unsupported_selector:' . $rule['selector'] ] = true;
+			}
+		}
 		foreach ( is_array( $graph['diagnostics'] ?? null ) ? $graph['diagnostics'] : array() as $diagnostic ) {
-			if ( ! is_string( $diagnostic ) || ! preg_match( '/:(?:hover|focus|focus-within|focus-visible|active)\b/', $diagnostic ) ) {
+			if ( ! is_string( $diagnostic ) || isset( $colorless[ $diagnostic ] ) || ! preg_match( '/:(?:hover|focus|focus-within|focus-visible|active)\b/', $diagnostic ) ) {
 				continue;
 			}
 			foreach ( $tokens as $token ) {

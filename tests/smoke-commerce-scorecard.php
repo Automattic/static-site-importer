@@ -288,6 +288,49 @@ foreach ( $product_shaped as $case => [ $markup, $ui_kinds, $owned_fields ] ) {
 	$assert( $owned_fields === $checks['content_ownership']['measured']['by_field'], $case . ': content_ownership ' . json_encode( $checks['content_ownership']['measured'] ) );
 }
 
+// A services page that prices its own offers is editorial, even where an offer
+// shares a product's name. A price the store holds, a price in a template or
+// beside bound commerce, and a price in a product card stay reported.
+$offer       = static fn( string $price, string $heading = 'Aretes colgantes de mariposa dorados' ): string => '<!-- wp:group --><div class="wp-block-group">' . $paragraph( $heading ) . $paragraph( 'Workshop, 2 hours' ) . $paragraph( $price ) . '</div><!-- /wp:group -->';
+$services    = $offer( 'fee € 48' ) . $offer( 'fee 30 to € 50', 'Garden workshop' );
+$both        = array( array( 'price_text' => 1 ), array( 'name' => 1, 'price' => 1 ) );
+$unsold      = array( array( 'price_text' => 1 ), array( 'name' => 1 ) );
+$offer_cases = array(
+	'offers the store does not sell'      => array( 'pages/services.html', $services, array(), array() ),
+	'the hardcoded product price'         => array( 'pages/services.html', $offer( '€ 15,00' ), ...$both ),
+	'a product name with another price'   => array( 'pages/services.html', $paragraph( 'Aretes colgantes de mariposa dorados: € 48' ), ...$unsold ),
+	'a product name without a price'      => array( 'pages/services.html', $paragraph( 'Aretes colgantes de mariposa dorados' ), array(), array( 'name' => 1 ) ),
+	'a name among several prices'         => array( 'pages/services.html', '<!-- wp:group --><div class="wp-block-group">' . $paragraph( 'Aretes colgantes de mariposa dorados' ) . $paragraph( '€ 48' ) . $paragraph( '€ 50' ) . '</div><!-- /wp:group -->', array(), array( 'name' => 1 ) ),
+	'an unknown price in a template'      => array( 'templates/page.html', $offer( '€ 48' ), ...$unsold ),
+	'an unknown price beside a bound buy' => array( 'pages/product.html', $offer( '€ 48' ) . '<!-- wp:woocommerce/single-product {"productId":11} --><div></div><!-- /wp:woocommerce/single-product -->', ...$unsold ),
+	'an unknown price in a product card'  => array( 'pages/services.html', '<!-- wp:group --><div class="wp-block-group"><!-- wp:image --><figure class="wp-block-image"><img src="a.webp" alt=""/></figure><!-- /wp:image -->' . $offer( '€ 48' ) . '</div><!-- /wp:group -->', ...$unsold ),
+);
+foreach ( $offer_cases as $case => [ $document, $markup, $ui_kinds, $owned_fields ] ) {
+	$checks = $scan( '', array( 'documents' => array( $document => $markup ) ) );
+	$assert( $ui_kinds === ( $checks['bound_commerce_ui']['measured']['static_by_kind'] ?? array() ), $case . ': bound_commerce_ui ' . json_encode( $checks['bound_commerce_ui'] ) );
+	$assert( $owned_fields === $checks['content_ownership']['measured']['by_field'], $case . ': content_ownership ' . json_encode( $checks['content_ownership']['measured'] ) );
+}
+
+// A page can share its name with a product it sells: its heading is the page's
+// own title. The product's own captured page, a page with another address, a
+// product card and any other text stay reported.
+$heading     = '<!-- wp:heading --><h2 class="wp-block-heading">Aretes colgantes de mariposa dorados</h2><!-- /wp:heading -->';
+$card        = '<!-- wp:group --><div class="wp-block-group"><!-- wp:image --><figure class="wp-block-image"><img src="a.webp" alt=""/></figure><!-- /wp:image -->' . $heading . $paragraph( '€ 15,00' ) . '</div><!-- /wp:group -->';
+$named       = array( 'name' => 1 );
+$title_cases = array(
+	'the heading of a page with that name'     => array( 'pages/website/' . $slug . '/index.html', $heading, array() ),
+	'the heading of a page file with that name' => array( 'pages/' . $slug . '.html', $heading, array() ),
+	'the heading of the product\'s own page'   => array( 'pages/website/products/' . $slug . '/index.html', $heading, $named ),
+	'the heading of a page with another name'  => array( 'pages/website/services/index.html', $heading, $named ),
+	'the heading of a template with that name' => array( 'templates/' . $slug . '.html', $heading, $named ),
+	'a paragraph on a page with that name'     => array( 'pages/website/' . $slug . '/index.html', $paragraph( 'Aretes colgantes de mariposa dorados' ), $named ),
+	'a product card on a page with that name'  => array( 'pages/website/' . $slug . '/index.html', $card, array( 'name' => 1, 'price' => 1 ) ),
+);
+foreach ( $title_cases as $case => [ $document, $markup, $owned_fields ] ) {
+	$owned = $scan( '', array( 'documents' => array( $document => $markup ) ) )['content_ownership'];
+	$assert( $owned_fields === $owned['measured']['by_field'], $case . ': content_ownership ' . json_encode( $owned['measured'] ) );
+}
+
 $routes = array(
 	array( 'source' => '/products/' . $slug, 'kind' => 'product', 'label' => $slug, 'expected' => '/product/' . $slug . '/' ),
 	array( 'source' => '/collections/aretes', 'kind' => 'collection', 'label' => '/collections/aretes', 'expected' => '/product-category/aretes/' ),

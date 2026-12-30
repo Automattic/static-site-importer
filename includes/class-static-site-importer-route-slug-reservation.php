@@ -5,6 +5,9 @@
  * @package StaticSiteImporter
  */
 
+require_once __DIR__ . '/class-static-site-importer-route-link-rewriter.php';
+require_once __DIR__ . '/class-static-site-importer-source-route.php';
+
 /**
  * WordPress gives top-level hierarchical posts (pages) and attachments one slug
  * namespace: whichever is inserted first keeps the slug and the other is
@@ -18,13 +21,14 @@
  * would be beside an existing page. Core's suffix loop only checks existing
  * posts, so a suffixed attachment slug (`project-title-2` for the second image
  * titled "Project Title") is moved past reserved slugs as well. Flat post
- * types (posts, products) never share their namespace with attachments, so
- * only hierarchical routes reserve.
+ * types never share that namespace, but an imported post is served at its
+ * source route: one at the site root (`/project-title/`) meets the attachment
+ * there, so it reserves its route too.
  */
 final class Static_Site_Importer_Route_Slug_Reservation {
 
 	/**
-	 * Top-level hierarchical route slugs a plan will materialize.
+	 * Top-level route slugs a plan will materialize.
 	 *
 	 * @param array<int,mixed> $pages Planned (resolved or ordered) page rows.
 	 * @return array<string,true>
@@ -37,6 +41,13 @@ final class Static_Site_Importer_Route_Slug_Reservation {
 			}
 			$slug = (string) ( $page['slug'] ?? '' );
 			$type = (string) ( $page['post_type'] ?? 'page' );
+			if ( 'post' === $type ) {
+				$route = trim( Static_Site_Importer_Route_Link_Rewriter::normalized_route_path( '/' . Static_Site_Importer_Source_Route::public_source_route( (string) ( $page['source_path'] ?? '' ) ) ), '/' );
+				if ( '' !== $route && ! str_contains( $route, '/' ) ) {
+					$slugs[ sanitize_title( rawurldecode( $route ) ) ] = true;
+				}
+				continue;
+			}
 			if ( '' === $slug || ! self::shares_attachment_namespace( $type ) ) {
 				continue;
 			}

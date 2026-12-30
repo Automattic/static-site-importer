@@ -132,12 +132,29 @@ const titleEdges = (title) => {
   return parts.length >= 2 ? [parts[0].trim(), parts.at(-1).trim()] : [];
 };
 
-// The Site Title SSI's evidence order yields (Static_Site_Importer_Site_Identity::
+// The site title the capture recorded in its receipt, as SSI reads it
+// (Static_Site_Importer_Site_Identity::site_title_from_capture_title): trimmed
+// to the one title segment the entry title repeats, and no evidence when it only
+// repeats the entry title.
+const recordedSiteTitle = (receipt, entryTitle) => {
+  const title = typeof receipt.title === 'string' ? titleText(receipt.title) : '';
+  if (title === entryTitle) return '';
+  const segments = (value) => { const parts = value.split(titleSeparator); return parts.length >= 2 ? parts.map((part) => part.trim()).filter(Boolean) : []; };
+  const entrySegments = segments(entryTitle);
+  const shared = new Set(segments(title).filter((segment) => entrySegments.includes(segment)));
+  return shared.size === 1 ? [...shared][0] : title;
+};
+
+// The Site Title SSI's evidence order yields: the capture receipt's title
+// (docs/guides/cli.md), then the source documents (Static_Site_Importer_Site_Identity::
 // site_title_from_website_artifact): the entrypoint's og:site_name, its JSON-LD
 // Organization or WebSite name, then the one title edge segment a majority of
 // routes share, else a lone route's leading segment, else the entry title.
 export const expectedSiteTitle = (captureRoot, receipt) => {
   const html = entrypointHtml(captureRoot, receipt);
+  // A capture without its entry document stays a capture defect.
+  const recorded = html ? recordedSiteTitle(receipt, documentTitle(html)) : '';
+  if (recorded) return { title: recorded, source: 'capture_receipt_title' };
   const doc = documentOf(html);
   const siteName = elements(doc, 'meta').map(([m]) => m).find((m) => String(attr(m, 'property') || attr(m, 'name') || '').toLowerCase() === 'og:site_name' && normalizeText(attr(m, 'content')));
   if (siteName) return { title: normalizeText(attr(siteName, 'content')), source: 'og_site_name' };
@@ -206,6 +223,15 @@ const capturedFiles = (captureRoot) => {
 // (`website/about/index.html` → `/about/`) or a file (`website/about.html` →
 // `/about.html`).
 export const receiptRoute = (file) => '/' + file.replace(/^website\//, '').replace(/(?:^|\/)index\.html$/, (m) => (m.startsWith('/') ? '/' : ''));
+
+// Match DLA's document identity for slash variants, without conflating query routes.
+export const sourceKey = (url) => {
+  const parsed = new URL(url);
+  parsed.hash = '';
+  parsed.pathname = parsed.pathname.replace(/\/$/, '') || '/';
+  return parsed.href;
+};
+
 // Join the actual permalink (not the planned slug) to the capture path via
 // the same materialized post ID that page identity uses. Native archive
 // documents have no post ID, so their links come from the receipt instead.
@@ -244,6 +270,23 @@ const siblingSuffixed = (page, post, slug, desired, snapshot, route) => {
   return route.split('/').filter(Boolean).length > 1 && holder;
 };
 
+// The slug the source's own product catalog declares, by product route. A name
+// with a slash can split the product's URL (`/ribbon-5000/roll` for the slug
+// `ribbon-5000-roll`), so the route's last segment is not always the slug. When
+// it is, the plan already holds that slug as WordPress writes it (no accents).
+const catalogSlugs = (captureRoot) => {
+  const file = path.join(captureRoot, 'commerce-catalog.json');
+  const slugs = new Map();
+  if (!fs.existsSync(file)) return slugs;
+  for (const { source_url: url, slug } of readJson(file).products || []) {
+    try {
+      const route = new URL(url).pathname.replace(/\/+$/, '');
+      if (slug && decodeSlug(route.split('/').pop()) !== decodeSlug(String(slug))) slugs.set(`${route}/`, String(slug));
+    } catch { /* not a route */ }
+  }
+  return slugs;
+};
+
 // Each captured route's page against the plan's title and slug. `desired` is
 // the import report's `source_of_truth.desired.pages`; `planPages` the plan's
 // pages (null when the run kept no plan: then only an empty title is checked).
@@ -252,6 +295,7 @@ export function pageIdentityFindings(captureRoot, desired, planPages, snapshot) 
   const plans = new Map((planPages || []).map((p) => [p.source_path, p]));
   const entry = readJson(path.join(captureRoot, 'capture-receipt.json'));
   const entryTitle = documentTitle(entrypointHtml(captureRoot, entry));
+  const productSlugs = catalogSlugs(captureRoot);
   for (const file of capturedFiles(captureRoot)) {
     const page = (desired || []).find((p) => p.source_path === file);
     if (!page || !page.materialized_post_id) continue;
@@ -260,7 +304,8 @@ export function pageIdentityFindings(captureRoot, desired, planPages, snapshot) 
     if (!post) { found.push({ check: 'page_title', owner_repo: SSI, subject: 'post_missing', route, evidence: { source_path: file, post_id: page.materialized_post_id } }); continue; }
     const plan = plans.get(file);
     const front = plan ? plan.entrypoint === true : route === '/';
-    const slug = String(page.slug || plan?.slug || '');
+    // A product serving the route takes its slug from the catalog, not the path.
+    const slug = String((post.post_type === 'product' && productSlugs.get(route)) || page.slug || plan?.slug || '');
     if (!slug) found.push({ check: 'page_slug', owner_repo: 'blocks-engine', subject: 'plan_slug', route, evidence: { source_path: file, post_name: post.post_name } });
     else if (decodeSlug(post.post_name) !== decodeSlug(slug) && !siblingSuffixed(page, post, slug, desired, snapshot, route)) found.push({ check: 'page_slug', owner_repo: SSI, subject: 'post_name', route, evidence: { source_path: file, expected: slug, actual: post.post_name } });
     const title = normalizeText(post.post_title);

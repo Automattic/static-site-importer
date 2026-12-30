@@ -67,6 +67,16 @@ test('the thresholds are unchanged: shallow or group-light routes do not fail', 
   assert.equal(finding('block_nesting_deep', page(9, 20)), null, 'depth 10 is at the limit');
 });
 
+test('block_nesting_deep leaves out levels a block type requires, but counts columns', () => {
+  const nested = (names, required) => names.map((name, i) => ({ name, depth: i + 1, parent: i - 1, valid: true, ...(required.includes(name) ? { required: true } : {}) }));
+  const groups = Array(7).fill('core/group');
+  const tabs = nested([...groups, 'core/tabs', 'core/tab-panels', 'core/tab-panel', 'core/group', 'core/paragraph'], ['core/tab-panels', 'core/tab-panel']);
+  assert.equal(finding('block_nesting_deep', tabs), null, 'twelve levels, two of them required');
+  const deeper = finding('block_nesting_deep', [...tabs, { name: 'core/group', depth: 12, parent: 10, valid: true }, { name: 'core/paragraph', depth: 13, parent: 12, valid: true }]);
+  assert.deepEqual([deeper.evidence.depth, deeper.evidence.block_depth], [11, 13], 'a wrapper the import adds still counts');
+  assert.equal(finding('block_nesting_deep', nested([...groups, 'core/columns', 'core/column', 'core/group', 'core/paragraph'], ['core/column'])).evidence.depth, 11);
+});
+
 // authoring_parity title landmark (SSI#3703, f32b40b4c78b): WordPress stored
 // "Terms & Conditions" as "Terms-Conditions" while the heading reads
 // "Terms &amp; Conditions"; the heading is still the post title. Extra words do

@@ -21,8 +21,9 @@ if ( ! class_exists( 'Static_Site_Importer_Site_Plan_Persistence' ) ) {
  * language owner — `WPLANG`, installed through the core language-pack path —
  * and route-level languages that differ from the site language are recorded on
  * the route's owner (the imported post). Core emits `<html lang>` from the site
- * locale, so the generated runtime never echoes a source lang attribute; this
- * class also composes that runtime ownership into the theme bootstrap.
+ * locale, so the generated runtime echoes a source lang attribute only for pages
+ * in another language than the imported one; this class also composes that
+ * runtime ownership into the theme bootstrap.
  *
  * Language failures are owner-handoff decisions, never import failures: when a
  * language pack cannot be installed the site keeps its default and the receipt
@@ -33,6 +34,12 @@ final class Static_Site_Importer_Site_Language {
 
 	/** Marks the composed theme bootstrap section this class owns. */
 	private const RUNTIME_MARKER = '/* Static Site Importer language ownership: core emits <html lang> from the site language option. */';
+
+	/** Marks the composed theme bootstrap section that keeps the source text direction. */
+	private const DIRECTION_MARKER = '/* Static Site Importer text direction: the site language must not mirror the source layout. */';
+
+	/** Languages whose WordPress translation sets the text direction to right-to-left. */
+	private const RTL_LANGUAGES = array( 'ar', 'ary', 'azb', 'ckb', 'fa', 'haz', 'he', 'ps', 'skr', 'ug', 'ur' );
 
 	/**
 	 * Bare source-language subtags resolved to their WordPress locales. Region
@@ -167,26 +174,36 @@ final class Static_Site_Importer_Site_Language {
 	}
 
 	/**
-	 * The composed theme bootstrap with source-lang replay removed.
+	 * The composed theme bootstrap with site-language lang replay removed.
 	 *
 	 * The Blocks Engine document-root runtime replays authored `<html>`
 	 * attributes, including `lang`, through a `language_attributes` filter.
-	 * `lang` has an owner — the site language option — so the composed runtime
-	 * strips it from the replayed rows and core's `language_attributes()`
-	 * remains the only `<html lang>` emitter. The section is idempotent so
-	 * overlay chains that each carry the bootstrap stay byte-stable.
+	 * For pages in the site's language `lang` has an owner — the site language
+	 * option — so the composed runtime strips it from their replayed rows and
+	 * core's `language_attributes()` emits it. WordPress has one site language,
+	 * so a page in another language keeps its own `lang`. The comparison uses
+	 * the primary subtag of the language the site was imported with, written
+	 * into the section: a later change of the option must reach the pages of
+	 * the original language. The section is idempotent so overlay chains that
+	 * each carry the bootstrap stay byte-stable.
 	 *
-	 * @param string $bootstrap Composed theme functions.php content.
+	 * @param string $bootstrap         Composed theme functions.php content.
+	 * @param string $imported_language Language tag or locale the site was imported with; '' strips every row.
 	 * @return string
 	 */
-	public static function with_runtime_ownership( string $bootstrap ): string {
+	public static function with_runtime_ownership( string $bootstrap, string $imported_language = '' ): string {
 		if ( str_contains( $bootstrap, self::RUNTIME_MARKER ) || ! str_contains( $bootstrap, 'blocks_engine_document_roots' ) ) {
 			return $bootstrap;
 		}
+		$primary = 1 === preg_match( '/^[a-z]{2,3}(?=[-_]|$)/i', $imported_language, $match ) ? strtolower( $match[0] ) : '';
+		$differs = '' === $primary ? '' : "\t\t\tif ( isset( \$static_site_importer_root['attributes']['lang'] ) && 1 === preg_match( '/^(?!{$primary}(?:-|$))[a-z]{2,3}(?:-|$)/i', \$static_site_importer_root['attributes']['lang'] ) ) {\n"
+			. "\t\t\t\tcontinue;\n"
+			. "\t\t\t}\n";
 		$section = "\n" . self::RUNTIME_MARKER . "\n"
 			. "if ( isset( \$blocks_engine_document_roots ) && is_array( \$blocks_engine_document_roots ) ) {\n"
 			. "\tforeach ( \$blocks_engine_document_roots as \$static_site_importer_root_key => \$static_site_importer_root ) {\n"
 			. "\t\tif ( is_array( \$static_site_importer_root ) && isset( \$static_site_importer_root['attributes'] ) && is_array( \$static_site_importer_root['attributes'] ) ) {\n"
+			. $differs
 			. "\t\t\tunset( \$blocks_engine_document_roots[ \$static_site_importer_root_key ]['attributes']['lang'] );\n"
 			. "\t\t}\n"
 			. "\t}\n"
@@ -206,7 +223,77 @@ final class Static_Site_Importer_Site_Language {
 	 * @param array<string,mixed> $state Prepared materialization state.
 	 */
 	public static function compose_runtime_ownership( array &$state ): void {
-		self::compose_theme_bootstrap( $state, array( self::class, 'with_runtime_ownership' ) );
+		$language = self::imported_language( $state );
+		$pin_ltr  = self::site_language_mirrors_source( $state, $language );
+		self::compose_theme_bootstrap(
+			$state,
+			static function ( string $bootstrap ) use ( $language, $pin_ltr ): string {
+				$bootstrap = self::with_runtime_ownership( $bootstrap, $language );
+				return $pin_ltr ? self::with_left_to_right_layout( $bootstrap ) : $bootstrap;
+			}
+		);
+	}
+
+	/**
+	 * Whether the site language would mirror a source laid out left to right.
+	 *
+	 * A browser lays a document out left to right unless its root says
+	 * otherwise, whatever its language. WordPress derives the direction from
+	 * the site language, so an Arabic page without `dir` would be mirrored.
+	 * An authored `dir="rtl"` needs nothing: the document-root runtime replays it.
+	 *
+	 * @param array<string,mixed> $state    Prepared materialization state.
+	 * @param string              $language Language the site was imported with.
+	 */
+	private static function site_language_mirrors_source( array $state, string $language ): bool {
+		$primary = static fn( string $tag ): string => strtolower( (string) strtok( $tag, '-_' ) );
+		if ( ! array_intersect( array( $primary( $language ), $primary( self::effective_locale( self::decision( $state ) ) ) ), self::RTL_LANGUAGES ) ) {
+			return false;
+		}
+		$pages = array_filter( $state['ordered_pages'] ?? array(), 'is_array' );
+		$entry = array_filter( $pages, static fn( array $page ): bool => ! empty( $page['entrypoint'] ) );
+		$page  = $entry ? reset( $entry ) : reset( $pages );
+		return false !== $page && 'rtl' !== strtolower( trim( (string) ( $page['document_metadata']['root_attributes']['dir'] ?? '' ) ) );
+	}
+
+	/**
+	 * The composed theme bootstrap with a left-to-right front end. Core reads
+	 * the direction for `<html dir>` and for the stylesheets it loads. The
+	 * dashboard and the login screen keep the direction of their language.
+	 *
+	 * @param string $bootstrap Composed theme functions.php content.
+	 */
+	private static function with_left_to_right_layout( string $bootstrap ): string {
+		if ( str_contains( $bootstrap, self::DIRECTION_MARKER ) ) {
+			return $bootstrap;
+		}
+		return $bootstrap . "\n" . self::DIRECTION_MARKER . "\n"
+			. "if ( ! is_admin() && ! is_login() && isset( \$GLOBALS['wp_locale'] ) ) {\n"
+			. "\t\$GLOBALS['wp_locale']->text_direction = 'ltr';\n"
+			. "}\n";
+	}
+
+	/**
+	 * The language this import's site is in: the explicit argument, else the
+	 * entry document's language (also when the import leaves that page alone),
+	 * else the locale of the site the pages are imported into.
+	 *
+	 * @param array<string,mixed> $state Prepared materialization state.
+	 */
+	private static function imported_language( array $state ): string {
+		$decision = self::decision( $state );
+		if ( '' !== $decision['source_tag'] ) {
+			return $decision['source_tag'];
+		}
+		foreach ( $state['ordered_pages'] ?? array() as $page ) {
+			if ( is_array( $page ) && ! empty( $page['entrypoint'] ) ) {
+				$language = self::language_from_page( $page );
+				if ( '' !== $language ) {
+					return $language;
+				}
+			}
+		}
+		return self::effective_locale( $decision );
 	}
 
 	/**
@@ -496,11 +583,49 @@ final class Static_Site_Importer_Site_Language {
 		if ( ! function_exists( 'wp_download_language_pack' ) || ! function_exists( 'wp_is_file_mod_allowed' ) ) {
 			return new WP_Error( 'language_pack_runtime_unavailable' );
 		}
-		$installed = wp_download_language_pack( $locale );
-		if ( is_string( $installed ) && '' !== $installed ) {
-			return $installed;
+		if ( ! wp_is_file_mod_allowed( 'download_language_pack' ) ) {
+			return new WP_Error( 'language_pack_not_installed' );
 		}
-		return new WP_Error( 'language_pack_not_installed' );
+
+		// Observe Core's lookup before it collapses API errors to an empty list.
+		// On a cache hit the hook does not fire, so use Core's cached list instead.
+		$catalog = null;
+		$capture = static function ( mixed $result, string $type ) use ( &$catalog ): mixed {
+			if ( 'core' === $type ) {
+				$catalog = $result;
+			}
+			return $result;
+		};
+		for ( $attempt = 1; $attempt <= 3; ++$attempt ) {
+			$catalog = null;
+			add_filter( 'translations_api_result', $capture, PHP_INT_MAX, 2 );
+			try {
+				$installed = wp_download_language_pack( $locale );
+			} finally {
+				remove_filter( 'translations_api_result', $capture, PHP_INT_MAX );
+			}
+			if ( is_string( $installed ) && '' !== $installed ) {
+				return $installed;
+			}
+
+			// Core's filter callback can replace the value captured by reference.
+			/** @var mixed $result */
+			$result       = $catalog;
+			$translations = is_array( $result ) ? ( $result['translations'] ?? false ) : false;
+			if ( null === $result ) {
+				$translations = get_site_transient( 'available_translations' );
+			}
+			if ( is_array( $translations ) && ! in_array( $locale, array_column( $translations, 'language' ), true ) ) {
+				return new WP_Error( 'language_pack_not_available' );
+			}
+			if ( $attempt < 3 ) {
+				$delay = (int) apply_filters( 'static_site_importer_language_pack_retry_delay_us', 250000 );
+				if ( $delay > 0 ) {
+					usleep( $delay );
+				}
+			}
+		}
+		return new WP_Error( 'language_pack_download_failed' );
 	}
 
 	/**

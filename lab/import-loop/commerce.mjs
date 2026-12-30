@@ -9,6 +9,7 @@
 // browser context; nothing is ordered.
 import { chromium } from 'playwright';
 import { wordpressRunner } from './wordpress.mjs';
+import { NAVIGATION_TIMEOUT_MS } from './navigation.mjs';
 import { isEntry } from './entry.mjs';
 
 // Classic templates and Woo blocks both, so the check measures the store, not
@@ -131,10 +132,11 @@ export async function purchaseFlow({ wpUrl, site, wpCli, inventory = null, brows
   }, wpUrl);
   try {
     const product = picked;
-    const response = await page.goto(product.url, { waitUntil: 'load' });
+    const response = await page.goto(product.url, { waitUntil: 'load', timeout: NAVIGATION_TIMEOUT_MS });
     if (!step('product_page', !!response && response.status() < 400, { url: product.url, status: response?.status() ?? null, product: product.name, skipped_products: skipped.length })) return { status: 'fail', product, skipped, steps };
     // Choose the first option of every variation select (classic form).
-    const selects = page.locator('form.variations_form select');
+    // A page can carry one product form per device and show only its own.
+    const selects = page.locator('form.variations_form select').filter({ visible: true });
     const chosen = [];
     for (let i = 0; i < await selects.count(); i++) {
       const select = selects.nth(i);
@@ -148,14 +150,14 @@ export async function purchaseFlow({ wpUrl, site, wpCli, inventory = null, brows
       return id && id !== '0' ? id : null;
     }, null, { timeout: 5_000 }).then((handle) => handle.jsonValue(), () => null) : null;
     if (product.type === 'variable') step('choose_variant', chosen.length > 0, { chosen, variation_id: variation });
-    const button = page.locator(ADD_TO_CART).first();
-    if (!await button.count()) { step('add_to_cart', false, { reason: 'no add-to-cart control', selectors: ADD_TO_CART }); return { status: 'fail', product, skipped, steps }; }
+    const button = page.locator(ADD_TO_CART).filter({ visible: true }).first();
+    if (!await button.count()) { step('add_to_cart', false, { reason: 'no visible add-to-cart control', selectors: ADD_TO_CART }); return { status: 'fail', product, skipped, steps }; }
     const control = await button.evaluate((el) => `${el.tagName.toLowerCase()}.${[...el.classList].join('.')}`);
     await Promise.all([page.waitForLoadState('networkidle').catch(() => {}), button.click()]);
     let cart = await cartApi();
     for (let i = 0; i < 10 && !(cart.items_count > 0); i++) { await page.waitForTimeout(500); cart = await cartApi(); }
     step('add_to_cart', cart.items_count > 0, { control, items_count: cart.items_count ?? null, items: (cart.items || []).map((item) => ({ id: item.id, name: item.name, quantity: item.quantity })), error: cart.error });
-    await page.goto(store.cart_url, { waitUntil: 'load' });
+    await page.goto(store.cart_url, { waitUntil: 'load', timeout: NAVIGATION_TIMEOUT_MS });
     const line = page.locator(CART_LINE).filter({ hasText: product.name }).first();
     const lineVisible = await line.waitFor({ state: 'visible', timeout: 15_000 }).then(() => true, () => false);
     const totalText = await page.locator(CART_TOTAL).first().textContent({ timeout: 5_000 }).catch(() => null);
@@ -163,7 +165,7 @@ export async function purchaseFlow({ wpUrl, site, wpCli, inventory = null, brows
     const expected = cart.totals ? Number(cart.totals.total_price) / 10 ** minor : null;
     const rendered = amount(totalText);
     step('cart', lineVisible && rendered != null && expected != null && Math.abs(rendered - expected) < 0.005, { url: store.cart_url, line_item: lineVisible, rendered_total: totalText?.trim() ?? null, rendered_amount: rendered, store_api_total: expected, product_price: product.price });
-    const checkout = await page.goto(store.checkout_url, { waitUntil: 'load' });
+    const checkout = await page.goto(store.checkout_url, { waitUntil: 'load', timeout: NAVIGATION_TIMEOUT_MS });
     const form = await page.locator(CHECKOUT).first().waitFor({ state: 'visible', timeout: 15_000 }).then(() => true, () => false);
     step('checkout', !!checkout && checkout.status() < 400 && form, { url: store.checkout_url, status: checkout?.status() ?? null, checkout_form: form });
     return { status: steps.every((s) => s.pass) ? 'pass' : 'fail', product, skipped, steps };

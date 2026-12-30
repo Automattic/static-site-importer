@@ -182,7 +182,7 @@ foreach ( array( true, false ) as $seeded ) {
 	$resolution = $report['fallback_reconciliation']['resolutions'][0];
 	check( ( $seeded ? 'resolved_by_provider' : 'unresolved' ) === $resolution['state'], 'Receipt state' );
 	if ( $seeded ) {
-		check( ! str_starts_with( (string) ( $report->diagnostics()[0]['message'] ?? '' ), 'Converted to a working' ), 'Resolved purchase form is not reported as a generic form conversion' );
+		check( ! str_starts_with( (string) ( $report->diagnostics()[0]['message'] ?? '' ), 'The provider replaced the source form' ), 'Resolved purchase form is not reported as a generic form conversion' );
 	}
 	check( 'unresolved' === $report['fallback_reconciliation']['resolutions'][1]['state'], 'Contact fallback not reconciled by commerce' );
 	if ( ! $seeded ) {

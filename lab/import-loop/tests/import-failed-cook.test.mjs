@@ -66,7 +66,7 @@ function fixture() {
   // The Studio CLI install the pass pinned (studio.mjs).
   const studio = path.join(root, 'studio-cli');
   fs.mkdirSync(path.join(studio, 'node_modules', 'wp-studio', 'dist', 'cli'), { recursive: true });
-  fs.writeFileSync(path.join(studio, 'node_modules', 'wp-studio', 'package.json'), '{"version":"1.2.3"}');
+  fs.writeFileSync(path.join(studio, 'node_modules', 'wp-studio', 'package.json'), '{"version":"0.0.0-nightly.506","archive":"https://cdn.test/studio-cli-linux-x64-506.tgz"}');
   fs.writeFileSync(path.join(studio, 'node_modules', 'wp-studio', 'dist', 'cli', 'main.mjs'), '');
   const env = { ...process.env, PATH: `${bin}:${process.env.PATH}`, FAKE_GH_DIR: ghDir, IMPORT_LOOP_STUDIO: path.join(studio, 'node_modules', 'wp-studio', 'dist', 'cli', 'main.mjs') };
   delete env.HOMEBOY_WORKFLOW_INSTANCE;
@@ -140,6 +140,9 @@ test('a deterministic import failure becomes one Cook item gated on its frozen i
     assert.match(gate, /gates\/reimport\.sh" "\$scratch\/merged\/php-transformer" "\$IMPORT_LOOP_CAPTURE"/);
     assert.match(gate, new RegExp(`merge-onto\\.sh" \\. '${f.engine}'`));
     assert.match(fs.readFileSync(item.prompt.slice(1), 'utf8'), new RegExp(`Fix ${ISSUE}\\.[\\s\\S]*frozen failing inputs import and the site serves`));
+    // The agent installs the Studio build the pass pinned, with the gate's own tools.
+    assert.ok(fs.readFileSync(item.prompt.slice(1), 'utf8').includes('`bash "$IMPORT_LOOP_TOOLS/lab/import-loop/studio-install.sh" "$TMPDIR/studio-cli" https://cdn.test/studio-cli-linux-x64-506.tgz`'));
+    assert.ok(fs.existsSync(path.join(inputs['import-loop-tools'].source, 'lab', 'import-loop', 'studio-install.sh')));
 
     // Confirm judges the tracked failure from its triage-shaped record.
     const triage = JSON.parse(fs.readFileSync(first.triage_path, 'utf8'));
@@ -183,7 +186,9 @@ test('the repro gate fails on the base and passes once the candidate fixes the f
     // Loop tools whose re-import fails until the transformer carries the fix.
     const tools = path.join(f.root, 'gate-tools');
     fs.mkdirSync(path.join(tools, 'lab', 'import-loop', 'gates'), { recursive: true });
-    for (const file of ['gates/merge-onto.sh', 'git-network.sh', 'gate-env.mjs', 'entry.mjs']) fs.copyFileSync(path.join(loop, file), path.join(tools, 'lab', 'import-loop', file));
+    for (const file of [...fs.globSync('*.mjs', { cwd: loop }), 'gates/merge-onto.sh', 'git-network.sh']) {
+      fs.copyFileSync(path.join(loop, file), path.join(tools, 'lab', 'import-loop', file));
+    }
     fs.writeFileSync(path.join(tools, 'lab', 'import-loop', 'studio.sh'), 'exit 0\n');
     fs.writeFileSync(path.join(tools, 'lab', 'import-loop', 'gates', 'reimport.sh'), [
       '[ -f "$2/capture-receipt.json" ] && [ -f "$SSI_ZIP" ] && [ -f "$1/php-transformer.php" ] || { echo "missing frozen input" >&2; exit 2; }',

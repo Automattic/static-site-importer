@@ -61,7 +61,7 @@ for (const [name, target, base, candidate, pass] of [
   ['measured target with more excess', over, evaluation([over]), evaluation([{ ...over, occurrences: [{ route: '/', evidence: { measure: { value: 130, limit: 90 } } }] }]), false],
   ['measured target removed but another finding changed', wrong, evaluation([wrong, other]), evaluation([{ ...other, occurrences: [] }]), false],
   ['measured target removed but another finding removed', wrong, evaluation([wrong, other]), evaluation(), false],
-  ['measured target removed with a new finding', wrong, evaluation([wrong]), evaluation([other]), false],
+  ['measured target removed with a new finding from a known measurement', wrong, evaluation([wrong], [{ check: other.check, status: 'measured' }]), evaluation([other], [{ check: other.check, status: 'measured' }]), false],
   ['measured target removed with measured coverage lost', wrong, evaluation([wrong], [measuredCoverage]), evaluation(), false],
   ['measured target turned unmeasured', wrong, evaluation([wrong]), evaluation([{ ...wrong, measured: false }]), false],
   ['measured target replaced by not-applicable coverage', wrong, evaluation([wrong]), evaluation([], [na]), false],
@@ -69,6 +69,39 @@ for (const [name, target, base, candidate, pass] of [
 ]) test(`tools site, measured target: ${name}`, () => {
   const outcome = toolsSiteOutcome(base, candidate, target.signature);
   assert.equal(outcome.pass, pass, JSON.stringify(outcome));
+});
+
+test('tools gate accepts structural advisory transitions only when the measurements are unchanged', () => {
+  const findings = ['block_wrapper_heavy', 'block_nesting_deep', 'editor_list_view', 'theme_css_weight', 'page_compile'].map((check, i) => ({
+    check, signature: `${i}`.padStart(12, '0'), severity: 'blocker',
+    occurrences: [{ route: '/catalog/', width: 1440, evidence: { measure: { value: 2, limit: 1.1 } } }],
+  }));
+  const coverage = [{ check: 'editor', status: 'measured' }];
+  const base = evaluation(findings, coverage);
+  const [target] = findings;
+  const advisories = findings.map((finding, i) => (i < 3 ? { ...finding, severity: 'advisory' } : finding));
+  const candidate = evaluation(advisories, coverage);
+  assert.deepEqual(compareToolsCorpus(base, candidate), []);
+  for (const finding of findings.slice(0, 3)) {
+    assert.equal(toolsSiteOutcome(base, candidate, finding.signature).pass, true);
+  }
+  assert.equal(toolsSiteOutcome(candidate, candidate, target.signature).pass, false);
+  assert.notDeepEqual(compareToolsCorpus(candidate, base), [], 'not a general exemption for severity changes');
+  assert.notDeepEqual(compareToolsCorpus(base, evaluation(advisories)), [], 'coverage still has to match');
+
+  for (const occurrence of [
+    { ...target.occurrences[0], width: 390 },
+    { ...target.occurrences[0], evidence: { measure: { value: 2.5, limit: 1.1 } } },
+  ]) {
+    const changed = evaluation([{ ...advisories[0], occurrences: [occurrence] }, ...advisories.slice(1)], coverage);
+    assert.notDeepEqual(compareToolsCorpus(base, changed), []);
+    assert.equal(toolsSiteOutcome(base, changed, target.signature).pass, false);
+  }
+  for (const finding of findings.slice(3)) {
+    const changed = evaluation(advisories.map((f) => f.signature === finding.signature ? { ...f, severity: 'advisory' } : f), coverage);
+    assert.notDeepEqual(compareToolsCorpus(base, changed), []);
+    assert.equal(toolsSiteOutcome(base, changed, target.signature).pass, false);
+  }
 });
 
 // SSI#3641: purchase_flow's not_applicable, as checks.mjs copies it into coverage.
@@ -170,7 +203,7 @@ async function gateFixture(t) {
   process.env.PATH = `${bin}:${PATH}`;
   process.env.CALLS = path.join(root, 'calls.log');
   t.after(() => { process.env.PATH = PATH; if (CALLS === undefined) delete process.env.CALLS; else process.env.CALLS = CALLS; });
-  const tree = (dir, name, findings) => {
+  const tree = (dir, name, findings, coverage = []) => {
     const loop = path.join(root, dir, 'lab', 'import-loop');
     fs.mkdirSync(loop, { recursive: true });
     fs.writeFileSync(path.join(loop, 'checks.mjs'), `import fs from 'node:fs'; import path from 'node:path';
@@ -178,7 +211,9 @@ export async function checkImport(inputs) {
   fs.appendFileSync(process.env.CALLS, '${name}\\n');
   if (${JSON.stringify(name)} === 'slow') await new Promise((resolve) => setTimeout(resolve, 5000));
   fs.mkdirSync(inputs.out, { recursive: true });
-  fs.writeFileSync(path.join(inputs.out, 'findings.json'), JSON.stringify({ findings: ${JSON.stringify(findings)}, coverage: [] }));
+  const report = path.join(inputs.site ?? inputs.out, 'import-findings.json');
+  const imported = fs.existsSync(report) ? JSON.parse(fs.readFileSync(report, 'utf8')) : [];
+  fs.writeFileSync(path.join(inputs.out, 'findings.json'), JSON.stringify({ findings: [...${JSON.stringify(findings)}, ...imported], coverage: ${JSON.stringify(coverage)} }));
 }\n`);
     return path.join(root, dir);
   };
@@ -195,29 +230,70 @@ export async function checkImport(inputs) {
     fs.writeFileSync(file, JSON.stringify({ site: path.join(root, 'pass', 'site'), url: 'https://pass.example', wp_url: 'http://localhost', findings, coverage: [] }));
     return file;
   };
-  const replay = async (mode, args, evaluate) => {
-    const dir = fs.mkdtempSync(path.join(root, 'site-'));
-    return { sites: [{ site: 'agency', unmeasured: [], evaluation: await evaluate({ site: 'agency', capture, wp: path.join(dir, 'wp'), url: 'http://localhost', sourceUrl: 'https://agency.example', dir, env: process.env }) }] };
+  const replay = async (mode, args, evaluate, imported = []) => {
+    const dir = fs.mkdtempSync(path.join(root, 'site-')), wp = path.join(dir, 'wp');
+    fs.mkdirSync(wp);
+    fs.writeFileSync(path.join(wp, 'import-findings.json'), JSON.stringify(imported));
+    return { sites: [{ site: 'agency', unmeasured: [], evaluation: await evaluate({ site: 'agency', capture, wp, url: 'http://localhost', sourceUrl: 'https://agency.example', dir, env: process.env }) }] };
   };
   const calls = () => { const log = fs.existsSync(process.env.CALLS) ? fs.readFileSync(process.env.CALLS, 'utf8').trim().split('\n') : []; fs.rmSync(process.env.CALLS, { force: true }); return log; };
   return { root, tree, corpus, capture, recapture, transformer, passFindings, replay, calls, toolsGate, evaluate, path, fs };
 }
 
-// SSI#3557: every gate shares the base tree's two evaluations of each site.
-test('tools gate: gates share one pair of base evaluations per site and capture', async (t) => {
+// A new measurement can report findings, but it cannot mask other differences.
+const fresh = { check: 'example_new_check', signature: 'new', occurrences: [{ route: '/' }] };
+const grouped = { ...fresh, check: failure.check, measurement: fresh.check };
+const knownNew = `${fresh.check}: new finding new without a base measurement gap`;
+const failedProbe = { ...fresh, check: 'example_failed_probe', signature: 'failed', measured: false };
+for (const [name, before, after, differences, newlyMeasured, signature] of [
+  ['an unknown measurement is reported, even under a known finding check', evaluation([failure]), evaluation([failure, grouped]), [], [grouped]],
+  ['measured coverage makes a measurement known', evaluation([], [{ check: fresh.check, status: 'measured' }]), evaluation([fresh], [{ check: fresh.check, status: 'measured' }]), [knownNew], []],
+  ['not-applicable coverage makes a measurement known', evaluation([], [{ ...na, check: fresh.check }]), evaluation([fresh]), [knownNew], []],
+  ['unmeasured coverage makes a measurement known without granting a gap', evaluation([], [{ check: fresh.check, status: 'unmeasured' }]), evaluation([fresh]), [knownNew], []],
+  ['a measured finding makes its measurement known', evaluation([{ ...grouped, signature: 'existing' }]), evaluation([{ ...grouped, signature: 'existing' }, fresh]), [knownNew], []],
+  ['an unmeasured finding makes its measurement known outside its cells', evaluation([{ ...gap, measurement: fresh.check, occurrences: [{ route: '/other' }] }]), evaluation([fresh]), [knownNew], []],
+  ['new measurements do not excuse lost coverage', evaluation([], [{ check: failure.check, status: 'measured' }]), evaluation([fresh]), [`${failure.check}: lost measured coverage`], [fresh]],
+  ['new measurements do not excuse an unrelated removal', evaluation([failure]), evaluation([fresh]), [`${failure.check}: changed or removed measured finding ${failure.signature}`], [fresh]],
+  ['a new gap in a known measurement still fails', evaluation([failure]), evaluation([failure, gap, fresh]), [`${gap.check}: new measurement gap`], [fresh]],
+  ['a previously unknown measurement that cannot measure still fails', evaluation(), evaluation([failedProbe]), [`${failedProbe.check}: new measurement gap`], []],
+  ['a new measurement can replace the declared target', evaluation([wrong]), evaluation([grouped]), [], [grouped], wrong.signature],
+]) test(`tools gate, newly measured: ${name}`, async (t) => {
+  const { tree, corpus, capture, transformer, passFindings, replay, toolsGate } = await gateFixture(t);
+  const base = tree('base', 'base', before.findings, before.coverage);
+  const candidate = tree('candidate', 'candidate', after.findings, after.coverage);
+  const target = signature ? { findings: passFindings(before.findings), capture, signature } : {};
+  const result = await toolsGate({ base, candidate, corpus, transformer, replay, ...target });
+  if (signature) assert.deepEqual([result.site.pass, result.site.newly_measured], [true, newlyMeasured]);
+  assert.deepEqual([result.pass, result.corpus[0].differences, result.corpus[0].newly_measured], [!differences.length, differences, newlyMeasured]);
+});
+
+// SSI#4508: the first base sample is shared, but a retry uses the current import.
+for (const [name, imported, pass] of [
+  ['a difference between imports is flaky', [other], true],
+  ['a candidate-only difference still fails', [], false],
+]) test(`tools gate: ${name}`, async (t) => {
   const { tree, corpus, recapture, transformer, replay, calls, toolsGate } = await gateFixture(t);
-  const candidate = tree('candidate', 'candidate', [{ check: 'x', signature: 'new', occurrences: [{ route: '/' }] }]);
-  const gate = (base) => toolsGate({ base, candidate, corpus, transformer, replay });
-  const count = (log) => ['base', 'candidate'].map((name) => log.filter((line) => line === name).length);
-  // The second gate runs from another checkout of the same tools.
-  for (const base of [tree('base', 'base', []), tree('base-again', 'base', [])]) {
-    const result = await gate(base);
-    assert.deepEqual(result.corpus[0].differences, ['x: new finding new without a base measurement gap']);
-  }
-  assert.deepEqual(count(calls()), [2, 4]);
+  const reason = `${other.check}: new finding ${other.signature} without a base measurement gap`;
+  const coverage = [{ check: other.check, status: 'measured' }];
+  const firstBase = tree('base', 'base', [], coverage), base = tree('base-again', 'base', [], coverage);
+  const regression = tree('regression', 'candidate', [other], coverage), clean = tree('clean', 'clean', [], coverage);
+  const gate = (base, candidate, imported) => toolsGate({ base, candidate, corpus, transformer,
+    replay: (mode, args, evaluate) => replay(mode, args, evaluate, imported) });
+  // Prime the cache with an import that does not produce the finding on base.
+  assert.deepEqual((await gate(firstBase, regression)).corpus[0].differences, [reason]);
+  assert.deepEqual(calls(), ['base', 'candidate', 'base', 'candidate']);
+
+  const verdict = await gate(base, imported.length ? clean : regression, imported);
+  assert.deepEqual([verdict.pass, verdict.corpus[0].differences, verdict.corpus[0].flaky],
+    [pass, pass ? [] : [reason], pass ? [reason] : []]);
+  const label = imported.length ? 'clean' : 'candidate';
+  assert.deepEqual(calls(), [label, 'base', label], 'only the second base sample is fresh');
+
+  assert.equal((await gate(base, clean)).pass, true);
+  assert.deepEqual(calls(), ['clean'], 'no retry when the first samples agree');
   recapture(2);
-  await gate(tree('base', 'base', []));
-  assert.deepEqual(count(calls()), [2, 2], 'a recaptured site is measured again');
+  assert.equal((await gate(base, clean)).pass, true);
+  assert.deepEqual(calls(), ['base', 'clean'], 'a recaptured site needs a fresh first sample');
 });
 
 test('tools gate: confirm reuses a passing verdict for the same tools files only', async (t) => {
@@ -243,19 +319,39 @@ test('tools gate: confirm reuses a passing verdict for the same tools files only
   assert.equal((await toolsGate({ ...at, candidate: same('head') })).reused, undefined);
 });
 
-// Cooks of one pass share an evaluation of the unchanged base only when they
-// need the same work: a scoped result answers for its own check and cells, and
-// a full one for measured targets.
+// SSI#4115: findings with one recorded error share a Cook, whose gate checks them all.
+test('tools gate: a shared Cook passes only when every target is measured, in one evaluation', async (t) => {
+  const { tree, corpus, capture, transformer, passFindings, replay, calls, toolsGate } = await gateFixture(t);
+  const gapOf = (signature, check) => ({ check, signature, measured: false, occurrences: [{ route: '/', width: null }] });
+  const one = gapOf('one', 'x'), two = gapOf('two', 'y'), measured = [one, two].map((f) => ({ ...f, measured: true }));
+  const at = { base: tree('base', 'base', measured), corpus, transformer, findings: passFindings([one, two, { ...wrong, signature: 'full' }]), capture, replay, signature: ['one', 'two'] };
+  const partial = await toolsGate({ ...at, candidate: tree('partial', 'partial', [measured[0], two]) });
+  assert.deepEqual([partial.pass, partial.site.reason, calls()], [false, 'y: target has no complete measurement', ['partial']]);
+  const candidate = tree('candidate', 'candidate', measured);
+  const passed = await toolsGate({ ...at, candidate });
+  assert.deepEqual([passed.pass, passed.site.targets.map((target) => [target.signature, target.pass])], [true, [['one', true], ['two', true]]]);
+  assert.deepEqual(calls(), ['candidate', 'base', 'candidate'], 'one evaluation of the pass and one corpus replay');
+  // Confirm judges each finding on its own and reuses the shared verdict.
+  for (const [signature, check] of [['one', 'x'], ['two', 'y']]) {
+    const alone = await toolsGate({ ...at, candidate, signature });
+    assert.deepEqual([alone.pass, alone.reused, alone.site.check], [true, true, check]);
+  }
+  assert.equal((await toolsGate({ ...at, candidate })).reused, true);
+  assert.deepEqual(calls(), []);
+  await assert.rejects(toolsGate({ ...at, candidate, signature: ['one', 'full'] }), /only unmeasured findings can share a tools gate/);
+});
+
+// Cooks of one pass share a scoped repro when it covers the same check and cells.
 test('tools gate: the unchanged Cook base is evaluated once per scope and never against the corpus', async (t) => {
   const { tree, corpus, capture, transformer, passFindings, calls, toolsGate } = await gateFixture(t);
   const gapOf = (signature, check, route) => ({ check, signature, measured: false, occurrences: [{ route, width: null }] });
-  const targets = [gapOf('one', 'x', '/'), gapOf('two', 'x', '/'), gapOf('three', 'y', '/'), { ...wrong, signature: 'full' }];
+  const targets = [gapOf('one', 'x', '/'), gapOf('two', 'x', '/'), gapOf('three', 'y', '/')];
   const at = { base: tree('base', 'base', []), corpus, transformer, findings: passFindings(targets), capture, unchanged: true, replay: () => assert.fail('the corpus was replayed') };
   // The base still cannot measure x, and measures y this time.
-  const candidate = tree('candidate', 'candidate', [targets[0], { ...targets[2], measured: true }, targets[3]]);
+  const candidate = tree('candidate', 'candidate', [targets[0], { ...targets[2], measured: true }]);
   for (const [signature, pass, evaluated] of [
-    ['one', false, true], ['two', false, false], ['three', true, true], ['full', false, true],
-    ['one', false, false], ['three', true, false], ['full', false, false],
+    ['one', false, true], ['two', false, false], ['three', true, true],
+    ['one', false, false], ['three', true, false],
   ]) {
     assert.equal((await toolsGate({ ...at, candidate, signature })).pass, pass, signature);
     assert.deepEqual(calls().filter(Boolean), evaluated ? ['candidate'] : [], signature);
@@ -264,6 +360,54 @@ test('tools gate: the unchanged Cook base is evaluated once per scope and never 
   passFindings([...targets, other]);
   await toolsGate({ ...at, candidate, signature: 'one' });
   assert.deepEqual(calls(), ['candidate']);
+});
+
+test('tools gate: only a real occurrence change needs a second site sample', async (t) => {
+  const { tree, corpus, capture, transformer, passFindings, replay, calls, toolsGate } = await gateFixture(t);
+  const cell = other.occurrences[0], narrow = { ...cell, width: 390 };
+  const collateral = { ...other, occurrences: [cell, narrow, cell] };
+  const before = [wrong, collateral];
+  const at = { base: tree('base', 'base', before), corpus, capture, transformer, replay,
+    findings: passFindings(before), signature: wrong.signature };
+  for (const [name, occurrences, pass, expectedCalls] of [
+    ['reordered', [cell, cell, narrow], true, ['reordered', 'base', 'reordered']], // One site evaluation, then the corpus pair.
+    ['changed', [cell, cell, { ...narrow, width: 768 }], false, ['changed', 'base', 'changed']], // Second site sample, no corpus replay.
+    ['fewer', [cell, narrow], false, ['fewer', 'fewer']], // Reuses the base's second site sample.
+  ]) {
+    const verdict = await toolsGate({ ...at, candidate: tree(name, name, [{ ...collateral, occurrences }]) });
+    assert.deepEqual([verdict.site.pass, verdict.corpus.length, calls()], [pass, pass ? 1 : 0, expectedCalls], name);
+  }
+});
+
+test('tools gate: an unchanged Cook only re-evaluates a measured target if its tools differ from the pin', async (t) => {
+  const { tree, corpus, capture, transformer, passFindings, calls, toolsGate } = await gateFixture(t);
+  const base = tree('base', 'base', [wrong, other]);
+  const at = { base, corpus, capture, transformer, signature: wrong.signature, findings: passFindings([wrong, other]),
+    unchanged: true, replay: () => assert.fail('the corpus was replayed') };
+  for (const [candidate, pass, expectedCalls] of [
+    [tree('matching', 'base', [wrong, other]), false, []],
+    [tree('newer', 'newer', [other]), true, ['newer']],
+  ]) {
+    const verdict = await toolsGate({ ...at, candidate });
+    assert.deepEqual(calls(), expectedCalls);
+    assert.deepEqual(verdict, { pass, corpus: [], site: { pass, check: wrong.check, measured: true,
+      ...(!pass ? { reason: 'measured target is unchanged' } : {}) } });
+  }
+});
+
+test('tools gate: two candidates share the pinned base second sample on the pass', async (t) => {
+  const { tree, corpus, capture, transformer, passFindings, calls, toolsGate } = await gateFixture(t);
+  const at = { base: tree('base', 'base', [wrong, other]), corpus, capture, transformer, signature: wrong.signature,
+    findings: passFindings([wrong, other]), replay: () => assert.fail('the corpus was replayed') };
+  for (const [candidate, expectedCalls] of [
+    [tree('first', 'first', []), ['first', 'base', 'first']],
+    [tree('second', 'second', [over]), ['second', 'second']],
+  ]) {
+    const { pass, site } = await toolsGate({ ...at, candidate });
+    assert.equal(pass, false);
+    assert.ok(site.differences.includes(`${other.check}: changed or removed measured finding ${other.signature}`));
+    assert.deepEqual(calls(), expectedCalls);
+  }
 });
 
 // The real checkImport, through the gate, on a two-route pass. Only the
@@ -296,7 +440,7 @@ log(['compare', ...cells.map(({ route, width }) => route + '@' + width)].join(' 
 const pending = (c) => state().compare === c.route + '@' + c.width;
 const entries = (list) => list.map(({ route, width }) => ({ stage: 'materialization', route, viewport: width, state: 'baseline', profile: 'desktop' }));
 fs.mkdirSync(capture + '/compare/materialization', { recursive: true });
-fs.writeFileSync(capture + '/compare/materialization/report.json', JSON.stringify({ scores: entries(cells.filter((c) => !pending(c))).map((c) => ({ ...c, pass: true, failures: [] })), pending: entries(cells.filter(pending)).map((c) => ({ ...c, reason: 'Observation HTTP 500' })) }));
+fs.writeFileSync(capture + '/compare/materialization/report.json', JSON.stringify({ scores: entries(cells.filter((c) => !pending(c))).map((c) => ({ ...c, pass: true, failures: [] })), pending: [...entries(cells.filter(pending)).map((c) => ({ ...c, reason: 'Observation HTTP 500' })), ...(state().declared || []).map((route) => ({ route }))] }));
 `);
   const probes = {
     'editor.mjs': `export async function editorPages(url, site, cli, report, cells, widths, capture, derived, sources, { inspect = true, theme = true, themeOnlyRoutes, onThemeError } = {}) {
@@ -308,10 +452,12 @@ fs.writeFileSync(capture + '/compare/materialization/report.json', JSON.stringif
   for (const [route] of pages) if (failed(route)) report({ stage: 'editability', check: 'editor', measured: false, subject: 'block_editor', route, width: 1440, evidence: 'editor boot' });
   return pages.filter(([route]) => !failed(route)).map(([route]) => ({ route, blocks: [], duplicates: [] }));
 }`,
-    'authoring-parity.mjs': `export async function authoringParity() { log('authoring'); const { authoring = 'pass' } = state(); if (authoring === 'throws') throw new Error('no evidence'); return authoring === 'none' ? [] : [{ cluster: 'page', pass: authoring === 'pass' }]; }
-export const frontPageOnly = () => ({ pages: 1 });`,
+    'authoring-parity.mjs': `export async function authoringParity(site, cli, routes = ['/', '/tag/about/', '/post/derived/']) { log('authoring'); const { authoring = 'pass' } = state(); if (authoring === 'siblings') return [{ cluster: 'page', pass: true, sibling: routes[0], siblings: routes.map((sibling) => ({ sibling })) }]; if (authoring === 'throws') throw new Error('no evidence'); return authoring === 'none' ? [] : [{ cluster: 'page', pass: authoring === 'pass' }]; }
+export const frontPageOnly = () => ({ pages: 1 });
+export async function authoringListing() { log('listing'); if (state().listing) throw new Error(state().listing); return { findings: [], measured: true, listings: 0 }; }`,
     'commerce.mjs': `export async function purchaseFlow() { log('purchase'); if (state().purchase) throw new Error(state().purchase); return { status: 'not_applicable', reason: { woocommerce_active: false } }; }
 export const purchaseFlowFinding = () => null;`,
+    'rendered-digests.mjs': 'export const renderedDigests = async () => ({});',
     'playwright.mjs': `export const installChromium = () => {}, assertClientBrowser = () => {}, installClient = () => 'client', rethrowMissingBrowser = () => {};
 export const clientCommand = (...args) => [process.execPath, ${JSON.stringify(client)}, ...args];`,
   };
@@ -352,19 +498,20 @@ const server = http.createServer((request, response) => {
     setState(state);
     return evaluate(repo, { url: 'https://pass.example/', 'wp-url': `http://127.0.0.1:${String(port).trim()}`, site, source, out: path.join(root, `full-${++runs}`), 'wp-cli': 'false', ...(scope ? { 'check-scope': scope } : {}) }, process.env);
   };
-  const gate = (pass, signature, state) => {
+  const gate = (pass, signature, state, { unchanged = true } = {}) => {
     setState(state);
     const findings = write(`eval-${++runs}/findings.json`, pass);
-    return toolsGate({ base: repo, candidate: repo, corpus, transformer, findings, signature, capture, wpCli: 'false', unchanged: true });
+    const replay = async () => ({ sites: [{ site: 'example', unmeasured: [] }] });
+    return toolsGate({ base: repo, candidate: repo, corpus, transformer, findings, signature, capture, wpCli: 'false', unchanged, replay });
   };
-  return { full, gate, calls };
+  return { full, gate, calls, write };
 }
 
 // The verdict of an unmeasured target reads its own check only, so the gate
 // runs only that, where the pass could not measure it, and decides as a full
 // evaluation does. `ran` is every probe and request the gate made.
 test('tools gate: an unmeasured target is evaluated on its own check and cells, with the verdict of a full evaluation', async (t) => {
-  const { full, gate, calls } = await servedPass(t);
+  const { full, gate, calls, write } = await servedPass(t);
   for (const [name, check, before, after, pass, ran] of [
     ['page weight now measured', 'page_weight', { down: '/tag/about/' }, {}, true, ['GET /tag/about/']],
     ['page weight still unmeasured', 'page_weight', { down: '/tag/about/' }, { down: '/tag/about/' }, false, ['GET /tag/about/']],
@@ -377,6 +524,7 @@ test('tools gate: an unmeasured target is evaluated on its own check and cells, 
     ['authoring now measured', 'authoring_parity', { authoring: 'throws' }, { authoring: 'fails' }, true, ['authoring']],
     ['authoring still unmeasured, after its retry', 'authoring_parity', { authoring: 'throws' }, { authoring: 'throws' }, false, ['authoring', 'authoring']],
     ['authoring structurally not applicable', 'authoring_parity', { authoring: 'throws' }, { authoring: 'none' }, true, ['authoring']],
+    ['listing now measured, the capture has none', 'listing_new_post', { listing: 'publish failed' }, {}, true, ['listing']],
     ['purchase flow structurally not applicable', 'commerce_scorecard_purchase_flow', { purchase: 'no store' }, {}, true, ['purchase']],
   ]) await t.test(name, async () => {
     const base = full(before);
@@ -397,13 +545,13 @@ test('tools gate: an unmeasured target is evaluated on its own check and cells, 
     const target = base.findings.find((f) => f.check === 'authoring_parity' && f.measured !== false);
     calls();
     const everything = (full({}), calls().sort());
-    const verdict = await gate(base, target.signature, {});
+    const verdict = await gate(base, target.signature, {}, { unchanged: false });
     assert.deepEqual(calls().sort(), everything);
     assert.deepEqual(verdict.site, { pass: true, check: 'authoring_parity', measured: true });
     for (const probe of ['authoring', 'compare /@390 /@768 /@1440 /about/@390 /about/@768 /about/@1440', 'editor / /about/', 'theme', 'purchase', 'GET /']) assert.ok(everything.includes(probe), probe);
   });
-  // The scopes of the other callers: bisect names a finding and its check, an
-  // acceptance names cells only.
+  // The scopes of the other caller, acceptance: its own finding's names the
+  // finding and its check, the rest names cells only.
   await t.test('a scope that names a finding runs its check only and counts it as a full evaluation does', () => {
     const whole = full({ authoring: 'fails' }).findings.find((f) => f.check === 'authoring_parity');
     calls();
@@ -418,6 +566,62 @@ test('tools gate: an unmeasured target is evaluated on its own check and cells, 
     for (const probe of ['authoring', 'compare /about/@1440', 'editor /about/', 'theme', 'purchase']) assert.ok(ran.includes(probe), `${probe}: ${ran}`);
     assert.ok(!ran.includes('GET /'), String(ran));
   });
+  await t.test('visual scope does not narrow the editor or other checks', () => {
+    calls();
+    const cells = [{ route: '/about/', width: 768 }, { route: '/about/', width: 1440 }];
+    const result = full({}, [{ cells, visualCells: cells.slice(0, 1) }]);
+    const ran = calls();
+    for (const probe of ['authoring', 'GET /tag/about/', 'compare /about/@768', 'editor /about/', 'theme']) assert.ok(ran.includes(probe), `${probe}: ${ran}`);
+    assert.deepEqual(result.visual.map(({ route, width }) => ({ route, width })), cells.slice(0, 1));
+  });
+  await t.test('a derived page is recorded apart from the routes, with the checks that measured it', () => {
+    const url = 'https://pass.example/derived/', at = { route: '/post/derived/', source_route: '/derived/', width: null };
+    write('capture/website/derived/index.html', '<!doctype html><title>Page</title><p>Page</p>');
+    write('capture/capture-receipt.json', { producer: { name: 'data-liberation', version: '1.0.0' }, discoveryDiagnostics: [{ code: 'route_template_derived', url }],
+      routes: ['', 'about/', 'derived/'].map((route) => ({ path: `website/${route}index.html`, url: `https://pass.example/${route}` })) });
+    const imported = (...routes) => write('pass/site/wp-content/static-site-importer/run/materialization-receipt.json', { skipped_targets: routes.map(([source, wordpress_route]) => ({ source_path: `website/${source}/index.html`, wordpress_route })) });
+    const about = ['about', '/tag/about/'], authored = [{ route: '/derived/', checks: ['source_device_documents', 'authoring_parity', 'content_on_source_platform'] }];
+    const held = (state, cells) => { const { routes, derived_routes } = full(state, cells && [{ cells }]); return [routes, derived_routes]; };
+    imported(about, ['derived', '/post/derived/']);
+    assert.deepEqual(held({ authoring: 'siblings' }), [['/', '/about/'], authored]);
+    calls();
+    assert.deepEqual(held({ authoring: 'siblings' }, [{ route: '/about/', width: 1440 }, at]), [['/about/'], authored], 'a scope that names it opens it');
+    const ran = calls();
+    assert.ok(ran.includes('editor /about/'), String(ran));
+    const unopened = [{ route: '/derived/', checks: ['source_device_documents'] }];
+    assert.deepEqual(held({ authoring: 'siblings' }, [{ route: '/about/', width: 1440 }]), [['/about/'], unopened], 'another scope does not');
+    assert.deepEqual(held({ authoring: 'throws' }), [['/', '/about/'], [{ route: '/derived/', checks: ['source_device_documents', 'content_on_source_platform'] }]]);
+    imported(about);
+    assert.deepEqual(held({ authoring: 'siblings' }), [['/', '/about/'], []], 'the import does not hold it');
+  });
+});
+
+test('route export coverage measures past discovery-only template omissions', async (t) => {
+  const { full, write } = await servedPass(t);
+  const source = 'https://pass.example/';
+  const [omitted, frozen, lost] = ['recipes/cinnamon', 'recipes/lemon', 'recipes/oat'].map((route) => source + route);
+  const routes = ['', 'about/'].map((route) => ({ path: `website/${route}index.html`, url: source + route }));
+  write('capture/capture-receipt.json', {
+    producer: { name: 'data-liberation', version: '1.0.0' },
+    captureOptions: { routeLimit: 'templates', templateClusters: true },
+    routes,
+    discoveryDiagnostics: [omitted, frozen].map((url) => ({ url, code: 'route_omitted_by_template_sampling' })),
+  });
+  const cells = [...routes.map(({ url }) => url), frozen].map((sourceUrl) => ({ sourceUrl, viewport: 390 }));
+  write('capture/fidelity-reference.json', { scope: { sourceUrls: [...cells.map((c) => c.sourceUrl), omitted, lost], cells }, entries: [] });
+  const check = 'capture_route_unexported';
+  const scope = [{ check, cells: [{ route: null, width: null }] }];
+  const measured = full({ declared: [`${omitted}/`] }, scope);
+  assert.deepEqual(measured.coverage.find((entry) => entry.check === check), { check, status: 'measured' });
+  assert.ok(!measured.findings.some((finding) => finding.check === check));
+
+  const result = full({ declared: [omitted, frozen, lost, `${omitted}?sort=new`] });
+  const budget = result.findings.find((finding) => finding.check === 'capture_routes_omitted');
+  assert.equal(budget.severity, 'blocker');
+  assert.deepEqual(budget.evidence.routes.map(({ url }) => url), [omitted, frozen]);
+  const gap = result.findings.find((finding) => finding.check === check);
+  assert.equal(gap.measured, false);
+  assert.deepEqual(gap.evidence.routes, [`${omitted}?sort=new`, frozen, lost]);
 });
 
 test('tools gate: an evaluation has its own time limit once it holds the lock', async (t) => {
@@ -462,7 +666,8 @@ export async function checkImport(inputs) {
   };
   try {
     const result = await toolsGate({ base, candidate, corpus: root, transformer: root, replay });
-    assert.deepEqual(result.corpus[0].differences, ['lib_check: new finding from-lib without a base measurement gap']);
+    assert.equal(result.pass, true);
+    assert.deepEqual(result.corpus[0].newly_measured.map((f) => f.signature), ['from-lib']);
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
 
@@ -500,7 +705,7 @@ for (const [name, corpusAfter, pass, gate = 'measured'] of [
   const path = await import('node:path');
   const { toolsGate } = await import('../gates/tools.mjs');
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'tools-measured-target-'));
-  const passUrl = 'https://sdnunca.example', corpusUrl = 'https://sdnunca.example/corpus';
+  const passUrl = 'https://pass.example', corpusUrl = 'https://corpus.example';
   // Each tree reports findings by the source URL it evaluates: the pass (site
   // check) or the corpus site (replay).
   const tree = (name, byUrl) => {
@@ -509,7 +714,7 @@ for (const [name, corpusAfter, pass, gate = 'measured'] of [
     fs.writeFileSync(path.join(dir, 'checks.mjs'), `import fs from 'node:fs'; import path from 'node:path';
 export async function checkImport(inputs) {
   fs.mkdirSync(inputs.out, { recursive: true });
-  fs.writeFileSync(path.join(inputs.out, 'findings.json'), JSON.stringify({ findings: ${JSON.stringify(byUrl)}[inputs.url], coverage: [] }));
+  fs.writeFileSync(path.join(inputs.out, 'findings.json'), JSON.stringify({ findings: ${JSON.stringify(byUrl)}[inputs.url], coverage: [{ check: '${over.check}', status: 'measured' }] }));
 }\n`);
     return path.join(root, name);
   };
@@ -519,10 +724,10 @@ export async function checkImport(inputs) {
   fs.mkdirSync(path.join(root, 'capture'));
   fs.writeFileSync(path.join(root, 'capture', 'capture-receipt.json'), '{}');
   const findings = path.join(root, 'findings.json');
-  fs.writeFileSync(findings, JSON.stringify({ site: path.join(root, 'pass-site'), url: passUrl, wp_url: 'http://localhost', findings: [wrong, other], coverage: [] }));
+  fs.writeFileSync(findings, JSON.stringify({ site: path.join(root, 'pass-site'), url: passUrl, wp_url: 'http://localhost', findings: [wrong, other], coverage: [{ check: over.check, status: 'measured' }] }));
   const replay = async (mode, args, evaluate) => {
     const dir = fs.mkdtempSync(path.join(root, 'site-'));
-    return { sites: [{ site: 'sdnunca', unmeasured: [], evaluation: await evaluate({ site: 'sdnunca', capture: path.join(root, 'capture'), wp: path.join(dir, 'wp'), url: 'http://localhost', sourceUrl: corpusUrl, dir, env: process.env }) }] };
+    return { sites: [{ site: 'example', unmeasured: [], evaluation: await evaluate({ site: 'example', capture: path.join(root, 'capture'), wp: path.join(dir, 'wp'), url: 'http://localhost', sourceUrl: corpusUrl, dir, env: process.env }) }] };
   };
   try {
     const site = gate === 'measured' ? { findings, capture: path.join(root, 'capture'), out: path.join(root, 'site-check') } : {};
@@ -570,36 +775,76 @@ test('tools target: the signature of a trusted closed or linked issue', async ()
   ]) assert.deepEqual(toolsTargetSignatures(pr, github, ['bot'], run), expected, name);
 });
 
-// The release archive export-ignores lab/: merging a tools head writes every
-// tools path, lab/import-loop and lib/, from the merged tree.
-test('merge-onto writes every loop tools path of a merged head', async () => {
+// Trunk's newer commits are not the candidate's (issue 4267): only its own change
+// goes on the measured commit. The clone's origin/main stays at the measured
+// commit, as in a clone nobody fetched since. The release archive export-ignores
+// lab/, and every row also writes the lab/ and lib/ tools paths.
+test('merge-onto puts only the own change of a candidate on the measured commit', async (t) => {
   const fs = await import('node:fs');
   const os = await import('node:os');
   const path = await import('node:path');
-  const { execFileSync } = await import('node:child_process');
+  const { execFileSync, spawnSync } = await import('node:child_process');
   const { TOOLS_PATHS } = await import('../tools-paths.mjs');
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'tools-merge-onto-'));
-  const repo = path.join(root, 'repo');
-  const git = (...a) => execFileSync('git', ['-C', repo, '-c', 'user.name=t', '-c', 'user.email=t@t', ...a], { encoding: 'utf8' }).trim();
-  const write = (file, text) => { fs.mkdirSync(path.dirname(path.join(repo, file)), { recursive: true }); fs.writeFileSync(path.join(repo, file), text); };
-  try {
-    fs.mkdirSync(repo);
-    git('init', '-q', '-b', 'main');
-    write('.gitattributes', '/lab export-ignore\n');
-    write('lab/import-loop/checks.mjs', 'base\n');
-    write('lib/authoring-parity-runtime.php', 'base\n');
-    write('includes/rest.php', 'base\n');
-    git('add', '-A'); git('commit', '-q', '-m', 'base');
-    const onto = git('rev-parse', 'HEAD');
-    write('lib/authoring-parity-runtime.php', 'head\n');
-    git('commit', '-q', '-am', 'head');
-    const head = git('rev-parse', 'HEAD');
-    const out = path.join(root, 'out');
-    execFileSync('bash', [new URL('../gates/merge-onto.sh', import.meta.url).pathname, repo, onto, head, out, ...TOOLS_PATHS]);
-    assert.equal(fs.readFileSync(path.join(out, 'lab/import-loop/checks.mjs'), 'utf8'), 'base\n');
-    assert.equal(fs.readFileSync(path.join(out, 'lib/authoring-parity-runtime.php'), 'utf8'), 'head\n');
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const origin = path.join(root, 'origin'), clone = path.join(root, 'clone');
+  const run = (dir, ...a) => execFileSync('git', ['-C', dir, '-c', 'user.name=t', '-c', 'user.email=t@t', ...a], { encoding: 'utf8' }).trim();
+  const git = (...a) => run(origin, ...a);
+  const commit = (files) => {
+    for (const [file, text] of Object.entries(files)) {
+      fs.mkdirSync(path.dirname(path.join(origin, file)), { recursive: true });
+      fs.writeFileSync(path.join(origin, file), text);
+    }
+    git('add', '-A'); git('commit', '-q', '-m', Object.keys(files).join(' '));
+    return git('rev-parse', 'HEAD');
+  };
+  const own = 'lab/import-loop/checks.mjs', shared = 'lib/shared.php', newer = 'lib/newer.php';
+  const branch = (name, from) => git('checkout', '-q', '-b', name, from);
+  fs.mkdirSync(origin);
+  git('init', '-q', '-b', 'main');
+  const measured = commit({ '.gitattributes': '/lab export-ignore\n', [own]: 'base\n', [shared]: 'base\n', 'includes/rest.php': 'base\n' });
+  execFileSync('git', ['clone', '-q', origin, clone]);
+  commit({ [newer]: 'trunk\n', 'trunk.test.ts': 'trunk\n' });
+  const tip = commit({ [shared]: 'trunk\n' });
+  branch('old', measured);
+  const old = commit({ [own]: 'own\n' });
+  branch('fresh', tip);
+  const fresh = commit({ [own]: 'own\n', 'candidate.test.ts': 'own\n' });
+  branch('merged', old);
+  git('merge', '-q', '--no-edit', 'main');
+  const merged = commit({ 'lab/import-loop/more.mjs': 'own\n' });
+  branch('dependent', tip);
+  const dependent = commit({ [newer]: 'own\n' });
+  branch('conflicting', measured);
+  const conflicting = commit({ [shared]: 'own\n' });
+  run(clone, 'fetch', '-q', 'origin', 'old', 'fresh', 'merged', 'dependent', 'conflicting');
+  assert.equal(run(clone, 'rev-parse', 'origin/main'), measured);
+  const untouched = { [own]: 'own\n', [shared]: 'base\n', [newer]: null };
+  const whole = { [own]: 'own\n', [shared]: 'trunk\n', [newer]: 'trunk\n' };
+  for (const [name, { onto = measured, rev, files = {}, status = 0, log = /^$/, before = () => {}, trunk = 'main' }] of Object.entries({
+    'newer trunk commits are left out': { rev: fresh, files: untouched },
+    'a candidate that merged trunk in': { rev: merged, files: { ...untouched, 'lab/import-loop/more.mjs': 'own\n' } },
+    'no trunk commit newer than the measured one': { rev: old, files: untouched },
+    'a candidate older than the measured commit': { onto: tip, rev: old, files: whole },
+    'the measured commit itself needs no trunk': { rev: measured, files: { ...untouched, [own]: 'base\n' }, trunk: '' },
+    'an own change that needs a newer trunk commit': { rev: dependent, files: { [own]: 'base\n', [shared]: 'trunk\n', [newer]: 'own\n' }, log: /^merge-onto: .*does not apply to \w{8} alone; merged whole, with 2 newer trunk commit\(s\) up to \w{8}\n$/ },
+    'a commit that is on trunk': { rev: tip, files: { ...whole, [own]: 'base\n' }, log: /^merge-onto: .*already on trunk; merged whole, with 2 newer trunk commit/ },
+    'a real conflict': { onto: tip, rev: conflicting, status: 3, log: /^import_failed: head conflicts with \w{8} in lib\/shared\.php: / },
+    'no trunk branch named': { rev: fresh, status: 1, log: /needs the trunk branch name/, trunk: '' },
+    'no trunk ref anywhere': { rev: fresh, status: 1, log: /cannot find trunk/, trunk: 'missing' },
+    // Last: these rows change the clone.
+    'an unreadable origin falls back to the local trunk ref and says so': { rev: fresh, files: untouched, log: /merge-onto: cannot read main from origin; using the local origin\/main at \w{8}/, before: () => { run(clone, 'fetch', '-q', 'origin', 'main:refs/remotes/origin/main'); run(clone, 'remote', 'set-url', 'origin', path.join(root, 'gone')); } },
+  })) await t.test(name, () => {
+    before();
+    const out = path.join(root, name.replaceAll(' ', '-'));
+    const result = spawnSync('bash', [new URL('../gates/merge-onto.sh', import.meta.url).pathname, clone, onto, rev, out, ...TOOLS_PATHS], { encoding: 'utf8', env: { ...process.env, IMPORT_LOOP_TRUNK_BRANCH: trunk, IMPORT_LOOP_OWN_TESTS_FILE: `${out}-own-tests` } });
+    assert.equal(result.status, status, result.stderr);
+    if (status === 0) assert.equal(fs.readFileSync(`${out}-own-tests`, 'utf8'), rev === fresh ? 'candidate.test.ts\0' : '');
+    assert.match(result.stderr, log);
+    assert.equal(result.stdout, '', 'callers parse their own stdout');
+    for (const [file, text] of Object.entries(files)) assert.equal(fs.existsSync(path.join(out, file)) ? fs.readFileSync(path.join(out, file), 'utf8') : null, text, file);
     assert.equal(fs.existsSync(path.join(out, 'includes')), false);
-  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+  });
 });
 
 // Triage's merged tools pull requests (toolsPulls) and the supervisor's
@@ -663,4 +908,24 @@ test('tools scope: upstream commits after the pin are not candidate changes', as
     write(cook, 'includes/new.php', 'candidate\n');
     assert.throws(() => verifyToolsScope(cook, pin), /outside the loop tools.*includes\/new\.php/);
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+test('tools gate: a corpus site with chosen routes is evaluated on those routes, and other routes are another base evaluation', async (t) => {
+  const { root, tree, corpus, transformer, replay, toolsGate, path, fs } = await gateFixture(t);
+  const scopes = path.join(root, 'scopes.log');
+  const base = tree('base', 'base', []), checks = path.join(base, 'lab', 'import-loop', 'checks.mjs');
+  fs.appendFileSync(checks, `const plain = checkImport; export { scoped as checkImport };
+async function scoped(inputs) { fs.appendFileSync(${JSON.stringify(scopes)}, JSON.stringify(inputs['check-scope'] ?? null) + '\\n'); return plain(inputs); }\n`);
+  fs.writeFileSync(checks, fs.readFileSync(checks, 'utf8').replace('export async function checkImport', 'async function checkImport'));
+  const gate = async (routes) => {
+    await toolsGate({ base, candidate: base, corpus, transformer, replay: (mode, args, evaluate) => replay(mode, args, (site) => evaluate({ ...site, routes })) });
+    const lines = fs.readFileSync(scopes, 'utf8').trim().split('\n').map((line) => JSON.parse(line));
+    fs.rmSync(scopes);
+    return lines.map((scope) => scope && scope[0].cells.map((cell) => `${cell.route}@${cell.width}`));
+  };
+  const cells = (route) => [390, 768, 1440].map((width) => `${route}@${width}`);
+  assert.deepEqual(await gate(['/about/']), [cells('/about/'), cells('/about/')]);
+  assert.deepEqual(await gate(['/about/']), [cells('/about/')], 'the base evaluation is shared');
+  assert.deepEqual(await gate(['/']), [cells('/'), cells('/')]);
+  assert.deepEqual(await gate(undefined), [null, null]);
 });

@@ -7,6 +7,7 @@
 
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler;
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\RuntimeDeclarations;
+use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\ClassPublisher;
 use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\WordPressSitePlan;
 
 require __DIR__ . '/support/site-plan-materializer-harness.inc';
@@ -16,7 +17,7 @@ $font_result          = ( new ArtifactCompiler() )->compile(
 	array(
 		'entrypoint' => 'index.html',
 		'files'      => array(
-			'index.html' => '<html><head><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Example+Font:wght@400&amp;display=swap"><style>body{font-family:"Example Font",sans-serif}</style></head><body><main><svg xmlns="http://www.w3.org/2000/svg"><text font-family="Example Font, sans-serif">Label</text></svg></main></body></html>',
+			'index.html' => '<html><head><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Example+Font:wght@400&amp;display=swap"><style>body{font-family:"Example Font",sans-serif}</style></head><body><main><svg xmlns="http://www.w3.org/2000/svg"><filter id="f"><feImage href="#a"/></filter><text font-family="Example Font, sans-serif">Label</text></svg></main></body></html>',
 		),
 	)
 )->toArray();
@@ -360,6 +361,7 @@ $typed_readiness = (string) file_get_contents( $typed_font_root . '/assets/js/fo
 $assert( str_contains( $typed_readiness, 'document.fonts.load' ) && str_contains( $typed_readiness, 'SSI glyph evidence' ) && str_contains( $typed_readiness, 'setTimeout' ) && str_contains( $typed_readiness, 'error:"timeout"' ) && str_contains( $typed_readiness, 'status:"missing"' ), 'required typed faces install a bounded glyph-based document.fonts readiness probe with retained missing evidence' );
 $typed_svg_receipts = $typed_font_receipt['completed']['font_materialization']['svg_receipts'] ?? array();
 $assert( 1 === count( $typed_svg_receipts ) && hash( 'sha256', file_get_contents( $typed_font_root . '/' . $typed_svg_write['target_path'] ) ) === ( $typed_svg_receipts[0]['output_sha256'] ?? '' ) && str_contains( (string) file_get_contents( $typed_font_root . '/' . $typed_svg_write['target_path'] ), 'data:font/woff2;base64,' ), 'final write verification accepts the declared SVG change only through its hash-bound materialization receipt' );
+$assert( str_contains( (string) ( $typed_svg_write['payload']['data'] ?? '' ), '<feImage' ) && ! str_contains( (string) file_get_contents( $typed_font_root . '/' . $typed_svg_write['target_path'] ), 'feImage' ), 'the receipt holds when publishing the SVG as inert artwork changes its bytes' );
 $invalid_typed_plan = $typed_font_plan;
 $invalid_typed_plan['webfont_contract']['imports'][0]['source']['expected_digest'] = 'sha256:' . str_repeat( '0', 64 );
 $invalid_typed_site_plan                                  = $typed_font_site_plan;
@@ -513,6 +515,28 @@ $assert( 'partial' === $font_failed['status'] && in_array( 'injected_font_verifi
 foreach ( $font_before as $path => $bytes ) {
 	$assert( $bytes === ( is_file( $path ) ? file_get_contents( $path ) : false ), 'font verification rollback restores theme bytes exactly: ' . $path );
 }
+
+// A theme whose PHP does not parse fails every request, so it is rejected and rolled back, never activated.
+$broken_plan = $font_plan;
+foreach ( $broken_plan['writes'] as &$broken_write ) {
+	if ( 'functions.php' === $broken_write['target_path'] ) {
+		$broken_write['payload']['data'] .= "\nadd_filter( 'x', array( 'it's broken' ) );\n";
+		$broken_write['payload_hash']     = hash( 'sha256', $broken_write['payload']['data'] );
+	}
+}
+unset( $broken_write );
+// The transformer re-derives an unpublished plan's bootstrap; a published plan's reaches the importer as written.
+$broken_plan[ ClassPublisher::MAP_KEY ] = array();
+$broken_plan['plan_identity']            = WordPressSitePlan::planIdentity( $broken_plan );
+$broken_receipt = Static_Site_Importer_Site_Plan_Persistence::materialize(
+	$broken_plan,
+	array(
+		'slug'      => 'font-site-plan',
+		'overwrite' => true,
+	)
+);
+$assert( 'partial' === $broken_receipt['status'] && 'generated_php_parse_error' === ( $broken_receipt['errors'][0]['code'] ?? '' ), 'theme PHP that does not parse fails the import: ' . wp_json_encode( $broken_receipt['errors'] ?? array() ) );
+$assert( $font_before[ $font_root . '/functions.php' ] === file_get_contents( $font_root . '/functions.php' ), 'rejected theme PHP is rolled back' );
 
 $root_media_result = ( new ArtifactCompiler() )->compile(
 	array(

@@ -11,6 +11,13 @@ import { readCaptureHtml } from '../capture-includes.mjs';
 import { issueEffects } from '../triage-issues.mjs';
 import { importedSourceRoutes } from '../site-metadata.mjs';
 
+function copyLoopModules(destination) {
+  const loop = fileURLToPath(new URL('../', import.meta.url));
+  for (const file of fs.globSync('*.mjs', { cwd: loop })) {
+    fs.copyFileSync(path.join(loop, file), path.join(destination, file));
+  }
+}
+
 test('capture and import retry failures but stop the pass on a budget overrun', (t) => {
   const loopDir = fileURLToPath(new URL('../', import.meta.url));
   const { inputs, steps } = JSON.parse(fs.readFileSync(path.join(loopDir, 'loop.json')));
@@ -93,7 +100,7 @@ test('triage inlines a finding’s source route when WordPress changes the slug'
   fs.writeFileSync(document, html);
   const here = path.join(root, 'loop');
   fs.mkdirSync(path.join(here, 'predicates'), { recursive: true });
-  for (const file of ['inline.mjs', 'capture-includes.mjs']) fs.copyFileSync(new URL(`../${file}`, import.meta.url), path.join(here, file));
+  copyLoopModules(here);
   // Triage should complete even when the page predicate cannot reproduce the finding.
   fs.writeFileSync(path.join(here, 'predicates', 'non_core_block.mjs'), 'process.exit(1);');
   const work = path.join(root, 'triage');
@@ -121,7 +128,7 @@ test('reduceAndFile reduces findings concurrently and files the same results in 
   fs.writeFileSync(path.join(capture, 'website', 'index.html'), '<p>Keep me</p>');
   const here = path.join(root, 'loop');
   fs.mkdirSync(path.join(here, 'predicates'), { recursive: true });
-  for (const file of ['inline.mjs', 'capture-includes.mjs']) fs.copyFileSync(new URL(`../${file}`, import.meta.url), path.join(here, file));
+  copyLoopModules(here);
   fs.writeFileSync(path.join(here, 'predicates', 'delayed.mjs'), `
     import fs from 'node:fs';
     import { setTimeout } from 'node:timers/promises';
@@ -173,6 +180,37 @@ test('reduceAndFile reduces findings concurrently and files the same results in 
   assert.deepEqual(pooled.filed.map(({ signature }) => signature), findings.map(({ signature }) => signature));
   assert.equal(pooled.results.at(-1).filed, false);
   assert.ok(pooled.results.every(({ reduction }) => reduction.signature.check === 'delayed'));
+});
+
+test('a page saved in an issue is the acceptance repro only while it reproduces', async (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'triage-acceptance-repro-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const capture = path.join(root, 'capture');
+  fs.mkdirSync(path.join(root, 'predicates'));
+  // Reproduces only on the defect, with the issue's own target and the pass's capture.
+  fs.writeFileSync(path.join(root, 'predicates', 'saved.mjs'), `
+    import fs from 'node:fs';
+    const { subject } = JSON.parse(process.env.PREDICATE_TARGET);
+    process.exit(subject === "it's saved" && process.env.PREDICATE_CAPTURE === ${JSON.stringify(capture)} && fs.readFileSync(process.argv[3], 'utf8').includes('<b>') ? 0 : 1);
+  `);
+  const logs = [];
+  const { acceptanceRepro } = issueEffects({ here: root, args: { work: root }, result: { site: root }, repos: { engine: { predicate_root: true } }, transformer: root, reimport: { capture }, log: (...parts) => logs.push(parts.join(' ')) });
+  const page = '<b>Defect</b>\n<pre>\n```\ncode\n```\n</pre>';
+  for (const [signature, info, html, eol, reproduces] of [
+    ['info-string', 'html', page, '\n', true],
+    ['bare-fence', '', page, '\r\n', true],
+    ['no-longer-reproduces', 'html', '<p>Fixed</p>', '\n', false],
+  ]) {
+    const body = ['## Reduced page (40 bytes)', '', 'Reduced from 900 bytes.', '', `\`\`\`\`${info}`, html, '````', '', '## Reproduce', '', 'Prose, not <b>the page</b>.', '', '```',
+      `PREDICATE_TARGET='{"subject":"it'\\''s saved"}' \\`, '  PREDICATE_CAPTURE=<the site capture> \\', '  node predicate.mjs', '```'].join('\n').replaceAll('\n', eol);
+    logs.length = 0;
+    const repro = await acceptanceRepro({ signature, check: 'saved', subject: 'current', owner_repo: 'engine', occurrences: [{ route: '/' }] }, body);
+    const dir = path.join(root, signature, 'acceptance-repro');
+    assert.equal(repro, reproduces ? path.join(dir, 'repro.json') : null, signature);
+    assert.equal(fs.existsSync(dir), reproduces, signature);
+    if (reproduces) assert.equal(fs.readFileSync(path.join(dir, 'source.html'), 'utf8'), html, signature);
+    else assert.match(logs.join('\n'), /no-longer-reproduces.*does not reproduce/);
+  }
 });
 
 test('template sampling advises only for members with a captured representative', () => {
@@ -229,6 +267,11 @@ test('template sampling advises only for members with a captured representative'
   // A route the source answers 404 is a source limit, not a lost page.
   const absent = failedFindings.find(({ check }) => check === 'capture_routes_absent');
   assert.equal(severityOf(absent.check), 'advisory');
+  // A popup the capture lacks is named; other findings stay as they are.
+  const popup = { url: first, reason: 'popup trigger "Join" has no recorded popup' };
+  const lost = captureCoverageFindings({ ...failed, discoveryDiagnostics: [...failed.discoveryDiagnostics, { code: 'interaction_unreplayable', ...popup }] }, groups);
+  assert.deepEqual(lost.slice(0, -1), failedFindings);
+  assert.deepEqual([lost.at(-1).check, severityOf(lost.at(-1).check), lost.at(-1).evidence.interactions], ['capture_interactions_incomplete', 'advisory', [popup]]);
   assert.deepEqual(absent.evidence.routes.map(({ url }) => url), ['https://example.com/gone']);
 });
 
@@ -415,6 +458,11 @@ test('an export with one document per device counts only the document the refere
     ['shown copy has a select the reference lacks', visibility + copy('desktop') + copy('mobile', '<select></select>'), phone, form(), { missing: {}, extra: { select: 1 } }],
     ['responsive assembly at phone and desktop widths', assembly('desktop') + assembly('mobile'), [...phone, [1440, 'desktop']], search, null],
     ['responsive assembly without a mobile document at phone and desktop widths', assembly('desktop'), [...phone, [1440, 'desktop']], search, null],
+    ['reconciled document hides the desktop search on phones', `<div data-blocks-engine-capture-device-hide="tablet mobile">${search}</div>` + contact, phone, contact, null],
+    ['reconciled document keeps the desktop search on desktops', `<div data-blocks-engine-capture-device-hide="tablet mobile">${search}</div>` + contact, [[1440, 'desktop']], search + contact, null],
+    ['reconciled document shows a phone-only field on phones alone', `<div data-blocks-engine-capture-device-only="mobile">${search}</div>` + contact, phone, search + contact, null],
+    ['reconciled document hides a phone-only field elsewhere', `<div data-blocks-engine-capture-device-only="mobile">${search}</div>` + contact, [[1440, 'desktop'], [768, 'tablet']], contact, null],
+    ['a field hidden only on tablets still counts on phones', `<div data-blocks-engine-capture-device-hide="tablet">${search}</div>` + contact, phone, contact, { missing: {}, extra: { 'input[type=search]': 1 } }],
     ['shared header contains the search control', '<!--#include virtual="/parts/header.html" -->' + contact, phone, search + contact, null, { 'parts/header.html': search }],
   ]) {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'capture-device-drift-'));

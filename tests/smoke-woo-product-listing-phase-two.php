@@ -159,6 +159,29 @@ $assert( str_contains( $markup, 'staticSiteImporterListingControl' ), 'Page sort
 $wired    = Static_Site_Importer_Woo_Product_Listing_Materializer::sort_parameter( $entity['controls'][0] );
 $rendered = Static_Site_Importer_Woo_Product_Listing_Materializer::render_control( '<form><select name="sort_by"><option>Featured</option><option>Lowest price</option><option>Surprise me</option></select></form>', array( 'attrs' => array( 'metadata' => array( Static_Site_Importer_Woo_Product_Listing_Materializer::CONTROL_KEY => $wired ) ) ) );
 $assert( str_contains( $rendered, 'name="orderby"' ) && str_contains( $rendered, 'value="price"' ) && str_contains( $rendered, 'disabled' ), 'Select uses orderby; unknown options are disabled, not guessed.' );
+// An owner's edit to the page's options does not shift the orders they ask for.
+$wired_sort = null;
+$find_sort  = static function ( array $blocks ) use ( &$find_sort, &$wired_sort ): void {
+	foreach ( $blocks as $block ) {
+		$wired_sort = isset( $block['attrs']['metadata']['staticSiteImporterListingControl'] ) ? $block : $wired_sort;
+		$find_sort( $block['innerBlocks'] );
+	}
+};
+$find_sort( parse_blocks( $markup ) );
+$values_after = static function ( string $options ) use ( $wired_sort ): array {
+	$html = Static_Site_Importer_Woo_Product_Listing_Materializer::render_control( '<form><select name="sort_by">' . $options . '</select></form>', $wired_sort );
+	preg_match_all( '/<option[^>]*>[^<]*/', $html, $found );
+	return array_map( static fn( string $option ): string => ( preg_match( '/value="([^"]*)"/', $option, $value ) ? $value[1] : '' ) . ( preg_match( '/\sdisabled\b/', $option ) ? ' disabled' : '' ), $found[0] );
+};
+$option_cases = array(
+	'untouched' => array( '<option value="manual">Featured</option><option value="price-ascending">Lowest price</option><option value="surprise">Surprise me</option>', array( 'menu_order', 'price', 'surprise disabled' ) ),
+	'deleted'   => array( '<option value="price-ascending">Lowest price</option><option value="surprise">Surprise me</option>', array( 'price', 'surprise disabled' ) ),
+	'reordered' => array( '<option value="surprise">Surprise me</option><option value="price-ascending">Cheapest</option><option value="manual">Featured</option>', array( 'surprise disabled', 'price', 'menu_order' ) ),
+	'added'     => array( '<option value="popularity">Popular</option><option value="manual">Featured</option>', array( 'popularity', 'menu_order' ) ),
+);
+foreach ( $option_cases as $case => list( $options, $expected_values ) ) {
+	$assert( $expected_values === $values_after( $options ), "Sort options are matched by value when {$case}: " . wp_json_encode( $values_after( $options ) ) );
+}
 $record_method = new ReflectionMethod( Static_Site_Importer_Entity_Materializer_Registry::class, 'block_binding_record' );
 $receipt       = $record_method->invoke( null, 'listing', $region_binding, $markup, $entity, array( 'provider' => 'woocommerce' ) );
 $expected      = Static_Site_Importer_Commerce_Region_Identity::page_region_fallback_identity( 'product-grid', $source, '#items' );
@@ -348,17 +371,58 @@ foreach ( array(
 class WP_Block {
 	public array $context = array();
 }
+class WP_Query {
+	public function __construct( private array $query_vars ) {}
+	public function get( string $name ): mixed {
+		return $this->query_vars[ $name ] ?? '';
+	}
+}
+/** WooCommerce's catalog ordering: an explicit order is used as given, and price, popularity and rating sort by a clause filter that stays until removed. */
+class WC_Query {
+	public array $clause_filters = array();
+	public function get_catalog_ordering_args( string $orderby = '', string $order = '' ): array {
+		if ( '' === $orderby ) {
+			list( $orderby, $order ) = array_pad( explode( '-', (string) ( $_GET['orderby'] ?? 'menu_order' ) ), 2, $order ); // phpcs:ignore WordPress.Security.NonceVerification.Recommended, WordPress.Security.ValidatedSanitizedInput -- Public request fixture.
+		}
+		$order = strtoupper( $order );
+		$args  = array(
+			'orderby' => $orderby,
+			'order'   => 'DESC' === $order ? 'DESC' : 'ASC',
+		);
+		if ( 'menu_order' === $orderby ) {
+			$args['orderby'] = 'menu_order title';
+		} elseif ( 'date' === $orderby ) {
+			$args['orderby'] = 'date ID';
+			$args['order']   = 'ASC' === $order ? 'ASC' : 'DESC';
+		} elseif ( 'price' === $orderby ) {
+			$this->clause_filters[] = 'DESC' === $order ? 'order_by_price_desc_post_clauses' : 'order_by_price_asc_post_clauses';
+		} elseif ( 'popularity' === $orderby ) {
+			$this->clause_filters[] = 'order_by_popularity_post_clauses';
+		} elseif ( 'rating' === $orderby ) {
+			$this->clause_filters[] = 'order_by_rating_post_clauses';
+		}
+		return $args;
+	}
+	public function remove_ordering_args(): void {
+		$this->clause_filters = array();
+	}
+	public function order_by_price_asc_post_clauses( array $clauses ): array {
+		return array_merge( $clauses, array( 'orderby' => 'min_price ASC' ) );
+	}
+	public function order_by_price_desc_post_clauses( array $clauses ): array {
+		return array_merge( $clauses, array( 'orderby' => 'max_price DESC' ) );
+	}
+	public function order_by_popularity_post_clauses( array $clauses ): array {
+		return array_merge( $clauses, array( 'orderby' => 'total_sales DESC' ) );
+	}
+	public function order_by_rating_post_clauses( array $clauses ): array {
+		return array_merge( $clauses, array( 'orderby' => 'average_rating DESC' ) );
+	}
+}
 function WC(): object { // phpcs:ignore WordPress.NamingConventions.ValidFunctionName.FunctionNameInvalid
-	return (object) array(
-		'query' => new class() {
-			public function get_catalog_ordering_args( string $order ): array {
-				return array(
-					'orderby' => 'price-desc' === $order ? 'price' : $order,
-					'order'   => 'price-desc' === $order ? 'DESC' : 'ASC',
-				);
-			}
-		},
-	);
+	static $woocommerce = null;
+	$woocommerce ??= (object) array( 'query' => new WC_Query() );
+	return $woocommerce;
 }
 $block                   = new WP_Block();
 $block->context['query'] = $query;
@@ -370,6 +434,29 @@ $source_query            = array(
 $_GET['orderby']         = 'price-desc'; // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Public request fixture.
 $ordered                 = Static_Site_Importer_Woo_Product_Listing_Materializer::page_ordering( $source_query, $block );
 $assert( 'price' === $ordered['orderby'] && 'DESC' === $ordered['order'] && $source_query['post__in'] === $ordered['post__in'] && $source_query['tax_query'] === $ordered['tax_query'], 'Chosen catalog ordering changes order, not category or membership.' );
+// The SQL order each option gives the listing's query, and the one a later query keeps.
+$sorted_by = static function ( array $query_vars ): string {
+	$clauses = array( 'orderby' => trim( ( $query_vars['orderby'] ?? '' ) . ' ' . ( $query_vars['order'] ?? '' ) ) );
+	foreach ( WC()->query->clause_filters as $filter ) {
+		$clauses = WC()->query->$filter( $clauses );
+	}
+	return Static_Site_Importer_Woo_Product_Listing_Materializer::order_clauses( $clauses, new WP_Query( $query_vars ) )['orderby'];
+};
+foreach ( array(
+	'menu_order' => 'menu_order title ASC',
+	'popularity' => 'total_sales DESC',
+	'rating'     => 'average_rating DESC',
+	'date'       => 'date ID DESC',
+	'price'      => 'min_price ASC',
+	'price-desc' => 'max_price DESC',
+	'title-asc'  => 'title ASC',
+	'title-desc' => 'title DESC',
+) as $option => $expected ) {
+	$_GET['orderby'] = $option;
+	$vars            = Static_Site_Importer_Woo_Product_Listing_Materializer::page_ordering( $source_query, $block );
+	$assert( $expected === $sorted_by( $vars ), "Option {$option} sorts the listing by {$expected}, got {$sorted_by( $vars )}." );
+	$assert( 'date DESC' === $sorted_by( array( 'orderby' => 'date', 'order' => 'DESC' ) ), "Option {$option} leaves later queries on the page alone." );
+}
 unset( $_GET['orderby'] );
 $assert( Static_Site_Importer_Woo_Product_Listing_Materializer::page_ordering( $source_query, $block ) === $source_query, 'Hand-picked default keeps source order.' );
 $block->context['query'] = array( 'isProductCollectionBlock' => true );

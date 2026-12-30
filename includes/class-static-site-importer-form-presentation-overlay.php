@@ -178,7 +178,7 @@ class Static_Site_Importer_Form_Presentation_Overlay {
 				'destinations' => array(),
 			);
 			foreach ( $destinations as $destination ) {
-				if ( ! is_array( $destination ) || ! self::has_only_keys( $destination, array( 'role', 'selector', 'checked', 'properties', 'aliases', 'resets', 'priority' ) ) || ( isset( $destination['checked'] ) && ( ! is_string( $destination['checked'] ) || ! self::safe_selector( $destination['checked'], $map['scope'] ) ) ) || ! in_array( $destination['priority'] ?? '', array( '', 'important' ), true ) || ! in_array( $destination['role'] ?? null, array( 'control', 'control_box', 'label', 'required_marker', 'control_container' ), true ) || ! is_string( $destination['selector'] ?? null ) || ! self::safe_selector( $destination['selector'], $map['scope'] ) || ! is_array( $destination['properties'] ?? null ) || ! array_is_list( $destination['properties'] ) || ( empty( $destination['properties'] ) && empty( $destination['resets'] ) ) || count( $destination['properties'] ) > count( self::presentation_property_map() ) || array_diff( $destination['properties'], array_keys( self::presentation_property_map() ) ) || ! self::safe_presentation_aliases( $destination['aliases'] ?? array(), $destination['properties'] ) || ! self::safe_presentation_resets( $destination['resets'] ?? array() ) ) {
+				if ( ! is_array( $destination ) || ! self::has_only_keys( $destination, array( 'role', 'selector', 'checked', 'properties', 'aliases', 'resets', 'priority', 'dropdown' ) ) || ! in_array( $destination['dropdown'] ?? true, array( true ), true ) || ( isset( $destination['checked'] ) && ( ! is_string( $destination['checked'] ) || ! self::safe_selector( $destination['checked'], $map['scope'] ) ) ) || ! in_array( $destination['priority'] ?? '', array( '', 'important' ), true ) || ! in_array( $destination['role'] ?? null, array( 'control', 'control_box', 'label', 'required_marker', 'control_container' ), true ) || ! is_string( $destination['selector'] ?? null ) || ! self::safe_selector( $destination['selector'], $map['scope'] ) || ! is_array( $destination['properties'] ?? null ) || ! array_is_list( $destination['properties'] ) || ( empty( $destination['properties'] ) && empty( $destination['resets'] ) ) || count( $destination['properties'] ) > count( self::presentation_property_map() ) || array_diff( $destination['properties'], array_keys( self::presentation_property_map() ) ) || ! self::safe_presentation_aliases( $destination['aliases'] ?? array(), $destination['properties'] ) || ! self::safe_presentation_resets( $destination['resets'] ?? array() ) ) {
 					return array( 'error' => 'provider presentation target map contains an unsafe destination.' );
 				}
 				$clean['destinations'][] = array_filter( array(
@@ -189,6 +189,7 @@ class Static_Site_Importer_Form_Presentation_Overlay {
 					'aliases'    => empty( $destination['aliases'] ) ? null : $destination['aliases'],
 					'resets'     => empty( $destination['resets'] ) ? null : $destination['resets'],
 					'priority'   => $destination['priority'] ?? null,
+					'dropdown'   => $destination['dropdown'] ?? null,
 				), static fn( $value ): bool => null !== $value );
 			}
 			$seen_presentations[ $target['index'] ] = true;
@@ -291,6 +292,7 @@ class Static_Site_Importer_Form_Presentation_Overlay {
 			'chrome'               => array(),
 			// Base flex growth per control index, which responsive patches inherit.
 			'control_flex_grow'    => array(),
+			'control_flex_item'    => array(),
 			'operations'           => $operations,
 			// Receipt contract: every pass records the context fallback losses once
 			// per context artifact the overlay carries (front end and editor).
@@ -536,20 +538,22 @@ class Static_Site_Importer_Form_Presentation_Overlay {
 		$grow = self::flex_grow( $styles );
 		if ( 'control' === $role && null === $condition ) {
 			$pass['control_flex_grow'][ $index ] = $grow ?? 0.0;
+			// A capped control stops short of its share, so its wrapper keeps its size.
+			$pass['control_flex_item'][ $index ] = isset( $styles['flex'] ) && in_array( $styles['max_width'] ?? 'none', array( 'none', '100%' ), true );
 		}
 		$grow ??= 'control' === $role ? ( $pass['control_flex_grow'][ $index ] ?? 0.0 ) : 0.0;
-		if ( 'control' === $role && isset( $styles['width'] ) && ( $grow > 0 || ( $pass['control_flex_grow'][ $index ] ?? 0.0 ) > 0 ) ) {
+		if ( 'control' === $role && isset( $styles['width'] ) && ( $grow > 0 || ( $pass['control_flex_grow'][ $index ] ?? 0.0 ) > 0 || ! empty( $pass['control_flex_item'][ $index ] ) ) ) {
 			$destinations = self::with_wrapper_item_width( $destinations, (string) $styles['width'] );
 		}
 		self::compile_presentation_destinations( $destinations, $styles, $index, $role, $condition, $pass['declared']['prefix'], $pass['rules'], $pass['operations'], $pass['losses'], $emit_resets, $grow );
 	}
 
 	/**
-	 * A growing control's percentage width is its share of the source row. The
+	 * A flex item control's percentage width is its share of the source row. The
 	 * provider field wrapper is the row's item, so the wrapper takes that
 	 * width and the control fills the wrapper. Against the wrapper, a small
 	 * share (`flex: 1 1 auto; width: 1%`) would collapse the control to its
-	 * padding. Any other width stays on the control, with an auto wrapper.
+	 * padding, and a full one (`width: 100%`) only the wrapper's own content. Any other width stays on the control, with an auto wrapper.
 	 *
 	 * @param array<int,array<string,mixed>> $destinations Control destinations.
 	 * @param string                         $width        Authored width.
@@ -701,9 +705,10 @@ class Static_Site_Importer_Form_Presentation_Overlay {
 					$pass['losses'][] = self::presentation_loss( 'control_container_unsupported', is_int( $index ) ? $index : 0, 'control_container' );
 					continue;
 				}
+				// Together, as in the base pass: a fact one destination leaves to another is no loss.
+				$styles = self::resolve_presentation_cascade( $variant['style_patch'], $variant['provenance'] ?? array(), $variant['precedence'] ?? array() );
+				self::present( $pass, $destinations, $styles, $index, 'control_container', $condition, false );
 				foreach ( $destinations as $destination ) {
-					$styles = self::resolve_presentation_cascade( $variant['style_patch'], $variant['provenance'] ?? array(), $variant['precedence'] ?? array() );
-					self::present( $pass, array( $destination ), $styles, $index, 'control_container', $condition, false );
 					self::control_container_chrome( $pass['declared'], $destination, $variant['style_patch'], $index, $condition, $pass['chrome'], $pass['losses'] );
 				}
 				continue;
@@ -804,6 +809,79 @@ class Static_Site_Importer_Form_Presentation_Overlay {
 				'editor_context_css' => self::artifact( $overlay, 'editor_context_css' ),
 			)
 		);
+	}
+
+	/**
+	 * Lay each painted control frame out in the editor, where the provider's
+	 * field keeps its caption inside the frame.
+	 *
+	 * The front end moves the frame around the rendered control. The editor
+	 * cannot move a block, so the frame becomes a grid with the caption in its
+	 * first row and the control with its decoration in its second. The frame
+	 * itself paints nothing: its `::before` fills the second row and takes the
+	 * frame's paint (Form_Readable_Substitution::with_control_frame_destinations()).
+	 *
+	 * @param array<string,mixed>                                                             $overlay Compiled overlay.
+	 * @param string                                                                          $scope   Provider form scope.
+	 * @param array<int,array{hook:string,control:string,before:int,after:int,height:string}> $frames  Editor frames.
+	 * @return array<string,mixed>
+	 */
+	public static function with_control_frames( array $overlay, string $scope, array $frames ): array {
+		$css = self::artifact( $overlay, 'editor_css' );
+		if ( array() === $frames || '' === $css ) {
+			return $overlay;
+		}
+		$rules = array_slice( explode( "\n", rtrim( $css, "\n" ) ), 1 );
+		foreach ( $frames as $frame ) {
+			$rules = array_merge( $rules, self::control_frame_rules( $scope, $frame['hook'], $frame['control'], $frame['before'], $frame['after'], $frame['height'] ) );
+		}
+		$framed = '/* Static Site Importer ' . self::SURFACES[ self::SURFACE_EDITOR ]['css']['label'] . ': ' . substr( hash( 'sha256', implode( "\n", $rules ) ), 0, 12 ) . " */\n" . implode( "\n", $rules ) . "\n";
+		if ( strlen( $framed ) + strlen( self::artifact( $overlay, 'editor_context_css' ) ) > self::overlay_byte_limit( $framed ) ) {
+			// Without its layout the frame keeps its own source paint, around the caption too.
+			return $overlay;
+		}
+		return self::overlay(
+			array(
+				'css'                => self::artifact( $overlay, 'css' ),
+				'editor_css'         => $framed,
+				'context_css'        => self::artifact( $overlay, 'context_css' ),
+				'editor_context_css' => self::artifact( $overlay, 'editor_context_css' ),
+			)
+		);
+	}
+
+	/**
+	 * The editor rules of one painted control frame.
+	 *
+	 * @return array<int,string>
+	 */
+	private static function control_frame_rules( string $scope, string $hook, string $control, int $before, int $after, string $height ): array {
+		$frame   = self::SURFACES[ self::SURFACE_EDITOR ]['prefix'] . '.' . $scope . '.' . $scope . ' .' . $hook;
+		$columns = str_repeat( 'auto ', $before ) . 'minmax(0,1fr)' . str_repeat( ' auto', $after );
+		$row     = '' === $height ? 'auto' : 'minmax(' . $height . ',auto)';
+		return array(
+			$frame . '{display:grid!important;grid-template-columns:' . $columns . '!important;grid-template-rows:auto ' . $row . '!important;row-gap:0!important;height:auto!important;min-height:0!important;position:relative!important;isolation:isolate!important;border-color:transparent!important;background:none!important}',
+			$frame . '::before{content:"";position:absolute;inset:0;grid-row:2;z-index:-1;box-sizing:border-box;pointer-events:none}',
+			$frame . ' > *{grid-row:2}',
+			// Every block between the frame and the control spans both rows, so
+			// the caption and the control inside the field reach the frame's rows.
+			$frame . ' :has(.' . $control . '){display:grid!important;grid-row:1 / 3!important;grid-template-rows:subgrid!important;grid-template-columns:minmax(0,1fr)!important;row-gap:0!important;align-self:stretch!important}',
+			$frame . ' > :has(.' . $control . '){grid-column:' . ( $before + 1 ) . '!important}',
+			$frame . ' .' . $control . '{grid-row:2;align-self:center}',
+		);
+	}
+
+	/** Whether a rule is one `control_frame_rules()` writes. */
+	private static function safe_control_frame_rule( string $rule ): bool {
+		$hook = '(?<hook>' . self::NODE . '-destination-frame)';
+		if ( 1 !== preg_match( '/^' . preg_quote( self::SURFACES[ self::SURFACE_EDITOR ]['prefix'], '/' ) . '\.(?<scope>' . self::SCOPE . ')\.\k<scope> \.' . $hook . '(?=[ :{])/', $rule, $frame ) ) {
+			return false;
+		}
+		preg_match( '/^[^{]* (?:> )?(?::has\()?\.(' . self::NODE . '(?:-destination-[a-z]+)?)\)?\{/', substr( $rule, strlen( $frame[0] ) ), $control );
+		preg_match( '/grid-template-columns:((?:auto ){0,8})minmax\(0,1fr\)((?: auto){0,8})!important;grid-template-rows:auto (?:auto|minmax\(([0-9.]{1,9}(?:px|rem|em)),auto\))!/', $rule, $tracks );
+		preg_match( '/\{grid-column:([1-9])!important\}$/D', $rule, $column );
+		$before = isset( $column[1] ) ? (int) $column[1] - 1 : substr_count( $tracks[1] ?? '', 'auto' );
+		return in_array( $rule, self::control_frame_rules( $frame['scope'], $frame['hook'], $control[1] ?? '', $before, substr_count( $tracks[2] ?? '', 'auto' ), $tracks[3] ?? '' ), true );
 	}
 
 	/**
@@ -985,7 +1063,8 @@ class Static_Site_Importer_Form_Presentation_Overlay {
 	 * Only simple, per-node boxes prove that two selector lists cannot compete.
 	 * A node's core/button link is its own box too: only that node's wrapper
 	 * holds it, so distinct nodes' links never share an element. A node's
-	 * placeholder belongs to that node's own control in the same way. Labels
+	 * placeholder belongs to that node's own control in the same way, and a choice
+	 * option holds only its own input, whose state it can also show. Labels
 	 * reached as `> label` are unclassed provider markup (the editor RichText or
 	 * a choice option label) under the node that carries the label class, and
 	 * the provider's required marker is likewise an unclassed span.
@@ -1176,8 +1255,8 @@ class Static_Site_Importer_Form_Presentation_Overlay {
 			return false;
 		}
 		$body = substr( $css, strlen( $header[0] ) );
-		// The one admitted url() is a choice proxy's inline SVG glyph image.
-		$unglyphed = preg_replace( '/background-image:' . self::GLYPH_IMAGE . '(?=[;}!])/', 'background-image:none', $body ) ?? $body;
+		// The one admitted url() is an inline SVG glyph: a choice proxy's image or a phone trigger icon's mask.
+		$unglyphed = preg_replace( '/(background|mask)-image:' . self::GLYPH_IMAGE . '(?=[;}!])/', '$1-image:none', $body ) ?? $body;
 		if ( ! str_ends_with( $body, "\n" ) || str_contains( $unglyphed, 'url(' ) || str_contains( $body, '@import' ) ) {
 			return false;
 		}
@@ -1215,6 +1294,9 @@ class Static_Site_Importer_Form_Presentation_Overlay {
 		if ( null !== $body ) {
 			return self::safe_editor_compiled_rule( $body );
 		}
+		if ( self::safe_control_frame_rule( $rule ) ) {
+			return true;
+		}
 		$prefix = self::SURFACES[ self::SURFACE_EDITOR ]['prefix'];
 		if ( ! preg_match( '/^([^{}]+)\{([^{}]+)\}$/D', $rule, $matches ) ) {
 			return false;
@@ -1236,17 +1318,23 @@ class Static_Site_Importer_Form_Presentation_Overlay {
 		if ( self::safe_context_fallback_rule( $rule ) ) {
 			return true;
 		}
-		if ( preg_match( '/^(\.' . self::SCOPE . '(?:\.' . self::SCOPE . ')? \.' . self::NODE . ')::placeholder\{color:revert;opacity:revert\}$/D', $rule ) ) {
+		if ( preg_match( '/^(\.' . self::SCOPE . '(?:\.' . self::SCOPE . ')? \.' . self::NODE . ')::placeholder\{color:revert-layer;opacity:revert-layer\}$/D', $rule ) ) {
 			return true;
 		}
 		// Admit only the scoped label-weight reset, not arbitrary label styling.
 		if ( isset( $grammar['label_reset'] ) && preg_match( $grammar['label_reset'], $rule ) ) {
 			return true;
 		}
+		if ( isset( $grammar['form_body_flow'] ) && preg_match( $grammar['form_body_flow'], $rule ) ) {
+			return true;
+		}
 		// Provider dropdown chrome may only be suppressed within a generated
 		// select hook. Do not admit arbitrary declarations on provider icons.
 		if ( isset( $grammar['dropdown_reset'] ) && preg_match( $grammar['dropdown_reset'], $rule ) ) {
 			return true;
+		}
+		if ( isset( $grammar['phone_country_icon'] ) && preg_match( $grammar['phone_country_icon'], $rule, $icon ) ) {
+			return ! isset( $icon['image'] ) || ( self::safe_presentation_value( $icon['color'] ) && self::safe_glyph_image( $icon['image'] ) );
 		}
 		$body = self::unwrap_condition( $rule );
 		if ( null !== $body ) {
@@ -1267,11 +1355,13 @@ class Static_Site_Importer_Form_Presentation_Overlay {
 		}
 		$unguarded_selector = preg_replace( '/:not\(:has\(\.' . self::NODE . '(?:-destination-[a-z][a-z0-9-]{0,31})?:not\((?::not\([^()]*\))+\)\)\)/', '', $matches[1] );
 		$unguarded_selector = str_replace( array( ':not([style*="font"]):not(.has-custom-font-size):not([class*="-font-size"])', ':not([style*="padding"])', ':not([style*="letter-spacing"])', ':not([style*="text-transform"])', ':not([style*="radius"])', self::TEXT_COLOR_GUARD ), '', $unguarded_selector );
+		// A painted control frame draws on the row of its own `::before` in the editor.
+		$unguarded_selector = preg_replace( '/(-destination-frame)::before$/D', '$1', $unguarded_selector );
 		if ( ! preg_match( '/^' . $scope_selector . '$/D', $unguarded_selector ) && ! $native_safe ) {
 			return false;
 		}
 		$layout_allowed       = array( 'display', 'float', 'width', 'height', 'grid-template-columns', 'grid-template-rows', 'gap', 'row-gap', 'column-gap', 'flex-direction', 'flex-wrap', 'align-items', 'align-content', 'justify-content', 'align-self', 'justify-self', 'order', 'flex', 'flex-grow', 'flex-shrink', 'flex-basis', 'grid-column', 'grid-row', 'grid-area', 'margin-block-start', 'margin-block-end', 'margin-inline-start', 'margin-inline-end', 'position', 'z-index', 'pointer-events', ...array_values( self::box_property_map() ) );
-		$presentation_allowed = array_merge( array_values( self::presentation_property_map() ), array( 'color', 'flex', 'font' ) );
+		$presentation_allowed = array_merge( array_values( self::presentation_property_map() ), array( 'color', 'flex', 'font', 'box-shadow', 'outline' ) );
 		foreach ( explode( ';', $matches[2] ) as $declaration ) {
 			$declaration = preg_replace( '/!important$/D', '', $declaration ) ?? $declaration;
 			if ( 'transform:none' === $declaration || 'word-break:normal' === $declaration ) {
@@ -1334,8 +1424,8 @@ class Static_Site_Importer_Form_Presentation_Overlay {
 		if ( str_ends_with( $selector, ' select' ) ) {
 			return self::safe_selector( substr( $selector, 0, -strlen( ' select' ) ), $scope );
 		}
-		// A choice option while its own input is checked.
-		if ( preg_match( '/^' . preg_quote( $scope, '/' ) . ' \.' . self::NODE . ':has\(> input:checked\)$/D', $selector ) ) {
+		// A choice option while its own input is checked or focused, that checked input, or the mark drawn on it.
+		if ( preg_match( '/^' . preg_quote( $scope, '/' ) . ' \.' . self::NODE . '(?::has\(> input:(?:checked|focus-visible)\)| > input:(?:checked|:before))$/D', $selector ) ) {
 			return true;
 		}
 		// A checkbox input drawn as its source's visual proxy, while checked.
@@ -1346,7 +1436,7 @@ class Static_Site_Importer_Form_Presentation_Overlay {
 		if ( preg_match( '/ > input\.[a-z][a-z0-9_-]{0,79}:checked$/D', $selector ) ) {
 			return self::safe_selector( substr( $selector, 0, -strlen( ':checked' ) ), $scope );
 		}
-		if ( preg_match( '/^' . preg_quote( $scope, '/' ) . ' \.' . self::NODE . '::placeholder$/D', $selector ) ) {
+		if ( preg_match( '/^' . preg_quote( $scope, '/' ) . ' \.' . self::NODE . '(?:::placeholder|-destination-frame::before)$/D', $selector ) ) {
 			return true;
 		}
 		// A label node hook inside the field row the front-end runtime rebuilds.
@@ -1400,6 +1490,12 @@ class Static_Site_Importer_Form_Presentation_Overlay {
 			$condition['query'] = (string) preg_replace( array( '/\s+/', '/\( /', '/ \)/', '/ ?, ?/' ), array( ' ', '(', ')', ',' ), trim( $condition['query'] ) );
 		}
 		return $condition;
+	}
+
+	/** Whether a variant's patch reaches the overlay, or its condition drops it. */
+	public static function emits_condition( mixed $condition ): bool {
+		$condition = self::canonical_condition( $condition );
+		return null === $condition || self::is_media_all( $condition ) || self::safe_condition( $condition );
 	}
 
 	private static function safe_condition( mixed $condition ): bool {
@@ -1676,7 +1772,7 @@ class Static_Site_Importer_Form_Presentation_Overlay {
 	 * @param array<string,array<string,mixed>> $precedence Responsive cascade ranks.
 	 * @return array<string,string>
 	 */
-	private static function resolve_presentation_cascade( array $styles, array $provenance, array $precedence = array() ): array {
+	public static function resolve_presentation_cascade( array $styles, array $provenance, array $precedence = array() ): array {
 		$ranks = array();
 		foreach ( $provenance as $fact ) {
 			$selector = $fact['selector'] ?? '';
@@ -1742,6 +1838,9 @@ class Static_Site_Importer_Form_Presentation_Overlay {
 		$map          = self::presentation_property_map();
 		$declarations = array();
 		foreach ( $styles as $key => $value ) {
+			if ( 'background_image' === $key ) {
+				$value = self::inline_svg_image( $value );
+			}
 			if ( ! isset( $map[ $key ] ) || ! ( self::safe_presentation_value( $value ) || ( 'background_image' === $key && self::safe_glyph_image( $value ) ) ) ) {
 				$losses[] = self::presentation_loss( 'unsafe_presentation_value', $index, $role );
 				continue;
@@ -1810,6 +1909,17 @@ class Static_Site_Importer_Form_Presentation_Overlay {
 						$emit_styles['display'] = $blockified;
 					}
 				}
+			}
+			// The control's display lays out its own label and icon. The provider
+			// box around a select holds one child instead, which a flex or grid
+			// box would shrink to the longest option: keep the outer type only.
+			if ( isset( $emit_styles['display'] ) && in_array( $destination['selector'] . ' select', array_column( $destinations, 'selector' ), true ) ) {
+				$emit_styles['display'] = array(
+					'flex'        => 'block',
+					'grid'        => 'block',
+					'inline-flex' => 'inline-block',
+					'inline-grid' => 'inline-block',
+				)[ $emit_styles['display'] ] ?? $emit_styles['display'];
 			}
 			// A `revert` fact asks for the browser default (Blocks Engine states a
 			// native button's unstated border this way). When this rule's own
@@ -1910,11 +2020,14 @@ class Static_Site_Importer_Form_Presentation_Overlay {
 				$rules[] = null === $condition || $state ? $rule : self::conditional_rule( $condition, $rule );
 			}
 			$operations[] = self::presentation_operation( $index, $role, $destination['selector'], null !== $condition && ! $state );
-			// A select restored to its native appearance draws its own chevron;
-			// the provider's decorative chevron inside the same hook then hides.
+			// A select that draws its own arrow, native or painted, replaces the
+			// provider's decorative chevron inside the same hook. The editor's
+			// toggle is not a select, so only a painted arrow shows there.
 			$dropdown_reset = self::grammar()['dropdown_icon_rule'] ?? '';
-			if ( '' !== $dropdown_reset && str_ends_with( $destination['selector'], ' select' ) && preg_grep( '/^appearance:auto(?:!important)?$/', $declarations ) ) {
-				$icon    = self::surface_selector( $prefix, self::authoritative_presentation_selector( substr( $destination['selector'], 0, -strlen( ' select' ) ) ) ) . $dropdown_reset;
+			$is_select      = str_ends_with( $destination['selector'], ' select' );
+			if ( '' !== $dropdown_reset && ( ( $is_select && preg_grep( '/^appearance:auto(?:!important)?$/', $declarations ) ) || ( isset( $destination['dropdown'] ) && self::paints_own_arrow( $source_declarations ) ) ) ) {
+				$hook    = $is_select ? substr( $destination['selector'], 0, -strlen( ' select' ) ) : $destination['selector'];
+				$icon    = self::surface_selector( $prefix, self::authoritative_presentation_selector( $hook ) ) . $dropdown_reset;
 				$rules[] = null === $condition || $state ? $icon : self::conditional_rule( $condition, $icon );
 			}
 		}
@@ -1943,6 +2056,20 @@ class Static_Site_Importer_Form_Presentation_Overlay {
 		if ( array_diff( array_keys( $styles ), $represented, self::positioned_control_only_presentation_property_keys() ) ) {
 			$losses[] = self::presentation_loss( 'provider_structure_mismatch', $index, $role );
 		}
+	}
+
+	/**
+	 * Whether a select hides its native arrow and paints an image once in its place.
+	 *
+	 * An image that repeats fills the box, so it is no arrow.
+	 *
+	 * @param array<int,string> $declarations Emitted source declarations.
+	 */
+	private static function paints_own_arrow( array $declarations ): bool {
+		$paint = implode( ';', array_filter( $declarations, static fn( string $declaration ): bool => str_starts_with( $declaration, 'background' ) ) );
+		return in_array( 'appearance:none', $declarations, true )
+			&& 1 === preg_match( '/(?:url|gradient)\(/i', $paint )
+			&& str_contains( $paint, 'no-repeat' );
 	}
 
 	/** The blockified inner display type a submit link takes from its source button. */
@@ -1982,19 +2109,20 @@ class Static_Site_Importer_Form_Presentation_Overlay {
 
 	private static function safe_presentation_resets( mixed $resets ): bool {
 		if ( array(
-			'color'   => 'revert',
-			'opacity' => 'revert',
+			'color'   => 'revert-layer',
+			'opacity' => 'revert-layer',
 		) === $resets ) {
 			return true;
 		}
-		if ( ! is_array( $resets ) || ! self::has_only_keys( $resets, array( 'flex', 'min-width', 'max-width', 'min-height', 'padding', 'border', 'background', 'text-indent', 'font-family', 'font-size', 'font-weight', 'font', 'margin', 'margin-block', 'margin-top', 'margin-right', 'margin-bottom', 'margin-left', 'margin-block-start', 'margin-block-end', 'margin-inline-start', 'margin-inline-end', 'line-height', 'gap', 'display', 'flex-direction', 'align-items', 'align-self', 'order', 'width', 'height', 'appearance', 'transform', 'word-break', 'color', 'letter-spacing', 'text-transform', ...array_keys( self::RELEASE_RESETS ), ...( self::grammar()['reset_properties'] ?? array() ) ) ) ) {
+		if ( ! is_array( $resets ) || ! self::has_only_keys( $resets, array( 'flex', 'min-width', 'max-width', 'min-height', 'padding', 'border', 'background', 'text-indent', 'font-family', 'font-size', 'font-weight', 'font', 'margin', 'margin-block', 'margin-top', 'margin-right', 'margin-bottom', 'margin-left', 'margin-block-start', 'margin-block-end', 'margin-inline-start', 'margin-inline-end', 'line-height', 'gap', 'display', 'flex-direction', 'align-items', 'align-self', 'order', 'width', 'height', 'appearance', 'transform', 'word-break', 'color', 'letter-spacing', 'text-transform', 'box-shadow', 'outline', ...array_keys( self::RELEASE_RESETS ), ...( self::grammar()['reset_properties'] ?? array() ) ) ) ) {
 			return false;
 		}
 		foreach ( $resets as $property => $value ) {
 			// A transform or word-break reset may only release the provider's own
 			// default, and a colour reset may only defer to the parent's paint.
-			// Tracking, case and corners may also revert to the control default.
-			if ( ! is_string( $property ) || ! self::safe_presentation_value( $value ) || ( isset( self::RELEASE_RESETS[ $property ] ) && self::RELEASE_RESETS[ $property ] !== $value && ( 'border-radius' !== $property || 'revert' !== $value ) ) || ( in_array( $property, array( 'letter-spacing', 'text-transform' ), true ) && 'revert' !== $value ) || ( 'transform' === $property && 'none' !== $value ) || ( 'word-break' === $property && 'normal' !== $value ) || ( 'color' === $property && 'inherit' !== $value ) ) {
+			// Tracking, case and corners may also revert to the control default;
+			// tracking and case may defer to the parent's text.
+			if ( ! is_string( $property ) || ! self::safe_presentation_value( $value ) || ( isset( self::RELEASE_RESETS[ $property ] ) && self::RELEASE_RESETS[ $property ] !== $value && ( 'border-radius' !== $property || 'revert' !== $value ) ) || ( in_array( $property, array( 'letter-spacing', 'text-transform' ), true ) && ! in_array( $value, array( 'revert', 'inherit' ), true ) ) || ( 'transform' === $property && 'none' !== $value ) || ( 'word-break' === $property && 'normal' !== $value ) || ( 'color' === $property && 'inherit' !== $value ) ) {
 				return false;
 			}
 		}
@@ -2024,6 +2152,24 @@ class Static_Site_Importer_Form_Presentation_Overlay {
 			return false;
 		}
 		return ! class_exists( '\\Automattic\\BlocksEngine\\PhpTransformer\\HtmlToBlocks\\Support\\SourceDom' ) || \Automattic\BlocksEngine\PhpTransformer\HtmlToBlocks\Support\SourceDom::isSafeInlineSvgMarkup( $markup );
+	}
+
+	/**
+	 * An authored inline SVG background, such as a select's arrow, in the one
+	 * encoding safe_glyph_image() admits. Sources write the same document as
+	 * base64, percent-encoded or plain text. Any other value is returned as is.
+	 */
+	private static function inline_svg_image( mixed $value ): mixed {
+		if ( ! is_string( $value ) || ! preg_match( '/^url\(\s*(["\']?)data:image\/svg\+xml((?:;[a-z0-9=_-]+)*),(.*)\1\s*\)$/Dis', trim( $value ), $matches ) ) {
+			return $value;
+		}
+		$markup = preg_match( '/;base64$/i', $matches[2] ) ? base64_decode( rawurldecode( $matches[3] ), true ) : rawurldecode( $matches[3] ); // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_decode -- Decodes an authored image, which safe_glyph_image() then validates.
+		if ( ! is_string( $markup ) ) {
+			return $value;
+		}
+		$markup = preg_replace( '/^<svg\b([^>]*?)\sxmlns=(["\'])http:\/\/www\.w3\.org\/2000\/svg\2/', '<svg xmlns="http://www.w3.org/2000/svg"$1', trim( $markup ) ) ?? $markup;
+		$image  = self::glyph_image( $markup );
+		return self::safe_glyph_image( $image ) ? $image : $value;
 	}
 
 	/** The SVG glyph image a choice proxy's checkmark compiles to, for a validated standalone document. */

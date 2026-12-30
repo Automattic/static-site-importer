@@ -34,8 +34,63 @@ $form = '<form action="" method="post"><fieldset class="fs"><legend>Pick one</le
 	. '<label class="selected"><input type="radio" name="pick" value="a" checked><span>Option A</span></label>'
 	. '<label><input type="radio" name="pick" value="b"><span>Option B</span></label>'
 	. '</div></fieldset><label>Your name<input type="text" name="n" required></label><button type="submit">Send</button></form>';
+// `checkboxes`: checkbox groups whose options each sit in their own wrapper, which sets
+// the option font. Two hide the input and draw the label as a chip (a grid and a
+// wrapping row); the third draws its box on a sibling of the hidden input.
+if ( 'checkboxes' === ( $argv[1] ?? '' ) ) {
+	$css    = 'body{margin:0;font-family:Arial,sans-serif;font-size:16px;line-height:1.5}button{font:inherit}fieldset{border:0;margin:0;padding:0}'
+		. '.grid{display:grid;grid-template-columns:repeat(3,1fr);gap:12px}.row{display:flex;flex-wrap:wrap;row-gap:12px;column-gap:8px}.list{display:flex;flex-direction:column;gap:8px}'
+		. '.choice{font-family:Georgia,serif;font-size:14px;color:#624c40}'
+		. '.choice input{position:absolute;width:1px;height:1px;margin:-1px;padding:0;border:0;overflow:hidden;clip:rect(1px,1px,1px,1px);clip-path:inset(50%)}'
+		. '.chip{display:flex;box-sizing:border-box;width:100%;align-items:center;justify-content:center;padding:8px 12px;border:1px solid #a9825b;border-radius:100px;background-color:#e8dcc8}'
+		. '.plain{display:flex;align-items:center}.box{box-sizing:content-box;flex-shrink:0;width:14px;height:14px;margin-inline-end:12px;border:1px solid #a9825b}';
+	$group  = static function ( string $layout, string $label_class, string $box, array $options ): string {
+		$html = '<fieldset aria-label="' . ucfirst( $layout ) . ' choices"><div class="' . $layout . '">';
+		foreach ( $options as $option ) {
+			$html .= '<div class="choice"><label class="' . $label_class . '"><input type="checkbox" name="' . $layout . '[]" value="' . $option . '">' . $box . '<span>' . $option . '</span></label></div>';
+		}
+		return $html . '</div></fieldset>';
+	};
+	$form   = '<form action="" method="post">'
+		. $group( 'grid', 'chip', '', array( 'Monday 10h', 'Monday 14h', 'Tuesday 10h', 'Tuesday 14h' ) )
+		. $group( 'row', 'chip', '', array( 'Morning', 'Early afternoon', 'Late evening' ) )
+		. $group( 'list', 'plain', '<span class="box"></span>', array( 'Drawing', 'Painting' ) )
+		. '<label>Your name<input type="text" name="n" required></label><button type="submit">Send</button></form>';
+}
+// `rows`: radio groups the source sets side by side without a frame of their
+// own (#4569), in every way a row can come about, and three it does not.
+if ( 'rows' === ( $argv[1] ?? '' ) ) {
+	$css   = 'body{margin:0;font-family:Arial,sans-serif;font-size:16px;line-height:1.5}fieldset:not(.bare){border:0;margin:0 0 20px;padding:0}'
+		. '.halves label{display:inline-block;width:50%}.inline-flex label{display:inline-flex;align-items:center;gap:8px;margin-right:24px}.inline-block label{display:inline-block}'
+		. '.flex-fieldset{display:flex;gap:20px}.flex{display:flex;gap:20px}.wrap{display:flex;flex-wrap:wrap;gap:8px 20px}.grid{display:grid;grid-template-columns:1fr 1fr}'
+		. '.narrow-column{display:flex;gap:20px}.wide-row label{margin-right:9px}.block label{display:block}.column{display:flex;flex-direction:column;gap:6px}'
+		. '@media (max-width:600px){.narrow-column{flex-direction:column}.narrow-label label{display:block}}.wide-halves label{display:inline-block}@media (min-width:700px){.wide-halves label{width:50%}.wide-grid{display:grid;grid-template-columns:1fr 1fr}}.wide-grid label{display:block}.set-inline label{display:inline}.three{display:flex;flex-wrap:wrap;gap:8px}.three label{min-width:150px}'
+		. '@media only screen and (max-width:5000px){.only-screen label{display:block}}@media screen{.screen label{display:block}.screen-inline label{display:inline-block}}@supports (display:grid){.supports label{display:block}}@media only screen{.screen-grid{display:grid}}'
+		. '.screen-column{display:flex}.screen-track{display:grid;grid-template-columns:1fr 1fr}.screen-full label{display:inline-block}@media screen{.screen-column{flex-direction:column}.screen-track{grid-template-columns:1fr}.screen-full label{width:100%}}';
+	$form  = '<form action="" method="post">';
+	$radio = static fn( string $name ): string => '<label><input type="radio" name="' . $name . '" value="room" checked> A room</label><label><input type="radio" name="' . $name . '" value="table"> A table</label>';
+	foreach ( array( 'inline-flex', 'inline-block', 'plain', 'flex-fieldset', 'wide-row', 'narrow-label', 'block' ) as $name ) {
+		$form .= '<fieldset class="' . $name . '"><legend>What?</legend>' . $radio( $name ) . '</fieldset>';
+	}
+	foreach ( array( 'flex', 'wrap', 'grid', 'narrow-column', 'wide-grid', 'column' ) as $name ) {
+		$form .= '<fieldset><legend>What?</legend><div class="' . $name . '">' . $radio( $name ) . '</div></fieldset>';
+	}
+	// No layout of any kind, white space between the choices, two halves at every width or only a wide one, a third choice that wraps.
+	$form .= '<fieldset class="bare"><legend>What?</legend>' . $radio( 'bare' ) . '</fieldset>'
+		. '<fieldset><legend>What?</legend>' . str_replace( '</label><label>', "</label>\n<label>", $radio( 'spaced' ) ) . '</fieldset>'
+		. '<fieldset class="set-inline"><legend>What?</legend>' . $radio( 'set-inline' ) . '</fieldset>'
+		. '<fieldset class="halves"><legend>What?</legend>' . $radio( 'halves' ) . '</fieldset>'
+		. '<fieldset class="wide-halves"><legend>What?</legend>' . $radio( 'wide-halves' ) . '</fieldset>'
+		. '<fieldset><legend>What?</legend><div class="three">' . $radio( 'three' ) . '<label><input type="radio" name="three" value="hall"> A hall</label></div></fieldset>';
+	// A condition the importer cannot state: the choices stack rather than share a line the source breaks.
+	foreach ( array( 'only-screen', 'screen', 'supports', 'screen-grid', 'screen-inline', 'screen-column', 'screen-track', 'screen-full' ) as $name ) {
+		$form .= '<fieldset><legend>What?</legend><div class="' . $name . '">' . $radio( $name ) . '</div></fieldset>';
+	}
+	$form .= '<fieldset><legend>What?</legend><div><label><input type="radio" name="own" value="room"> A room</label></div><div><label><input type="radio" name="own" value="table"> A table</label></div></fieldset>'
+		. '<label>Your name<input type="text" name="n" required></label><button type="submit">Send</button></form>';
+}
 // The form sits in a 576px column, as on the page the issue measured.
-$wrap   = '<div style="width:576px">';
+$wrap   = 'rows' === ( $argv[1] ?? '' ) ? '<div style="max-width:576px">' : '<div style="width:576px">';
 $source = '<style>' . $css . '</style><main>' . $wrap . $form . '</div></main>';
 
 $compiled = ( new Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler() )->compile( array( 'entrypoint' => 'index.html', 'files' => array( 'index.html' => $source ) ) )->toArray();

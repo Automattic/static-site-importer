@@ -75,6 +75,35 @@ test('imported Jetpack control frames paint inputs and phone shells, not label-c
   } finally { await browser.close(); }
 });
 
+test('a painted frame with an option list boxes its control and icon below the caption on both surfaces', async () => {
+  const fixture = JSON.parse(execFileSync('php', ['tests/smoke-form-listbox-control-frame.php', '--browser-fixture'], { encoding: 'utf8' }));
+  const browser = await chromium.launch();
+  try {
+    const page = await browser.newPage();
+    const measure = () => page.evaluate(() => {
+      const rect = selector => { const r = document.querySelector(selector).getBoundingClientRect(); return { top: r.top, bottom: r.bottom, left: r.left, right: r.right, height: r.height }; };
+      const frame = document.querySelector('.pill');
+      const row = getComputedStyle(frame, '::before');
+      return { caption: rect('label'), frame: rect('.pill'), control: rect('.entry input'), icon: rect('.trail'), list: rect('.choices'), paint: getComputedStyle(frame).backgroundColor, rowHeight: parseFloat(row.height), rowPaint: row.backgroundColor };
+    });
+    await page.setContent(`<style>${fixture.source}${fixture.css}</style>${fixture.front}`);
+    const front = await measure();
+    assert.ok(front.caption.bottom <= front.frame.top, 'front-end caption sits above the painted box');
+    assert.equal(front.paint, 'rgb(250, 250, 240)');
+    await page.setContent(`<style>${fixture.source}${fixture.editorCss}</style><div class="editor-styles-wrapper">${fixture.editor}</div>`);
+    const editor = await measure();
+    assert.equal(editor.paint, 'rgba(0, 0, 0, 0)', 'the editor frame does not paint behind the caption');
+    assert.equal(editor.rowPaint, 'rgb(250, 250, 240)', 'the editor paints the control row');
+    const paintedTop = editor.frame.bottom - 1 - editor.rowHeight;
+    assert.ok(editor.caption.bottom <= paintedTop, 'editor caption sits above the painted row');
+    for (const [name, surface, top] of [['front end', front, front.frame.top], ['editor', editor, paintedTop]]) {
+      assert.ok(surface.control.top >= top && surface.control.bottom <= surface.frame.bottom, `${name} box holds the control`);
+      assert.ok(surface.icon.left >= surface.control.right && surface.icon.right <= surface.frame.right && surface.icon.top >= top, `${name} box holds the icon beside the control`);
+      assert.equal(surface.list.height, 0, `${name} option list stays hidden`);
+    }
+  } finally { await browser.close(); }
+});
+
 test('imported product image links fill source aspect-ratio boxes without affecting native Woo images', async () => {
   const fixture = JSON.parse(execFileSync('php', ['tests/smoke-woo-product-grid-template.php', '--image-browser-fixture'], { encoding: 'utf8' }));
   const browser = await chromium.launch();

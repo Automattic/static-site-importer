@@ -278,6 +278,11 @@ function get_posts( array $args ): array {
 	}
 	return $matches ?? array();
 }
+if ( ! function_exists( 'get_queried_object_id' ) ) {
+	function get_queried_object_id(): int {
+		return 0;
+	}
+}
 function get_page_by_path( string $slug, $output, string|array $type ) {
 	foreach ( $GLOBALS['ssi_plan_posts'] as $id => $post ) {
 		if ( $post['post_name'] === $slug && in_array( $post['post_type'], (array) $type, true ) ) {

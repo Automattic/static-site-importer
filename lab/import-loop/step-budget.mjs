@@ -4,7 +4,7 @@
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { setTimeout as sleep } from 'node:timers/promises';
+import { stopProcessGroup } from './process-group.mjs';
 import { siteCapture } from './site-capture.mjs';
 
 // <capture> is a capture directory, or the source URL whose kept capture it is.
@@ -90,10 +90,6 @@ try {
     child.once('error', reject);
     child.once('exit', (code) => resolve(code ?? 1));
   });
-  const killGroup = (signal) => {
-    if (!child.pid) return;
-    try { process.kill(-child.pid, signal); } catch (error) { if (error.code !== 'ESRCH') throw error; }
-  };
   let stop;
   const stopped = new Promise((resolve) => { stop = resolve; });
   const onSignal = () => stop('cancelled');
@@ -108,10 +104,7 @@ try {
   }
   const elapsed = (performance.now() - start) / 1000;
   if (typeof status === 'string') {
-    killGroup('SIGTERM');
-    // Also stop grandchildren if the shell exits before its workers.
-    await sleep(1000);
-    killGroup('SIGKILL');
+    await stopProcessGroup(child.pid);
     await finished;
     if (status === 'timed_out') {
       // Settle normally so Homeboy does not apply its failure retry. Only
@@ -125,7 +118,7 @@ try {
     process.exitCode = status;
   } else {
     const result = JSON.parse(fs.readFileSync(output));
-    const measuredRoutes = phase === 'capture' ? routeCount(capture) : routes;
+    const measuredRoutes = phase === 'capture' ? routeCount(result.capture || capture) : routes;
     const measured = phase === 'capture' ? !result.reused : result.imported;
     const timing = { elapsed_seconds: elapsed, budget_seconds: budgetMs / 1000, budget_basis: budgetBasis, routes: measuredRoutes, seconds_per_route: measured && measuredRoutes ? elapsed / measuredRoutes : null };
     fs.writeFileSync(timingFile, JSON.stringify({ ...timing, instance }) + '\n');

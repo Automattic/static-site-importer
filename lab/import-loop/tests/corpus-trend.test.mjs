@@ -21,12 +21,14 @@ test('structure.php counts groups, single-child groups and depth through WordPre
   assert.deepEqual(out, { groups: 6, single_child_groups: 4, max_depth: 5, documents: 4 });
 });
 
-test('theme CSS per route counts theme files and non-core inline styles only', async () => {
+test('theme CSS per route counts theme files and the inline styles no plugin or core file explains', async () => {
   const url = 'http://127.0.0.1:9/';
   const html = (extra) => `<link rel='stylesheet' id='theme-css' href='http://127.0.0.1:9/wp-content/themes/t/style.css?ver=1' media='all' />
 <link rel="stylesheet" href="/wp-includes/css/dist/block-library/style.min.css" />
-<style id="global-styles-inline-css">body{color:red}</style><style id="t-inline-css">${extra}</style>`;
-  assert.equal(pageSheets(html(''), url).length, 4);
+<style id="global-styles-inline-css">body{color:red}</style><style id="shop-inline-css">.shop{}
+/*# sourceURL=http://127.0.0.1:9/wp-content/plugins/shop/shop.css */
+</style><style id="t-inline-css">${extra}</style>`;
+  assert.equal(pageSheets(html(''), url).length, 5);
   const pages = { '/': html('.a{}'), '/about/': html('.about{color:blue}') };
   const files = { '/wp-content/themes/t/style.css': 'x'.repeat(100), '/wp-includes/css/dist/block-library/style.min.css': 'y'.repeat(5000) };
   const get = async (href) => { const p = new URL(href).pathname; return pages[p] ?? files[p] ?? null; };

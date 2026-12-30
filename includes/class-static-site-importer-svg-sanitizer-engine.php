@@ -21,16 +21,24 @@ if ( ! defined( 'ABSPATH' ) ) {
 final class Static_Site_Importer_Svg_Sanitizer_Engine extends \enshrined\svgSanitize\Sanitizer {
 
 	/**
-	 * Also keep SMIL `from` and `to`.
+	 * Also keep SMIL `from` and `to`, and the `feDropShadow` filter effect.
 	 *
 	 * The library already keeps `values` and `by`, which carry the same
 	 * animation values, and guards all four the same way: it removes any
 	 * `attributeName` that targets a link and any value with a script scheme.
 	 * Without `from`/`to` an animated spinner loses its motion.
+	 *
+	 * The library keeps every other effect a drop shadow is made of (`feFlood`,
+	 * `feOffset`, `feGaussianBlur`, `feMerge`) and already allows the attributes
+	 * `feDropShadow` shares with them, checked like any other attribute. The
+	 * element takes no reference, so it can neither fetch nor run anything.
+	 * Without it the filter is left empty, and a shape with an empty filter is
+	 * not painted. `feImage`, which fetches, stays out.
 	 */
 	public function __construct() {
 		parent::__construct();
 		$this->allowedAttrs = array_values( array_unique( array_merge( $this->allowedAttrs, array( 'from', 'to' ) ) ) );
+		$this->allowedTags  = array_values( array_unique( array_merge( $this->allowedTags, array( 'fedropshadow' ) ) ) );
 	}
 
 	/** Set up the document without dropping or adding whitespace. */

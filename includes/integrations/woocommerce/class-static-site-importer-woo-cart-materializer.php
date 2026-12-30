@@ -37,6 +37,14 @@ final class Static_Site_Importer_Woo_Cart_Materializer {
 		'validator'         => array( 'Static_Site_Importer_Commerce_Manifest_Validator', 'validate_carts_manifest' ),
 	);
 
+	/** The blocks a captured empty cart message is made of. */
+	private const MESSAGE_BLOCKS = array( 'group', 'heading', 'paragraph' );
+
+	private const EMPTY_CART_STYLE = 'static-site-importer-empty-cart';
+
+	/** Matches once the cart has loaded empty: the filled cart is then absent. */
+	private const EMPTY_CART_CSS = '.wp-block-woocommerce-cart:not(.is-loading):has(>.wp-block-woocommerce-empty-cart-block):not(:has(>.wp-block-woocommerce-filled-cart-block)){container-type:normal}';
+
 	public static function adapter(): array {
 		return self::commerce_view_adapter( self::SPEC );
 	}
@@ -155,7 +163,94 @@ final class Static_Site_Importer_Woo_Cart_Materializer {
 	}
 
 	public static function binding_block_markup( array $entity, array $result ): string {
-		return self::commerce_view_block_markup( self::SPEC, $entity, $result );
+		$markup = self::commerce_view_block_markup( self::SPEC, $entity, $result );
+		$empty  = '' === $markup ? '' : self::captured_empty_message( $entity );
+		return '' === $empty ? $markup : self::cart_with_empty_message( $empty );
+	}
+
+	/**
+	 * The source blocks a cart page captured empty shows in place of its lines,
+	 * or an empty string for any other cart view.
+	 *
+	 * The producer binds two kinds of cart view. A filled one holds totals and
+	 * a checkout control; an empty one is the text saying the cart is empty. So
+	 * an anchor made only of text blocks, which may link back to the shop, is
+	 * that message, while anything else is provider state and is not repeated.
+	 */
+	private static function captured_empty_message( array $entity ): string {
+		$markup = trim( (string) ( $entity['bindings'][0]['search_block_markup'] ?? '' ) );
+		if ( 1 !== count( $entity['bindings'] ?? array() ) || ! preg_match_all( '/<!--\s+wp:([a-z0-9\/-]+)/', $markup, $blocks ) ) {
+			return '';
+		}
+		$text = trim( html_entity_decode( (string) preg_replace( '/<[^>]*>/', '', (string) preg_replace( array( '/<!--.*?-->/s', '/<a\b.*?<\/a>/is' ), '', $markup ) ), ENT_QUOTES | ENT_HTML5, 'UTF-8' ) );
+		return array() === array_diff( $blocks[1], self::MESSAGE_BLOCKS )
+			&& '' !== $text
+			&& ! preg_match( '/\d/', $text )
+			&& ! preg_match( '/<(?:button|form|input|select|textarea|script|iframe)\b/i', $markup ) ? $markup : '';
+	}
+
+	/**
+	 * Let the margins around a source's empty cart message collapse.
+	 *
+	 * WooCommerce makes the cart a size container for its two column layout,
+	 * and a container keeps its children's margins inside. A source message
+	 * sits in plain flow, where its last margin collapses with the next
+	 * element's, so the container pushes everything after it down. The empty
+	 * cart has no column layout to size. The filled cart keeps the container.
+	 */
+	public static function release_empty_message_margins( string $html, array $block ): string {
+		if ( self::holds_only_a_message( $block ) && ! wp_style_is( self::EMPTY_CART_STYLE, 'enqueued' ) ) {
+			wp_register_style( self::EMPTY_CART_STYLE, false, array(), '1' );
+			wp_enqueue_style( self::EMPTY_CART_STYLE );
+			wp_add_inline_style( self::EMPTY_CART_STYLE, self::EMPTY_CART_CSS );
+		}
+		return $html;
+	}
+
+	/** Whether the cart's Empty Cart block holds a source message, not WooCommerce's own empty cart design. */
+	private static function holds_only_a_message( array $cart ): bool {
+		foreach ( $cart['innerBlocks'] ?? array() as $inner ) {
+			if ( 'woocommerce/empty-cart-block' !== ( $inner['blockName'] ?? '' ) ) {
+				continue;
+			}
+			$names   = array();
+			$collect = static function ( array $blocks ) use ( &$collect, &$names ): void {
+				foreach ( $blocks as $block ) {
+					if ( isset( $block['blockName'] ) ) {
+						$names[] = preg_replace( '~^core/~', '', $block['blockName'] );
+					}
+					$collect( $block['innerBlocks'] ?? array() );
+				}
+			};
+			$collect( $inner['innerBlocks'] ?? array() );
+			return array() !== $names && array() === array_diff( $names, self::MESSAGE_BLOCKS );
+		}
+		return false;
+	}
+
+	/**
+	 * WooCommerce's current default cart with the source's own message in its
+	 * Empty Cart block. A bare cart block is expanded at render time with an
+	 * Empty Cart block that has nothing in it, so the message has to be saved.
+	 */
+	private static function cart_with_empty_message( string $message ): string {
+		$block   = static fn( string $name, string $inner = '' ): string => '<!-- wp:woocommerce/' . $name . ' --><div class="wp-block-woocommerce-' . $name . '">' . $inner . '</div><!-- /wp:woocommerce/' . $name . ' -->';
+		$summary = '';
+		foreach ( array( 'heading', 'coupon-form', 'subtotal', 'fee', 'discount', 'shipping', 'taxes' ) as $row ) {
+			$summary .= $block( 'cart-order-summary-' . $row . '-block' );
+		}
+		$filled = $block( 'cart-items-block', $block( 'cart-line-items-block' ) )
+			. $block(
+				'cart-totals-block',
+				$block( 'cart-order-summary-block', $summary )
+					. $block( 'cart-express-payment-block' )
+					. $block( 'proceed-to-checkout-block' )
+					. $block( 'cart-accepted-payment-methods-block' )
+			);
+		return '<!-- wp:woocommerce/cart --><div class="wp-block-woocommerce-cart alignwide is-loading">'
+			. $block( 'filled-cart-block', $filled )
+			. $block( 'empty-cart-block', $message )
+			. '</div><!-- /wp:woocommerce/cart -->';
 	}
 
 	/**

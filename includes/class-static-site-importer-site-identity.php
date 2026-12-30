@@ -23,6 +23,10 @@ if ( ! defined( 'ABSPATH' ) ) {
 
 use Automattic\BlocksEngine\PhpTransformer\Support\HtmlTagScanner;
 
+if ( ! class_exists( 'Static_Site_Importer_Embedded_Document' ) ) {
+	require_once __DIR__ . '/class-static-site-importer-embedded-document.php';
+}
+
 /**
  * Resolves a canonical { name, slug, title } identity from an import source.
  */
@@ -297,7 +301,7 @@ class Static_Site_Importer_Site_Identity {
 		$edges   = is_array( $parts ) && count( $parts ) >= 2 ? array( trim( $parts[0] ), trim( $parts[ count( $parts ) - 1 ] ) ) : array();
 		$seen    = array();
 		foreach ( $artifact['files'] ?? array() as $file ) {
-			if ( ! is_array( $file ) || ! preg_match( '/\.html?$/i', (string) ( $file['path'] ?? '' ) ) ) {
+			if ( ! is_array( $file ) || ! preg_match( '/\.html?$/i', (string) ( $file['path'] ?? '' ) ) || Static_Site_Importer_Embedded_Document::is_isolated_path( (string) $file['path'] ) ) {
 				continue;
 			}
 			$document_title = self::title_from_html( self::artifact_file_content( $file, $payload_reader ), false );
@@ -413,7 +417,7 @@ class Static_Site_Importer_Site_Identity {
 		// serves from a template (native archives) rather than an imported post.
 		$evidence['route_titles'] = array();
 		foreach ( $artifact['files'] ?? array() as $file ) {
-			if ( ! is_array( $file ) || ! preg_match( '/\.html?$/i', (string) ( $file['path'] ?? '' ) ) ) {
+			if ( ! is_array( $file ) || ! preg_match( '/\.html?$/i', (string) ( $file['path'] ?? '' ) ) || Static_Site_Importer_Embedded_Document::is_isolated_path( (string) $file['path'] ) ) {
 				continue;
 			}
 			if ( 'template-part' === ( $file['role'] ?? '' ) || preg_match( '#(^|/)(parts|template-parts)/[^/]+\.html?$#i', self::normalize_route_path( (string) $file['path'] ) ) ) {
@@ -457,7 +461,7 @@ class Static_Site_Importer_Site_Identity {
 		$votes       = array();
 		$route_order = array();
 		foreach ( $artifact['files'] ?? array() as $file ) {
-			if ( ! is_array( $file ) || ! preg_match( '/\.html?$/i', (string) ( $file['path'] ?? '' ) ) ) {
+			if ( ! is_array( $file ) || ! preg_match( '/\.html?$/i', (string) ( $file['path'] ?? '' ) ) || Static_Site_Importer_Embedded_Document::is_isolated_path( (string) $file['path'] ) ) {
 				continue;
 			}
 			$route_title = self::title_from_html( self::artifact_file_content( $file, $payload_reader ), false );

@@ -7,10 +7,11 @@ require_once dirname( __DIR__ ) . '/includes/integrations/jetpack/class-static-s
 
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler;
 
-function materialize_source_boundaries( string $source ): array {
+function materialize_source_boundaries( string $source, array $first_control = array() ): array {
 	$result = ( new ArtifactCompiler() )->compile( array( 'entrypoint' => 'index.html', 'files' => array( 'index.html' => '<!doctype html><html><head><style>.title,.required{display:block}.choice{display:flex}</style></head><body><main>' . $source . '</main></body></html>' ) ) )->toArray();
 	$plan = $result['source_reports']['wordpress_site_plan'];
 	$declaration = current( array_filter( $plan['runtime_declarations'], static fn( array $row ): bool => 'forms' === ( $row['type'] ?? null ) ) );
+	$declaration['payload']['entities'][0]['controls'][0] = $first_control + $declaration['payload']['entities'][0]['controls'][0];
 	$validated = Static_Site_Importer_Form_Manifest_Validator::validate_forms_manifest( array( 'forms' => Static_Site_Importer_Entity_Materializer_Registry::with_form_source_html( $declaration['payload']['entities'], $plan ) ) );
 	$row = Static_Site_Importer_Form_Seeder::seed( array( 'forms' => $validated['forms'] ) )['forms'][0];
 	if ( 'mapped' !== $row['status'] || ! empty( $validated['errors'] ) ) {
@@ -43,6 +44,9 @@ $checks['block label adds no boundary before its inline marker'] = str_contains(
 $row = materialize_source_boundaries( '<form><input name="name"><select name="reason"><option value="" disabled selected>Pick one</option><option>A</option><option>B</option></select><label for="topic">Topic</label><select id="topic" name="topic"><option>C</option><option>D</option></select><button type="submit">Send</button></form>' );
 $checks['name-only select label is hidden'] = str_contains( $row['block_markup'], '{"label":"reason","metadata":{"blockVisibility":false}}' );
 $checks['authored select label stays visible'] = 1 === preg_match( '/\{"label":"Topic"(?![^}]*blockVisibility)/', $row['block_markup'] );
+// The field box takes a wrapping label's source classes; the producer's caption line marker stays on the caption.
+$row = materialize_source_boundaries( '<form><label class="stack"><span>City</span><input name="city"></label><button type="submit">Send</button></form>', array( 'label_class' => 'stack blocks-engine-form-label-strut-0123456789ab' ) );
+$checks['wrapping label keeps only its line marker on the caption'] = 1 === preg_match( '/<!-- wp:jetpack\/label (\{[^\n]*?\}) /', $row['block_markup'], $label ) && str_contains( $label[1], 'blocks-engine-form-label-strut-0123456789ab' ) && ! str_contains( $label[1], 'stack' );
 foreach ( $checks as $name => $ok ) {
 	if ( ! $ok ) {
 		fwrite( STDERR, 'FAIL: ' . $name . "\n" );

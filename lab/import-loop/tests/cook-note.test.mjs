@@ -9,9 +9,10 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { cookHistory, designScope, COOK_NOTE, DESIGN_NOTICE } from '../lib.mjs';
+import { cookHistory, cookNoteOf, designScope, COOK_NOTE, DESIGN_NOTICE } from '../lib.mjs';
 import { stoppedCook } from '../triage-history.mjs';
 import { isGuidance } from '../supervise.mjs';
+import { declareSite } from '../public-text.mjs';
 
 const loop = path.resolve(import.meta.dirname, '..');
 const fixtures = path.join(import.meta.dirname, 'fixtures', 'cook-note');
@@ -49,7 +50,7 @@ if (op === 'comment') {
 process.exit(1);
 `;
 
-function stage(root, { runStep = 'cook', argStep, reworkOutcome = { kind: 'gate_refused' } } = {}) {
+function stage(root, { runStep = 'cook', argStep, reworkOutcome = { kind: 'gate_refused' }, url } = {}) {
   const bin = path.join(root, 'bin');
   const dir = path.join(root, 'fake');
   fs.mkdirSync(bin);
@@ -71,7 +72,7 @@ function stage(root, { runStep = 'cook', argStep, reworkOutcome = { kind: 'gate_
     [cook(3)]: path.join(fixtures, 'review-accept.json'),
   }));
   const triage = path.join(root, 'triage.json');
-  fs.writeFileSync(triage, JSON.stringify({ cook_items: [
+  fs.writeFileSync(triage, JSON.stringify({ url, cook_items: [
     { signature: 'a', issue_url: toolsIssue, task_url: toolsIssue },
     { signature: 'b', issue_url: ownerIssue, task_url: ownerIssue },
     { signature: 'c', issue_url: ownerIssue, task_url: ownerIssue },
@@ -131,6 +132,52 @@ test('--step selects the Cook step whose Cooks get notes', () => {
       assert.deepEqual(out.cooks.map((c) => c.result), posted ? ['posted', 'posted', 'skipped', reworkReason ? 'skipped' : 'posted'] : [], name);
       assert.equal(out.cooks.at(-1)?.reason, reworkReason, name);
       if (posted) assert.deepEqual(posts(), [`issue ${toolsIssue}`, `issue ${ownerIssue}`, ...(reworkReason ? [] : [`pr ${reworkPr}`])], name);
+    } finally { fs.rmSync(root, { recursive: true, force: true }); }
+  }
+});
+
+// A deliberate "blocked" verdict is an answer (here a reroute), though Homeboy
+// settles it as infrastructure (Extra-Chill/homeboy#21290). Skipped, the next
+// pass Cooked the same finding again and nothing was filed where it belongs.
+test('a Cook settled as infrastructure gets its note when its form declares a verdict', () => {
+  for (const [form, result] of [
+    [{ completion: 'complete', no_change: { verdict: 'blocked', next_action: 'fix the capture' }, summary: 'Decision: reroute data-liberation-agent\nThe reference is wrong.' }, 'posted'],
+    [{ completion: 'incomplete', no_change: { verdict: 'blocked' }, summary: 'Half a report.' }, 'skipped'],
+    [{ completion: 'complete', summary: 'No verdict.' }, 'skipped'],
+  ]) {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'cook-note-'));
+    try {
+      const { run, comments } = stage(root, { url: site, reworkOutcome: { kind: 'infrastructure', error_code: 'terminal_without_delivery' } });
+      const review = path.join(root, 'review.json');
+      fs.writeFileSync(review, JSON.stringify({ data: { review_form: form } }));
+      const reviews = path.join(root, 'fake', 'reviews.json');
+      fs.writeFileSync(reviews, JSON.stringify({ ...JSON.parse(fs.readFileSync(reviews, 'utf8')), [cook(3)]: review }));
+      assert.equal(run().cooks[3].result, result);
+      if (result !== 'posted') continue;
+      declareSite({ site, runs: path.dirname(root) });
+      const { rerouted, failed } = cookHistory(comments()[reworkPr], site);
+      assert.equal(rerouted?.repo, 'data-liberation-agent');
+      assert.equal(failed, 0);
+    } finally { declareSite({ site: null }); fs.rmSync(root, { recursive: true, force: true }); }
+  }
+});
+
+test('a cook step note names the site and pass its decision counts for; an import failure\'s does not', () => {
+  for (const [step, named] of [['cook', true], ['cook_import_failed', false]]) {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'cook-note-'));
+    try {
+      const { run, comments } = stage(root, { runStep: step, argStep: step, url: site });
+      run();
+      const [{ body }] = comments()[toolsIssue];
+      // The site by its public id (public-text.test.mjs), never its URL.
+      const { site: noted, ...scope } = JSON.parse(body.match(/^<!-- import-loop:cook-note \S+ (\{.*\}) -->\n/)?.[1] ?? '{}');
+      assert.ok(body.startsWith(`<!-- import-loop:cook-note ${cook(0)} `), step);
+      assert.match(noted ?? 'none', named ? /^site-[0-9a-f]{12}$/ : /^none$/, step);
+      assert.deepEqual(scope, named ? { instance } : {}, step);
+      // Every reader still finds it by its Cook id, and a rerun posts nothing.
+      assert.equal(cookNoteOf(body, cook(0)), true);
+      assert.equal(isGuidance(body), false);
+      assert.equal(run().posted, 0);
     } finally { fs.rmSync(root, { recursive: true, force: true }); }
   }
 });

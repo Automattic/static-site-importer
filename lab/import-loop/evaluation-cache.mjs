@@ -9,6 +9,8 @@
 //   base's evaluation of the pass, shared by the pass's repro gates.
 // - <pass evaluation dir>/tools-gate/verdict-<key>.json: a passing gate's
 //   verdict, which confirm reuses for the same tools files.
+// - <pass evaluation dir>/acceptance-gate/verdict-<key>.json: a decided
+//   product gate's report, which head checks reuse on identical inputs.
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -34,6 +36,23 @@ export function treeDigest(root, paths = ['.']) {
 }
 export const fileDigest = (file) => (file ? crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex') : null);
 export const cacheKey = (parts) => crypto.createHash('sha256').update(JSON.stringify(parts)).digest('hex').slice(0, 24);
+
+// The Cook passes its hydrated inputs; the head check uses the originals.
+// Both hash the exported merge and staged tools, not the checkout or scratch
+// paths. A client is keyed by its source tree and frozen input, not its re-export.
+export function acceptanceVerdictFile({ store, findings, head, candidate, base, tools, capture, zip, transformer, plugins, wordpress, url, signature, cells, repro }) {
+  if (!store || !findings || !head || !candidate?.paths?.length || !base || !capture || !zip || !transformer) return null;
+  try {
+    const findingsDigest = fileDigest(findings);
+    if (store !== findings && fileDigest(store) !== findingsDigest) return null;
+    if (!fs.statSync(head).isDirectory() || !fs.statSync(transformer).isDirectory()) return null;
+    const key = cacheKey([candidate.slot, candidate.paths, base, treeDigest(head, candidate.paths), treeDigest(tools, ['lab', 'tools', 'lib']),
+      findingsDigest, fileDigest(path.join(capture, 'capture-receipt.json')), fileDigest(zip), treeDigest(transformer), fileDigest(plugins), wordpress,
+      url, signature, cells, repro ? [fileDigest(repro), fileDigest(path.join(path.dirname(repro), 'source.html'))] : null,
+      candidate.slot === 'client' && fs.existsSync(`${head}-own-tests`) ? fileDigest(`${head}-own-tests`) : null]);
+    return path.join(path.dirname(path.resolve(store)), 'acceptance-gate', `verdict-${key}.json`);
+  } catch { return null; }
+}
 
 export function readCached(file) {
   try { return JSON.parse(fs.readFileSync(file, 'utf8')); } catch { return null; }

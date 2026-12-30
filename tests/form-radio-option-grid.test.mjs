@@ -96,3 +96,112 @@ test( 'an option-group grid lays out the provider option tiles side by side', as
 		await browser.close();
 	}
 } );
+
+// Radio groups whose row comes from inline labels, a flex fieldset, or a plain
+// flex or grid wrapper (#4569): choices the source shows on one line stay on
+// one line at every width, and choices it stacks stay stacked.
+test( 'radio options share a line exactly where the source choices do', async ( t ) => {
+	assert.ok( chromium, 'Playwright is required; run `npm install`' );
+	const documents = documentsFor( 'rows' );
+	const browser = await chromium.launch();
+	try {
+		const page = await browser.newPage();
+		const read = async ( html, group, option ) => {
+			await page.setContent( html );
+			return page.evaluate( ( [ g, o ] ) => [ ...document.querySelectorAll( g ) ].map( ( node ) => {
+				const options = [ ...node.querySelectorAll( o ) ];
+				const boxes = options.map( ( label ) => label.getBoundingClientRect() );
+				return {
+					sideBySide: boxes.slice( 1 ).map( ( b, i ) => boxes[ i ].bottom > b.top && b.left >= boxes[ i ].right - 1 ),
+					gap: boxes[ 1 ].left - boxes[ 0 ].right,
+					captionsBeside: options.every( ( label ) => {
+						const caption = document.createRange();
+						const walker = document.createTreeWalker( label, NodeFilter.SHOW_TEXT, ( node ) => node.data.trim() ? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_SKIP );
+						caption.selectNodeContents( walker.nextNode() );
+						const text = caption.getBoundingClientRect();
+						const input = label.querySelector( 'input' ).getBoundingClientRect();
+						return text.left >= input.right && text.top < input.bottom && text.bottom > input.top;
+					} ),
+				};
+			} ), [ group, option ] );
+		};
+		for ( const width of [ 390, 768, 1440 ] ) {
+			await page.setViewportSize( { width, height: 900 } );
+			const source = await read( documents.source, 'fieldset', 'label' );
+			assert.equal( source.length, 28 );
+			assert.ok( source.some( ( group ) => group.sideBySide[ 0 ] ) && source.some( ( group ) => ! group.sideBySide[ 0 ] ) );
+			for ( const [ surface, option ] of [ [ 'front', '.wp-block-jetpack-option' ], [ 'editor', '[data-type="jetpack/option"]' ] ] ) {
+				const actual = await read( documents[ surface ], SELECTORS[ surface ].fieldset, option );
+				await t.test( `${ surface } ${ width }px`, () => {
+					assert.deepEqual( actual.map( ( group ) => group.sideBySide ), source.map( ( group ) => group.sideBySide ) );
+					// The editor still drops the caption where only a width makes the label a block (`narrow-label`).
+					assert.deepEqual( actual.flatMap( ( group, index ) => group.captionsBeside ? [] : [ index ] ), surface === 'editor' && width === 390 ? [ 5 ] : [], 'each caption stays beside its control' );
+					for ( const [ index, group ] of source.entries() ) {
+						if ( group.sideBySide[ 0 ] ) {
+							assert.ok( Math.abs( actual[ index ].gap - group.gap ) <= 5, `group ${ index } gap: ${ actual[ index ].gap } vs ${ group.gap }` );
+						}
+					}
+				} );
+			}
+		}
+	} finally {
+		await browser.close();
+	}
+} );
+
+// Checkbox groups whose options each sit in a wrapper: chips keep the source
+// tracks or wrapping row, its font and its hidden input, and a drawn box stays
+// drawn. A hidden input is still focusable, and the chip shows its state.
+test( 'checkbox options keep the source layout, font and drawn control', async () => {
+	assert.ok( chromium, 'Playwright is required; run `npm install`' );
+	const { source, front } = documentsFor( 'checkboxes' );
+	const browser = await chromium.launch();
+	try {
+		const page = await browser.newPage( { viewport: { width: 1440, height: 900 } } );
+		const read = ( html, group ) => page.setContent( html ).then( () => page.evaluate( ( [ option, text ] ) => {
+			const labels = [ ...document.querySelectorAll( option ) ];
+			const origin = labels[ 0 ].getBoundingClientRect();
+			return labels.map( ( label ) => {
+				const rect = label.getBoundingClientRect();
+				const caption = label.querySelector( text );
+				const style = getComputedStyle( caption );
+				const box = label.querySelector( '.box' ) ?? label.querySelector( 'input' );
+				const drawn = getComputedStyle( box );
+				const at = box.getBoundingClientRect();
+				const hidden = drawn.clipPath === 'inset(50%)';
+				return {
+					left: Math.round( rect.left - origin.left ),
+					top: Math.round( rect.top - origin.top ),
+					width: Math.round( rect.width ),
+					font: `${ style.fontFamily } ${ style.fontSize } ${ style.color }`,
+					box: hidden ? 'hidden' : `${ Math.round( at.width ) }x${ Math.round( at.height ) } ${ drawn.borderTopWidth } ${ drawn.borderTopStyle } ${ drawn.borderTopColor }`,
+				};
+			} );
+		}, group ) );
+		const sourceGroups = [ '.grid', '.row', '.list' ];
+		for ( const [ index, name ] of sourceGroups.entries() ) {
+			const expected = await read( source, [ `${ name } label`, 'span:last-child' ] );
+			await page.setContent( front );
+			const scope = await page.evaluate( ( at ) => document.querySelectorAll( 'fieldset.jetpack-field-multiple__fieldset' )[ at ].parentElement.dataset.jpFieldId, index );
+			const actual = await read( front, [ `[data-jp-field-id="${ scope }"] .wp-block-jetpack-option`, '.grunion-field-text' ] );
+			assert.deepEqual( actual, expected, name );
+		}
+
+		const paint = ( at ) => page.locator( '.wp-block-jetpack-option' ).nth( at ).evaluate( ( option ) => {
+			const style = getComputedStyle( option );
+			return { checked: option.querySelector( 'input' ).checked, shadow: style.boxShadow, outline: style.outlineStyle, box: getComputedStyle( option.querySelector( 'input' ) ).backgroundColor };
+		} );
+		const idle = await paint( 0 );
+		await page.locator( '.wp-block-jetpack-option input' ).first().focus();
+		await page.keyboard.press( 'Space' );
+		const selected = await paint( 0 );
+		assert.ok( selected.checked && ! idle.checked, 'the keyboard selects a chip' );
+		assert.notEqual( selected.shadow, idle.shadow, 'a selected chip shows it' );
+		assert.notEqual( selected.outline, idle.outline, 'a focused chip shows it' );
+		const empty = await paint( 7 );
+		await page.locator( '.wp-block-jetpack-option' ).nth( 7 ).click();
+		assert.notEqual( ( await paint( 7 ) ).box, empty.box, 'a checked drawn box shows it' );
+	} finally {
+		await browser.close();
+	}
+} );

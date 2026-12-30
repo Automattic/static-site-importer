@@ -43,6 +43,14 @@ is still probed. At least one cluster must be compared. Landmarks that reflect
 a post type's data rather than its authoring are ignored for that type and
 named in the row's `data_dependent`: a product's `comments` are its reviews.
 
+One template serves every new page, so it cannot match each imported page that
+has a template of its own. Once the new item passes a cluster whose layout at
+least two siblings share, a failing cluster of the same post type and new-item
+template is excused when its siblings have their own template, or when no two
+siblings of the ordinary `page` or `single` template share a layout. The row
+keeps its measured `pass: false`; consumers recompute the excuse from the
+recorded landmarks. A new item that matches no shared layout fails them all.
+
 The import-loop collector publishes a fresh item with its sibling's taxonomy
 terms, compares both at 1440×900, and removes the probe in a finally block. Fresh
 term archives are probed with a temporary term and published item. A temporary
@@ -51,8 +59,12 @@ errors are unverified blockers, never passes. Landmark counts cover title,
 date, author, terms, complementary/sidebar regions, related queries and comments;
 content left and width must both be measured and differ by at most four pixels.
 A page's title is an `h1` or `h2` spelling its stored title or, when there is
-none, one that is the page's first visible text (`openingHeading`), whatever it
-says.
+none, an `h1` in its own content or else an `h1` or `h2` that is the page's first
+visible text (`openingHeading`), whatever it says.
+A title counts even when a fixed header hides it, so a page whose every title has
+something painted over it where the page opens also carries `titleCovered: true`.
+A new item with it fails (`differences` names `titleCovered`) unless the sibling's
+own title is covered or absent.
 Sidebar regions are counted within the main layout; related queries in global
 headers/footers do not count. Missing evidence produces
 `authoring_parity_evidence_missing`; invalid or failing evidence produces

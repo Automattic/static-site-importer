@@ -69,6 +69,9 @@ final class Static_Site_Importer_Form_Field_Markup {
 	/** The country Jetpack's phone field editor selects when none is set. */
 	private const PROVIDER_DEFAULT_COUNTRY = 'US';
 
+	/** Text formatting elements a button's label parts keep in core/button's rich text. */
+	private const LABEL_PART_TAGS = array( 'b', 'code', 'em', 'i', 'mark', 's', 'small', 'span', 'strong', 'sub', 'sup', 'u' );
+
 	/** Inline declarations that keep a label readable but unpainted and out of flow. */
 	private const VISUALLY_HIDDEN_STYLE = 'position:absolute;top:0;left:0;width:1px;height:1px;padding:0;margin:0;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0';
 
@@ -94,12 +97,31 @@ final class Static_Site_Importer_Form_Field_Markup {
 		if ( ! is_array( $next ) || ! in_array( strtolower( trim( (string) ( $next['type'] ?? '' ) ) ), array( 'tel', 'phone' ), true ) ) {
 			return false;
 		}
-		// Existing mobile captures expose this relationship only through their visible
-		// provider control label. Retain that shipped contract until its producer emits
-		// a typed replacement; incompatible popup values and ordinary buttons stay native.
+		// A capture without a popup binding exposes this relationship only through the
+		// button's accessible name, which says what it chooses and which field it is
+		// for. Incompatible popup values and ordinary buttons stay native.
 		return ( '' === $popup || in_array( $popup, array( 'true', 'menu', 'listbox', 'tree', 'grid', 'dialog' ), true ) )
-			&& str_contains( strtolower( Static_Site_Importer_Form_Fallback_Contract::control_text( $button ) ), 'phone' )
-			&& str_contains( strtolower( Static_Site_Importer_Form_Fallback_Contract::control_text( $button ) ), 'country' );
+			&& self::names_country_choice_for( $button, $next );
+	}
+
+	/**
+	 * Country and calling-code words of a country picker's accessible name, in
+	 * the languages sites are commonly written in. A capture states the name as
+	 * the page wrote it, so a picker in any other language stays a native button.
+	 */
+	private const COUNTRY_CHOICE_WORDS = '/(?<!\p{L})(?:'
+		. 'countr(?:y|ies)|dial(?:l?ing)? code|calling code|pays|indicatif|pa[ií]s(?:es)?|indicativo|paese|prefisso'
+		. '|land(?:es|e|s)?(?:code|kode|kod|nummer|vorwahl)?|länder\p{L}*|maa(?:koodi|tunnus|numero)?|kraj\p{L}*|zem[ěi]|ország\p{L}*|[țţt]ar[ăa]|ülke\p{L}*'
+		. '|χώρας?|стран[аыу]|країн[аиу]|държава|quốc gia|negara'
+		. ')(?!\p{L})|vorwahl|מדינה|دولة|الدولة|देश|ประเทศ|国|國|국가/u';
+
+	/** Whether a button's name says it chooses the country of the phone field that follows it. */
+	private static function names_country_choice_for( array $button, array $field ): bool {
+		$lower = static fn( string $text ): string => function_exists( 'mb_strtolower' ) ? mb_strtolower( $text, 'UTF-8' ) : strtolower( $text );
+		$name  = $lower( Static_Site_Importer_Form_Fallback_Contract::control_text( $button ) );
+		$label = rtrim( $lower( is_scalar( $field['label'] ?? null ) ? trim( (string) $field['label'] ) : '' ), " \t\n*:" );
+		return ( str_contains( $name, 'phone' ) || ( '' !== $label && str_contains( $name, $label ) ) )
+			&& 1 === preg_match( self::COUNTRY_CHOICE_WORDS, $name );
 	}
 
 	/**
@@ -151,6 +173,10 @@ final class Static_Site_Importer_Form_Field_Markup {
 	 * generic topology supplies membership; the group's label is its fieldset
 	 * legend, its ARIA group name, or else the nearest preceding label in the
 	 * wrapper that wraps no control. No provider semantics are inferred.
+	 *
+	 * Radios that no such group names are one group by their shared name, as in
+	 * the browser, whatever wraps them. The question beside them stays content,
+	 * so the field keeps only the name, unseen, as an unlabelled select does.
 	 *
 	 * A group named by reference or ARIA that holds only checkboxes is one field
 	 * (checkbox_group_members()); its membership is the group, not the name,
@@ -240,6 +266,15 @@ final class Static_Site_Importer_Form_Field_Markup {
 				$groups[] = $node + array( 'radio_members' => $members );
 			}
 		}
+		// Last, so a group with a label of its own keeps it.
+		foreach ( $all_radio_names as $name => $members ) {
+			$groups[] = array(
+				'id'            => 'radio-name-' . $name,
+				'kind'          => 'wrapper',
+				'radio_members' => $members,
+				'radio_name'    => (string) $name,
+			);
+		}
 		foreach ( $groups as $group ) {
 			if ( ! is_array( $group ) || 'wrapper' !== ( $group['kind'] ?? null ) || 'label' === ( $group['tag'] ?? null ) || ! is_string( $group['id'] ?? null ) ) {
 				continue;
@@ -264,7 +299,19 @@ final class Static_Site_Importer_Form_Field_Markup {
 			if ( $explicit_group ) {
 				$members = $group['radio_members'];
 			}
-			if ( ! $unambiguous_shape || count( $members ) < 2 || count( $members ) !== count( array_unique( $members ) ) || isset( $result['groups'][ $members[0] ] ) || isset( $result['suppressed_controls'][ $members[0] ] ) ) {
+			$named_group = null;
+			if ( isset( $group['radio_name'] ) ) {
+				$semantic_nodes = array();
+				$named_groups   = array_intersect_key( $result['groups'], array_flip( $members ) );
+				$named_group    = array_values( $named_groups )[0] ?? null;
+				$members        = array_values( array_filter( $members, static fn( int $index ): bool => ! isset( $result['groups'][ $index ] ) && ! isset( $result['suppressed_controls'][ $index ] ) && ! is_array( $controls[ $index ]['hidden'] ?? null ) ) );
+				// Radios sharing a name are one choice, so the ones outside its
+				// labelled group join that group's field.
+				if ( null !== $named_group && array() !== $members ) {
+					$members = array_merge( $named_group['radio_members'], $members );
+				}
+			}
+			if ( ! $unambiguous_shape || count( $members ) < 2 || count( $members ) !== count( array_unique( $members ) ) || ( null === $named_group && isset( $result['groups'][ $members[0] ] ) ) || isset( $result['suppressed_controls'][ $members[0] ] ) ) {
 				continue;
 			}
 			$choice_type    = $group['choice_type'] ?? 'radio';
@@ -294,7 +341,7 @@ final class Static_Site_Importer_Form_Field_Markup {
 				continue;
 			}
 			$is_fieldset = isset( $legends[ $group['id'] ] );
-			$group_label = self::radio_group_label( $form, $group, (string) ( $first['selector'] ?? '' ) );
+			$group_label = $named_group['label'] ?? $group['radio_name'] ?? self::radio_group_label( $form, $group, (string) ( $first['selector'] ?? '' ) );
 			if ( empty( $group['group_label'] ) && $is_fieldset ) {
 				$group_label = $legends[ $group['id'] ];
 			}
@@ -308,6 +355,9 @@ final class Static_Site_Importer_Form_Field_Markup {
 			$group_control['text']    = $group_label;
 			$group_control['label']   = $group_label;
 			$group_control['options'] = $options;
+			if ( isset( $group['radio_name'] ) && null === $named_group ) {
+				$group_control['label_visible'] = false;
+			}
 			// The one choice the source shows selected is the group's default; more
 			// than one is not a radio state, so it is not carried as one.
 			if ( 1 === count( $checked_labels ) ) {
@@ -958,6 +1008,8 @@ final class Static_Site_Importer_Form_Field_Markup {
 			);
 		} elseif ( isset( $presentation['label_parts'] ) && is_array( $presentation['label_parts'] ) ) {
 			$block['label'] = array( 'parts' => $presentation['label_parts'] );
+		} elseif ( isset( $presentation['label_image'] ) && is_string( $presentation['label_image'] ) ) {
+			$block['label'] = array( 'image' => $presentation['label_image'] );
 		}
 		// The source button can own inline icons on either side of the label
 		// inside its control box; the authored gap between them already
@@ -1100,8 +1152,9 @@ final class Static_Site_Importer_Form_Field_Markup {
 
 	/**
 	 * The caption elements a source button owns: one label span, or the sibling
-	 * text spans the compiler reports as label parts. Author rules address
-	 * these spans, so the serializer reproduces them inside the button.
+	 * inline text elements the compiler reports as label parts. Author rules
+	 * address these elements, by tag name too (`.choice strong`), so the
+	 * serializer reproduces them inside the button.
 	 *
 	 * @param array<string, mixed> $control Source control metadata.
 	 * @return array<string, mixed>|null
@@ -1123,9 +1176,32 @@ final class Static_Site_Importer_Form_Field_Markup {
 				'classes' => $classes( (string) ( $part['classes'] ?? '' ) ),
 				'marker'  => is_scalar( $part['marker'] ?? null ) ? trim( (string) $part['marker'] ) : '',
 				'text'    => substr( trim( (string) $part['text'] ), 0, 200 ),
+				'tag'     => is_string( $part['tag'] ?? null ) ? $part['tag'] : 'span',
 			);
 		}
-		return count( $parts ) > 1 ? array( 'parts' => $parts ) : null;
+		if ( count( $parts ) > 1 ) {
+			return array( 'parts' => $parts );
+		}
+		$image = self::caption_image_markup( $control['image'] ?? null );
+		return '' !== $image ? array( 'image' => $image ) : null;
+	}
+
+	/**
+	 * The picture a source button shows as its caption, as the inline image
+	 * core/button's own rich text saves. Only the source and the alternative
+	 * text (the button's name) are kept; a script or unknown URL is refused.
+	 *
+	 * @param mixed $markup The producer's `<img>` markup for the control.
+	 */
+	private static function caption_image_markup( mixed $markup ): string {
+		if ( ! is_string( $markup ) || strlen( $markup ) > 12288 || 1 !== preg_match( '/^<img src="([^"<>]+)" alt="([^"<>]+)">$/D', $markup, $image ) ) {
+			return '';
+		}
+		$src = html_entity_decode( $image[1], ENT_QUOTES | ENT_HTML5, 'UTF-8' );
+		if ( 1 === preg_match( '/[\x00-\x20]/', $src ) || ( 1 === preg_match( '/^[a-z][a-z0-9+.-]*:/i', $src ) && 1 !== preg_match( '~^(?:https?://|data:image/(?:png|jpe?g|gif|webp|avif);base64,)~i', $src ) ) ) {
+			return '';
+		}
+		return $markup;
 	}
 
 	/**
@@ -1409,6 +1485,9 @@ final class Static_Site_Importer_Form_Field_Markup {
 			}
 			return '' !== $markup ? $markup : self::rich_text_markup( $text );
 		}
+		if ( isset( $label['image'] ) && is_string( $label['image'] ) ) {
+			return $label['image'];
+		}
 		$markup = htmlspecialchars( $text, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8' );
 		if ( null === $label ) {
 			return $markup;
@@ -1425,7 +1504,11 @@ final class Static_Site_Importer_Form_Field_Markup {
 		$attributes = ( array() === $classes ? '' : ' class="' . implode( ' ', $classes ) . '"' )
 			. ( '' === $marker ? '' : ' data-blocks-engine-richtext-marker="' . $marker . '"' );
 
-		return '<span' . $attributes . '>' . $markup . '</span>';
+		// A label part can be another inline text element than a span; only the
+		// formatting elements core/button's rich text keeps are reproduced.
+		$tag = isset( $label['tag'] ) && in_array( $label['tag'], self::LABEL_PART_TAGS, true ) ? $label['tag'] : 'span';
+
+		return '<' . $tag . $attributes . '>' . $markup . '</' . $tag . '>';
 	}
 
 	/**

@@ -1,6 +1,6 @@
 <?php
 /**
- * Portable archive document identity, asset resolution and source selection smoke.
+ * Portable archive document identity, asset resolution, source selection and store view document smoke.
  *
  * @package StaticSiteImporter
  */
@@ -10,19 +10,48 @@ require __DIR__ . '/smoke-woo-product-listing-archive.php';
 require_once dirname( __DIR__ ) . '/includes/integrations/woocommerce/class-static-site-importer-product-grid-runtime.php';
 
 /**
- * Imported page records, not the WooCommerce shop page setting.
+ * Imported page records, not the WooCommerce shop page setting. Store view
+ * cases query their own posts through the arguments WordPress would read.
  *
  * @param array<string,mixed> $args Query arguments.
- * @return array<int,int> Matching imported page IDs.
+ * @return array<int,int> Matching imported post IDs.
  */
 function get_posts( array $args ): array {
-	return str_repeat( 'b', 64 ) === ( $args['meta_value'] ?? '' ) ? array( 73 ) : array();
+	if ( ! isset( $GLOBALS['ssi_document_posts'] ) ) {
+		return str_repeat( 'b', 64 ) === ( $args['meta_value'] ?? '' ) ? array( 73 ) : array();
+	}
+	$clauses = $args['meta_query'] ?? array(
+		array(
+			'key'     => $args['meta_key'],
+			'compare' => $args['meta_compare'],
+		),
+	);
+	$ids     = array();
+	foreach ( $GLOBALS['ssi_document_posts'] as $id => $post ) {
+		$matches = $args['post_type'] === $post['type'] && $args['post_status'] === ( $post['status'] ?? 'publish' );
+		foreach ( $clauses as $clause ) {
+			$matches = $matches && isset( $post[ $clause['key'] ] ) && ( 'EXISTS' === $clause['compare'] || in_array( $post[ $clause['key'] ], $clause['value'], true ) );
+		}
+		if ( $matches ) {
+			$ids[] = $id;
+		}
+	}
+	sort( $ids );
+	return array_slice( $ids, 0, $args['posts_per_page'] );
 }
 
-/** This archive fixture has no singular queried object. */
+/** The archive fixture has no singular queried object; store view cases do. */
 function get_queried_object_id(): int {
-	return 0;
+	return $GLOBALS['ssi_queried_id'] ?? 0;
 }
+
+/** Whether the queried store view is a post of this type. */
+function is_singular( string $type ): bool {
+	return ( $GLOBALS['ssi_document_posts'][ get_queried_object_id() ]['type'] ?? '' ) === $type;
+}
+
+/** Fixture metadata needs no cache. */
+function update_meta_cache(): void {}
 
 $failures   = array();
 $assertions = 0;
@@ -162,6 +191,43 @@ foreach ( array( array( true, false ), array( false, true ), array( false, false
 	$assert( ( $view[0] || $view[1] ? 73 : 0 ) === apply_filters( 'blocks_engine_document_id', 0 ), 'archive-resolves-nonsingular-default' );
 }
 unlink( $temp ); // phpcs:ignore WordPress.WP.AlternativeFunctions.unlink_unlink -- Temporary fixture cleanup.
+
+// A store view without a captured document borrows an imported one (#3753).
+// Post IDs are unique per case: a view resolves once per request.
+$GLOBALS['ssi_archive_shop']     = false;
+$GLOBALS['ssi_archive_taxonomy'] = false;
+$post = static fn( string $type, string $route = '', bool $captured = false, string $status = 'publish' ): array => array_filter(
+	array(
+		'type'                                   => $type,
+		'status'                                 => $status,
+		'_static_site_importer_source_route'     => $route,
+		'_blocks_engine_reconciliation_identity' => $captured ? str_repeat( 'a', 64 ) : '',
+	)
+);
+foreach ( array(
+	// label => posts, queried ID, expected document ID.
+	'product-uses-its-source-page'                  => array( array( 101 => $post( 'page', 'catalog/widget/index.html', true ), 102 => $post( 'product', '/catalog/widget' ) ), 102, 101 ),
+	'source-page-may-be-a-flat-file'                => array( array( 111 => $post( 'page', 'catalog/widget.html', true ), 112 => $post( 'product', '/catalog/widget' ) ), 112, 111 ),
+	'encoded-route-names-a-decoded-source-file'     => array( array( 116 => $post( 'page', 'catalog/café/index.html', true ), 117 => $post( 'product', '/catalog/caf%C3%A9' ) ), 117, 116 ),
+	'own-source-page-precedes-a-captured-product'   => array( array( 121 => $post( 'product', '', true ), 122 => $post( 'page', 'catalog/widget/index.html', true ), 123 => $post( 'product', '/catalog/widget' ) ), 123, 122 ),
+	'cart-falls-back-to-a-products-source-page'     => array( array( 131 => $post( 'page', 'about/index.html', true ), 132 => $post( 'page', 'catalog/widget/index.html', true ), 133 => $post( 'product', '/catalog/widget' ), 134 => $post( 'page' ) ), 134, 132 ),
+	'uncaptured-product-falls-back-to-source-page'  => array( array( 141 => $post( 'page', 'catalog/widget/index.html', true ), 142 => $post( 'product', '/catalog/widget' ), 143 => $post( 'product' ) ), 143, 141 ),
+	// Unchanged behavior.
+	'captured-product-keeps-its-document'           => array( array( 151 => $post( 'page', 'catalog/widget/index.html', true ), 152 => $post( 'product', '/catalog/widget', true ) ), 152, 152 ),
+	'uncaptured-product-uses-first-captured'        => array( array( 161 => $post( 'product', '', true ), 162 => $post( 'product', '', true ), 163 => $post( 'product', '/products/new' ) ), 163, 161 ),
+	'cart-prefers-a-captured-product'               => array( array( 171 => $post( 'page', 'catalog/widget/index.html', true ), 172 => $post( 'product', '/catalog/widget' ), 173 => $post( 'product', '', true ), 174 => $post( 'page' ) ), 174, 173 ),
+	'unpublished-source-page-is-not-served'         => array( array( 181 => $post( 'page', 'catalog/widget/index.html', true, 'draft' ), 182 => $post( 'product', '/catalog/widget' ) ), 182, 182 ),
+	'page-without-captured-identity-is-not-served'  => array( array( 191 => $post( 'page', 'catalog/widget/index.html' ), 192 => $post( 'product', '/catalog/widget' ) ), 192, 192 ),
+	'route-prefix-names-no-page'                    => array( array( 201 => $post( 'page', 'catalog/widget-two/index.html', true ), 202 => $post( 'product', '/catalog/widget' ) ), 202, 202 ),
+	'ordinary-page-keeps-its-document'              => array( array( 211 => $post( 'page', 'catalog/widget/index.html', true ), 212 => $post( 'product', '/catalog/widget' ), 213 => $post( 'page' ) ), 213, 213 ),
+) as $case => list( $posts, $queried, $expected ) ) {
+	$GLOBALS['ssi_document_posts'] = $posts;
+	$GLOBALS['ssi_queried_id']     = $queried;
+	$GLOBALS['ssi_store_pages']    = array( 'cart' => str_starts_with( $case, 'cart-' ) ? $queried : 0 );
+	$actual                        = apply_filters( 'blocks_engine_document_id', $queried );
+	$assert( $expected === $actual, $case, 'expected ' . $expected . ', got ' . $actual );
+}
+unset( $GLOBALS['ssi_document_posts'], $GLOBALS['ssi_queried_id'], $GLOBALS['ssi_store_pages'] );
 if ( $failures ) {
 	fwrite( STDERR, implode( "\n", $failures ) . "\n" ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fwrite -- CLI diagnostic.
 	exit( 1 );

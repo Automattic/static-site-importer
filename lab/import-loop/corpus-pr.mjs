@@ -8,10 +8,10 @@
 // rechecked on the head and its trunk baseline so flicker is reported as flaky
 // and a cell trunk shows too as pre-existing on trunk.
 // Heads a loop confirm is shipping (lib.mjs waitingLandings) are measured
-// first; transformer and importer heads replay --concurrency at a time.
-// Tools heads share the base tree's evaluations and run one at a time, each
-// starting only while its estimated wall time fits --budget-minutes; the rest
-// wait for a later run.
+// first, then ready pull requests, then drafts. In queue order, transformer
+// and importer heads replay --concurrency at a time, and tools heads run
+// alone, sharing the base tree's evaluations.
+// A head (or parallel group) starts only if its estimate fits --budget-minutes.
 //
 // Usage: node corpus-pr.mjs --corpus <dir> --runs <dir> [--sites a,b] [--max N] [--concurrency N] [--budget-minutes N] [--wp-version <version>] [--dry-run]
 import { execFileSync } from 'node:child_process';
@@ -19,12 +19,13 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
-import { corpusCheck, corpusStatus } from './corpus-check.mjs';
+import { prepareCorpusCheck, corpusStatus } from './corpus-check.mjs';
 import { toolsGate, touchesToolsNotCandidate } from './gates/tools.mjs';
 import { TOOLS_PATHS } from './tools-paths.mjs';
 import { CORPUS_CONTEXT, gh, headDir, mergedHead, PR_TRUST_FIELDS, repoClone, toolsTargetSignatures, treeAt, trustedAccounts, trustedPullRequest, waitingLandings } from './lib.mjs';
 import { isEntry } from './entry.mjs';
 import { gitNetwork } from './git-network.mjs';
+import { declareSite } from './public-text.mjs';
 import { claimWork, CORPUS_WORK } from './retain.mjs';
 import { useWordPress } from './studio.mjs';
 
@@ -39,31 +40,72 @@ export const corpusPullRequests = (prs, github, allowlist) => prs.filter((pr) =>
 const log = (...a) => console.error(`[corpus-pr] ${a.join(' ')}`);
 
 // The order heads are measured in: heads a loop confirm is waiting to ship
-// (landings: [{repo, head}]) first, then the rest; each group longest waiting
-// first. pending: [{repo: {github}, pr: {headRefOid}, waitingSince}].
+// (landings: [{repo, head}]) first, then ready pull requests, then drafts;
+// each group longest waiting first.
+// pending: [{repo: {github}, pr: {headRefOid, isDraft}, waitingSince}].
 export function orderPending(pending, landings = []) {
   const waiting = new Set(landings.map((l) => `${l.repo}@${l.head}`));
-  const rank = (h) => (waiting.has(`${h.repo.github}@${h.pr.headRefOid}`) ? 0 : 1);
+  const rank = (h) => {
+    if (waiting.has(`${h.repo.github}@${h.pr.headRefOid}`)) return 0;
+    return h.pr.isDraft ? 2 : 1;
+  };
   return [...pending].sort((a, b) => rank(a) - rank(b) || Date.parse(a.waitingSince) - Date.parse(b.waitingSince));
 }
 
-// A tools head's wall time before one is measured in the run: on the Lab one
-// took 65–70 minutes when each head evaluated the base itself.
-export const TOOLS_HEAD_DEFAULT_MS = 75 * 60_000;
+// With cached base evaluations, Lab tools heads took 10–15 minutes (#4046).
+const TOOLS_HEAD_DEFAULT_MS = 20 * 60_000;
+// Recent product replays took up to 28 minutes per head. Budget per parallel
+// group, not per head, and raise the estimate if a group takes longer here.
+const PRODUCT_GROUP_DEFAULT_MS = 30 * 60_000;
 
-// Measure heads in order while each one's estimated wall time fits before the
-// deadline: the longest head measured so far in this run, or defaultMs before
-// any. A head that does not fit is deferred, unstarted.
-export async function admitHeads(heads, { deadline, defaultMs = TOOLS_HEAD_DEFAULT_MS, measure, now = Date.now }) {
-  const measured = [], deferred = [];
-  for (const head of heads) {
-    const estimate = Math.max(0, ...measured.map((m) => m.seconds * 1000)) || defaultMs;
-    if (now() + estimate > deadline) { deferred.push(head); continue; }
-    const start = now();
-    await measure(head);
-    measured.push({ head, seconds: (now() - start) / 1000 });
+export function toolsHeadEstimate(args, runHomeboy = (...argv) => JSON.parse(execFileSync('homeboy', argv, {
+  encoding: 'utf8', timeout: 1000, maxBuffer: 8 << 20, stdio: ['ignore', 'pipe', 'ignore'],
+})).data) {
+  let recent;
+  try {
+    recent = runHomeboy('runs', 'list', '--kind', 'workflow').entities
+      .filter((run) => run.workflow === 'import-corpus-pr' && run.status === 'succeeded')
+      .sort((a, b) => b.created_at_ms - a.created_at_ms).slice(0, 5);
+  } catch { return TOOLS_HEAD_DEFAULT_MS; } // Standalone runs need no Homeboy history.
+  const seconds = [];
+  for (const { instance } of recent) {
+    try {
+      const { inputs, steps } = runHomeboy('runs', 'show', instance, '--format', 'json');
+      if (inputs?.corpus !== args.corpus || inputs?.runs_dir !== args.runs || (inputs?.sites || '') !== (args.sites || '') || (inputs?.wp_version || '') !== (args['wp-version'] || '')) continue;
+      const replay = steps.find((step) => step.key?.split('/')[1] === 'replay' && step.status === 'succeeded');
+      for (const head of replay?.output?.measured || []) {
+        if (head.description?.startsWith('tools: ') && ['success', 'failure'].includes(head.state) && Number.isFinite(head.seconds) && head.seconds > 0) seconds.push(head.seconds);
+      }
+    } catch { /* Skip an unavailable record without discarding other samples. */ }
   }
-  return { measured, deferred };
+  // Use the upper median with 25% headroom rather than the slowest replay.
+  seconds.sort((a, b) => a - b);
+  return seconds.length ? seconds[Math.floor(seconds.length / 2)] * 1000 * 1.25 : TOOLS_HEAD_DEFAULT_MS;
+}
+
+// Walk the queue once. Tools heads run alone, while consecutive product heads
+// share a check and run in groups up to concurrency. Never start past the first
+// head that does not fit, or post a status for anything we did not start.
+export async function admitHeads(heads, { deadline, toolsMs = TOOLS_HEAD_DEFAULT_MS, productMs = PRODUCT_GROUP_DEFAULT_MS, concurrency = 1, measureTools, measureProduct, now = Date.now }) {
+  let i = 0;
+  while (i < heads.length) {
+    const head = heads[i];
+    const start = now();
+    if (start + (head.tools ? toolsMs : productMs) > deadline) break;
+    if (head.tools) {
+      await measureTools(head);
+      const duration = now() - start;
+      head.seconds = duration / 1000;
+      if (head.status?.state !== 'error') toolsMs = Math.max(toolsMs, duration);
+      i++;
+    } else {
+      const first = i++;
+      while (i < heads.length && i - first < concurrency && !heads[i].tools) i++;
+      await measureProduct(heads.slice(first, i));
+      productMs = Math.max(productMs, now() - start);
+    }
+  }
+  return heads.slice(i);
 }
 
 // Blocks Engine trunk tip, the latest importer release and a bare WordPress,
@@ -92,6 +134,8 @@ async function main() {
   if (!args.corpus || !args.runs) throw new Error('usage: corpus-pr.mjs --corpus <dir> --runs <dir> [--sites a,b] [--max N] [--concurrency N] [--budget-minutes N] [--wp-version <version>] [--dry-run]');
   // Every replay and baseline runs one WordPress version (empty: the loop's pin).
   useWordPress(args['wp-version']);
+  // Results name every other corpus site by its id already (corpus-sites.mjs).
+  declareSite({ site: null });
   const concurrency = Number(args.concurrency || 2);
   if (!Number.isInteger(concurrency) || concurrency < 1) throw new Error('--concurrency must be a positive integer');
   const deadline = args['budget-minutes'] ? started + Number(args['budget-minutes']) * 60_000 : Infinity;
@@ -102,12 +146,12 @@ async function main() {
   const keptPaths = [];
   const onKept = (dir) => { keptPaths.push(dir); log(`kept replay evidence: ${dir}`); };
 
-  // Heads not yet measured, those a confirm is shipping first, at most --max per run.
+  // Collect unmeasured heads; measure at most --max in queue order.
   const pending = [];
   const allowlist = trustedAccounts();
   for (const [name, repo] of Object.entries(repos)) {
     if (!['transformer', 'importer'].includes(repo.candidate.slot)) continue;
-    const prs = JSON.parse(gh('pr', 'list', '-R', repo.github, '--state', 'open', '--base', repo.branch, '--limit', '200', '--json', `number,headRefOid,url,files,body,closingIssuesReferences,${PR_TRUST_FIELDS}`));
+    const prs = JSON.parse(gh('pr', 'list', '-R', repo.github, '--state', 'open', '--base', repo.branch, '--limit', '200', '--json', `number,headRefOid,isDraft,url,files,body,closingIssuesReferences,${PR_TRUST_FIELDS}`));
     for (const pr of corpusPullRequests(prs, repo.github, allowlist)) {
       const statuses = JSON.parse(gh('api', `repos/${repo.github}/commits/${pr.headRefOid}/statuses?per_page=100`));
       // A verdict stands; a replay that could not measure (`error`) runs again.
@@ -159,18 +203,24 @@ async function main() {
     post(head, head.status.state, head.status.description);
     fs.rmSync(head.dir, { recursive: true, force: true });
   };
-  // Transformer and importer heads share one corpus check, replaying
-  // --concurrency heads at a time, each from its own merged tree and scratch.
-  const shared = heads.filter((h) => !h.tools);
-  shared.forEach(replaying);
-  const sharedStart = Date.now();
-  const { summary } = await corpusCheck({ corpus: args.corpus, sites: args.sites, triage, here, log: (...a) => log(...a), heads: shared, concurrency, replayOut, onKept });
-  for (const head of shared) { head.seconds = summary.heads?.find((h) => h.pr === head.key)?.seconds ?? (Date.now() - sharedStart) / 1000; finish(head, summary.sites || []); }
-  // Tools heads run one by one against the base tools tree this script runs from.
+  const summary = { status: 'checked', heads: [] };
+  let check;
   const toolsBase = path.resolve(here, '../..');
-  const { measured, deferred } = await admitHeads(heads.filter((h) => h.tools), {
-    deadline,
-    measure: async (head) => {
+  const deferred = await admitHeads(heads, {
+    deadline, concurrency,
+    toolsMs: Number.isFinite(deadline) && heads.some((h) => h.tools) ? toolsHeadEstimate(args) : undefined,
+    measureProduct: async (group) => {
+      group.forEach(replaying);
+      const start = Date.now(), prior = summary.heads.length;
+      check ??= prepareCorpusCheck({ corpus: args.corpus, sites: args.sites, triage, here, log, summary, replayOut, onKept });
+      await check(group, concurrency);
+      const times = new Map(summary.heads.slice(prior).map((h) => [h.pr, h.seconds]));
+      for (const head of group) {
+        head.seconds = times.get(head.key) ?? (Date.now() - start) / 1000;
+        finish(head, summary.sites || []);
+      }
+    },
+    measureTools: async (head) => {
       replaying(head);
       try {
         // The measured targets the head repairs, from its trusted linked or
@@ -192,12 +242,11 @@ async function main() {
         head.toolsSites = result.corpus.map((r) => r.site);
         if (!result.pass && !head.verdict.failing.length && !head.verdict.reasons.length) head.verdict.reasons.push('tools gate did not measure the corpus');
       } catch (error) { head.verdict.reasons.push(error.message); }
-      finish(head, head.toolsSites || summary.sites || []);
+      finish(head, head.toolsSites || []);
     },
   });
-  for (const { head, seconds } of measured) head.seconds = seconds;
   for (const head of deferred) {
-    log(head.key, 'deferred: its estimated wall time exceeds the remaining budget');
+    log(head.key, 'deferred: the next measurement in queue order does not fit the remaining budget');
     fs.rmSync(head.dir, { recursive: true, force: true });
   }
   const output = {

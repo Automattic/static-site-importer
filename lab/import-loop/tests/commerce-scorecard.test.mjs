@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { createServer } from 'node:http';
 import { commerceScorecardFindings, severityOf } from '../checks.mjs';
 import { amount, pickProduct, purchaseFlow, purchaseFlowFinding, CART_LINE, CART_TOTAL } from '../commerce.mjs';
 
@@ -71,4 +72,27 @@ test('a failed purchase step is one finding naming the failed steps', () => {
 
 test('rendered totals parse in either decimal convention', () => {
   assert.deepEqual(['€ 15,00', '$1,234.50', '1.234,5', '15', 'gratis'].map(amount), [15, 1234.5, 1234.5, 15, null]);
+});
+
+test('the shopper uses the product form the page shows, not a copy hidden for another device', async (t) => {
+  let items = [];
+  const form = '<form class="cart" method="post"><button class="single_add_to_cart_button">Add</button></form>';
+  const pages = {
+    '/product/tea/': `<div style="display:none">${form}</div><div>${form}</div>`,
+    '/wp-json/wc/store/v1/cart': () => JSON.stringify({ items_count: items.length, items, totals: { total_price: '500', currency_minor_unit: 2 } }),
+    '/cart/': '<div class="woocommerce-cart-form"><div class="cart_item"><b class="product-name">Tea</b></div></div><div class="cart_totals"><p class="order-total"><b class="amount">$5.00</b></p></div>',
+    '/checkout/': '<form class="checkout woocommerce-checkout">Pay</form>',
+  };
+  const server = createServer((request, response) => {
+    if (request.method === 'POST') items = [{ id: 7, name: 'Tea', quantity: 1 }];
+    const page = pages[request.url] ?? '';
+    response.setHeader('content-type', request.url.startsWith('/wp-json') ? 'application/json' : 'text/html');
+    response.end(typeof page === 'function' ? page() : page);
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => server.close());
+  const wpUrl = `http://127.0.0.1:${server.address().port}`;
+  const product = { ...storeProduct(7, 'tea', '500'), name: 'Tea', permalink: `${wpUrl}/product/tea/` };
+  const flow = await purchaseFlow({ wpUrl, inventory: { woocommerce: true, products: [product], cart_url: `${wpUrl}/cart/`, checkout_url: `${wpUrl}/checkout/` } });
+  assert.equal(flow.status, 'pass', JSON.stringify(flow.steps));
 });

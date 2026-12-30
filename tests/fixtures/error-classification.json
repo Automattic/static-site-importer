@@ -50,6 +50,7 @@
     "static_site_importer_font_materialization_producer_stylesheet_failed": {"finding_code": "font_face_unavailable", "unit": "asset", "owning_layer": "static-site-importer", "proof_smoke": "tests/smoke-font-face-unavailable.php"}
   },
   "sites": {
+    "generated_php_parse_error": { "class": "integrity", "owning_layer": "static-site-importer" },
     "static_site_importer_jetpack_lifecycle_missing": { "class": "operational", "owning_layer": "static-site-importer" },
     "static_site_importer_jetpack_activation_failed": { "class": "operational", "owning_layer": "static-site-importer" },
     "existing_theme_unavailable": { "class": "operational", "owning_layer": "static-site-importer" },
@@ -258,7 +259,6 @@
     "static_site_importer_capability_forbidden": { "class": "integrity", "owning_layer": "static-site-importer" },
     "static_site_importer_capability_plan_invalid": { "class": "integrity", "owning_layer": "static-site-importer" },
     "static_site_importer_classic_html_binding_cardinality_mismatch": { "class": "representability", "unit": "block", "owning_layer": "blocks-engine", "tracker": "Automattic/static-site-importer#2054" },
-    "static_site_importer_classic_html_binding_duplicate": { "class": "integrity", "owning_layer": "blocks-engine" },
     "static_site_importer_classic_html_binding_invalid": { "class": "integrity", "owning_layer": "blocks-engine" },
     "static_site_importer_classic_html_binding_overlap": { "class": "integrity", "owning_layer": "blocks-engine" },
     "static_site_importer_classic_html_binding_replacement_invalid": { "class": "integrity", "owning_layer": "blocks-engine" },
@@ -448,6 +448,8 @@
     "static_site_importer_invalid_transformer_result": { "class": "integrity", "owning_layer": "blocks-engine" },
     "static_site_importer_invalid_url_import_id": { "class": "integrity", "owning_layer": "static-site-importer" },
     "static_site_importer_invocation_deadline_exceeded": { "class": "operational", "owning_layer": "static-site-importer" },
+    "language_pack_download_failed": { "class": "operational", "owning_layer": "wordpress" },
+    "language_pack_not_available": { "class": "operational", "owning_layer": "wordpress" },
     "language_pack_not_installed": { "class": "operational", "owning_layer": "wordpress" },
     "language_pack_runtime_unavailable": { "class": "operational", "owning_layer": "wordpress" },
     "static_site_importer_layout_placement_invalid": { "class": "integrity", "owning_layer": "blocks-engine" },
@@ -512,7 +514,6 @@
     "static_site_importer_runtime_adapter_invalid": { "class": "programmer", "owning_layer": "static-site-importer" },
     "static_site_importer_runtime_adapter_stage_invalid": { "class": "programmer", "owning_layer": "static-site-importer" },
     "static_site_importer_runtime_binding_cardinality_mismatch": { "class": "representability", "unit": "block", "owning_layer": "blocks-engine", "tracker": "Automattic/static-site-importer#2054" },
-    "static_site_importer_runtime_binding_claim_conflict": { "class": "integrity", "owning_layer": "blocks-engine" },
     "static_site_importer_runtime_binding_target_protected": { "class": "integrity", "owning_layer": "blocks-engine" },
     "static_site_importer_runtime_binding_unresolved": { "class": "representability", "unit": "block", "owning_layer": "blocks-engine", "tracker": "Automattic/static-site-importer#2054" },
     "static_site_importer_runtime_block_name_collision": { "class": "integrity", "owning_layer": "static-site-importer" },

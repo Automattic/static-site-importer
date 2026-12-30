@@ -27,8 +27,19 @@ final class Static_Site_Importer_Product_Grid_Runtime {
 	/** Block metadata key on the archive template naming its source page's reconciliation identity. */
 	public const ARCHIVE_DOCUMENT_KEY = 'staticSiteImporterArchiveDocument';
 
+	/** Block metadata key naming the rich-text marker of the source text a live block replaces. */
+	public const TEXT_MARKER_KEY = 'staticSiteImporterTextMarker';
+
+	/** An engine rich-text marker, as a regular expression without delimiters. */
+	public const TEXT_MARKER_PATTERN = 'blocks-engine-richtext-[a-f0-9]+-[0-9]+';
+
 	/** Metadata on a native cart opener. */
 	public const CART_LINK_KEY = 'staticSiteImporterCartLink';
+
+	/** Stand-ins for the current product's address, title and main image in a share link's query. */
+	public const SHARE_URL   = 'ssi-product-url';
+	public const SHARE_TITLE = 'ssi-product-title';
+	public const SHARE_IMAGE = 'ssi-product-image';
 
 	/** Persistent source badge templates for AJAX requests. */
 	public const CART_BADGES_OPTION = 'static_site_importer_cart_badges';
@@ -42,6 +53,15 @@ final class Static_Site_Importer_Product_Grid_Runtime {
 	/** Class scoping the imported card image link. */
 	public const CARD_CLASS = 'ssi-item-template-card';
 
+	/** Class of a live description that takes the place of one captured text block. */
+	public const DESCRIPTION_CLASS = 'ssi-live-description';
+
+	/** Block attributes an owner's design edit changes; none of them holds product data. */
+	private const DESIGN_ATTRIBUTES = array( 'className', 'align', 'textAlign', 'textColor', 'backgroundColor', 'gradient', 'borderColor', 'fontSize', 'fontFamily', 'style', 'layout' );
+
+	/** Image block attributes that name the picture or its size. */
+	private const PICTURE_ATTRIBUTES = array( 'id', 'sizeSlug', 'width', 'height', 'aspectRatio', 'scale' );
+
 	/** Register the shared runtime hooks once. */
 	public static function register(): void {
 		// Every copy (the importer's own, each generated companion's renamed one)
@@ -54,6 +74,7 @@ final class Static_Site_Importer_Product_Grid_Runtime {
 		add_filter( 'woocommerce_attribute_label', array( self::class, 'variation_label' ), 10, 3 );
 		add_filter( 'woocommerce_product_single_add_to_cart_text', array( self::class, 'submit_text' ), 10, 2 );
 		add_action( 'woocommerce_before_add_to_cart_quantity', array( self::class, 'quantity_caption' ) );
+		add_action( 'woocommerce_after_add_to_cart_quantity', array( self::class, 'close_quantity_caption' ) );
 		add_action( 'woocommerce_before_variations_form', array( self::class, 'open_variation_form' ) );
 		add_action( 'woocommerce_after_variations_form', array( self::class, 'close_variation_form' ) );
 		add_filter( 'blocks_engine_document_id', array( self::class, 'archive_document_id' ), 20 );
@@ -63,9 +84,14 @@ final class Static_Site_Importer_Product_Grid_Runtime {
 		add_filter( 'woocommerce_add_to_cart_fragments', array( self::class, 'cart_fragments' ) );
 		add_filter( 'woocommerce_empty_price_html', array( self::class, 'price_label' ), 10, 2 );
 		add_filter( 'render_block_woocommerce/add-to-cart-form', array( self::class, 'render_bound_layout' ), 20, 2 );
+		add_filter( 'render_block_woocommerce/cart', array( self::class, 'render_device_view' ), 20, 2 );
+		add_filter( 'render_block_woocommerce/checkout', array( self::class, 'render_device_view' ), 20, 2 );
 		add_filter( 'post_class', array( self::class, 'item_classes' ), 10, 2 );
+		// WooCommerce's gallery block turns zoom on at the default priority.
+		add_filter( 'woocommerce_single_product_zoom_enabled', array( self::class, 'photo_zoom' ), 20 );
 		add_filter( 'woocommerce_get_price_html', array( self::class, 'price_affixes' ), 10, 2 );
 		add_action( 'wp_enqueue_scripts', array( self::class, 'enqueue_layout' ), 20 );
+		add_filter( 'page_template_hierarchy', array( self::class, 'imported_store_page_templates' ), 20 );
 		add_action( 'enqueue_block_assets', array( self::class, 'enqueue_editor_layout' ) );
 	}
 
@@ -218,15 +244,28 @@ final class Static_Site_Importer_Product_Grid_Runtime {
 	}
 
 	/**
-	 * Restore the source's visible quantity caption above the native quantity
-	 * control. Woo already names the input for assistive technology, so the
-	 * caption is presentational and hidden from it.
+	 * Restore the source's visible quantity caption before the native quantity
+	 * control, in one box the captured presentation can lay out as a row. Without
+	 * a captured row the box draws nothing and the caption stays above. Woo
+	 * already names the input for assistive technology, so the caption is
+	 * presentational and hidden from it.
 	 */
 	public static function quantity_caption(): void {
 		global $product;
 		$label = self::purchase_wording( $product, 'quantity' )['label'] ?? '';
 		if ( '' !== $label ) {
-			echo '<span class="ssi-purchase-quantity-label" aria-hidden="true">' . esc_html( $label ) . '</span>';
+			self::$in_quantity_caption = true;
+			echo '<div class="ssi-purchase-quantity"><span class="ssi-purchase-quantity-label" aria-hidden="true">' . esc_html( $label ) . '</span>';
+		}
+	}
+
+	/** True while the box around the caption and the native quantity is open. */
+	private static bool $in_quantity_caption = false;
+
+	public static function close_quantity_caption(): void {
+		if ( self::$in_quantity_caption ) {
+			self::$in_quantity_caption = false;
+			echo '</div>';
 		}
 	}
 
@@ -354,15 +393,51 @@ final class Static_Site_Importer_Product_Grid_Runtime {
 				$tags->set_attribute( 'style', rtrim( (string) $tags->get_attribute( 'style' ), ';' ) . ';display:block' );
 			}
 		}
-		return $tags->get_updated_html();
+		return self::pin_purchase_button( $tags->get_updated_html(), (string) ( $block['attrs']['className'] ?? '' ) );
+	}
+
+	/**
+	 * Repeat the native purchase button for a source that pins a copy of it to
+	 * the screen. The copy sits in the same form, so it buys the same product
+	 * with the chosen quantity, and WooCommerce enables or disables both.
+	 */
+	private static function pin_purchase_button( string $html, string $class_name ): string {
+		$classes = preg_split( '/\s+/', $class_name, -1, PREG_SPLIT_NO_EMPTY );
+		if ( ! is_array( $classes ) || ! in_array( 'ssi-pinned-purchase', $classes, true )
+			|| 1 !== preg_match_all( '~<button\b[^>]*\bsingle_add_to_cart_button\b[^>]*>.*?</button>~s', $html, $buttons, PREG_OFFSET_CAPTURE ) ) {
+			return $html;
+		}
+		list( $button, $offset ) = $buttons[0][0];
+
+		$after_scroll = in_array( 'ssi-pinned-after-scroll', $classes, true );
+		$copy         = new WP_HTML_Tag_Processor( $button );
+		$copy->next_tag();
+		$copy->remove_attribute( 'id' );
+		$copy->add_class( 'ssi-pinned-button' );
+		if ( $after_scroll ) {
+			$copy->add_class( 'ssi-pinned-resting' );
+		}
+		return substr_replace( $html, $copy->get_updated_html() . ( $after_scroll ? wp_get_inline_script_tag( self::pinned_button_script() ) : '' ), $offset + strlen( $button ), 0 );
+	}
+
+	/**
+	 * Show the pinned copy only while the button before it is above the screen.
+	 * Scrolling is captured, so a page that scrolls inside its own container counts.
+	 */
+	private static function pinned_button_script(): string {
+		return '(function(){var copy=document.currentScript.previousElementSibling,button=copy.previousElementSibling;'
+			. 'function update(){var box=button.getBoundingClientRect();copy.classList.toggle("ssi-pinned-resting",!box.height||box.bottom>0);}'
+			. 'document.addEventListener("scroll",update,{capture:true,passive:true});window.addEventListener("resize",update);update();})();';
 	}
 
 	/**
 	 * Serve a store view without its own captured document (a product, the
-	 * cart, checkout or account page) in a captured product's document context:
-	 * its root classes, stylesheets and scripts. The theme scopes the source
+	 * cart, checkout or account page) in an imported document's context: its
+	 * root classes, stylesheets and scripts. The theme scopes the source
 	 * design, chrome included, to captured documents; store views share the
-	 * product design. The lowest-ID captured product is the representative.
+	 * product design. A product uses the imported page its source route names.
+	 * Any other view uses the lowest-ID captured product or, when no product
+	 * carries a captured document, a page some product's source route names.
 	 *
 	 * @param mixed $id Default document ID.
 	 */
@@ -370,28 +445,94 @@ final class Static_Site_Importer_Product_Grid_Runtime {
 		if ( ! is_int( $id ) || $id <= 0 || get_queried_object_id() !== $id || '' !== (string) get_post_meta( $id, '_blocks_engine_reconciliation_identity', true ) ) {
 			return $id;
 		}
+		$is_product  = is_singular( 'product' );
 		$store_pages = function_exists( 'wc_get_page_id' ) ? array( wc_get_page_id( 'cart' ), wc_get_page_id( 'checkout' ), wc_get_page_id( 'myaccount' ) ) : array();
-		if ( ! is_singular( 'product' ) && ! in_array( $id, $store_pages, true ) ) {
+		if ( ! $is_product && ! in_array( $id, $store_pages, true ) ) {
 			return $id;
 		}
-		// The theme asks once per document-scoped hook; resolve once per request.
-		static $representative = null;
-		if ( null === $representative ) {
-			$captured       = get_posts(
+		// The theme asks once per document-scoped hook; resolve each view once per request.
+		static $resolved = array();
+		if ( ! isset( $resolved[ $id ] ) ) {
+			$document = $is_product ? self::source_page_id( array( $id ) ) : 0;
+			if ( 0 === $document ) {
+				$document = self::product_ids_with( '_blocks_engine_reconciliation_identity', 1 )[0] ?? 0;
+			}
+			if ( 0 === $document ) {
+				// Bounded: this runs while serving the view, whatever the catalog size.
+				$document = self::source_page_id( self::product_ids_with( '_static_site_importer_source_route', 100 ) );
+			}
+			$resolved[ $id ] = 0 === $document ? $id : $document;
+		}
+		return $resolved[ $id ];
+	}
+
+	/**
+	 * Published products carrying a meta key, lowest ID first.
+	 *
+	 * @return array<int,int>
+	 */
+	private static function product_ids_with( string $meta_key, int $limit ): array {
+		return array_map(
+			'intval',
+			get_posts(
 				array(
 					'post_type'      => 'product',
 					'post_status'    => 'publish',
-					'posts_per_page' => 1,
+					'posts_per_page' => $limit,
 					'orderby'        => 'ID',
 					'order'          => 'ASC',
 					'fields'         => 'ids',
-					'meta_key'       => '_blocks_engine_reconciliation_identity', // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_key -- Imported document identity lookup.
+					'meta_key'       => $meta_key, // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_key -- Imported document identity lookup.
 					'meta_compare'   => 'EXISTS',
 				)
-			);
-			$representative = empty( $captured ) ? 0 : (int) $captured[0];
+			)
+		);
+	}
+
+	/**
+	 * The first published imported page that these products' source routes name,
+	 * or 0. A product records the public route (`/catalog/widget`); a page
+	 * records its source file (`catalog/widget/index.html`, `catalog/widget.html`).
+	 *
+	 * @param array<int,int> $product_ids Product IDs.
+	 */
+	private static function source_page_id( array $product_ids ): int {
+		update_meta_cache( 'post', $product_ids );
+		$sources = array();
+		foreach ( $product_ids as $product_id ) {
+			$route = trim( (string) get_post_meta( $product_id, '_static_site_importer_source_route', true ), '/' );
+			if ( '' === $route ) {
+				continue;
+			}
+			foreach ( array_unique( array( $route, rawurldecode( $route ) ) ) as $path ) {
+				array_push( $sources, $path, $path . '/index.html', $path . '/index.htm', $path . '.html', $path . '.htm' );
+			}
 		}
-		return 0 === $representative ? $id : $representative;
+		if ( array() === $sources ) {
+			return 0;
+		}
+		$pages = get_posts(
+			array(
+				'post_type'      => 'page',
+				'post_status'    => 'publish',
+				'posts_per_page' => 1,
+				'orderby'        => 'ID',
+				'order'          => 'ASC',
+				'fields'         => 'ids',
+				'meta_query'     => array( // phpcs:ignore WordPress.DB.SlowDBQuery.slow_db_query_meta_query -- Imported document identity lookup.
+					array(
+						'key'     => '_static_site_importer_source_route',
+						'value'   => $sources,
+						'compare' => 'IN',
+					),
+					array(
+						'key'     => '_blocks_engine_reconciliation_identity',
+						'compare' => 'EXISTS',
+					),
+				),
+			)
+		);
+		return (int) ( $pages[0] ?? 0 );
 	}
 
 	/**
@@ -434,7 +575,7 @@ final class Static_Site_Importer_Product_Grid_Runtime {
 	 * @param array<string,mixed> $block Parsed block.
 	 */
 	public static function render_slot( string $content, array $block ): string {
-		$content = self::render_cart_link( $content, $block );
+		$content = self::render_share_links( self::render_text_marker( self::render_cart_link( $content, $block ), $block ) );
 		$slot    = $block['attrs']['metadata'][ self::SLOT_KEY ] ?? null;
 		if ( ! is_array( $slot ) ) {
 			return $content;
@@ -447,14 +588,22 @@ final class Static_Site_Importer_Product_Grid_Runtime {
 		if ( 'field' === $role ) {
 			$markup = $slot['values'][ (string) $product->get_id() ] ?? null;
 			if ( ! is_string( $markup ) ) {
-				return empty( $slot['optional'] ) ? self::render_uncaptured( $content, $slot['template'] ?? array(), $product ) : '';
+				return empty( $slot['optional'] ) ? self::render_live( $content, $slot['template'] ?? array(), $product ) : '';
 			}
-			$blocks = array_values( array_filter( parse_blocks( $markup ), static fn( array $item ): bool => is_string( $item['blockName'] ?? null ) ) );
-			return 1 === count( $blocks ) ? render_block( $blocks[0] ) : '';
+			$captured = self::single_block( $markup );
+			if ( null === $captured ) {
+				return '';
+			}
+			// The template product's own value is the slot as imported.
+			$source = self::single_block( (string) ( $slot['values'][ (string) ( $slot['template']['product_id'] ?? '' ) ] ?? '' ) );
+			return render_block( null === $source ? $captured : self::with_design_edits( $captured, $source, $block ) );
 		}
 		if ( 'description' === $role ) {
 			$text = trim( wp_strip_all_tags( '' !== $product->get_short_description() ? $product->get_short_description() : $product->get_description() ) );
 			return (string) preg_replace( '/^(\s*<[a-zA-Z][^>]*>).*(<\/[a-zA-Z0-9]+>\s*)$/s', '${1}' . str_replace( array( '\\', '$' ), array( '\\\\', '\\$' ), esc_html( $text ) ) . '${2}', $content );
+		}
+		if ( 'add_to_cart' === $role ) {
+			$content = self::name_product( $content, is_array( $slot['template'] ?? null ) ? $slot['template'] : array(), $product );
 		}
 		if ( 'add_to_cart' === $role && $product->is_purchasable() && $product->is_in_stock() && $product->supports( 'ajax_add_to_cart' ) ) {
 			$tags = new WP_HTML_Tag_Processor( $content );
@@ -477,6 +626,236 @@ final class Static_Site_Importer_Product_Grid_Runtime {
 			}
 		}
 		return $content;
+	}
+
+	/**
+	 * Fill a share link's stand-ins with the current product. Without a product
+	 * there is nothing to share, so the link keeps its content but does not link.
+	 */
+	private static function render_share_links( string $content ): string {
+		if ( ! str_contains( $content, self::SHARE_URL ) ) {
+			return $content;
+		}
+		$product = function_exists( 'wc_get_product' ) ? wc_get_product( get_the_ID() ) : null;
+		$values  = array();
+		if ( $product instanceof WC_Product ) {
+			$values = array(
+				self::SHARE_URL   => rawurlencode( $product->get_permalink() ),
+				self::SHARE_TITLE => rawurlencode( html_entity_decode( wp_strip_all_tags( $product->get_name() ), ENT_QUOTES | ENT_HTML5, 'UTF-8' ) ),
+				self::SHARE_IMAGE => rawurlencode( (string) wp_get_attachment_image_url( (int) $product->get_image_id(), 'full' ) ),
+			);
+		}
+		$tags = new WP_HTML_Tag_Processor( $content );
+		while ( $tags->next_tag( array( 'tag_name' => 'a' ) ) ) {
+			$href = $tags->get_attribute( 'href' );
+			if ( ! is_string( $href ) || ! str_contains( $href, self::SHARE_URL ) ) {
+				continue;
+			}
+			if ( ! $values ) {
+				foreach ( array( 'href', 'target', 'rel' ) as $attribute ) {
+					$tags->remove_attribute( $attribute );
+				}
+				continue;
+			}
+			if ( '' === $values[ self::SHARE_IMAGE ] ) {
+				// A product without an image shares none, rather than an empty address.
+				$href = (string) preg_replace( '/&[^&#]*' . self::SHARE_IMAGE . '[^&#]*|(?<=\?)[^&#]*' . self::SHARE_IMAGE . '[^&#]*&/', '', $href );
+			}
+			// The tag processor escapes the attribute, so the URL is only sanitized here.
+			$tags->set_attribute( 'href', esc_url_raw( strtr( $href, $values ) ) );
+		}
+		return $tags->get_updated_html();
+	}
+
+	/**
+	 * Name the current product where a card's control names the template product,
+	 * in its text or its accessible name. Its icon and markup stay as captured.
+	 *
+	 * @param string              $content Rendered control.
+	 * @param array<string,mixed> $source  Recorded template name and price.
+	 * @param WC_Product          $product Current product.
+	 */
+	private static function name_product( string $content, array $source, WC_Product $product ): string {
+		$name = (string) ( $source['name'] ?? '' );
+		if ( '' === $name ) {
+			return $content;
+		}
+		$tags = new WP_HTML_Tag_Processor( $content );
+		while ( $tags->next_token() ) {
+			if ( '#text' === $tags->get_token_type() ) {
+				$text = self::replace_price_figure( $tags->get_modifiable_text(), (string) ( $source['price'] ?? '' ), $product->get_price() );
+				$tags->set_modifiable_text( str_replace( $name, $product->get_name(), $text ) );
+				continue;
+			}
+			foreach ( array( 'aria-label', 'title', 'alt' ) as $attribute ) {
+				$value = $tags->get_attribute( $attribute );
+				if ( is_string( $value ) && str_contains( $value, $name ) ) {
+					$tags->set_attribute( $attribute, str_replace( $name, $product->get_name(), $value ) );
+				}
+			}
+		}
+		return $tags->get_updated_html();
+	}
+
+	/**
+	 * Parse exactly one block.
+	 *
+	 * @param string $markup Serialized block.
+	 * @return array<string,mixed>|null Parsed block.
+	 */
+	private static function single_block( string $markup ): ?array {
+		$blocks = array_values( array_filter( parse_blocks( $markup ), static fn( array $item ): bool => is_string( $item['blockName'] ?? null ) ) );
+		return 1 === count( $blocks ) ? $blocks[0] : null;
+	}
+
+	/**
+	 * Repeat on one product's captured block what the owner changed in the
+	 * template's design since import. The captured block keeps its content and
+	 * its own classes and styles; without an edit it is returned as captured.
+	 * A replaced picture shows for every product that showed the same picture
+	 * (a card's icon); a product's own picture stays.
+	 *
+	 * @param array<string,mixed> $captured Product's captured block.
+	 * @param array<string,mixed> $source   Template block as imported.
+	 * @param array<string,mixed> $edited   Template block as saved now.
+	 * @return array<string,mixed> Block to render.
+	 */
+	private static function with_design_edits( array $captured, array $source, array $edited ): array {
+		if ( ( $edited['blockName'] ?? null ) !== $source['blockName'] || $captured['blockName'] !== $source['blockName'] ) {
+			return $captured;
+		}
+		$design  = array_flip( self::DESIGN_ATTRIBUTES );
+		$picture = self::picture( $source );
+		if ( 'core/image' === $source['blockName'] && null !== $picture && self::picture( $captured ) === $picture ) {
+			$design += array_flip( self::PICTURE_ATTRIBUTES );
+		}
+		$captured['attrs'] = self::with_changes( $captured['attrs'], array_intersect_key( $source['attrs'], $design ), array_intersect_key( $edited['attrs'] ?? array(), $design ) );
+		// The first chunk holds the block's own elements, before any inner block.
+		if ( is_string( $captured['innerContent'][0] ?? null ) && is_string( $source['innerContent'][0] ?? null ) && is_string( $edited['innerContent'][0] ?? null ) ) {
+			$tags   = new WP_HTML_Tag_Processor( $captured['innerContent'][0] );
+			$before = new WP_HTML_Tag_Processor( $source['innerContent'][0] );
+			$after  = new WP_HTML_Tag_Processor( $edited['innerContent'][0] );
+			while ( $tags->next_tag() && $before->next_tag() && $after->next_tag() && $tags->get_tag() === $before->get_tag() && $after->get_tag() === $before->get_tag() ) {
+				$own_picture = 'IMG' === $tags->get_tag() && $tags->get_attribute( 'src' ) !== $before->get_attribute( 'src' );
+				if ( 'IMG' === $tags->get_tag() && ! $own_picture ) {
+					foreach ( array( 'src', 'alt', 'width', 'height' ) as $name ) {
+						$value = $after->get_attribute( $name );
+						if ( $value === $before->get_attribute( $name ) ) {
+							continue;
+						}
+						if ( null === $value ) {
+							$tags->remove_attribute( $name );
+						} else {
+							$tags->set_attribute( $name, $value );
+						}
+					}
+				}
+				foreach ( array( 'class', 'style' ) as $name ) {
+					if ( $own_picture && 'class' === $name ) {
+						// The class naming the replacement's attachment describes another picture.
+						$after->set_attribute( 'class', (string) preg_replace( '/\bwp-image-\d+\b/', '', (string) $after->get_attribute( 'class' ) ) );
+						$before->set_attribute( 'class', (string) preg_replace( '/\bwp-image-\d+\b/', '', (string) $before->get_attribute( 'class' ) ) );
+					}
+					$own     = self::attribute_parts( $name, $tags->get_attribute( $name ) );
+					$changed = self::with_changes( $own, self::attribute_parts( $name, $before->get_attribute( $name ) ), self::attribute_parts( $name, $after->get_attribute( $name ) ) );
+					if ( $changed === $own ) {
+						continue;
+					}
+					if ( array() === $changed ) {
+						$tags->remove_attribute( $name );
+					} else {
+						$tags->set_attribute( $name, implode( 'class' === $name ? ' ' : ';', $changed ) );
+					}
+				}
+			}
+			$captured['innerContent'][0] = $tags->get_updated_html();
+			$captured['innerHTML']       = implode( '', array_filter( $captured['innerContent'], 'is_string' ) );
+		}
+		$count = count( $source['innerBlocks'] );
+		if ( count( $captured['innerBlocks'] ) === $count && count( $edited['innerBlocks'] ?? array() ) === $count ) {
+			foreach ( $source['innerBlocks'] as $index => $inner ) {
+				$captured['innerBlocks'][ $index ] = self::with_design_edits( $captured['innerBlocks'][ $index ], $inner, $edited['innerBlocks'][ $index ] );
+			}
+		}
+		return $captured;
+	}
+
+	/**
+	 * The address of the picture a block's own markup shows.
+	 *
+	 * @param array<string,mixed> $block Parsed block.
+	 */
+	private static function picture( array $block ): ?string {
+		$tags = new WP_HTML_Tag_Processor( (string) ( $block['innerContent'][0] ?? '' ) );
+		$src  = $tags->next_tag( array( 'tag_name' => 'IMG' ) ) ? $tags->get_attribute( 'src' ) : null;
+		return is_string( $src ) ? $src : null;
+	}
+
+	/**
+	 * Apply to `$own` the keys that differ between `$before` and `$after`.
+	 *
+	 * @param array<array-key,mixed> $own    Values to change.
+	 * @param array<array-key,mixed> $before Values as imported.
+	 * @param array<array-key,mixed> $after  Values as saved now.
+	 * @return array<array-key,mixed> Changed values.
+	 */
+	private static function with_changes( array $own, array $before, array $after ): array {
+		foreach ( array_keys( $before + $after ) as $key ) {
+			$old = $before[ $key ] ?? null;
+			$new = $after[ $key ] ?? null;
+			if ( $old === $new ) {
+				continue;
+			}
+			if ( 'className' === $key ) {
+				$new = implode( ' ', self::with_changes( self::attribute_parts( 'class', $own[ $key ] ?? null ), self::attribute_parts( 'class', $old ), self::attribute_parts( 'class', $new ) ) );
+			} elseif ( is_array( $old ) || is_array( $new ) ) {
+				$new = self::with_changes( is_array( $own[ $key ] ?? null ) ? $own[ $key ] : array(), is_array( $old ) ? $old : array(), is_array( $new ) ? $new : array() );
+			}
+			if ( in_array( $new, array( null, '', array() ), true ) ) {
+				unset( $own[ $key ] );
+			} else {
+				$own[ $key ] = $new;
+			}
+		}
+		return $own;
+	}
+
+	/**
+	 * Split a class list by class, or an inline style by property.
+	 *
+	 * @param string $name  `class` or `style`.
+	 * @param mixed  $value Attribute value.
+	 * @return array<array-key,string> Class => class, or property => declaration.
+	 */
+	private static function attribute_parts( string $name, mixed $value ): array {
+		if ( ! is_string( $value ) ) {
+			return array();
+		}
+		if ( 'class' === $name ) {
+			preg_match_all( '/\S+/', $value, $classes );
+			return array_combine( $classes[0], $classes[0] );
+		}
+		// A semicolon inside quotes or parentheses belongs to the value.
+		preg_match_all( '/([-\w]+)\s*:\s*((?:"[^"]*"|\'[^\']*\'|\([^()"\']*\)|[^;"\'])+)/', $value, $rows, PREG_SET_ORDER );
+		$parts = array();
+		foreach ( $rows as $row ) {
+			$parts[ $row[1] ] = $row[1] . ':' . trim( $row[2] );
+		}
+		return $parts;
+	}
+
+	/** Print the source text's marker on the live block, where the imported stylesheet addresses it. */
+	private static function render_text_marker( string $content, array $block ): string {
+		$marker = $block['attrs']['metadata'][ self::TEXT_MARKER_KEY ] ?? null;
+		if ( ! is_string( $marker ) || ! preg_match( '/^' . self::TEXT_MARKER_PATTERN . '$/D', $marker ) ) {
+			return $content;
+		}
+		$tags = new WP_HTML_Tag_Processor( $content );
+		if ( ! $tags->next_tag() ) {
+			return $content;
+		}
+		$tags->set_attribute( 'data-blocks-engine-richtext-marker', $marker );
+		return $tags->get_updated_html();
 	}
 
 	/**
@@ -516,13 +895,13 @@ final class Static_Site_Importer_Product_Grid_Runtime {
 	}
 
 	/**
-	 * Fill an uncaptured required slot without replacing bytes inside HTML syntax.
+	 * Fill a slot from the live product without replacing bytes inside HTML syntax.
 	 *
-	 * @param string              $content Rendered template slot.
+	 * @param string              $content Template slot markup.
 	 * @param array<string,mixed> $source Recorded template values.
 	 * @param WC_Product          $product Current product.
 	 */
-	private static function render_uncaptured( string $content, array $source, WC_Product $product ): string {
+	public static function render_live( string $content, array $source, WC_Product $product ): string {
 		if ( empty( $source ) ) {
 			// Legacy markers have no source identity to map safely.
 			return $content;
@@ -600,7 +979,7 @@ final class Static_Site_Importer_Product_Grid_Runtime {
 	 * @param string $price Current product price.
 	 */
 	private static function replace_price_figure( string $text, string $source, string $price ): string {
-		if ( ! is_numeric( $source ) || ! is_numeric( $price ) ) {
+		if ( ! is_numeric( $source ) ) {
 			return $text;
 		}
 		return (string) preg_replace_callback(
@@ -613,6 +992,14 @@ final class Static_Site_Importer_Product_Grid_Runtime {
 						}
 						for ( $places = 0; $places <= 4; ++$places ) {
 							if ( number_format( (float) $source, $places, $decimal, $thousands ) === $figure[0] ) {
+								if ( ! is_numeric( $price ) ) {
+									return '';
+								}
+								// A whole template price does not round another product's cents away.
+								if ( 0 === $places && floor( (float) $price ) !== (float) $price ) {
+									$places  = 2;
+									$decimal = function_exists( 'wc_get_price_decimal_separator' ) ? (string) wc_get_price_decimal_separator() : $decimal;
+								}
 								return number_format( (float) $price, $places, $decimal, $thousands );
 							}
 						}
@@ -632,6 +1019,15 @@ final class Static_Site_Importer_Product_Grid_Runtime {
 			$classes[] = $item;
 		}
 		return $classes;
+	}
+
+	/**
+	 * Keep hover zoom off in an imported shop. It covers the photo, so a click no
+	 * longer opens the larger view, and adds its own button on top. A captured
+	 * photo has neither.
+	 */
+	public static function photo_zoom( mixed $enabled ): mixed {
+		return $enabled && array() !== self::product_ids_with( '_static_site_importer_source_route', 1 ) ? false : $enabled;
 	}
 
 	/** Boxless editor-only scaffolding; the plan styles the native wrappers. */
@@ -695,6 +1091,58 @@ final class Static_Site_Importer_Product_Grid_Runtime {
 		}
 	}
 
+	/**
+	 * Keep one live cart or checkout on a page that saves one per captured
+	 * device document. WooCommerce declares both blocks single-use and mounts
+	 * only the first on the page, so where the stylesheet hides that document
+	 * the visitor sees the other copy's loading skeleton for good.
+	 *
+	 * @param mixed $content Rendered block.
+	 * @param mixed $block   Parsed block.
+	 */
+	public static function render_device_view( mixed $content, mixed $block ): mixed {
+		static $rendered = array();
+		$name            = is_array( $block ) ? (string) ( $block['blockName'] ?? '' ) : '';
+		if ( ! is_string( $content ) || ! in_array( $name, array( 'woocommerce/cart', 'woocommerce/checkout' ), true ) ) {
+			return $content;
+		}
+		$rendered[ $name ] = ( $rendered[ $name ] ?? 0 ) + 1;
+		if ( 2 === $rendered[ $name ] ) {
+			// Runs before the provider script picks the element it mounts.
+			$view = substr( $name, strlen( 'woocommerce/' ) );
+			wp_add_inline_script( 'wc-' . $view . '-block-frontend', self::device_view_script( '.wp-block-woocommerce-' . $view ), 'before' );
+		}
+		return $content;
+	}
+
+	/** Leave one live view, and move it to whichever document is displayed. */
+	public static function device_view_script( string $selector ): string {
+		return '(' . <<<'JS'
+function (selector) {
+	const views = Array.from(document.querySelectorAll(selector));
+	if (views.length < 2) return;
+	const displayed = element => element.getClientRects().length > 0;
+	const live = views.find(displayed) || views[0];
+	const slots = views.map(view => {
+		const slot = document.createElement('div');
+		slot.setAttribute('data-ssi-device-view', '');
+		view.replaceWith(slot);
+		return slot;
+	});
+	slots[views.indexOf(live)].append(live);
+
+	// The provider keeps its state on this element, so a move loses nothing.
+	function place() {
+		if (displayed(live.parentElement)) return;
+		const slot = slots.find(displayed);
+		if (slot) slot.append(live);
+	}
+	window.addEventListener('resize', place);
+}
+JS
+			. ')(' . wp_json_encode( $selector ) . ');';
+	}
+
 	/** Only pass frame height to an in-flow photo authored to fill it. */
 	public static function gallery_height_script(): string {
 		return <<<'JS'
@@ -736,6 +1184,8 @@ JS;
 	 * them inside a cascade layer instead: the unlayered source rules then win
 	 * wherever they set a property, and every WooCommerce rule still applies
 	 * where the source says nothing (store notice, select2, cart tables).
+	 * A source that layers its own rules must still win, and later layers beat
+	 * earlier ones, so the WooCommerce layer is declared before any stylesheet.
 	 * Surfaces WooCommerce renders itself keep the plain stylesheets.
 	 */
 	public static function layer_store_styles(): void {
@@ -744,6 +1194,11 @@ JS;
 		}
 		$handles = array( 'woocommerce-layout', 'woocommerce-smallscreen', 'woocommerce-general', 'woocommerce-blocktheme' );
 		$styles  = wp_styles();
+		$order   = 'static-site-importer-woocommerce-order';
+		wp_register_style( $order, false, array(), '1' );
+		wp_enqueue_style( $order );
+		wp_add_inline_style( $order, '@layer woocommerce;' );
+		$styles->queue = array_values( array_unique( array_merge( array( $order ), $styles->queue ) ) );
 		foreach ( $handles as $handle ) {
 			$style = $styles->registered[ $handle ] ?? null;
 			if ( ! wp_style_is( $handle, 'enqueued' ) || ! is_object( $style ) || ! is_string( $style->src ) || '' === $style->src ) {
@@ -789,9 +1244,58 @@ JS;
 		return str_starts_with( $template, 'woocommerce/woocommerce//' );
 	}
 
-	/** Size native product links relative to the imported image box. */
+	/**
+	 * Render an imported cart or checkout page with the theme's page template.
+	 *
+	 * WooCommerce puts its own template first for both pages, and that adds a
+	 * page title above a page that already carries the source's. A template the
+	 * theme or the site owner supplies for the page still applies.
+	 *
+	 * @param mixed $templates Template hierarchy, most specific first.
+	 * @return mixed
+	 */
+	public static function imported_store_page_templates( mixed $templates ): mixed {
+		if ( ! function_exists( 'wc_get_page_id' ) ) {
+			return $templates;
+		}
+		$id = get_queried_object_id();
+		if ( ! is_array( $templates ) || $id <= 0 || '' === (string) get_post_meta( $id, '_static_site_importer_source_route', true ) ) {
+			return $templates;
+		}
+		foreach ( array( 'cart', 'checkout' ) as $page ) {
+			if ( (int) wc_get_page_id( $page ) !== $id ) {
+				continue;
+			}
+			// WooCommerce answers for the theme's id too, with its own template.
+			$supplied  = static function ( string $slug ): bool {
+				foreach ( array( get_stylesheet(), 'woocommerce/woocommerce' ) as $owner ) {
+					$template = get_block_template( $owner . '//' . $slug );
+					if ( null !== $template && 'plugin' !== $template->source ) {
+						return true;
+					}
+				}
+				return false;
+			};
+			$templates = array_values( array_filter( $templates, static fn( $template ): bool => ! in_array( preg_replace( '/\.php$/', '', (string) $template ), array( $page, 'page-' . $page ), true ) || $supplied( (string) preg_replace( '/\.php$/', '', (string) $template ) ) ) );
+		}
+		return $templates;
+	}
+
+	/**
+	 * Size native product links relative to the imported image box, and let
+	 * WooCommerce's controls use the page's font width as the source's do:
+	 * a browser resets it on form controls, which can select another font face.
+	 */
 	public static function layout_css(): string {
-		return '.ssi-purchase-quantity-label{display:block;}'
+		// WordPress prints the description as paragraphs inside a wrapper that
+		// carries the captured text's classes. The wrapper keeps that text's
+		// outer space (the browser's own unless the source sets one), and the
+		// line breaks between the paragraphs are markup, not text to draw.
+		$description = str_repeat( '.' . self::DESCRIPTION_CLASS, 3 );
+		return '@layer ssi-live-description{.' . self::DESCRIPTION_CLASS . '{margin-block:1em;}}'
+			. $description . '{white-space-collapse:collapse;}'
+			. $description . '>:first-child{margin-block-start:0;}' . $description . '>:last-child{margin-block-end:0;}'
+			. ':where(button,input,select,textarea){font-stretch:inherit;}.ssi-purchase-quantity{display:contents;}.ssi-purchase-quantity-label{display:block;}.ssi-pinned-resting{visibility:hidden;}'
 			. '.' . self::CARD_CLASS . '.' . self::CARD_CLASS . '.wc-block-components-product-image > a{display:block;width:100%;height:100%;}';
 	}
 }

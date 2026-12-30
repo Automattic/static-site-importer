@@ -697,6 +697,16 @@ final class Static_Site_Importer_Site_Plan_Persistence {
 				return self::failed_receipt( $state, $publications->get_error_code() );
 			}
 		}
+		// Theme PHP loads on every request, so a file that does not parse takes
+		// the whole site down. Checked last: overlays append to functions.php.
+		require_once __DIR__ . '/class-static-site-importer-inert-asset-policy.php';
+		foreach ( $state['applied']['files'] as $file ) {
+			$target = (string) $file['target_path'];
+			$parses = str_ends_with( $target, '.php' ) ? Static_Site_Importer_Inert_Asset_Policy::validate_php( (string) file_get_contents( $state['theme_dir'] . '/' . $target ), $target ) : null; // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Verify the written theme PHP.
+			if ( null !== $parses ) {
+				return self::failed_receipt_from_error( $state, $parses );
+			}
+		}
 		return null;
 	}
 
@@ -763,6 +773,11 @@ final class Static_Site_Importer_Site_Plan_Persistence {
 			// that cannot be installed keeps the site default and records an
 			// owner-handoff decision.
 			$state['applied']['site_language'] = Static_Site_Importer_Site_Language::materialize_site_language( $state );
+			// A provider created its pages before the language was known.
+			$translate_pages = Static_Site_Importer_Entity_Materializer_Registry::operation( 'translate_provider_pages' );
+			if ( null !== $translate_pages && 'applied' === $state['applied']['site_language']['status'] ) {
+				$state['applied']['site_language']['page_titles'] = $translate_pages( $state, $state['applied']['site_language']['locale'] );
+			}
 			if ( ! isset( $args['disable_smilies'] ) || false !== (bool) $args['disable_smilies'] ) {
 				if ( ! self::write_option( 'use_smilies', false ) ) {
 					return self::failed_receipt( $state, 'disable_smilies_not_applied' );
@@ -1946,6 +1961,12 @@ final class Static_Site_Importer_Site_Plan_Persistence {
 				$functions .= $delivery;
 			}
 		}
+		if ( isset( $writes[ $state['theme_dir'] . '/' . Static_Site_Importer_Stylesheet_Materializer::PRODUCT_OVERLAY_STYLESHEET ] ) ) {
+			$delivery = Static_Site_Importer_Entity_Materializer_Registry::filter( 'product_overlay_delivery', '', Static_Site_Importer_Stylesheet_Materializer::PRODUCT_OVERLAY_STYLESHEET );
+			if ( ! str_contains( $functions, $delivery ) ) {
+				$functions .= $delivery;
+			}
+		}
 		$writes[ $state['theme_dir'] . '/functions.php' ] = $functions;
 		return $writes;
 	}
@@ -2337,7 +2358,10 @@ final class Static_Site_Importer_Site_Plan_Persistence {
 				'term_id'  => $term_id,
 				'slug'     => $entity['slug'],
 			);
-			foreach ( array_merge( array( $entity['archive_route'] ), array_map( static fn( string $alias ): string => '/' . ltrim( $alias, '/' ), $aliases[ $source ] ?? array() ) ) as $route ) {
+			// The compiler folds an accented or uppercase path to a slug, so the
+			// directory the archive was captured from keeps its own spelling.
+			$captured = str_ends_with( $source, '/index.html' ) ? array( Static_Site_Importer_Source_Route::public_source_route( $source ) ) : array();
+			foreach ( array_merge( array( $entity['archive_route'] ), array_map( static fn( string $alias ): string => '/' . ltrim( $alias, '/' ), array_merge( $captured, $aliases[ $source ] ?? array() ) ) ) as $route ) {
 				$path = Static_Site_Importer_Route_Link_Rewriter::normalized_route_path( $route );
 				if ( '' === $path || '/' === $path || rtrim( rawurldecode( $link ), '/' ) === rtrim( rawurldecode( home_url( $path ) ), '/' ) ) {
 					continue;

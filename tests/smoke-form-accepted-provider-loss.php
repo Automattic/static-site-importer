@@ -92,4 +92,46 @@ foreach ( array(
 	$assert( $uploads === ! isset( $losses['file'] ), 'A mapped upload is not reported lost; an unmapped one is.' );
 }
 $assert( str_contains( $case['block_markup'], '<div class="wp-block-jetpack-dropzone">' ), 'The file field carries its dropzone saved markup.' );
+// The provider's file picker accepts its own fixed types. Compile real source
+// markup, because the producer's control facts do not carry `accept`: an
+// optional restricted upload is left out and named, and only that field.
+$compile = static function ( string $attributes ): array {
+	$html        = '<!doctype html><html><body><main><form><input type="hidden" name="source" value="web"><label>Email<input type="email" name="email"></label><label>Manuscript<input type="file" name="file" ' . $attributes . '></label><button type="submit">Send</button></form></main></body></html>';
+	$compiled    = ( new Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler() )->compile( array( 'entrypoint' => 'index.html', 'files' => array( 'index.html' => $html ) ) )->toArray();
+	$plan        = $compiled['source_reports']['wordpress_site_plan'];
+	$declaration = current( array_filter( $plan['runtime_declarations'], static fn( array $row ): bool => 'forms' === ( $row['type'] ?? null ) ) );
+	$validated   = Static_Site_Importer_Form_Manifest_Validator::validate_forms_manifest( array( 'forms' => Static_Site_Importer_Entity_Materializer_Registry::with_form_source_html( $declaration['payload']['entities'], $plan ) ) );
+	return Static_Site_Importer_Form_Seeder::seed( array( 'forms' => $validated['forms'] ) )['forms'][0];
+};
+$endpoint = 'jetpack_upload_endpoint_requires_connected_site_and_supported_plan';
+$types    = 'jetpack_file_field_accepts_fixed_types';
+$gated    = 'unsupported_control_attribute';
+foreach ( array(
+	// Input attributes, uploads available, form status, picker emitted, upload loss reasons, types named to the owner.
+	'restricted'                      => array( 'accept=".pdf"', true, 'mapped', false, array( $types ), '.pdf' ),
+	'restricted, several files'       => array( 'accept=".pdf,.docx" multiple', true, 'mapped', false, array( $types ), '.pdf,.docx' ),
+	'unrestricted'                    => array( '', true, 'mapped', true, array(), '' ),
+	'empty accept'                    => array( 'accept=" "', true, 'mapped', true, array(), '' ),
+	'any type'                        => array( 'accept="*/*"', true, 'mapped', true, array(), '' ),
+	'several files of any type'       => array( 'multiple', true, 'skipped', false, array( $gated ), '' ),
+	'required, unrestricted'          => array( 'required', true, 'mapped', true, array(), '' ),
+	'required, restricted'            => array( 'accept=".pdf" required', true, 'skipped', false, array( $gated ), '' ),
+	'aria-required, restricted'       => array( 'accept=".pdf" aria-required="true"', true, 'skipped', false, array( $gated ), '' ),
+	'required, restricted, several'   => array( 'accept=".pdf" multiple required', true, 'skipped', false, array( $gated, $gated ), '' ),
+	'restricted, uploads unavailable' => array( 'accept=".pdf" multiple', false, 'mapped', false, array( $endpoint ), '' ),
+) as $name => [ $attributes, $available, $status, $picker, $reasons, $named_types ] ) {
+	Jetpack_Gutenberg::$file_field = $available;
+	$case                          = $compile( $attributes );
+	$losses                        = array_values( array_filter( $case['computed_layout_receipt']['losses'], static fn( array $loss ): bool => in_array( $loss['reason_code'], array( $endpoint, $types, $gated ), true ) ) );
+	$handoffs                      = array_values( array_filter( $case['handoff_items'], static fn( array $item ): bool => 'control' === $item['kind'] ) );
+	$assert( $status === $case['status'], $name . ': form status is ' . $case['status'] . '.' );
+	$assert( ( 'mapped' === $status ) === $case['runtime_mapped'] && str_contains( $case['block_markup'], 'wp:jetpack/field-email' ), $name . ': the email field is editable exactly when the form maps.' );
+	// A declined row keeps its proposed markup as evidence; nothing of it is imported.
+	$assert( 'mapped' !== $status || $picker === str_contains( $case['block_markup'], 'wp:jetpack/field-file' ), $name . ': the fixed-type picker stands in only for an unrestricted upload.' );
+	$assert( $reasons === array_column( $losses, 'reason_code' ), $name . ': upload losses are ' . wp_json_encode( $losses ) . '.' );
+	if ( '' !== $named_types ) {
+		$assert( 'accepted_reported_loss' === $losses[0]['acceptability'] && 'file' === $losses[0]['name'] && 'Manuscript' === $losses[0]['label'], $name . ': the receipt names the omitted upload.' );
+		$assert( 1 === count( $handoffs ) && 'file' === $handoffs[0]['name'] && $types === $handoffs[0]['reason_code'] && str_contains( $handoffs[0]['message'], 'limited to ' . $named_types . ',' ), $name . ': the owner is told which upload to check and its types.' );
+	}
+}
 echo "form accepted provider loss passed\n";

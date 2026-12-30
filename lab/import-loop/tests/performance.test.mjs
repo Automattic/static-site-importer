@@ -1,11 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { importTimeFindings, measurePage, pageWeight, pageWeightFindings, resourceProducer } from '../performance.mjs';
+import { aloneRecord, importTimeFindings, measurePage, pageWeight, pageWeightFindings, resourceProducer } from '../performance.mjs';
 import { QUALITY } from '../quality.mjs';
 
 const fixture = path.join(path.dirname(fileURLToPath(import.meta.url)), 'fixtures', 'performance');
@@ -140,7 +141,7 @@ test('page_weight reports plugin runtime bytes without charging them to the budg
 // run.json (step timings live only there).
 const GiB = 1024 ** 3;
 const step = (name, seconds, calls = 1) => ({ step: name, ms: seconds * 1000, calls });
-function importedSite(t, { pages, phases, pageMs, pageCpu, composeCpu, peak, compose = [], compile = [], materialize, receipt = true }) {
+function importedSite(t, { pages, phases, pageMs, pageCpu, composeCpu, peak, compose = [], compile = [], materialize, receipt = true, sharedPlan = false }) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'import-budget-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const ids = Array.from({ length: pages }, (_, i) => (i ? `website/p${i}/index.html` : 'website/index.html'));
@@ -152,6 +153,7 @@ function importedSite(t, { pages, phases, pageMs, pageCpu, composeCpu, peak, com
   if (peak) observations.peak_memory_bytes = peak;
   const run = path.join(dir, 'wp-content/static-site-importer/direct-artifact-imports/.ssi-artifact-run-direct-abc');
   fs.mkdirSync(run, { recursive: true });
+  if (sharedPlan) fs.writeFileSync(path.join(run, 'shared-plan.json'), '{}');
   if (receipt) {
     fs.mkdirSync(path.join(dir, '.studio-import'));
     fs.writeFileSync(path.join(dir, '.studio-import/receipt.log'), 'Importing...\n' + JSON.stringify({ schema: 'static-site-importer/import-cli-receipt/v1', status: 'completed', response: { success: true, artifact_run: { ...artifact_run, ...observations } } }) + '\n');
@@ -172,15 +174,15 @@ test('import budgets report what the hosted importer would fail on', async (t) =
         pages: 130,
         phases: { freeze: 7, prepare_shared: 63, prepare_pages: 21, compile_pages: 781, compose: 2600, materialize: 207 },
         pageMs: (i) => (i === 7 ? 95_000 : i === 9 ? 12_000 : 4_000),
-        pageCpu: () => 3000,
-        composeCpu: 130_000,
+        pageCpu: (i) => (i === 7 ? 90_000 : i === 9 ? 11_000 : 3000),
+        composeCpu: 35_000,
         peak: { freeze: 0.2 * GiB, compile_pages: 1.4 * GiB, compose: 6 * GiB, materialize: 2 * GiB, max: 6 * GiB },
         compose: [step('compose.receipt_validation', 3), step('compose.site_plan', 1700), step('compose.site_plan.pages', 1200), step('compose.site_plan.stylesheets', 420, 3), step('compose.artifact_assembly', 138, 2)],
         compile: [step('transform.source_preparation', 114, 260), step('transform.conversion', 500, 130)],
       }),
       findings: [
         { check: 'import_wall', owner_repo: 'blocks-engine', subject: 'import_wall', measure: { value: 3_679_000, limit: QUALITY.import_wall_ms } },
-        { check: 'page_compile', owner_repo: 'blocks-engine', subject: 'page_compile', route: '/p7/', measure: { value: 95_000, limit: QUALITY.page_compile_ms } },
+        { check: 'page_compile', owner_repo: 'blocks-engine', subject: 'page_compile', route: '/p7/', measure: { value: 90_000, limit: QUALITY.page_compile_ms } },
         { check: 'peak_memory', owner_repo: 'blocks-engine', subject: 'peak_memory', measure: { value: 6 * GiB, limit: QUALITY.peak_memory_bytes } },
         // compose.site_plan's time is almost all in its two over-budget steps.
         { check: 'compose_step', owner_repo: 'blocks-engine', subject: 'compose_step:compose.site_plan.pages', measure: { value: 1_200_000, limit: QUALITY.compose_step_ms } },
@@ -193,6 +195,7 @@ test('import budgets report what the hosted importer would fail on', async (t) =
         assert.equal(by.import_wall.phase_ms.compose, 2_600_000);
         assert.equal(by.page_compile.page, 'website/p7/index.html');
         assert.equal(by.page_compile.pages_over, 2);
+        assert.deepEqual([by.page_compile.clock, by.page_compile.ms, by.page_compile.cpu_ms], ['cpu', 95_000, 90_000]);
         assert.equal(by.peak_memory.phase, 'compose');
         assert.deepEqual(by['compose_step:compose.site_plan.stylesheets'], { step: 'compose.site_plan.stylesheets', ms: 420_000, calls: 3, measure: { value: 420_000, limit: QUALITY.compose_step_ms } });
       },
@@ -224,10 +227,70 @@ test('import budgets report what the hosted importer would fail on', async (t) =
       site: () => importedSite(t, { pages: 10, phases: fastPhases, pageMs: () => 9_000, pageCpu: () => 5000, composeCpu: 30_000, peak: { compile_pages: 0.3 * GiB, compose: 0.5 * GiB, max: 0.5 * GiB }, compose: fastCompose, compile: fastCompile, receipt: false }),
       findings: [],
       time: (time) => {
-        assert.deepEqual(time.page_compile.heaviest, { page: 'website/index.html', ms: 9_000, route: '/' });
+        assert.deepEqual(time.page_compile.heaviest, { page: 'website/index.html', ms: 9_000, cpu_ms: 5_000, value: 5_000, route: '/' });
         assert.equal(time.cpu_ms_per_page, 8000);
       },
     },
+    {
+      name: 'a loaded host slows every page without failing page_compile',
+      site: () => importedSite(t, { pages: 10, phases: fastPhases, pageMs: (i) => (i === 3 ? 25_000 : 17_000), pageCpu: (i) => (i === 5 ? 8_000 : 6_000), composeCpu: 30_000, peak: { max: 0.5 * GiB } }),
+      findings: [],
+      time: (time) => assert.deepEqual(time.page_compile, { pages: 10, clock: 'cpu', heaviest: { page: 'website/p5/index.html', ms: 17_000, cpu_ms: 8_000, value: 8_000, route: '/p5/' } }),
+    },
+    ...[
+      ['passes when each page is under the limit alone', { p5: 7_000, p3: 6_500 }],
+      ['fails on the page that is over the limit alone too', { p5: 7_000, p3: 10_500 }, { route: '/p3/', value: 10_500 }],
+      ['reports the slowest alone when both were timed and are over', { p5: 10_500, p3: 10_750 }, { route: '/p3/', value: 10_750 }],
+      ['keeps its recorded time when it was not timed alone', null, { route: '/p5/', value: 12_000 }],
+    ].map(([name, alone, over]) => ({
+      name: `a page over the limit during the import ${name}`,
+      site: () => {
+        const site = importedSite(t, { pages: 10, phases: fastPhases, pageMs: () => 13_000, pageCpu: (i) => (i === 5 ? 12_000 : i === 3 ? 11_000 : 6_000), composeCpu: 30_000, peak: { max: 0.5 * GiB } });
+        if (alone) fs.writeFileSync(aloneRecord(site), JSON.stringify(Object.fromEntries(Object.entries(alone).map(([page, ms]) => [`website/${page}/index.html`, ms]))));
+        return site;
+      },
+      findings: over ? [{ check: 'page_compile', owner_repo: 'blocks-engine', subject: 'page_compile', route: over.route, measure: { value: over.value, limit: QUALITY.page_compile_ms } }] : [],
+    })),
+    ...[
+      ['stops when the first page is still over', [10_500, 10_750, 8_000], 1, { route: '/p5/', value: 10_500 }],
+      ['clears the first page and stops when the second is still over', [9_000, 10_500, 8_000], 2, { route: '/p3/', value: 10_500 }],
+      ['keeps going until all pages are cleared', [9_000, 10_000, 8_000], 3],
+    ].map(([name, alone, runs, over]) => ({
+      name: `re-timing ${name}`,
+      site: () => {
+        const cpu = [6_000, 12_000, 6_000, 13_000, 6_000, 14_000];
+        const site = importedSite(t, { pages: cpu.length, phases: fastPhases, pageMs: (i) => 20_000 - i * 1000, pageCpu: (i) => cpu[i], peak: { max: 0.5 * GiB }, sharedPlan: true });
+        const pages = ['p5', 'p3', 'p1'].map((page) => `website/${page}/index.html`);
+        const times = Object.fromEntries(pages.map((page, i) => [page, alone[i]]));
+        const wpCli = path.join(site, 'stub-wp');
+        const calls = path.join(site, 'wp-calls.log');
+        fs.writeFileSync(wpCli, `#!/usr/bin/env node
+const fs = require('node:fs');
+const page = process.argv.at(-1);
+fs.appendFileSync(${JSON.stringify(calls)}, page + '\\n');
+console.log(JSON.stringify({ cpu_ms: ${JSON.stringify(times)}[page] }));
+`, { mode: 0o755 });
+        execFileSync(process.execPath, [fileURLToPath(new URL('../page-compile-alone.mjs', import.meta.url)), site, wpCli], { env: { ...process.env, IMPORT_LOOP_QUIET_WAIT_MS: '0' } });
+        const retimed = pages.slice(0, runs);
+        assert.deepEqual(fs.readFileSync(calls, 'utf8').trim().split('\n'), retimed);
+        assert.deepEqual(JSON.parse(fs.readFileSync(aloneRecord(site), 'utf8')), Object.fromEntries(retimed.map((page) => [page, times[page]])));
+        return site;
+      },
+      findings: over ? [{ check: 'page_compile', owner_repo: 'blocks-engine', subject: 'page_compile', route: over.route, measure: { value: over.value, limit: QUALITY.page_compile_ms } }] : [],
+      evidence: (by) => {
+        if (over) assert.deepEqual([by.page_compile.alone_cpu_ms, by.page_compile.pages_over], [over.value, alone.length - (runs - 1)]);
+      },
+    })),
+    ...[
+      ['no CPU times', undefined],
+      ['a CPU time missing for one page', (i) => (i === 4 ? null : 6_000)],
+      ['a CPU clock that is always zero', () => 0],
+    ].map(([name, pageCpu]) => ({
+      name: `page_compile compares wall time for a run with ${name}`,
+      site: () => importedSite(t, { pages: 10, phases: fastPhases, pageMs: (i) => (i === 3 ? 25_000 : 9_000), pageCpu, peak: { max: 0.5 * GiB } }),
+      findings: [{ check: 'page_compile', owner_repo: 'blocks-engine', subject: 'page_compile', route: '/p3/', measure: { value: 25_000, limit: QUALITY.page_compile_ms } }],
+      evidence: (by) => assert.deepEqual([by.page_compile.clock, by.page_compile.ms, by.page_compile.pages_over], ['wall', 25_000, 1]),
+    })),
     {
       name: 'a run from an importer before #3824 skips the page and memory budgets',
       site: () => importedSite(t, { pages: 10, phases: fastPhases, compose: fastCompose, compile: fastCompile }),

@@ -6,6 +6,9 @@
 // exponential backoff, then fails with the last error; any other failure (a
 // 404, an authentication error) fails at once.
 //
+// Every write leaves here with the imported site's name replaced by its id
+// (public-text.mjs `publicArgv`), whoever wrote the text.
+//
 // lib.mjs's `gh` is `ghRunner()`. Shell steps run `node gh.mjs <gh args...>`:
 // it runs gh with the same policy, passing gh's stdout through and, on
 // failure, its stderr and exit status.
@@ -13,6 +16,7 @@
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
+import { publicArgv } from './public-text.mjs';
 
 // HTTP 5xx, 429 and secondary rate limits, and network failures. 4xx other
 // than 429 (outside a secondary rate limit) and auth errors are not here.
@@ -30,7 +34,8 @@ const execGh = (argv) => execFileSync('gh', argv, { encoding: 'utf8', maxBuffer:
 
 // A gh caller with the retry policy over `run` (argv => stdout, throwing on failure).
 export function ghRunner({ run = execGh, attempts = GH_ATTEMPTS, backoff = ghBackoff, sleep = sleepSync, onRetry = () => {} } = {}) {
-  return (...argv) => {
+  return (...given) => {
+    const argv = publicArgv(given);
     for (let attempt = 1; ; attempt++) {
       try {
         return run(argv);

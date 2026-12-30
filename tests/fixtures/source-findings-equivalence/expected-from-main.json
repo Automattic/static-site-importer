@@ -487,6 +487,7 @@
             "gutenberg_save_validation": "unverified",
             "image_missing_source_count": 0,
             "interaction_candidate_count": 0,
+            "removed_script_count": 0,
             "choice_submission_form_count": 0,
             "runtime_dependency_parity_issue_count": 0,
             "semantic_parity_failure_count": 0,
@@ -617,6 +618,8 @@
                 "importer_materialization_bug": 0
             },
             "omitted_page_count": 0,
+            "affected_page_count": 1,
+            "unattributed_loss_count": 11,
             "warning_summaries": [
                 {
                     "id": "diag-003-data-liberation-agent-route_capture_degraded-websiteabouthtml",
@@ -1193,6 +1196,7 @@
             "gutenberg_save_validation": "unverified",
             "image_missing_source_count": 0,
             "interaction_candidate_count": 0,
+            "removed_script_count": 0,
             "choice_submission_form_count": 0,
             "runtime_dependency_parity_issue_count": 0,
             "semantic_parity_failure_count": 0,
@@ -1204,6 +1208,8 @@
             "diagnostic_count": 14,
             "loss_count": 12,
             "omitted_page_count": 0,
+            "affected_page_count": 1,
+            "unattributed_loss_count": 11,
             "non_public_theme_file_count": null,
             "literal_preset_color_count": 0,
             "empty_asset_count": 0,

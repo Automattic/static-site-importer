@@ -5,6 +5,7 @@
     "url": {
       "required": true
     },
+    "upload": { "default": "" },
     "loop_dir": {
       "required": true
     },
@@ -34,6 +35,9 @@
     },
     "tools_ref": {
       "default": "origin/main"
+    },
+    "definition": {
+      "default": ""
     },
     "runs_max_age_days": {
       "default": "7"
@@ -86,7 +90,8 @@
           "tools.sh",
           "{{inputs.tools_repo}}",
           "{{inputs.tools_ref}}",
-          "{{inputs.runs_dir}}"
+          "{{inputs.runs_dir}}",
+          "{{inputs.definition}}"
         ]
       }
     },
@@ -106,7 +111,8 @@
           "{{inputs.url}}",
           "{{inputs.runs_dir}}/{{inputs.slug}}-p{{inputs.iteration}}",
           "",
-          "{{inputs.capture_max_age_days}}"
+          "{{inputs.capture_max_age_days}}",
+          "{{inputs.upload}}"
         ]
       }
     },
@@ -164,7 +170,7 @@
     {
       "id": "cook_import_failed",
       "needs": ["import_failed"],
-      "timeout": "8h",
+      "timeout": "16h",
       "when": {
         "step": "import_failed",
         "output": "/cook_count",
@@ -194,7 +200,9 @@
         ],
         "publish-incomplete-draft": true,
         "timeout-ms": 2400000,
-        "gate-timeout-seconds": "{{inputs.gate_timeout_seconds}}"
+        "gate-timeout-seconds": "{{inputs.gate_timeout_seconds}}",
+        "withhold-gate-output": true,
+        "moved-target": "pr-checks"
       }
     },
     {
@@ -286,27 +294,6 @@
       }
     },
     {
-      "id": "bisect",
-      "needs": ["evaluate"],
-      "timeout": "3h",
-      "exec": {
-        "program": "node",
-        "cwd": "{{steps.tools.output/dir}}",
-        "args": [
-          "bisect.mjs",
-          "--findings", "{{steps.evaluate.output/findings_path}}",
-          "--iteration", "{{inputs.iteration}}",
-          "--slug", "{{inputs.slug}}",
-          "--cur", "{{steps.import.output/blocks_engine}}",
-          "--source", "{{steps.import.output/source}}",
-          "--ssi-zip", "{{steps.import.output/ssi_zip}}",
-          "--blocks-engine", "{{inputs.blocks_engine}}",
-          "--work", "{{inputs.runs_dir}}/{{inputs.slug}}-p{{inputs.iteration}}-bisect",
-          "--wp-version", "{{inputs.wp_version}}"
-        ]
-      }
-    },
-    {
       "id": "triage",
       "needs": [
         "evaluate"
@@ -322,8 +309,6 @@
         "cwd": "{{steps.tools.output/dir}}",
         "args": [
           "triage.mjs",
-          "--bisect",
-          "{{inputs.runs_dir}}/{{inputs.slug}}-p{{inputs.iteration}}-bisect/bisect.json",
           "--findings",
           "{{steps.evaluate.output/findings_path}}",
           "--source",
@@ -366,7 +351,7 @@
       "needs": [
         "triage"
       ],
-      "timeout": "8h",
+      "timeout": "16h",
       "when": {
         "step": "triage",
         "output": "/cook_count",
@@ -397,7 +382,9 @@
         ],
         "publish-incomplete-draft": true,
         "timeout-ms": 2400000,
-        "gate-timeout-seconds": "{{inputs.gate_timeout_seconds}}"
+        "gate-timeout-seconds": "{{inputs.gate_timeout_seconds}}",
+        "withhold-gate-output": true,
+        "moved-target": "pr-checks"
       }
     },
     {
@@ -552,7 +539,9 @@
           "--iteration",
           "{{inputs.iteration}}",
           "--max-age-days",
-          "{{inputs.runs_max_age_days}}"
+          "{{inputs.runs_max_age_days}}",
+          "--corpus",
+          "{{inputs.corpus}}"
         ]
       }
     }

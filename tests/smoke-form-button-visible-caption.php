@@ -102,12 +102,28 @@ $check( ! str_contains( $icon_plain['block_markup'], 'Next slide</button>' ) && 
 $check( str_contains( $icon_plain['block_markup'], '"staticSiteImporterAccessibleName":"Next slide"' ), 'icon-only plain button records its accessible name', $icon_plain['block_markup'] );
 $check( (bool) preg_match( '#<svg\b[^>]*>.*?</svg><span class="screen-reader-text" style="[^"]*">Next slide</span></button>#su', $icon_plain['block_markup'] ), 'icon-only plain button renders its icon with its name read but unpainted', $icon_plain['block_markup'] );
 
+// A button whose caption is a picture shows that picture, named like the
+// button; `image` is the producer's markup for it. An unsafe one is refused,
+// and the button's name stands in.
+$pictured  = static fn( string $image ): callable => static fn( array $control ): array => 'Send' === ( $control['text'] ?? '' ) ? array_merge( $caption_is_name( $control ), array( 'image' => $image ) ) : $control;
+$picture   = '<img src="{{wordpress-site-plan:asset:asset-1144cdbabdd33c27}}" alt="Send">';
+$form      = static fn( string $type ): string => '<form><label for="p">Email</label><input id="p" name="email" type="email"><button type="' . $type . '" title="Send"><img src="send.png" alt="Send"></button>' . ( 'button' === $type ? '<button type="submit">Go</button>' : '' ) . '</form>';
+$image     = $seed( $form( 'submit' ), $pictured( $picture ) );
+$image_btn = $seed( $form( 'button' ), $pictured( $picture ) );
+foreach ( array( 'submit' => $image, 'button' => $image_btn ) as $type => $pictured_form ) {
+	$check( str_contains( $pictured_form['block_markup'], '<button type="' . $type . '" class="wp-block-button__link wp-element-button">' . $picture . '</button>' ), "image {$type} shows its picture", $pictured_form['block_markup'] );
+}
+foreach ( array( '<img src="javascript:alert(1)" alt="Send">', '<img src="send.png" alt="Send" onerror="alert(1)">' ) as $unsafe ) {
+	$refused = $seed( $form( 'submit' ), $pictured( $unsafe ) );
+	$check( str_contains( $refused['block_markup'], 'wp-element-button">Send</button>' ), 'an unsafe picture gives way to the button name', $refused['block_markup'] );
+}
+
 // Core's button saves rich text with no characters as an empty element, so an
 // icon-only button with no text fails editor validation. The JS harness
 // (tests/gutenberg-block-validation.test.mjs) validates this markup with
 // wp.blocks.validateBlock.
 if ( in_array( '--emit-icon-only-markup', $argv ?? array(), true ) ) {
-	echo $icon['block_markup'] . "\n" . $icon_plain['block_markup'] . "\n";
+	echo $icon['block_markup'] . "\n" . $icon_plain['block_markup'] . "\n" . $image['block_markup'] . "\n";
 	exit( 0 );
 }
 

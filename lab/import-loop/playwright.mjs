@@ -5,6 +5,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isEntry } from './entry.mjs';
 import { privateGateEnv } from './gate-env.mjs';
+import { clientPackageFile } from './client-cache.mjs';
 
 const script = fileURLToPath(import.meta.url);
 const INSTALL_FAILED = 78;
@@ -22,23 +23,43 @@ export function installChromium(from = import.meta.url, browser = 'chromium-head
   if (run.status !== 0) throw new Error(`playwright_browser_unavailable: ${cli} install ${browser}: ${run.error?.message ?? (run.signal || `exit ${run.status}`)}`);
 }
 
+export async function launchChromium() {
+  const { chromium } = createRequire(import.meta.url)('playwright');
+  try { return await chromium.launch(); }
+  catch (error) {
+    if (!missingBrowser(error.message)) throw error;
+    installChromium();
+    return chromium.launch();
+  }
+}
+
 const { executable } = JSON.parse(fs.readFileSync(new URL('./compare-client.json', import.meta.url), 'utf8'));
 
 export function installClient(pkg, prefix, env = process.env) {
   fs.mkdirSync(prefix, { recursive: true });
   const log = path.join(prefix, 'install.log');
+  let packageFile;
+  try { packageFile = clientPackageFile(pkg, env); }
+  catch (error) {
+    fs.writeFileSync(log, `${error.message}\n`);
+    throw new Error(`capture_client_install_failed: ${error.message}: ${pkg} (${log})`);
+  }
   const installEnv = privateGateEnv(prefix, env);
   // The private HOME would start npm with an empty cache and download the
   // whole client for every replay. Entries are checked by integrity hash.
   if (env.HOME) installEnv.npm_config_cache ??= path.join(env.HOME, '.npm');
-  // Use npm's normal package resolution and integrity verification for the
-  // exact receipt spec, and keep debug logs outside the disposable HOME.
-  const run = spawnSync('npm', ['install', '--prefix', prefix, '--no-audit', '--no-fund', '--logs-dir', path.join(prefix, 'npm-logs'), '--', pkg], {
+  // Keep npm diagnostics outside the disposable HOME.
+  const install = () => spawnSync('npm', ['install', '--prefix', prefix, '--no-audit', '--no-fund', '--logs-dir', path.join(prefix, 'npm-logs'), '--', packageFile], {
     env: installEnv, encoding: 'utf8', timeout: 5 * 60_000, maxBuffer: 16 << 20,
   });
+  // One failed npm install would leave the whole site unmeasured; try again once.
+  const runs = [install()];
+  if (runs[0].status !== 0) runs.push(install());
+  const run = runs.at(-1);
   fs.rmSync(installEnv.HOME, { recursive: true, force: true });
-  fs.writeFileSync(log, `${run.stdout || ''}\n${run.stderr || ''}`);
-  if (run.status !== 0) throw new Error(`capture_client_install_failed: ${pkg} (${log}): ${run.error?.message || (run.stderr || run.stdout || `exit ${run.status}`).trim().slice(-500)}`);
+  fs.writeFileSync(log, runs.map((r) => `${r.stdout || ''}\n${r.stderr || ''}${r.error ? `\n${r.error.message}` : ''}`).join('\n--- retry ---\n'));
+  // The cause comes first: a commit status keeps only 140 characters.
+  if (run.status !== 0) throw new Error(`capture_client_install_failed: ${run.error?.message || (run.stderr || run.stdout || `exit ${run.status}`).trim().slice(-500)}: ${pkg} (${log})`);
   const entry = path.join(prefix, 'node_modules', '.bin', executable);
   if (!fs.existsSync(entry)) throw new Error(`capture_client_missing_entry: ${entry} (${log})`);
   return entry;
@@ -81,7 +102,7 @@ if (isEntry(import.meta.url)) {
     process.exit(INSTALL_FAILED);
   }
   const command = args[0] === '--scoped-compare'
-    ? [fileURLToPath(new URL('./bisect-compare.mjs', import.meta.url)), entry, ...args.slice(1)]
+    ? [fileURLToPath(new URL('./scoped-compare.mjs', import.meta.url)), entry, ...args.slice(1)]
     : [entry, ...args];
   const run = candidateRoutes
     ? spawnSync(process.execPath, ['--import', new URL('./candidate-routes.mjs', import.meta.url).href, ...command], {

@@ -3,8 +3,8 @@
 # loop step reaches it through this script (`studio.sh wp --path=<site> …`,
 # `studio.sh site create …`), never through a global `studio`.
 #
-# The binary is the wp-studio release tools.sh installed into <checkout>/.studio-cli
-# (by hand: `npm install --prefix .studio-cli wp-studio@latest`), or
+# The binary is the Studio nightly tools.sh installed into <checkout>/.studio-cli
+# (by hand: `bash lab/import-loop/studio-install.sh .studio-cli`), or
 # IMPORT_LOOP_STUDIO: an executable, or a Studio CLI entry (`…/main.mjs`) run with node.
 #
 # Studio keeps its config and site registry under $HOME/.studio. Loop steps and
@@ -25,6 +25,12 @@
 # site whose `path` is no longer a directory with one `site delete --no-files`,
 # which also stops its server. Sites whose directory exists are left alone. A
 # failed reap is ignored; it never blocks the create or start that triggered it.
+#
+# One Studio daemon per HOME runs the PHP servers of every site. Studio starts it
+# from whichever command needs it first, and Homeboy kills everything a job
+# started when the job ends, so that job would take every other site's server
+# with it. Where systemd user units exist, studio.sh starts the daemon as one
+# before a `site` command, outside every job. Elsewhere Studio starts it.
 #
 # `studio.sh count <json> --path=<site> <wp-cli arguments>` runs that WP-CLI
 # command as `studio.sh wp` does, and writes the user-space instructions its PHP
@@ -51,7 +57,7 @@ if [ "${1:-}" = site ] && [ "${2:-}" = create ]; then
   if [ "$pinned" = 1 ]; then version=$(wp_version); set -- "$@" --wp "$version"; fi
 fi
 bin=${IMPORT_LOOP_STUDIO:-$here/../../.studio-cli/node_modules/wp-studio/dist/cli/main.mjs}
-[ -e "$bin" ] || { echo "studio_missing: no Studio CLI at $bin; run tools.sh, or npm install --prefix $(cd "$here/../.." && pwd)/.studio-cli wp-studio@latest, or set IMPORT_LOOP_STUDIO" >&2; exit 127; }
+[ -e "$bin" ] || { echo "studio_missing: no Studio CLI at $bin; run tools.sh, or bash $here/studio-install.sh $(cd "$here/../.." && pwd)/.studio-cli, or set IMPORT_LOOP_STUDIO" >&2; exit 127; }
 home=${IMPORT_LOOP_STUDIO_HOME:-$(node -p 'require("os").userInfo().homedir')/.import-loop-studio}
 mkdir -p "$home"
 # Studio (including its PHP server and WP-CLI) never needs GitHub auth.
@@ -74,6 +80,19 @@ studio() {
     *) "$bin" "$@" ;;
   esac
 }
+daemon() {
+  local script socket=$home/.studio/daemon/daemon.sock runtime=/run/user/$UID node try
+  script=$(dirname "$bin")/process-manager-daemon.mjs
+  [ -f "$script" ] && [ -S "$runtime/bus" ] && command -v systemd-run > /dev/null || return 0
+  node=$(command -v node) || return 0
+  answers() { node -e 'require("net").connect(process.argv[1]).on("connect", () => process.exit(0)).on("error", () => process.exit(1))' "$socket"; }
+  answers && return 0
+  # A unit of this name that already runs is another command starting the same daemon.
+  XDG_RUNTIME_DIR=$runtime systemd-run --user --quiet --collect --unit="import-loop-studio-$(cksum <<< "$home" | cut -d' ' -f1)" \
+    --setenv=HOME="$home" --setenv=PATH="$PATH" --setenv=TMPDIR="$home/tmp" --setenv=TMP="$home/tmp" --setenv=TEMP="$home/tmp" \
+    "$node" "$script" > /dev/null 2>&1 || true
+  for try in {1..50}; do answers && return 0; sleep 0.1; done
+}
 reap() {
   local listing gone=()
   listing=$(studio site list --format json 2> /dev/null) || return 0
@@ -91,6 +110,7 @@ reap() {
   [ "${#gone[@]}" -gt 0 ] || return 0
   studio site delete --no-files "${gone[@]}" > /dev/null 2>&1 < /dev/null || return 0
 }
+if [ "${1:-}" = site ]; then daemon || true; fi
 if [ "${1:-}" = site ] && { [ "${2:-}" = create ] || [ "${2:-}" = start ]; }; then reap || true; fi
 count() {
   local json=$1 site=${2#--path=} dir php=() pair counted='' status=0 why

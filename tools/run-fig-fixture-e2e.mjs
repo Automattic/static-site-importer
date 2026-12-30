@@ -59,7 +59,10 @@ export function runFigFixtureE2E(input = {}) {
   const transformStatus = runCommand(plan.steps.transform);
   const matrixStatus = transformStatus.status === 0 ? runCommand(plan.steps.import_matrix) : null;
   const summary = summarizeRun({ plan, transformStatus, matrixStatus });
-  if (summary.status === 'passed' && plan.acceptance.enabled) {
+  if (summary.status === 'passed' && plan.acceptance.enabled && !plan.run_import_matrix) {
+    // Acceptance evidence comes from the import, so a plan-only run has none to evaluate.
+    summary.acceptance = { enabled: true, execution_status: 'not_requested' };
+  } else if (summary.status === 'passed' && plan.acceptance.enabled) {
     try {
       const manifest = writeFigAcceptanceManifest(plan);
       const acceptanceStatus = runCommand(plan.steps.acceptance_matrix);
@@ -93,7 +96,7 @@ export function buildFigFixtureE2EPlan(input = {}) {
   const acceptanceManifest = path.join(acceptanceOutput, 'manifest.json');
   const transformScript = path.join(options.blocksEngine, 'figma-transformer', 'scripts', 'figma-fixture-matrix.php');
   const acceptanceScript = path.join(options.blocksEngine, 'scripts', 'production-acceptance-matrix.php');
-  const benchScript = path.join(options.staticSiteImporter, 'bench', 'static-site-fixture-matrix.bench.mjs');
+  const benchScript = path.join(options.staticSiteImporter, 'lab', 'bench', 'static-site-fixture-matrix.bench.mjs');
 
   const transformArgv = [
     options.phpBin,
@@ -139,6 +142,7 @@ export function buildFigFixtureE2EPlan(input = {}) {
       transform_summary: transformSummary,
       matrix_summary: matrixSummary,
       matrix_result: matrixResult,
+      matrix_recipe: path.join(matrixOutputDirectory, 'wp-codebox-static-site-fixture-matrix-recipe.json'),
       matrix_output_directory: matrixOutputDirectory,
     },
     acceptance: {
@@ -205,7 +209,8 @@ export function summarizeRun({ plan, transformStatus, matrixStatus }) {
   const failedTransforms = transformFixtures.filter((fixture) => fixture.status && fixture.status !== 'completed');
   const matrixResultSummary = matrixResultSummaryFrom(matrixSummary);
   const failedImportFixtures = Number(matrixResultSummary?.failed || 0);
-  const matrixNativeRate = minFixtureNativeRate(matrixSummary);
+  // Nothing was imported in a plan-only run, so there is no native rate to gate.
+  const matrixNativeRate = plan.run_import_matrix ? minFixtureNativeRate(matrixSummary) : null;
   const metrics = summaryMetrics({ plan, transformStatus, matrixStatus, transformSummary, matrixSummary });
   const baselineComparison = compareBaseline(plan, metrics);
   const failures = [];
@@ -224,6 +229,9 @@ export function summarizeRun({ plan, transformStatus, matrixStatus }) {
   }
   if (matrixStatus && matrixStatus.status !== 0) {
     failures.push(`SSI matrix command exited ${matrixStatus.status}`);
+  }
+  if (!plan.run_import_matrix && matrixStatus?.status === 0) {
+    failures.push(...matrixPlanFailures(plan, matrixSummary));
   }
   if (plan.run_import_matrix && matrixSummary && !matrixResultSummary) {
     failures.push('SSI matrix summary is missing fixture result accounting');
@@ -279,6 +287,7 @@ export function summarizeRun({ plan, transformStatus, matrixStatus }) {
     },
     import_matrix: {
       enabled: plan.run_import_matrix,
+      execution_status: plan.run_import_matrix ? 'requested' : 'not_requested',
       exit_code: matrixStatus?.status ?? null,
       duration_ms: metrics.import_matrix_duration_ms,
       summary_path: plan.artifacts.matrix_summary,
@@ -286,6 +295,7 @@ export function summarizeRun({ plan, transformStatus, matrixStatus }) {
       fixture_count: Number(matrixSummary?.fixture_count || 0),
       passed_fixture_count: Number(matrixResultSummary?.succeeded || 0),
       failed_fixture_count: failedImportFixtures,
+      not_run_fixture_count: Number(matrixResultSummary?.not_run || 0),
       finding_count: Number(matrixResultSummary?.finding_count || 0),
       min_native_conversion_rate: matrixNativeRate,
     },
@@ -296,6 +306,23 @@ export function summarizeRun({ plan, transformStatus, matrixStatus }) {
     },
     warnings: plan.warnings,
   };
+}
+
+// The matrix command only rejects an incomplete inventory when it executes, so a
+// plan that covers too few fixtures or wrote no recipe has to be caught here.
+function matrixPlanFailures(plan, matrixSummary) {
+  const failures = [];
+  const plannedFixtures = Number(matrixSummary?.fixture_count || 0);
+  if (plannedFixtures < plan.expected_fixture_count) {
+    failures.push(`SSI matrix planned ${plannedFixtures}/${plan.expected_fixture_count} fixtures`);
+  }
+  if (matrixSummary?.fixture_coverage?.gate?.status === 'failed') {
+    failures.push('SSI matrix plan has an incomplete fixture inventory');
+  }
+  if (!fs.existsSync(plan.artifacts.matrix_recipe)) {
+    failures.push(`SSI matrix recipe was not written: ${plan.artifacts.matrix_recipe}`);
+  }
+  return failures;
 }
 
 function normalizeOptions(input) {
@@ -458,7 +485,7 @@ function summaryMetrics({ plan, transformStatus, matrixStatus, transformSummary,
     import_matrix_passed_fixture_count: Number(matrixResultSummary?.succeeded || 0),
     import_matrix_failed_fixture_count: Number(matrixResultSummary?.failed || 0),
     import_matrix_finding_count: Number(matrixResultSummary?.finding_count || 0),
-    import_matrix_min_native_conversion_rate: minFixtureNativeRate(matrixSummary),
+    import_matrix_min_native_conversion_rate: plan.run_import_matrix ? minFixtureNativeRate(matrixSummary) : null,
   };
 }
 

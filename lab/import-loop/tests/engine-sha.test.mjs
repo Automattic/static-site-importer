@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { cpSync, globSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -32,7 +32,9 @@ test('import measures merged trunk commits or an explicit SHA with the same SSI 
   mkdirSync(join(dir, 'tools', 'gates'), { recursive: true });
   symlinkSync(join(dir, 'tools'), runner);
   mkdirSync(capture);
-  for (const file of ['import-step.sh', 'git-network.sh', 'git-network.mjs', 'gh.mjs', 'import-failure.mjs', 'lib.mjs', 'studio.mjs', 'decide.mjs', 'tools-paths.mjs', 'gate-env.mjs', 'capture-dir.mjs', 'entry.mjs', 'repos.json', 'compare-client.json', 'studio.sh', 'loop.json']) cpSync(join(tools, file), join(runner, file));
+  for (const file of [...globSync('*.mjs', { cwd: tools }), 'import-step.sh', 'git-network.sh', 'ordinary-words.txt', 'sites.json', 'repos.json', 'compare-client.json', 'studio.sh', 'loop.json']) {
+    cpSync(join(tools, file), join(runner, file));
+  }
   // Import takes an existing capture from the capture step.
   const { capture_options: captureOptions } = JSON.parse(readFileSync(join(runner, 'compare-client.json')));
   writeFileSync(join(capture, 'capture-receipt.json'), JSON.stringify({ producer: { name: 'data-liberation', version: '0.42.0', package: 'fixture.tgz' }, captureOptions: { acquisition: 'browser', ...captureOptions } }));

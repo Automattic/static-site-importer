@@ -3,7 +3,7 @@
 // source draws it) must not make the probe click the badge.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { selectImage, uncoveredPoint } from '../editor.mjs';
+import { probedImages, selectImage, uncoveredPoint } from '../editor.mjs';
 
 const page = (overlay) => `<style>body{margin:0}.card{position:relative;width:400px;height:160px;display:flex;align-items:center;justify-content:center}
 figure{margin:0;width:100%;height:100%}img{display:block;width:100%;height:100%}.badge{position:absolute;background:#222;color:#fff;padding:8px 16px}
@@ -66,5 +66,46 @@ test('the probe reaches an image between overlapping pictures and under the last
 
     await tab.setContent(`${editor}<div style="position:absolute;inset:0;background:#fff"></div>`);
     await assert.rejects(selectImage(tab, tab.locator('#one')), /Timeout/, 'a fully covered image still fails');
+  } finally { await browser.close(); }
+});
+
+test('each probe keeps its own image when an earlier one stops being visible', async (t) => {
+  let browser;
+  try { browser = await (await import('playwright')).chromium.launch(); } catch (error) { t.skip(`chromium unavailable: ${error.message.split('\n')[0]}`); return; }
+  try {
+    const tab = await browser.newPage();
+    tab.setDefaultTimeout(2000);
+    const figure = (id, style = '') => `<figure data-type="core/image" data-block="${id}" style="width:50px;height:50px;${style}"></figure>`;
+    await tab.setContent(figure('a') + figure('hidden', 'display:none') + figure('b') + `<div style="opacity:0">${figure('faded')}</div>` + figure('c'));
+    const probes = await probedImages(tab);
+    await tab.evaluate(() => { document.querySelector('[data-block="a"]').style.width = '0'; });
+    const ids = [];
+    for (const { image } of probes) ids.push(await image.getAttribute('data-block'));
+    assert.deepEqual(ids, ['a', 'b', 'c']);
+    assert.equal((await probedImages(tab, 1)).length, 1, 'the number of probes is bounded');
+  } finally { await browser.close(); }
+});
+
+// A closed panel is drawn as a box with no width or no height that hides its
+// overflow. Its images keep their own size, but no visitor or owner sees them.
+test('an image in a closed panel is not probed', async (t) => {
+  let browser;
+  try { browser = await (await import('playwright')).chromium.launch(); } catch (error) { t.skip(`chromium unavailable: ${error.message.split('\n')[0]}`); return; }
+  try {
+    const tab = await browser.newPage({ viewport: { width: 600, height: 400 } });
+    const figure = (id, style = '') => `<figure data-type="core/image" data-block="${id}" style="margin:0;width:80px;height:80px;${style}"></figure>`;
+    const box = (style, inner) => `<div style="position:relative;${style}">${inner}</div>`;
+    await tab.setContent([
+      box('width:0;height:210px;overflow:hidden', figure('no-width')),
+      box('height:0;overflow:hidden', box('', figure('no-height'))),
+      box('width:0;height:90px', figure('spills-out')),
+      box('width:0;height:90px;overflow-y:clip', figure('clipped-other-axis')),
+      box('width:100px;height:90px;overflow:hidden', box('width:300px;display:flex', figure('slide', 'flex:none;margin-left:150px'))),
+      `<div style="position:relative"><div style="height:0;overflow:hidden">${figure('escapes', 'position:absolute;top:0;left:300px')}</div></div>`,
+      box('width:200px;height:90px', `${figure('covered')}<div style="position:absolute;inset:0;background:#fff"></div>`),
+    ].join(''));
+    const ids = [];
+    for (const { image } of await probedImages(tab, 10)) ids.push(await image.getAttribute('data-block'));
+    assert.deepEqual(ids, ['spills-out', 'clipped-other-axis', 'slide', 'escapes', 'covered']);
   } finally { await browser.close(); }
 });

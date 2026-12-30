@@ -183,6 +183,8 @@ final class Static_Site_Importer_Provider_Form_Runtime_V1 {
 	 * its own (`display:contents`), so its caption and the frame stand in the
 	 * frame's former parent arrangement, as the source caption and frame did.
 	 * Jetpack's conditional hiding stays `!important` and still applies.
+	 * A control deeper in the frame keeps the elements between them, and an
+	 * option list beside it stays beside it.
 	 * A frame without exactly one field holding one bare control keeps its
 	 * place; only its marker is dropped.
 	 *
@@ -193,18 +195,20 @@ final class Static_Site_Importer_Provider_Form_Runtime_V1 {
 		if ( ! str_contains( $html, self::CONTROL_FRAME_CLASS ) || strlen( $html ) > 1048576 ) {
 			return $html;
 		}
-		$marker = '/<div\b[^>]*\bclass=("|\')(?:[^"\']*\s)?' . self::CONTROL_FRAME_CLASS . '(?:\s[^"\']*)?\1[^>]*>/i';
+		$marker = '/<(div|span)\b[^>]*\bclass=("|\')(?:[^"\']*\s)?' . self::CONTROL_FRAME_CLASS . '(?:\s[^"\']*)?\2[^>]*>/i';
 		$offset = 0;
 		while ( preg_match( $marker, $html, $match, PREG_OFFSET_CAPTURE, $offset ) ) {
 			$start = $match[0][1];
 			$open  = self::without_class_token( $match[0][0], self::CONTROL_FRAME_CLASS );
-			$end   = self::element_end( $html, $start );
+			$tag   = strtolower( $match[1][0] );
+			$close = '</' . $tag . '>';
+			$end   = self::element_end( $html, $start, $tag );
 			if ( null === $end ) {
 				return $html;
 			}
-			$inner  = substr( $html, $start + strlen( $match[0][0] ), $end - $start - strlen( $match[0][0] ) - strlen( '</div>' ) );
-			$moved  = self::framed_field( $open, $inner );
-			$frame  = $moved ?? $open . $inner . '</div>';
+			$inner  = substr( $html, $start + strlen( $match[0][0] ), $end - $start - strlen( $match[0][0] ) - strlen( $close ) );
+			$moved  = self::framed_field( $open, $inner, $close );
+			$frame  = $moved ?? $open . $inner . $close;
 			$html   = substr( $html, 0, $start ) . $frame . substr( $html, $end );
 			$offset = $start + strlen( $frame );
 		}
@@ -216,9 +220,10 @@ final class Static_Site_Importer_Provider_Form_Runtime_V1 {
 	 *
 	 * @param string $open  The frame's opening tag, marker removed.
 	 * @param string $inner The frame's content: decoration and one field.
+	 * @param string $close The frame's closing tag.
 	 * @return string|null
 	 */
-	private static function framed_field( string $open, string $inner ): ?string {
+	private static function framed_field( string $open, string $inner, string $close ): ?string {
 		if ( ! preg_match_all( '/<div\b[^>]*\bclass=("|\')(?:[^"\']*\s)?grunion-field-wrap(?:\s[^"\']*)?\1[^>]*>/i', $inner, $fields, PREG_OFFSET_CAPTURE ) || 1 !== count( $fields[0] ) ) {
 			return null;
 		}
@@ -236,7 +241,7 @@ final class Static_Site_Importer_Provider_Form_Runtime_V1 {
 		$at      = $found[0][0][1];
 		$before  = substr( $inner, 0, $field_start );
 		$after   = substr( $inner, $field_end );
-		$field   = substr( $field, 0, $at ) . $open . $before . $control . $after . '</div>' . substr( $field, $at + strlen( $control ) );
+		$field   = substr( $field, 0, $at ) . $open . $before . $control . $after . $close . substr( $field, $at + strlen( $control ) );
 		$opening = strpos( $field, '>' );
 		if ( false === $opening ) {
 			return null;
@@ -252,14 +257,14 @@ final class Static_Site_Importer_Provider_Form_Runtime_V1 {
 		return $tag . substr( $field, $opening + 1 );
 	}
 
-	/** The offset just past the `</div>` closing the div opened at `$start`. */
-	private static function element_end( string $html, int $start ): ?int {
+	/** The offset just past the closing tag of the `$tag` element opened at `$start`. */
+	private static function element_end( string $html, int $start, string $tag = 'div' ): ?int {
 		$depth = 0;
-		if ( preg_match_all( '/<(\/?)div\b[^>]*>/i', $html, $tags, PREG_OFFSET_CAPTURE | PREG_SET_ORDER, $start ) ) {
-			foreach ( $tags as $tag ) {
-				$depth += '' === $tag[1][0] ? 1 : -1;
+		if ( preg_match_all( '/<(\/?)' . $tag . '\b[^>]*>/i', $html, $tags, PREG_OFFSET_CAPTURE | PREG_SET_ORDER, $start ) ) {
+			foreach ( $tags as $match ) {
+				$depth += '' === $match[1][0] ? 1 : -1;
 				if ( 0 === $depth ) {
-					return $tag[0][1] + strlen( $tag[0][0] );
+					return $match[0][1] + strlen( $match[0][0] );
 				}
 			}
 		}
@@ -651,7 +656,7 @@ final class Static_Site_Importer_Provider_Form_Runtime_V1 {
 						continue;
 					}
 					if ( $is_plain_tel && 1 === preg_match( '/^' . self::NODE_PATTERN . '-destination-(?:shell|carrier|prefix)$/D', $class_name ) ) {
-						// Their resets (`height:100%`, zero padding and border) would
+						// Their resets (flex layout, zero padding and border) would
 						// land on the input itself and override its captured box.
 						continue;
 					}
@@ -739,7 +744,9 @@ final class Static_Site_Importer_Provider_Form_Runtime_V1 {
 	 * moves the markers and the hook onto a new element around the control;
 	 * the frame's classes name it, so the source stylesheet paints the box
 	 * whatever it draws. Jetpack's shell repeats every control class with its
-	 * `-wrap` suffix, so the suffixed marker copies are dropped. A field whose
+	 * `-wrap` suffix, so the suffixed marker copies are dropped there; a source
+	 * class may itself end in `-wrap`, so the control's own markers all stay. A
+	 * frame without classes is a box too: its hook alone names it. A field whose
 	 * rendered control carries the markers but is no bare input or textarea
 	 * keeps its markers converted in place, which leaves the frame classes
 	 * where the control itself is.
@@ -748,7 +755,7 @@ final class Static_Site_Importer_Provider_Form_Runtime_V1 {
 	 * @return string
 	 */
 	private static function with_control_box( string $html ): string {
-		if ( ! str_contains( $html, 'ssi-source-box--' ) || strlen( $html ) > 262144 ) {
+		if ( ! self::carries_control_box( $html ) || strlen( $html ) > 262144 ) {
 			return $html;
 		}
 		// The shell's suffixed copies of the box classes and the box hook name no rule.
@@ -756,8 +763,11 @@ final class Static_Site_Importer_Provider_Form_Runtime_V1 {
 			'/\bclass=("|\')(.*?)\1/s',
 			static function ( array $matches ): string {
 				$tokens = preg_split( '/\s+/', trim( $matches[2] ) );
-				$keep   = array();
-				foreach ( false === $tokens ? array() : $tokens as $token ) {
+				if ( false === $tokens || array() === preg_grep( '/^grunion-field(?:-[A-Za-z0-9_-]+)?-wrap$/D', $tokens ) ) {
+					return $matches[0];
+				}
+				$keep = array();
+				foreach ( $tokens as $token ) {
 					if ( preg_match( '/^(?:ssi-source-(?:box|prefix)--[A-Za-z_][A-Za-z0-9_-]{0,79}|' . self::NODE_PATTERN . '-destination-box)-wrap$/D', $token ) ) {
 						continue;
 					}
@@ -777,7 +787,7 @@ final class Static_Site_Importer_Provider_Form_Runtime_V1 {
 			'/<input\b[^>]*>|<textarea\b[^>]*>.*?<\/textarea>/is',
 			static function ( array $matches ) use ( &$classes, &$hook ): string {
 				$element = $matches[0];
-				if ( ! str_contains( $element, 'ssi-source-box--' ) || preg_match( '/\btype\s*=\s*("|\')(?:checkbox|radio|hidden|file|submit|button|image|reset)\1/i', $element ) ) {
+				if ( ! self::carries_control_box( $element ) || preg_match( '/\btype\s*=\s*("|\')(?:checkbox|radio|hidden|file|submit|button|image|reset)\1/i', $element ) ) {
 					return $element;
 				}
 				$control = preg_replace_callback(
@@ -800,7 +810,7 @@ final class Static_Site_Importer_Provider_Form_Runtime_V1 {
 					},
 					$element
 				);
-				if ( ! is_string( $control ) || array() === $classes ) {
+				if ( ! is_string( $control ) || ( array() === $classes && '' === $hook ) ) {
 					return $element;
 				}
 				// The box is the frame: its hook names the overlay's rule, and the
@@ -813,7 +823,7 @@ final class Static_Site_Importer_Provider_Form_Runtime_V1 {
 		if ( ! is_string( $wrapped ) ) {
 			return $html;
 		}
-		if ( ! str_contains( $wrapped, 'ssi-source-box--' ) ) {
+		if ( ! self::carries_control_box( $wrapped ) ) {
 			return $wrapped;
 		}
 		$wrapped = self::with_phone_shell_box( $wrapped );
@@ -841,6 +851,11 @@ final class Static_Site_Importer_Provider_Form_Runtime_V1 {
 		return is_string( $converted ) ? $converted : $html;
 	}
 
+	/** Whether provider HTML still holds a control box's markers or its hook. */
+	private static function carries_control_box( string $html ): bool {
+		return str_contains( $html, 'ssi-source-box--' ) || 1 === preg_match( '/(?<![A-Za-z0-9_-])' . self::NODE_PATTERN . '-destination-box(?![A-Za-z0-9_-])/', $html );
+	}
+
 	/**
 	 * Wrap a country-selector telephone's phone shell in its control box.
 	 *
@@ -856,7 +871,7 @@ final class Static_Site_Importer_Provider_Form_Runtime_V1 {
 	 * @param string $html Provider field HTML.
 	 */
 	private static function with_phone_shell_box( string $html ): string {
-		if ( ! preg_match( '/<div\b[^>]*\bclass=("|\')([^"\']*\bjetpack-field__input-phone-wrapper\b[^"\']*)\1[^>]*>/i', $html, $match, PREG_OFFSET_CAPTURE ) || ! str_contains( $match[2][0], 'ssi-source-box--' ) ) {
+		if ( ! preg_match( '/<div\b[^>]*\bclass=("|\')([^"\']*\bjetpack-field__input-phone-wrapper\b[^"\']*)\1[^>]*>/i', $html, $match, PREG_OFFSET_CAPTURE ) || ! self::carries_control_box( $match[2][0] ) ) {
 			return $html;
 		}
 		$start = $match[0][1];
