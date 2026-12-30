@@ -602,6 +602,41 @@ class Static_Site_Importer_Diagnostic_Loss_Classes {
 	}
 
 	/**
+	 * Count distinct affected source pages and findings not attributable to a page.
+	 *
+	 * @param array<int,array<string,mixed>> $diagnostics      Full report findings.
+	 * @param array<string,mixed>           $source_documents Report source document inventory.
+	 * @return array{affected_page_count:int,unattributed_loss_count:int}
+	 */
+	public static function page_impact_counts( array $diagnostics, array $source_documents ): array {
+		$documents    = $source_documents['blocks_engine_documents'] ?? null;
+		$omitted      = $source_documents['omitted_documents'] ?? array();
+		$page_paths   = array_fill_keys( array_merge( array_column( is_array( $documents ) ? $documents : array(), 'source_path' ), is_array( $omitted ) ? $omitted : array() ), true );
+		$affected     = array();
+		$unattributed = 0;
+		foreach ( $diagnostics as $diagnostic ) {
+			$loss_class = $diagnostic['loss_class'] ?? self::classify( $diagnostic );
+			if ( in_array( self::finding_acceptability( $loss_class, $diagnostic ), array( self::ACCEPTABLE_CONVERSION, self::ACCEPTABLE_PRESERVATION ), true ) ) {
+				continue;
+			}
+
+			$path = $diagnostic['location'] ?? Static_Site_Importer_Diagnostic_Normalizer::with_canonical_finding_fields( $diagnostic )['location'];
+			// Without a document inventory, use only explicit page evidence.
+			$is_page_finding = 'page' === ( $diagnostic['unit'] ?? '' ) || self::PAGE_COMPILE_OMITTED === $loss_class;
+			if ( is_string( $path ) && '' !== $path && ( isset( $page_paths[ $path ] ) || ( ! is_array( $documents ) && $is_page_finding ) ) ) {
+				$affected[ $path ] = true;
+			} else {
+				++$unattributed;
+			}
+		}
+
+		return array(
+			'affected_page_count'     => count( $affected ),
+			'unattributed_loss_count' => $unattributed,
+		);
+	}
+
+	/**
 	 * The reported-loss registry entry for a degrade code.
 	 *
 	 * @param array<string,mixed> $diagnostic Diagnostic row.
