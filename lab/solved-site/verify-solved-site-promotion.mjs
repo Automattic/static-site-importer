@@ -157,7 +157,7 @@ function verifyFixture(fixture, decision, options, requiredFiles) {
   for (const slot of ['source_screenshot', 'imported_screenshot', 'diff_screenshot', 'visual_diff']) {
     const artifact = visual.artifacts?.[slot];
     assert(artifact?.status === 'captured', `${id}: ${slot} evidence is missing.`);
-    addRequiredFile(requiredFiles, artifact?.ref?.path, `${id}: ${slot}`, options.artifactRoot, id, artifact?.ref?.artifact_id);
+    addRequiredFile(requiredFiles, artifact?.ref?.path, `${id}: ${slot}`, options.artifactRoot, id);
   }
   const evidence = fixture.matrix_evidence || {};
   assert(evidence.readiness === 'verified' && (evidence.missing || []).length === 0, `${id}: runtime evidence is incomplete.`);
@@ -201,7 +201,7 @@ function artifactManifest(files, root) {
   }).sort((left, right) => left.path.localeCompare(right.path));
 }
 
-function addRequiredFile(files, value, label, root, fixtureId = '', artifactId = '') {
+function addRequiredFile(files, value, label, root, fixtureId = '') {
   assert(typeof value === 'string' && value, `${label} path is missing.`);
   const resolved = path.isAbsolute(value) ? value : path.join(root, value);
   const relative = path.relative(root, resolved);
@@ -220,40 +220,34 @@ function addRequiredFile(files, value, label, root, fixtureId = '', artifactId =
     return;
   }
   const basename = path.basename(value);
-  let matches = filesBelow(root).filter((file) => path.basename(file) === basename || path.basename(file).endsWith(`-${basename}`));
-  if (matches.length !== 1 && fixtureId) {
-    const artifacts = homeboyArtifacts(root);
-    matches = artifactId
-      ? artifacts.filter((artifact) => artifact.name === artifactId)
-      : artifacts.filter((artifact) => artifact.name.includes(`_${fixtureId}_`)
-        && (path.basename(artifact.path) === basename || path.basename(artifact.path).endsWith(`-${basename}`)));
+  const artifacts = homeboyArtifacts(root);
+  // The workload index preserves relative paths even though Homeboy flattens
+  // persisted filenames. Resolve the original path before trying a basename.
+  let matches = artifacts.filter(({ name }) => value === name || value.endsWith(`/${name}`)).map(({ path: file }) => file);
+  if (!matches.length && fixtureId) {
+    matches = artifacts.filter(({ name }) => name.split('/').includes(fixtureId) && path.basename(name) === basename)
+      .map(({ path: file }) => file);
+  }
+  if (!matches.length) {
+    matches = filesBelow(root).filter((file) => path.basename(file) === basename || path.basename(file).endsWith(`-${basename}`));
   }
   assert(matches.length === 1, `${label} evidence file is missing or ambiguous; found ${matches.length} durable matches.`);
-  files.push(typeof matches[0] === 'string' ? matches[0] : matches[0].path);
+  files.push(matches[0]);
 }
 
 function homeboyArtifacts(root) {
-  const durableFiles = filesBelow(root);
-  return durableFiles
-    .filter((file) => path.basename(file) === 'homeboy-bench-result.json')
-    .flatMap((file) => {
-      try {
-        return readJson(file, 'Homeboy bench result').data?.payload?.artifacts || [];
-      } catch {
-        return [];
-      }
-    })
-    .filter((artifact) => typeof artifact?.name === 'string' && typeof artifact?.path === 'string')
-    .map((artifact) => {
-      const relative = path.relative(root, artifact.path);
-      if (relative && !relative.startsWith('..') && !path.isAbsolute(relative)
-        && fs.existsSync(artifact.path) && fs.statSync(artifact.path).isFile()) {
-        return artifact;
-      }
-      const matches = durableFiles.filter((file) => path.basename(file).startsWith(`${artifact.observation_artifact_id}-`));
-      return matches.length === 1 ? { ...artifact, path: matches[0] } : null;
-    })
-    .filter(Boolean);
+  const index = path.join(root, 'homeboy-run-artifacts.json');
+  if (!fs.existsSync(index)) return [];
+  const artifacts = readJson(index, 'Homeboy run artifact index').data?.payload?.artifacts || [];
+  return artifacts.flatMap((artifact) => {
+    const name = artifact.metadata_json?.relative_path;
+    if (artifact.kind !== 'workload_artifact' || typeof name !== 'string' || typeof artifact.path !== 'string') return [];
+    const relative = path.relative(root, artifact.path);
+    return relative && !relative.startsWith('..') && !path.isAbsolute(relative)
+      && fs.existsSync(artifact.path) && fs.statSync(artifact.path).isFile()
+      ? [{ name, path: artifact.path }]
+      : [];
+  });
 }
 
 function filesBelow(directory) {
