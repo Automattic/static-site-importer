@@ -1492,6 +1492,12 @@ class Static_Site_Importer_Form_Presentation_Overlay {
 		return $condition;
 	}
 
+	/** Whether a variant's patch reaches the overlay, or its condition drops it. */
+	public static function emits_condition( mixed $condition ): bool {
+		$condition = self::canonical_condition( $condition );
+		return null === $condition || self::is_media_all( $condition ) || self::safe_condition( $condition );
+	}
+
 	private static function safe_condition( mixed $condition ): bool {
 		if ( ! is_array( $condition ) ) {
 			return false;
