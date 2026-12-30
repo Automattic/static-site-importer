@@ -27,7 +27,7 @@ test('a new entry is not compared with the column of an imported entry without c
     'and still fails a different column': [[empty, empty, framed], bare, 'single', COLUMNS, true, 2],
     'text on both page edges as imported': [[empty, bare], bare, 'single', [], true, 1],
     'a new entry that shows no text beside one that does': [[framed], empty, 'single', COLUMNS, true, 0],
-    'content without body text keeps its box': [[typed('<div class="entry-content" style="margin-left:200px;width:1040px"><h2>Part</h2></div>')], bare, 'single', COLUMNS, true, 0],
+    'content without body text keeps its box': [[typed('<div class="entry-content" style="margin-left:200px;width:1040px"><h3>Part</h3></div>')], bare, 'single', COLUMNS, true, 0],
   };
   const browser = await chromium.launch();
   try {

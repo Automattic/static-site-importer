@@ -58,6 +58,9 @@ MU observer supplies actual template identity and is also removed. Collection
 errors are unverified blockers, never passes. Landmark counts cover title,
 date, author, terms, complementary/sidebar regions, related queries and comments;
 content left and width must both be measured and differ by at most four pixels.
+A page's title is an `h1` or `h2` spelling its stored title or, when there is
+none, an `h1` in its own content or else an `h1` or `h2` that is the page's first
+visible text (`openingHeading`), whatever it says.
 A title counts even when a fixed header hides it, so a page whose every title has
 something painted over it where the page opens also carries `titleCovered: true`.
 A new item with it fails (`differences` names `titleCovered`) unless the sibling's
