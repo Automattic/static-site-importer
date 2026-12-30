@@ -96,7 +96,7 @@ function wp_get_attachment_image_sizes( int $id, mixed $size ): string {
 }
 /** Attachment alt fixture. */
 function get_post_meta( int $id, string $key, bool $single ): string {
-	return 'Beta image ' . $id;
+	return '_static_site_importer_source_image' === $key ? ( $GLOBALS['ssi_test_source_images'][ $id ] ?? '' ) : 'Beta image ' . $id;
 }
 /** Woo placeholder fixture. */
 function wc_placeholder_img_src(): string {
@@ -485,6 +485,25 @@ foreach ( array( array( array( 7 ), false ), array( array(), true ) ) as list( $
 	$GLOBALS['ssi_test_imported_products'] = $imported;
 	if ( apply_filters( 'woocommerce_single_product_zoom_enabled', true ) !== $zoom ) {
 		fwrite( STDERR, 'FAIL: hover zoom with imported products ' . wp_json_encode( $imported ) . ".\n" );
+		exit( 1 );
+	}
+}
+
+// A drawing that stands in for a missing photo has no larger view to open. One
+// real photo, or a picture the owner chose, brings the gallery back.
+$gallery = '<div class="wp-block-woocommerce-product-image-gallery"><a href="/images/beta-120.svg"><img src="/images/beta-120.svg"></a></div>';
+$drawing = 'website/assets/materialized-svg/inline-svg-0a1b.svg';
+foreach ( array(
+	'only drawings'          => array( 12, array( 120 => $drawing, 121 => $drawing ), true ),
+	'a drawing and a photo'  => array( 12, array( 120 => $drawing, 121 => 'website/media/mug.jpg' ), false ),
+	'an owner\'s own picture' => array( 12, array( 121 => $drawing ), false ),
+	'no picture'             => array( 13, array(), false ),
+) as $case => list( $id, $sources, $rests ) ) {
+	$GLOBALS['ssi_current_product']    = $id;
+	$GLOBALS['ssi_test_source_images'] = $sources;
+	$rendered                          = apply_filters( 'render_block_woocommerce/product-image-gallery', $gallery );
+	if ( ( $rests ? str_replace( '<div ', '<div inert ', $gallery ) : $gallery ) !== $rendered ) {
+		fwrite( STDERR, "FAIL: gallery of a product with {$case}: {$rendered}\n" );
 		exit( 1 );
 	}
 }
