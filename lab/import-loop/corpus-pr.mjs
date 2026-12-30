@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Frozen-corpus check for trusted open pull requests, outside the import loop.
+// Frozen-corpus check for trusted open pull requests and Blocks Engine releases.
 //
 // This script replays allowlisted same-repository transformer and importer
 // pull requests and posts the verdict as the commit status
@@ -7,10 +7,10 @@
 // that holds the corpus; each head is measured once, and a regressed cell is
 // rechecked on the head and its trunk baseline so flicker is reported as flaky
 // and a cell trunk shows too as pre-existing on trunk.
-// Heads a loop confirm is shipping (lib.mjs waitingLandings) are measured
-// first, then ready pull requests, then drafts. In queue order, transformer
-// and importer heads replay --concurrency at a time, and tools heads run
-// alone, sharing the base tree's evaluations.
+// A release request runs alone against its last release tag, before heads a
+// loop confirm is shipping (lib.mjs waitingLandings), ready PRs and drafts.
+// Transformer and importer PR heads replay --concurrency at a time, and
+// tools heads run alone, sharing the base tree's evaluations.
 // A head (or parallel group) starts only if its estimate fits --budget-minutes.
 //
 // Usage: node corpus-pr.mjs --corpus <dir> --runs <dir> [--sites a,b] [--max N] [--concurrency N] [--budget-minutes N] [--wp-version <version>] [--dry-run]
@@ -39,13 +39,14 @@ export const corpusPullRequests = (prs, github, allowlist) => prs.filter((pr) =>
 
 const log = (...a) => console.error(`[corpus-pr] ${a.join(' ')}`);
 
-// The order heads are measured in: heads a loop confirm is waiting to ship
-// (landings: [{repo, head}]) first, then ready pull requests, then drafts;
+// Release requests first, then heads a loop confirm is waiting to ship
+// (landings: [{repo, head}]), ready pull requests, and drafts;
 // each group longest waiting first.
 // pending: [{repo: {github}, pr: {headRefOid, isDraft}, waitingSince}].
 export function orderPending(pending, landings = []) {
   const waiting = new Set(landings.map((l) => `${l.repo}@${l.head}`));
   const rank = (h) => {
+    if (h.releaseRequest) return -1;
     if (waiting.has(`${h.repo.github}@${h.pr.headRefOid}`)) return 0;
     return h.pr.isDraft ? 2 : 1;
   };
@@ -83,9 +84,9 @@ export function toolsHeadEstimate(args, runHomeboy = (...argv) => JSON.parse(exe
   return seconds.length ? seconds[Math.floor(seconds.length / 2)] * 1000 * 1.25 : TOOLS_HEAD_DEFAULT_MS;
 }
 
-// Walk the queue once. Tools heads run alone, while consecutive product heads
-// share a check and run in groups up to concurrency. Never start past the first
-// head that does not fit, or post a status for anything we did not start.
+// Walk the queue once. Tools heads and release requests run alone, while
+// consecutive product PR heads share a check in groups up to concurrency.
+// Never start past the first head that does not fit the budget.
 export async function admitHeads(heads, { deadline, toolsMs = TOOLS_HEAD_DEFAULT_MS, productMs = PRODUCT_GROUP_DEFAULT_MS, concurrency = 1, measureTools, measureProduct, now = Date.now }) {
   let i = 0;
   while (i < heads.length) {
@@ -100,7 +101,7 @@ export async function admitHeads(heads, { deadline, toolsMs = TOOLS_HEAD_DEFAULT
       i++;
     } else {
       const first = i++;
-      while (i < heads.length && i - first < concurrency && !heads[i].tools) i++;
+      while (!head.releaseRequest && i < heads.length && i - first < concurrency && !heads[i].tools && !heads[i].releaseRequest) i++;
       await measureProduct(heads.slice(first, i));
       productMs = Math.max(productMs, now() - start);
     }
@@ -128,6 +129,33 @@ export function trunkSetup(runsDir, workName = CORPUS_WORK) {
   return { repos, work, claims, clone, tip, trunk, release, triage };
 }
 
+const localGit = (clone, ...args) => execFileSync('git', ['-C', clone, ...args], { encoding: 'utf8' }).trim();
+const isReleaseRequest = (status) => status?.state === 'pending' && status.description?.startsWith('release:');
+
+// Git supplies the only eligible SHAs. Status lists are newest first; a
+// fulfilled or superseded request must not be reopened by an older status.
+export function selectReleaseRequest(clone, trunk, statuses, post) {
+  const commits = localGit(clone, 'log', '--date-order', '-50', '--format=%H', trunk).split('\n');
+  const [requested, ...older] = commits.filter((sha) => isReleaseRequest(statuses(sha).find((s) => s.context === CONTEXT)));
+  for (const sha of older) post(sha, 'error', 'superseded by a newer release request');
+  return requested;
+}
+
+export function prepareReleaseHead(head, { clone, work, claims, triage }) {
+  const sha = head.pr.headRefOid, paths = head.repo.candidate.paths;
+  const tag = localGit(clone, 'tag', '--merged', sha, '--sort=-version:refname', '--list', 'php-transformer-v*').split('\n')[0];
+  if (!tag) {
+    head.verdict.reasons.push('no php-transformer release tag is an ancestor of this commit');
+    return null;
+  }
+  const base = localGit(clone, 'rev-parse', `refs/tags/${tag}^{commit}`);
+  if (!localGit(clone, 'diff', '--no-ext-diff', '--name-only', base, sha, '--', ...paths)) return null;
+  const baseDir = treeAt(base, claims.hold(path.join(work, `trunk-${base.slice(0, 12)}`)), { clone, paths });
+  head.dir = treeAt(sha, claims.hold(path.join(work, 'heads', `release-${sha.slice(0, 12)}`)), { clone, paths });
+  head.transformer = path.join(head.dir, paths[0]);
+  return { ...triage, trunk: base, transformer: path.join(baseDir, paths[0]), baselineLabel: 'the last release' };
+}
+
 async function main() {
   const started = Date.now();
   const { values: args } = parseArgs({ options: { corpus: { type: 'string' }, runs: { type: 'string' }, sites: { type: 'string' }, max: { type: 'string' }, concurrency: { type: 'string' }, 'budget-minutes': { type: 'string' }, 'wp-version': { type: 'string' }, 'dry-run': { type: 'boolean' } } });
@@ -146,18 +174,39 @@ async function main() {
   const keptPaths = [];
   const onKept = (dir) => { keptPaths.push(dir); log(`kept replay evidence: ${dir}`); };
 
+  const post = (head, state, description) => { if (!args['dry-run']) gh('api', `repos/${head.repo.github}/statuses/${head.pr.headRefOid}`, '-f', `state=${state}`, '-f', `context=${CONTEXT}`, '-f', `description=${description}`); };
+  const statuses = (repo, sha) => {
+    const endpoint = `repos/${repo.github}/commits/${sha}/statuses?per_page=100`;
+    for (let page = 1; ; page++) {
+      const batch = JSON.parse(gh('api', page === 1 ? endpoint : `${endpoint}&page=${page}`));
+      if (batch.length < 100 || batch.some((s) => s.context === CONTEXT)) return batch;
+    }
+  };
+  const transformer = repos['blocks-engine'];
+  const releaseHead = (sha) => ({ repo: transformer, pr: { headRefOid: sha }, key: `https://github.com/${transformer.github}/commit/${sha}`, releaseRequest: true, verdict: { failing: [], reasons: [] } });
+  const releaseRequests = new Set();
+  const requested = selectReleaseRequest(clone('blocks-engine'), trunk, (sha) => statuses(transformer, sha), (sha, state, description) => {
+    releaseRequests.add(sha);
+    const head = releaseHead(sha);
+    log(head.key, description);
+    post(head, state, description);
+  });
+  if (requested) releaseRequests.add(requested);
+
   // Collect unmeasured heads; measure at most --max in queue order.
-  const pending = [];
+  const pending = requested ? [releaseHead(requested)] : [];
   const allowlist = trustedAccounts();
   for (const [name, repo] of Object.entries(repos)) {
     if (!['transformer', 'importer'].includes(repo.candidate.slot)) continue;
     const prs = JSON.parse(gh('pr', 'list', '-R', repo.github, '--state', 'open', '--base', repo.branch, '--limit', '200', '--json', `number,headRefOid,isDraft,url,files,body,closingIssuesReferences,${PR_TRUST_FIELDS}`));
     for (const pr of corpusPullRequests(prs, repo.github, allowlist)) {
-      const statuses = JSON.parse(gh('api', `repos/${repo.github}/commits/${pr.headRefOid}/statuses?per_page=100`));
+      if (repo === transformer && releaseRequests.has(pr.headRefOid)) continue;
+      const prior = statuses(repo, pr.headRefOid).find((s) => s.context === CONTEXT);
+      // Do not overwrite a release request outside the trusted trunk window.
+      if (repo === transformer && isReleaseRequest(prior)) continue;
       // A verdict stands; a replay that could not measure (`error`) runs again.
       // GitHub lists a commit's statuses newest first.
       const tools = name === 'static-site-importer' && touchesToolsNotCandidate(pr.files, repo.candidate.paths);
-      const prior = statuses.find((s) => s.context === CONTEXT);
       // Recheck tools heads previously given a no-op importer status
       // ("nothing to replay"), including those that also change docs.
       if (['success', 'failure'].includes(prior?.state) && (!tools || prior.description?.startsWith('tools: '))) continue;
@@ -165,7 +214,7 @@ async function main() {
       // its base does: a replay measures only noise, so it passes unreplayed.
       if (!tools && !touchesCandidate(pr.files, repo.candidate.paths)) {
         log(pr.url, 'changes no candidate path; not replayed');
-        if (!args['dry-run']) gh('api', `repos/${repo.github}/statuses/${pr.headRefOid}`, '-f', 'state=success', '-f', `context=${CONTEXT}`, '-f', `description=changes no ${repo.candidate.slot} path; nothing to replay`);
+        post({ repo, pr }, 'success', `changes no ${repo.candidate.slot} path; nothing to replay`);
         continue;
       }
       // A head waits from its commit, or from its last unfinished attempt, so
@@ -177,12 +226,14 @@ async function main() {
   const landings = waitingLandings(args.runs);
   const ordered = orderPending(pending, landings);
   const max = Number(args.max || 4);
-  const shipping = ordered.filter((h) => landings.some((l) => l.repo === h.repo.github && l.head === h.pr.headRefOid)).length;
+  const shipping = ordered.filter((h) => !h.releaseRequest && landings.some((l) => l.repo === h.repo.github && l.head === h.pr.headRefOid)).length;
   log(`${pending.length} unmeasured heads (${shipping} a confirm is shipping); measuring up to ${max}, ${concurrency} at a time, at trunk ${trunk.slice(0, 8)} and ${release}`);
   const bases = { 'static-site-importer': tip('static-site-importer') };
   const heads = [];
-  for (const { name, repo, pr, tools } of ordered) {
+  for (const head of ordered) {
     if (heads.length >= max) break;
+    if (head.releaseRequest) { heads.push(head); continue; }
+    const { name, repo, pr, tools } = head;
     const base = name === 'blocks-engine' ? trunk : bases[name];
     claims.hold(headDir({ repo: name }, pr, { base, work }));
     const dir = mergedHead({ repo: name }, pr, { clone: clone(name), candidate: tools ? { paths: TOOLS_PATHS } : repo.candidate, base, work });
@@ -193,31 +244,48 @@ async function main() {
     const importerBase = tools || repo.candidate.slot !== 'importer' ? {} : { importerBase: treeAt(base, claims.hold(path.join(work, `importer-${base.slice(0, 12)}`)), { clone: clone(name), paths: repo.candidate.paths }) };
     heads.push({ verdict, key: pr.url, pr, repo, dir, tools, ...(repo.candidate.slot === 'transformer' ? { transformer: path.join(dir, repo.candidate.paths[0]) } : { transformer: triage.transformer, importer: dir, ...importerBase }) });
   }
-  // A head gets `pending` when its measurement starts, so an unstarted head keeps no stale status.
-  const post = (head, state, description) => { if (!args['dry-run']) gh('api', `repos/${head.repo.github}/statuses/${head.pr.headRefOid}`, '-f', `state=${state}`, '-f', `context=${CONTEXT}`, '-f', `description=${description}`); };
-  const replaying = (head) => post(head, 'pending', 'replaying the frozen capture corpus');
-  const finish = (head, sites) => {
-    head.status = corpusStatus(head.verdict, sites);
+  // Mark each head as replaying only when it starts. Keep the release marker
+  // so an interrupted run can be picked up on the next cadence.
+  const replaying = (head) => post(head, 'pending', `${head.releaseRequest ? 'release: ' : ''}replaying the frozen capture corpus`);
+  const finish = (head, sites, status = corpusStatus(head.verdict, sites, head.releaseRequest ? 'the last release' : 'trunk')) => {
+    head.status = status;
     if (head.tools) head.status.description = `tools: ${head.status.description}`.slice(0, 140);
     log(head.key, head.status.state, head.status.description);
     post(head, head.status.state, head.status.description);
-    fs.rmSync(head.dir, { recursive: true, force: true });
+    if (head.dir) fs.rmSync(head.dir, { recursive: true, force: true });
   };
   const summary = { status: 'checked', heads: [] };
-  let check;
+  let check, releaseSummary;
   const toolsBase = path.resolve(here, '../..');
   const deferred = await admitHeads(heads, {
     deadline, concurrency,
     toolsMs: Number.isFinite(deadline) && heads.some((h) => h.tools) ? toolsHeadEstimate(args) : undefined,
     measureProduct: async (group) => {
       group.forEach(replaying);
-      const start = Date.now(), prior = summary.heads.length;
-      check ??= prepareCorpusCheck({ corpus: args.corpus, sites: args.sites, triage, here, log, summary, replayOut, onKept });
-      await check(group, concurrency);
-      const times = new Map(summary.heads.slice(prior).map((h) => [h.pr, h.seconds]));
-      for (const head of group) {
-        head.seconds = times.get(head.key) ?? (Date.now() - start) / 1000;
-        finish(head, summary.sites || []);
+      const start = Date.now(), head = group[0];
+      const options = { corpus: args.corpus, sites: args.sites, here, log, replayOut, onKept };
+      let checked = summary, runCheck;
+      if (head.releaseRequest) {
+        const beClone = clone('blocks-engine');
+        gitNetwork(['-C', beClone, 'fetch', '-q', 'origin', 'refs/tags/php-transformer-v*:refs/tags/php-transformer-v*']);
+        const atRelease = prepareReleaseHead(head, { clone: beClone, work, claims, triage });
+        if (!atRelease) {
+          head.seconds = (Date.now() - start) / 1000;
+          finish(head, [], head.verdict.reasons.length ? undefined : { state: 'success', description: 'changes no transformer path; nothing to replay' });
+          return;
+        }
+        checked = releaseSummary = { status: 'checked', heads: [] };
+        runCheck = prepareCorpusCheck({ ...options, triage: atRelease, summary: checked });
+      } else {
+        check ??= prepareCorpusCheck({ ...options, triage, summary });
+        runCheck = check;
+      }
+      const prior = checked.heads.length;
+      await runCheck(group, concurrency);
+      const times = new Map(checked.heads.slice(prior).map((h) => [h.pr, h.seconds]));
+      for (const measured of group) {
+        measured.seconds = times.get(measured.key) ?? (Date.now() - start) / 1000;
+        finish(measured, checked.sites || []);
       }
     },
     measureTools: async (head) => {
@@ -246,14 +314,15 @@ async function main() {
     },
   });
   for (const head of deferred) {
-    log(head.key, 'deferred: the next measurement in queue order does not fit the remaining budget');
-    fs.rmSync(head.dir, { recursive: true, force: true });
+    log(head.key, `deferred: the next measurement in queue order does not fit the remaining budget${head.releaseRequest ? '; release request stays pending' : ''}`);
+    if (head.dir) fs.rmSync(head.dir, { recursive: true, force: true });
   }
   const output = {
     trunk, release, pending: pending.length,
     measured: heads.filter((h) => h.status).map((h) => ({ pr: h.key, ...h.status, seconds: h.seconds, structure: h.verdict.structure || [] })),
     deferred: deferred.map((h) => h.key),
     corpus: summary,
+    ...(releaseSummary ? { release_corpus: releaseSummary } : {}),
     kept_paths: keptPaths,
   };
   if (!fs.readdirSync(replayOut).length) fs.rmdirSync(replayOut);

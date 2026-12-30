@@ -85,14 +85,14 @@ function namingUnmeasured(verdict, names) {
 }
 
 // The status a replay verdict posts: GitHub caps descriptions at 140 characters.
-// Structure and weight that moved against the trunk baseline follow the cell verdict.
-// Cells that flipped between runs are counted as flaky, and cells trunk shows
-// too as pre-existing on trunk (corpus-check.mjs); neither fails a head.
+// Structure and weight that moved against the baseline follow the cell verdict.
+// Cells that flip between runs count as flaky, and cells the base also shows
+// count as pre-existing; neither fails a head.
 const cellCount = (list, label) => list.length ? [`${list.reduce((n, f) => n + f.cells.length, 0)} ${label}: ${list.map((f) => f.site).join(', ')}`] : [];
-export function corpusStatus({ failing, reasons, structure = [], flaky = [], preexisting = [], unbaselined = [] }, sites) {
+export function corpusStatus({ failing, reasons, structure = [], flaky = [], preexisting = [], unbaselined = [] }, sites, baselineLabel = 'trunk') {
   const regressed = failing.flatMap((f) => f.corpus || []);
   const moved = structure.length ? `; ${metricSummary(structure)}` : '';
-  const notes = [...cellCount(flaky, 'flaky'), ...cellCount(preexisting, 'pre-existing on trunk')];
+  const notes = [...cellCount(flaky, 'flaky'), ...cellCount(preexisting, `pre-existing on ${baselineLabel}`)];
   const flickered = notes.length ? ` (${notes.join('; ')})` : '';
   if (regressed.length) return { state: 'failure', description: `${namingUnmeasured(`worse on ${regressed.map((r) => `${r.site} (${r.cells.length})`).join(', ')}`, unbaselined)}${flickered}${moved}`.slice(0, STATUS_LIMIT) };
   if (reasons.length) return { state: 'error', description: reasons[0].slice(0, STATUS_LIMIT) };
@@ -246,6 +246,7 @@ export function prepareCorpusCheck({ corpus, sites, triage, here, log, summary, 
   const recordRun = (mode, extra) => kept(runCorpus ? runCorpus(mode, extra) : parsed(spawnSync('node', argv(mode, extra), { env, encoding: 'utf8', maxBuffer: 256 << 20 }), known));
   const corpusRun = async (mode, extra) => kept(runCorpus ? await runCorpus(mode, extra) : parsed(await running('node', argv(mode, extra), { env }), known));
   const baseline = baselineDir(root, triage.trunk, triage.bases['static-site-importer']);
+  const baselineLabel = triage.baselineLabel || 'trunk';
   const recorded = path.join(baseline, '.recorded.json');
   fs.mkdirSync(path.dirname(baseline), { recursive: true });
   let unrecorded = null;
@@ -272,12 +273,12 @@ export function prepareCorpusCheck({ corpus, sites, triage, here, log, summary, 
   }, { purpose: 'corpus_baseline' });
   // Sites trunk itself cannot measure have no baseline: reported, never dropped silently.
   const baselined = !fs.existsSync(recorded) ? [] : baselinedSites(baseline, sites);
-  Object.assign(summary, { baseline, wordpress, sites: baselined, unbaselined: fs.existsSync(recorded) ? JSON.parse(fs.readFileSync(recorded, 'utf8')).unmeasured : unrecorded?.length ? unrecorded : ['no site measured at trunk'] });
+  Object.assign(summary, { baseline, wordpress, sites: baselined, unbaselined: fs.existsSync(recorded) ? JSON.parse(fs.readFileSync(recorded, 'utf8')).unmeasured : unrecorded?.length ? unrecorded : [triage.baselineLabel ? `no site measured on ${baselineLabel}` : 'no site measured at trunk'] });
   const unbaselined = baselined.length ? unbaselinedSites(root, baseline, sites, summary.unbaselined) : [];
   const replay = (at, on) => corpusRun('replay', ['--blocks-engine', at.transformer, '--baseline', baseline, '--sites', on.join(','), ...(at.importer ? ['--importer-source', at.importer] : [])]);
-  // A base's own recheck, once per site across every head on that base, even
-  // when heads replaying at once ask for the same site: trunk's transformer, with
-  // the importer sources an importer head was merged onto (importerBase).
+  // Recheck the baseline transformer once per site across heads, even when
+  // concurrent heads ask for the same site. Use the importer sources an
+  // importer head was merged onto (importerBase) when provided.
   const baseRechecked = new Map();
   const baseRecheck = async (importer, on) => {
     const key = (site) => `${importer || ''}\n${site}`;
@@ -321,7 +322,7 @@ export function prepareCorpusCheck({ corpus, sites, triage, here, log, summary, 
       outcome.unmeasured = [...outcome.unmeasured.filter((u) => !sites.some((site) => u.startsWith(`${site}: `))), ...again.unmeasured];
     }
     const seconds = (Date.now() - start) / 1000;
-    log(head.key, `corpus: ${outcome.regressed.length} regressed, ${outcome.flaky.length} flaky, ${outcome.preexisting.length} pre-existing on trunk, ${outcome.improved.length} improved, ${outcome.rebaseline.length} to rebaseline, ${outcome.unmeasured.length} unmeasured in ${seconds}s`);
+    log(head.key, `corpus: ${outcome.regressed.length} regressed, ${outcome.flaky.length} flaky, ${outcome.preexisting.length} pre-existing on ${baselineLabel}, ${outcome.improved.length} improved, ${outcome.rebaseline.length} to rebaseline, ${outcome.unmeasured.length} unmeasured in ${seconds}s`);
     head.verdict.structure = outcome.structure;
     head.verdict.flaky = outcome.flaky;
     head.verdict.preexisting = outcome.preexisting;

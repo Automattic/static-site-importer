@@ -130,7 +130,7 @@ test('corpus-pr shares one pinned install and reports retained diagnostics only 
   esac`);
   script('git', `case "$*" in
     *'rev-parse --show-prefix HEAD') printf 'php-transformer/\\n${head}\\n' ;;
-    *'rev-parse FETCH_HEAD'|*'rev-parse HEAD') echo '${trunk}' ;;
+    *'rev-parse FETCH_HEAD'|*'rev-parse HEAD'|*'log --date-order '*) echo '${trunk}' ;;
     *' fetch '*|'clone '*) exit 0 ;;
     *) exit 1 ;;
   esac`);
@@ -201,7 +201,7 @@ test('corpus-pr measures a waiting tools head before three transformer heads', t
     *) exit 1 ;;
   esac`);
   script('git', `case "$*" in
-    *'rev-parse FETCH_HEAD') echo '${'e'.repeat(40)}' ;;
+    *'rev-parse FETCH_HEAD'|*'log --date-order '*) echo '${'e'.repeat(40)}' ;;
     *' fetch '*|'clone '*) exit 0 ;;
     *) exit 1 ;;
   esac`);
