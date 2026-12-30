@@ -150,6 +150,29 @@ test('labels are sampled with headings, paragraphs and figure images', async (t)
   }
 });
 
+// Jetpack's editor shows the caption of a checkbox or radio group as a
+// `<label>`; its front end prints it as the fieldset's `<legend>`. A caption the
+// front end lost, or shows in another color, is still reported.
+test('a choice group caption matches the legend its fieldset publishes', async (t) => {
+  let browser;
+  try { browser = await (await import('playwright')).chromium.launch(); } catch (error) { t.skip(`chromium unavailable: ${error.message.split('\n')[0]}`); return; }
+  try {
+    const page = await browser.newPage();
+    const sample = async (html) => {
+      await page.setContent(`<main>${html}</main>`);
+      return page.locator('main').evaluate(sampleCanvas);
+    };
+    const editor = await sample('<div><div><label>Toppings</label></div><div><p>Olives</p></div></div>');
+    const group = (caption) => `<fieldset>${caption}<label><input type="checkbox">Olives</label></fieldset>`;
+    const missing = async (caption) => canvasParityMismatches(editor, await sample(group(caption))).map((e) => e.text);
+    assert.deepEqual(await missing('<legend>Toppings</legend>'), []);
+    assert.deepEqual(await missing('<legend style="color: rgb(1, 2, 3)">Toppings</legend>'), ['Toppings']);
+    assert.deepEqual(await missing(''), ['Toppings']);
+  } finally {
+    await browser.close();
+  }
+});
+
 // A Jetpack required field: the editor renders the marker beside the label,
 // the front end inside it. Both read "Email*", so they match. A label that
 // shares its parent with its control keeps its own text, so a caption only
