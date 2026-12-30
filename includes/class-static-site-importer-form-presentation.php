@@ -371,6 +371,34 @@ final class Static_Site_Importer_Form_Presentation {
 	}
 
 	/**
+	 * Whether a source element fills the height of its box at any width: it
+	 * states a percentage height, or grows in its parent's row or column.
+	 *
+	 * @param mixed  $graph Producer layout graph.
+	 * @param string $id    Layout node id.
+	 */
+	public static function fills_its_box( mixed $graph, string $id ): bool {
+		$facts = array();
+		foreach ( is_array( $graph ) ? $graph['nodes'] ?? array() : array() as $node ) {
+			if ( $id === ( $node['id'] ?? null ) ) {
+				$facts[] = $node['layout'] ?? array();
+			}
+		}
+		foreach ( is_array( $graph ) ? $graph['variants'] ?? array() : array() as $variant ) {
+			if ( $id === ( $variant['node'] ?? null ) ) {
+				$facts[] = $variant['layout_patch'] ?? array();
+			}
+		}
+		foreach ( $facts as $layout ) {
+			if ( str_ends_with( (string) ( $layout['height'] ?? '' ), '%' ) || str_ends_with( (string) ( $layout['min_height'] ?? '' ), '%' )
+				|| 0.0 < (float) ( $layout['flex_grow'] ?? 0 ) || 1 === preg_match( '/^(?:auto|0*[1-9]|0*\.0*[1-9])/', (string) ( $layout['flex'] ?? '' ) ) ) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/**
 	 * The item facts of a provider form that replaces one wrapper inside the
 	 * source form: that wrapper's own, since the provider container is the
 	 * item of the source row now.
