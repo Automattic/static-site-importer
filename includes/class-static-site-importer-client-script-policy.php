@@ -29,9 +29,6 @@ if ( ! class_exists( 'Static_Site_Importer_Embedded_Document' ) ) {
 
 /** Applies an explicit, provenance-bound client-script policy before compilation. */
 class Static_Site_Importer_Client_Script_Policy {
-	/** Tells Blocks Engine which root classes only a dropped script set, so content they hide stays readable. */
-	private const SCRIPT_CLASS_ATTRIBUTE = 'data-blocks-engine-capture-script-class';
-
 	/**
 	 * Make executable client code inert unless an isolated preview explicitly opts in.
 	 *
@@ -513,7 +510,7 @@ class Static_Site_Importer_Client_Script_Policy {
 			return $html;
 		}
 		$rest = (string) preg_replace( '~\sclass\s*=\s*(?:"[^"]*"|\'[^\']*\'|[^\s"\'>]+)~i', '', $root[1][0], 1 );
-		$tag  = '<html class="' . htmlspecialchars( trim( $own . ' ' . implode( ' ', $added ) ), ENT_QUOTES, 'UTF-8' ) . '" ' . self::SCRIPT_CLASS_ATTRIBUTE . '="' . htmlspecialchars( implode( ' ', $added ), ENT_QUOTES, 'UTF-8' ) . '"' . $rest . '>';
+		$tag  = '<html class="' . htmlspecialchars( trim( $own . ' ' . implode( ' ', $added ) ), ENT_QUOTES, 'UTF-8' ) . '" ' . Static_Site_Importer_Capture_Evidence::SCRIPT_CLASS . '="' . htmlspecialchars( implode( ' ', $added ), ENT_QUOTES, 'UTF-8' ) . '"' . $rest . '>';
 		return substr_replace( $html, $tag, $root[0][1], strlen( $root[0][0] ) );
 	}
 
