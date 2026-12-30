@@ -57,6 +57,16 @@ $checks['a box without a source sizing rule states none'] = ! str_contains( $siz
 $english = $seed( str_replace( "Téléphone. Sélectionnez l'indicatif du pays", 'Phone. Select a country code', $fixture ) );
 $checks['an English picker name is recognised'] = $framed( $english ) && ! str_contains( $english['markup'], 'Select a country code' );
 
+// A page that serves each device its own markup is captured with one copy of the
+// picker per device. Only the copy a script had bound states its popup.
+preg_match( '/<button type="button".*?<\/button>/s', $fixture, $trigger );
+$copies = static fn( string $second ): array => $seed( str_replace( $trigger[0], str_replace( '<button ', '<button aria-haspopup="listbox" ', $trigger[0] ) . $second, $fixture ) );
+$twice  = $copies( $trigger[0] );
+$checks['one picker captured once per device is one country control'] = $framed( $twice ) && ! $source_button( $twice ) && 1 === substr_count( $twice['front'], 'jetpack-combobox-trigger"' );
+$checks['no wrapper of a repeated picker is left behind'] = ! str_contains( $twice['markup'], 'layout-shell' ) && ! str_contains( $twice['markup'], '"className":"box' );
+$other = $copies( '<button type="button">Effacer</button>' );
+$checks['a different button after the picker is not a copy of it'] = ! $framed( $other ) && str_contains( $other['markup'], 'Effacer' );
+
 $name    = "Téléphone. Sélectionnez l'indicatif du pays";
 $caption = '<div><label class="caption-text" for="phone">Téléphone</label></div>';
 $kept    = array(

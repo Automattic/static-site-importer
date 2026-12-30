@@ -78,7 +78,7 @@ final class Static_Site_Importer_Form_Field_Markup {
 	/** Identify a provider-owned field companion without consuming ordinary buttons. */
 	public static function is_provider_auxiliary_button( array $controls, int $control_index ): bool {
 		$button = $controls[ $control_index ] ?? array();
-		$next   = $controls[ $control_index + 1 ] ?? array();
+		$next   = $controls[ self::control_after_trigger_copies( $controls, $control_index ) ] ?? array();
 		if ( ! is_array( $button ) || 'button' !== strtolower( trim( (string) ( $button['tag'] ?? '' ) ) ) ) {
 			return false;
 		}
@@ -102,6 +102,41 @@ final class Static_Site_Importer_Form_Field_Markup {
 		// for. Incompatible popup values and ordinary buttons stay native.
 		return ( '' === $popup || in_array( $popup, array( 'true', 'menu', 'listbox', 'tree', 'grid', 'dialog' ), true ) )
 			&& self::names_country_choice_for( $button, $next );
+	}
+
+	/**
+	 * The control that follows a button and its copies.
+	 *
+	 * A capture of a page that serves each device its own markup holds one copy
+	 * of a button per device, side by side and under one name, of which a
+	 * visitor sees one.
+	 *
+	 * @param array<int,mixed> $controls Source controls.
+	 */
+	private static function control_after_trigger_copies( array $controls, int $control_index ): int {
+		$name = Static_Site_Importer_Form_Fallback_Contract::control_text( is_array( $controls[ $control_index ] ?? null ) ? $controls[ $control_index ] : array() );
+		do {
+			++$control_index;
+			$next = $controls[ $control_index ] ?? null;
+		} while ( '' !== $name && is_array( $next ) && 'button' === strtolower( trim( (string) ( $next['tag'] ?? '' ) ) ) && Static_Site_Importer_Form_Fallback_Contract::control_text( $next ) === $name );
+		return $control_index;
+	}
+
+	/**
+	 * The source country pickers a phone field consumes: the button before it
+	 * and that button's copies, in source order.
+	 *
+	 * @param array<int,mixed> $controls Source controls.
+	 * @return list<int>
+	 */
+	public static function country_triggers( array $controls, int $field_index ): array {
+		$triggers = array();
+		$index    = $field_index - 1;
+		while ( 0 <= $index && self::control_after_trigger_copies( $controls, $index ) === $field_index && self::is_provider_auxiliary_button( $controls, $index ) ) {
+			array_unshift( $triggers, $index );
+			--$index;
+		}
+		return $triggers;
 	}
 
 	/**
