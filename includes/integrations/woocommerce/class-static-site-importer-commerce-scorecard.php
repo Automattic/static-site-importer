@@ -598,7 +598,7 @@ final class Static_Site_Importer_Commerce_Scorecard {
 			$description = strlen( $description ) >= 24 ? substr( $description, 0, 80 ) : '';
 			foreach ( $texts as $text ) {
 				$found = array(
-					'name'        => strlen( $name ) >= 4 && str_contains( $text['words'], ' ' . $name . ' ' ) && self::product_text( $text['scanned'], true, $name ) && ! self::labels_other_destination( $text['scanned'], $product ) && ! self::unsold_offer( $text['scanned'], $text['scanned']['offer'] ?? array(), $prices, $scan ),
+					'name'        => strlen( $name ) >= 4 && str_contains( $text['words'], ' ' . $name . ' ' ) && self::product_text( $text['scanned'], true, $name ) && ! self::labels_other_destination( $text['scanned'], $product ) && ! self::titles_own_page( $text['scanned'], $product, $name ) && ! self::unsold_offer( $text['scanned'], $text['scanned']['offer'] ?? array(), $prices, $scan ),
 					'price'       => null !== $price && in_array( $price, $text['figures'], true ) && self::priced_product_text( $text['scanned'], $names ),
 					'description' => '' !== $description && str_contains( $text['words'], $description ),
 				);
@@ -1039,6 +1039,25 @@ final class Static_Site_Importer_Commerce_Scorecard {
 			}
 		}
 		return true;
+	}
+
+	/**
+	 * Whether a scanned heading is the title of the page it stands on: the
+	 * page's own address carries the name, and the product lives at another
+	 * address. Renaming the product must not rename that page. The product's
+	 * own captured page and a heading in a product context stay reported.
+	 *
+	 * @param array<string,mixed> $text    Scanned text.
+	 * @param array<string,mixed> $product Reference product.
+	 * @param string              $name    Normalized product name.
+	 */
+	private static function titles_own_page( array $text, array $product, string $name ): bool {
+		$source = self::path( self::site_path( (string) ( $product['source_url'] ?? '' ) ) );
+		if ( '/' === $source || 'core/heading' !== $text['block'] || null !== ( $text['context'] ?? null ) || ! str_starts_with( (string) $text['document'], 'pages/' ) || self::name( (string) $text['text'] ) !== $name ) {
+			return false;
+		}
+		$page = (string) preg_replace( '~\.html?$~', '', self::path( substr( (string) $text['document'], strlen( 'pages' ) ) ) );
+		return self::name( basename( $page ) ) === $name && ! str_ends_with( $page, $source );
 	}
 
 	/**
