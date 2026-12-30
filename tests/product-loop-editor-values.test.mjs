@@ -30,6 +30,10 @@ window.start = ( products, markup ) => {
 	blocks.registerBlockType( paragraph.metadata, paragraph.settings );
 	// WooCommerce's picture block, which leaves the picture's size out in the editor.
 	blocks.registerBlockType( 'woocommerce/product-image', { apiVersion: 3, title: 'Image', category: 'text', attributes: { url: { type: 'string' } }, save: () => null, edit: ( { attributes } ) => el( 'div', useBlockProps(), el( 'a', null, el( 'img', { src: attributes.url, alt: '' } ) ) ) } );
+	// WooCommerce's product list: the card being edited stands beside its hidden preview.
+	blocks.registerBlockType( 'woocommerce/product-collection', { apiVersion: 3, title: 'Collection', category: 'text', attributes: { query: { type: 'object' } }, providesContext: { query: 'query' }, save: () => el( blockEditor.InnerBlocks.Content ), edit: () => el( 'div', useInnerBlocksProps( useBlockProps() ) ) } );
+	blocks.registerBlockType( 'woocommerce/product-template', { apiVersion: 3, title: 'Template', category: 'text', attributes: {}, save: () => null, edit: () => el( 'ul', useBlockProps(), products.flatMap( ( id, i ) => [ ...( i ? [] : [ el( 'li', { key: 'active', className: 'wc-block-product' }, 'Active' ) ] ), el( 'li', { key: id, className: 'wc-block-product', style: i ? {} : { display: 'none' } }, 'Card' ) ] ) ) } );
+	blocks.registerBlockType( 'core/query-pagination', { apiVersion: 3, title: 'Pagination', category: 'text', attributes: {}, usesContext: [ 'query' ], save: () => null, edit: () => el( 'nav', useBlockProps(), '1 2 3 4 5 ... 7' ) } );
 	element.createRoot( document.getElementById( 'root' ) ).render( el( BlockEditorProvider, { value: blocks.parse( markup ), settings: {}, useSubRegistry: false }, el( BlockList ) ) );
 };`;
 const script = execFileSync( 'php', [ '-r', 'define( "ABSPATH", __DIR__ . "/" ); function wp_json_encode( $value ) { return json_encode( $value ); } require "includes/integrations/woocommerce/class-static-site-importer-product-grid-runtime.php"; echo json_encode( array( Static_Site_Importer_Product_Grid_Runtime::SLOT_KEY, Static_Site_Importer_Product_Grid_Runtime::editor_script() ) );' ], { encoding: 'utf8' } );
@@ -54,6 +58,29 @@ test( 'an imported card picture has its size in the editor, as on the page', asy
 		await page.waitForFunction( () => document.querySelectorAll( 'img' ).length === 4 && [ ...document.images ].every( ( one ) => one.complete ) );
 		await page.waitForTimeout( 200 );
 		assert.deepEqual( await page.locator( 'img' ).evaluateAll( ( all ) => all.map( ( one ) => [ one.getAttribute( 'width' ), one.getAttribute( 'height' ) ] ) ), [ [ '88', '79' ], [ null, null ], [ '88', '79' ], [ null, null ] ], 'only the imported card pictures' );
+	} finally {
+		await browser.close();
+	}
+} );
+
+test( 'pagination shows in the editor only for a list that can have a second page', async () => {
+	const markup = ( perPage, inherit = false ) => `<!-- wp:woocommerce/product-collection ${ JSON.stringify( { query: { perPage, inherit } } ) } --><!-- wp:woocommerce/product-template /--><!-- wp:query-pagination /--><!-- /wp:woocommerce/product-collection -->`;
+	const browser = await chromium.launch( { headless: true } );
+	try {
+		const shows = async ( products, saved ) => {
+			const page = await open( browser, products, saved );
+			await page.waitForSelector( 'nav', { state: 'attached' } );
+			await page.waitForTimeout( 200 );
+			const visible = await page.locator( 'nav' ).isVisible();
+			await page.evaluate( () => window.wp.data.dispatch( 'core/block-editor' ).selectBlock( document.querySelector( 'nav' ).dataset.block ) );
+			await page.waitForTimeout( 200 );
+			assert.equal( await page.locator( 'nav' ).isVisible(), true, 'a selected block always shows' );
+			await page.close();
+			return visible;
+		};
+		assert.equal( await shows( [ 1, 2 ], markup( 3 ) ), false, 'two of at most three' );
+		assert.equal( await shows( [ 1, 2, 3 ], markup( 3 ) ), true, 'a full page can have a next one' );
+		assert.equal( await shows( [ 1 ], markup( 3, true ) ), true, 'the page size of an archive is not known here' );
 	} finally {
 		await browser.close();
 	}
