@@ -1,0 +1,358 @@
+<?php
+/**
+ * Shows the content that a class from a dropped startup script hides.
+ *
+ * @package StaticSiteImporter
+ */
+
+if ( ! defined( 'ABSPATH' ) ) {
+	exit;
+}
+
+use Automattic\BlocksEngine\PhpTransformer\Css\CssRuleAnalyzer;
+use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorMatcher;
+use Automattic\BlocksEngine\PhpTransformer\Css\CssStylesheetTransformer;
+use Automattic\BlocksEngine\PhpTransformer\Support\StyleTagScanner;
+
+/**
+ * Takes out the rules that hide a page's content only while `<body>` has a startup class.
+ *
+ * A script marks `<body>` as it starts (`js`), and `.js .answer{display:none}` hides what a script shows later. The
+ * import keeps the class and drops the script, so nothing shows it again (#4631).
+ *
+ * The class itself always stays. A rule goes only when it does nothing but hide, and everything it hides is text in the
+ * page's main part that would show without it. Any other rule stays, since a menu, popup, slider or theme may need it.
+ */
+final class Static_Site_Importer_Startup_Classes {
+
+	private const MAX_CSS_BYTES = 4194304;
+
+	/**
+	 * Find the rules to take out of every page at once, since pages share stylesheets.
+	 *
+	 * @param array<string,array{html:string,classes:list<string>}> $pages  Pages whose scripts add a class to `<body>`, by path.
+	 * @param array<string,string>                                  $sheets Stylesheet files by path.
+	 * @param list<string>                                          $marked Pages whose `<body>` has a class of its own.
+	 * @return array{css:array<string,string>,html:array<string,string>} Stylesheets and pages to replace.
+	 */
+	public static function resolve( array $pages, array $sheets, array $marked ): array {
+		$drop   = array();
+		$keep   = array();
+		$html   = array();
+		$linked = array_merge( array(), ...array_map( array( self::class, 'rules' ), array_values( $sheets ) ) );
+		foreach ( $pages as $path => $page ) {
+			$styles = self::styles( $page['html'] );
+			$rules  = array_merge( $linked, ...array_map( static fn( array $style ): array => self::rules( $style['content'] ), $styles ) );
+			$found  = self::judge( $page['html'], $page['classes'], $rules );
+			$drop  += array_filter( $found );
+			$keep  += array_diff_key( $found, array_filter( $found ) );
+
+			$html[ $path ] = self::without_in_page( $page['html'], $styles, array_filter( $found ) );
+		}
+		$drop = array_diff_key( $drop, $keep );
+		foreach ( $drop ? $marked : array() as $page ) {
+			$elements = iterator_to_array( self::document( $page )->getElementsByTagName( '*' ), false );
+			$drop     = array_filter( $drop, static fn( string $key ): bool => ! self::matching( $elements, CssSelectorMatcher::parse( (string) strstr( $key, '{', true ) ) ), ARRAY_FILTER_USE_KEY );
+		}
+		return array(
+			'css'  => array_diff_assoc( array_map( static fn( string $css ): string => self::without( $css, $drop ), $sheets ), $sheets ),
+			'html' => array_diff_assoc( $html, array_map( static fn( array $page ): string => $page['html'], $pages ) ),
+		);
+	}
+
+	/**
+	 * Which rules that hide something with a class can go.
+	 *
+	 * @param string       $html    Page.
+	 * @param list<string> $classes Classes its scripts add to `<body>`.
+	 * @param list<array{key:string,selector:string,parsed:array<string,mixed>,does:list<string>,goes:bool,fades:bool}> $rules   Rules of its stylesheets.
+	 * @return array<string,bool> By rule key: true to take it out, false when this page needs it.
+	 */
+	private static function judge( string $html, array $classes, array $rules ): array {
+		$document = self::document( $html );
+		$body     = $document->getElementsByTagName( 'body' )->item( 0 );
+		$names    = $body instanceof DOMElement ? array_diff( $classes, self::tokens( $body ) ) : array();
+		$named    = array_filter( $rules, static fn( array $rule ): bool => (bool) array_filter( $names, static fn( string $name ): bool => str_contains( $rule['selector'], '.' . $name ) ) );
+		$hiding   = array_filter( $named, static fn( array $rule ): bool => $rule['goes'] );
+		if ( ! $body instanceof DOMElement || ! $hiding ) {
+			return array();
+		}
+		$own      = $body->getAttribute( 'class' );
+		$marked   = trim( $own . ' ' . implode( ' ', $names ) );
+		$elements = iterator_to_array( $document->getElementsByTagName( '*' ), false );
+		$all      = self::content_ancestors( $document );
+		$match    = static fn( array $rule ): array => self::matching( $elements, $rule['parsed'] );
+		$before   = array_map( $match, $hiding );
+		$body->setAttribute( 'class', $marked );
+		$after = array_map( $match, $hiding );
+		$shown = self::effects( $elements, array_values( $named ), array( 'shown' ) )['shown'];
+		$near  = $shown;
+		foreach ( $after as $matched ) {
+			foreach ( $matched as $element ) {
+				$near += self::ancestors( $element );
+			}
+		}
+		$near = array_values( $near );
+		$with = self::effects( $near, $rules, array( 'over', 'placed', 'opens' ) );
+		$body->setAttribute( 'class', $own );
+		$plain = self::effects( $near, $rules, array( 'hidden' ) );
+		$shows = (bool) array_diff_key( array_intersect_key( $plain['hidden'], $shown ), $all );
+		$found = array();
+		foreach ( $hiding as $index => $rule ) {
+			$matched = $after[ $index ];
+			if ( ! $matched ) {
+				continue;
+			}
+			$ok = ! array_intersect_key( $matched, $before[ $index ] + $plain['hidden'] + $with['placed'] + $with['opens'] );
+			foreach ( $ok ? $matched : array() as $id => $element ) {
+				$ok = $ok && ( isset( $all[ $id ] ) || ( ! $rule['fades'] && ! $shows && self::is_content( $element ) ) ) && ! array_intersect_key( self::ancestors( $element ), $with['over'] );
+			}
+			$found[ $rule['key'] ] = $ok && ( $found[ $rule['key'] ] ?? true );
+		}
+		return $found;
+	}
+
+	/**
+	 * Elements by what the rules do to them, as effects_of() names it.
+	 *
+	 * @param list<DOMElement> $elements Elements.
+	 * @param list<array{key:string,selector:string,parsed:array<string,mixed>,does:list<string>,goes:bool,fades:bool}> $rules    Rules.
+	 * @param list<string>     $wanted   Effects to look for.
+	 * @return array<string,array<int,DOMElement>> By object id.
+	 */
+	private static function effects( array $elements, array $rules, array $wanted ): array {
+		$found = array(
+			'hidden' => array(),
+			'shown'  => array(),
+			'over'   => array(),
+			'placed' => array(),
+			'opens'  => array(),
+		);
+		foreach ( $rules as $rule ) {
+			$effects  = array_intersect( $rule['does'], $wanted );
+			$matching = $effects ? self::matching( $elements, $rule['parsed'] ) : array();
+			foreach ( $effects as $effect ) {
+				$found[ $effect ] += $matching;
+			}
+		}
+		foreach ( $elements as $element ) {
+			if ( 1 === preg_match( '/position\s*:\s*(?:fixed|absolute)/i', $element->getAttribute( 'style' ) ) ) {
+				$found['over'][ spl_object_id( $element ) ] = $element;
+			}
+		}
+		return $found;
+	}
+
+	/**
+	 * Whether an element is text in the page's main part, and not a control, menu, dialog or tab panel.
+	 */
+	private static function is_content( DOMElement $element ): bool {
+		$xpath = new DOMXPath( $element->ownerDocument );
+		$skip  = 'self::nav or self::dialog or self::form or self::button or self::label or self::select or self::summary or self::details or @aria-modal or @role';
+		if ( '' === trim( $element->textContent ) || ! $xpath->evaluate( 'boolean(ancestor::main) and not(ancestor-or-self::*[not(self::main) and not(descendant::main)][' . $skip . '] or descendant::nav or descendant::form)', $element ) ) {
+			return false;
+		}
+		$links = 0;
+		foreach ( $element->getElementsByTagName( 'a' ) as $link ) {
+			$links += strlen( trim( $link->textContent ) );
+		}
+		return 'a' !== $element->tagName && 2 * $links < strlen( trim( $element->textContent ) );
+	}
+
+	/**
+	 * Elements that hold all the text of the page's main part, or of the page when it has none.
+	 *
+	 * @return array<int,DOMElement> By object id.
+	 */
+	private static function content_ancestors( DOMDocument $document ): array {
+		$xpath = new DOMXPath( $document );
+		foreach ( array( '//main', '//body' ) as $part ) {
+			$shared = null;
+			$texts  = $xpath->query( $part . '//text()[normalize-space()][not(ancestor::script or ancestor::style or ancestor::template or ancestor::noscript)]' );
+			foreach ( false === $texts ? array() : $texts as $text ) {
+				$ancestors = $text->parentNode instanceof DOMElement ? self::ancestors( $text->parentNode ) : array();
+				$shared    = null === $shared ? $ancestors : array_intersect_key( $shared, $ancestors );
+			}
+			if ( $shared ) {
+				return $shared;
+			}
+		}
+		return array();
+	}
+
+	/** @return array<int,DOMElement> The element and its ancestors, by object id. */
+	private static function ancestors( DOMElement $element ): array {
+		$ancestors = array();
+		for ( $node = $element; $node instanceof DOMElement; $node = $node->parentNode ) {
+			$ancestors[ spl_object_id( $node ) ] = $node;
+		}
+		return $ancestors;
+	}
+
+	/**
+	 * Elements a selector matches.
+	 *
+	 * @param list<DOMElement>    $elements Elements, held by the caller so their ids stay theirs.
+	 * @param array<string,mixed> $selector Parsed selector.
+	 * @return array<int,DOMElement> By object id.
+	 */
+	private static function matching( array $elements, array $selector ): array {
+		$matched = array();
+		foreach ( CssSelectorMatcher::filterMatching( $elements, $selector ) as $element ) {
+			$matched[ spl_object_id( $element ) ] = $element;
+		}
+		return $matched;
+	}
+
+	/**
+	 * Rules of a stylesheet that apply on a screen, one per selector.
+	 *
+	 * @return list<array{key:string,selector:string,parsed:array<string,mixed>,does:list<string>,goes:bool,fades:bool}>
+	 */
+	private static function rules( string $css ): array {
+		$rules = array();
+		if ( strlen( $css ) > self::MAX_CSS_BYTES ) {
+			return $rules;
+		}
+		( new CssStylesheetTransformer() )->visitStyleRules(
+			$css,
+			static function ( string $prelude, string $body, array $conditions ) use ( &$rules ): void {
+				if ( 1 !== preg_match( '/display|visibility|opacity|height|position|grid-/i', $body ) || preg_grep( '/^@media\s+(?:only\s+)?print\b/i', $conditions ) ) {
+					return;
+				}
+				$declarations = array_map(
+					static fn( string $value ): string => strtolower( trim( (string) preg_replace( '/!\s*important\s*$/i', '', $value ) ) ),
+					array_column( CssRuleAnalyzer::declarationList( $body ), 'value', 'name' )
+				);
+				$goes         = ! $conditions && ! str_contains( $body, '{' ) && self::only_hides( $declarations );
+				$fades        = ! array_diff_key( $declarations, array_flip( array( 'opacity', 'transition' ) ) );
+				foreach ( CssStylesheetTransformer::splitSelectorList( $prelude ) ?? array() as $selector ) {
+					// What a visitor points at or opens can show content without a script.
+					$plain = (string) preg_replace( '/:(?:hover|focus-within|focus-visible|focus|active|target|checked)\b|\[open\]/i', '', $selector );
+					$does  = self::effects_of( $declarations, $plain !== $selector );
+					if ( $does && ! CssStylesheetTransformer::namesPseudoElement( $selector ) ) {
+						$rules[] = array(
+							'key'      => self::key( $selector, $body ),
+							'selector' => $selector,
+							'parsed'   => CssSelectorMatcher::parse( trim( $plain ) ),
+							'does'     => $does,
+							'goes'     => $goes && $plain === $selector,
+							'fades'    => $fades,
+						);
+					}
+				}
+			}
+		);
+		return $rules;
+	}
+
+	/**
+	 * What a rule does to an element: hide it, show it, lay it over the page, place it in a grid, or show it when a visitor opens it.
+	 *
+	 * @param array<string,string> $style  Declarations of the rule.
+	 * @param bool                 $opened Whether it applies only to what a visitor points at or opens.
+	 * @return list<string>
+	 */
+	private static function effects_of( array $style, bool $opened ): array {
+		$hides = self::hides( $style );
+		$shows = ! $hides && array_intersect_key( $style, array_flip( array( 'display', 'visibility', 'opacity', 'height', 'max-height' ) ) );
+		return array_keys(
+			array_filter(
+				array(
+					'hidden' => $hides && ! $opened,
+					'shown'  => $shows && ! $opened,
+					'over'   => in_array( $style['position'] ?? '', array( 'fixed', 'absolute' ), true ),
+					'placed' => (bool) array_intersect_key( $style, array_flip( array( 'grid-area', 'grid-row', 'grid-column' ) ) ),
+					'opens'  => $shows && $opened,
+				)
+			)
+		);
+	}
+
+	/** Names one selector of one rule, whichever stylesheet it is in. */
+	private static function key( string $selector, string $body ): string {
+		return trim( (string) preg_replace( '~/\*.*?\*/~s', '', $selector ) ) . '{' . trim( $body ) . '}';
+	}
+
+	/** @param array<string,string> $declarations Declarations of one rule. */
+	private static function hides( array $declarations ): bool {
+		return 'none' === ( $declarations['display'] ?? '' ) || 'hidden' === ( $declarations['visibility'] ?? '' )
+			|| (bool) preg_grep( '/^0(?:\.0+)?(?:px|%)?$/', array_intersect_key( $declarations, array_flip( array( 'opacity', 'height', 'max-height' ) ) ) );
+	}
+
+	/** @param array<string,string> $declarations Declarations of one rule. */
+	private static function only_hides( array $declarations ): bool {
+		$others = array_diff_key( $declarations, array_flip( array( 'transition' ) ) );
+		foreach ( $others as $property => $value ) {
+			if ( ! self::hides( array( $property => $value ) ) && ! ( 'overflow' === $property && 'hidden' === $value ) ) {
+				return false;
+			}
+		}
+		return self::hides( $declarations );
+	}
+
+	/**
+	 * A stylesheet without some of its rules.
+	 *
+	 * @param string             $css  Stylesheet.
+	 * @param array<string,bool> $drop Rule keys.
+	 */
+	private static function without( string $css, array $drop ): string {
+		if ( ! $drop || strlen( $css ) > self::MAX_CSS_BYTES ) {
+			return $css;
+		}
+		$changed = false;
+		$result  = ( new CssStylesheetTransformer() )->transform(
+			$css,
+			static function ( string $prelude, string $body, array $conditions ) use ( $drop, &$changed ) {
+				$list = $conditions ? null : CssStylesheetTransformer::splitSelectorList( $prelude );
+				$kept = array_filter( $list ?? array(), static fn( string $selector ): bool => ! isset( $drop[ self::key( $selector, $body ) ] ) );
+				if ( null === $list || count( $kept ) === count( $list ) ) {
+					return $prelude;
+				}
+				$changed = true;
+				return $kept ? implode( ',', $kept ) : array();
+			}
+		);
+		return $changed ? $result : $css;
+	}
+
+	/**
+	 * A page without some of the rules in its own style tags.
+	 *
+	 * @param string                                                 $html   Page.
+	 * @param list<array{content:string,offset:int,end_offset:int,...}> $styles Its style tags.
+	 * @param array<string,bool>                                     $drop   Rule keys.
+	 */
+	private static function without_in_page( string $html, array $styles, array $drop ): string {
+		foreach ( array_reverse( $styles ) as $style ) {
+			$css = self::without( $style['content'], $drop );
+			if ( $css !== $style['content'] ) {
+				$tag   = substr( $html, $style['offset'], $style['end_offset'] - $style['offset'] );
+				$start = $style['offset'] + (int) strpos( $tag, '>' . $style['content'] ) + 1;
+				$html  = substr_replace( $html, $css, $start, strlen( $style['content'] ) );
+			}
+		}
+		return $html;
+	}
+
+	/** @return list<array{attributes:string,content:string,offset:int,end_offset:int}> */
+	private static function styles( string $html ): array {
+		return array_values( array_filter( StyleTagScanner::scan( $html ), static fn( array $style ): bool => StyleTagScanner::isCssType( StyleTagScanner::attribute( $style['attributes'], 'type' ) ) ) );
+	}
+
+	private static function document( string $html ): DOMDocument {
+		$document = new DOMDocument();
+		$previous = libxml_use_internal_errors( true );
+		$document->loadHTML( '<?xml encoding="UTF-8">' . $html, LIBXML_NONET );
+		libxml_clear_errors();
+		libxml_use_internal_errors( $previous );
+		return $document;
+	}
+
+	/** @return list<string> */
+	private static function tokens( DOMElement $element ): array {
+		$tokens = preg_split( '/\s+/', $element->getAttribute( 'class' ), -1, PREG_SPLIT_NO_EMPTY );
+		return false === $tokens ? array() : $tokens;
+	}
+}
