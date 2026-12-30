@@ -15,8 +15,6 @@ To improve the importer from a real site instead, use the [import loop](import-l
 
 See [Stack](../architecture/stack.md#where-homeboy-fits) for Homeboy's role in the rest of the project.
 
-> **Homeboy version:** the wrapper still calls `homeboy bench`, which Homeboy removed in v0.526.0. Until [#4682](https://github.com/Automattic/static-site-importer/issues/4682) ports it, run it with the version CI pins in `.github/workflows/solved-site-promotion.yml` (pass `--homeboy-bin`), or [run the bench script directly](#running-the-bench-script-directly).
-
 `npm run test:fixture-matrix` runs the matrix's own unit tests. SSI keeps one small smoke fixture in `tests/fixtures/fixture-matrix`.
 
 ## Running the matrix
@@ -80,7 +78,7 @@ node lab/fixture-matrix/run-fixture-matrix.mjs \
 
 ### Local placement
 
-`homeboy bench` receives typed placement explicitly. To run the matrix on this
+`homeboy workload run` receives typed placement explicitly. To run the matrix on this
 machine against local checkouts, a local fixture root, and a local WP Codebox,
 pass `--local` to `lab/fixture-matrix/run-fixture-matrix.mjs`. The wrapper passes
 `--placement local` to the bench command. Local setup commands remain local
@@ -124,7 +122,7 @@ machine. The wrapper passes
 ### Default / auto routing
 
 With no `--local`, `--runner`, `--lab-only`, or `--allow-local-fallback`, the wrapper passes
-`--placement auto` to `homeboy bench`. Homeboy selects the execution location
+`--placement auto` to `homeboy workload run`. Homeboy selects the execution location
 from its command contract, controller pressure, and ready Lab capacity. If you
 need deterministic local execution, pass `--local`; if you need deterministic
 Lab execution, pass `--runner <id>` or `--lab-only`.
