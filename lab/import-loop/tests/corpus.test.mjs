@@ -211,6 +211,89 @@ test('corpus-pr selects the newest open release request from the last 50 trunk c
   }
 });
 
+test('corpus-pr splits the release and pull request cadences', async (t) => {
+  const { runCorpusPr, CONTEXT } = await import('../corpus-pr.mjs');
+  const { clone, commit, git } = releaseRepo(t);
+  const superseded = commit('README', 'superseded release');
+  git('tag', 'php-transformer-v1.0.0');
+  git('remote', 'add', 'origin', clone);
+  const older = commit('README', 'older release');
+  const trunk = commit('README', 'new release');
+  const docs = commit('README', 'docs pull request');
+  const repo = { github: 'Automattic/blocks-engine', branch: 'trunk', candidate: { slot: 'transformer', paths: ['php-transformer'] } };
+  for (const [measure, requests, extraArgs, expected] of [
+    ['releases', true, ['--budget-minutes=0'], ['setup', 'scan', 'supersede', 'prepare']],
+    ['releases', true, ['--budget-minutes=0', '--dry-run'], ['setup', 'scan', 'prepare']],
+    ['releases', true, [], ['setup', 'scan', 'supersede', 'prepare', 'release-pending', 'release-success']],
+    ['releases', false, [], ['setup', 'scan']],
+    ['pull-requests', true, [], ['setup', 'prepare', 'list', 'pr-status', 'pr-status', 'pr-status', 'pr-status', 'pr-status', 'docs-success']],
+    ['pull-requests', 'arriving', [], ['setup', 'prepare', 'list', 'pr-status', 'pr-status', 'pr-status', 'pr-status', 'pr-status']],
+    ['unknown', true, [], []],
+  ]) {
+    const calls = [];
+    let docsReads = 0;
+    const setup = () => {
+      calls.push('setup');
+      return {
+        repos: { 'blocks-engine': repo }, trunk, clone: () => clone,
+        tip: () => { assert.equal(measure, 'pull-requests'); return trunk; },
+        work: clone, claims: { hold: (dir) => dir },
+        prepare: (replayOut, { withTrunk }) => {
+          assert.equal(withTrunk, measure === 'pull-requests');
+          calls.push('prepare');
+          const zip = path.join(replayOut, 'static-site-importer.zip');
+          fs.writeFileSync(zip, 'test importer zip');
+          return { release: 'v1.0.0', triage: { reimport: { ssi_zip: zip } } };
+        },
+      };
+    };
+    const github = (...args) => {
+      if (args[0] === 'pr') {
+        calls.push('list');
+        return JSON.stringify([trunk, older, superseded, docs].map((headRefOid) => ({ headRefOid, url: headRefOid, files: [], author: { login: 'github-actions[bot]' }, isCrossRepository: false, headRepositoryOwner: { login: 'Automattic' } })));
+      }
+      if (args[1].includes('/commits/')) {
+        const sha = args[1].split('/')[4];
+        if (measure === 'pull-requests') calls.push('pr-status');
+        else if (sha === trunk) calls.push('scan');
+        if (sha === superseded) return JSON.stringify([{ context: CONTEXT, state: 'error', description: 'superseded by a newer release request' }]);
+        const requested = sha === docs ? ++docsReads > 1 && requests === 'arriving' : requests;
+        return JSON.stringify(requested ? [{ context: CONTEXT, state: 'pending', description: 'release: measure' }] : []);
+      }
+      if (measure === 'pull-requests') {
+        assert.equal(args[1], `repos/${repo.github}/statuses/${docs}`);
+        assert.ok(args.includes('state=success'));
+        calls.push('docs-success');
+        return;
+      }
+      if (args[1] === `repos/${repo.github}/statuses/${older}`) {
+        assert.ok(args.includes('description=superseded by a newer release request'));
+        calls.push('supersede');
+      } else {
+        assert.equal(args[1], `repos/${repo.github}/statuses/${trunk}`);
+        if (args.includes('state=pending')) {
+          assert.ok(args.some((arg) => arg.startsWith('description=release:')));
+          calls.push('release-pending');
+        } else {
+          assert.ok(args.includes('state=success'));
+          assert.ok(args.includes('description=changes no transformer path; nothing to replay'));
+          calls.push('release-success');
+        }
+      }
+    };
+    const run = () => runCorpusPr(['--corpus', clone, '--runs', clone, '--measure', measure, ...extraArgs], { setup, github, allowlist: ['github-actions[bot]'] });
+    if (measure === 'unknown') await assert.rejects(run, /--measure must be releases or pull-requests/);
+    else {
+      const result = await run();
+      assert.equal(result.pending, measure === 'releases' && requests ? 1 : 0);
+      assert.deepEqual(result.measured.map(({ state }) => state), expected.includes('release-success') ? ['success'] : []);
+      assert.equal(result.deferred.length, result.pending - result.measured.length);
+      assert.ok(!fs.readdirSync(clone).some((name) => name.startsWith('replay-')));
+    }
+    assert.deepEqual(calls, expected, measure);
+  }
+});
+
 test('a release compares with its latest ancestor release, also on recheck after trunk advances', async (t) => {
   const { prepareReleaseHead } = await import('../corpus-pr.mjs');
   const { prepareCorpusCheck, corpusStatus } = await import('../corpus-check.mjs');
@@ -230,10 +313,11 @@ test('a release compares with its latest ancestor release, also on recheck after
   const repo = { github: 'Automattic/blocks-engine', candidate: { paths: ['php-transformer'] } };
   const triage = { trunk, bases: { 'static-site-importer': 'v2.0.0' }, transformer: '/trunk/php-transformer', reimport: { ssi_zip: '/importer.zip' } };
   const work = path.join(clone, 'work');
+  const scratch = path.join(work, 'replay');
   const claims = { hold: (dir) => dir };
   for (const [sha, expectedChange] of [[base, false], [docs, false], [candidate, true], [trunk, false]]) {
     const head = { repo, pr: { headRefOid: sha }, key: sha, releaseRequest: true, verdict: { failing: [], reasons: [] } };
-    const releaseTriage = prepareReleaseHead(head, { clone, work, claims, triage });
+    const releaseTriage = prepareReleaseHead(head, { clone, work, claims, triage, scratch });
     assert.equal(Boolean(releaseTriage), expectedChange);
     if (!releaseTriage) continue;
     assert.equal(releaseTriage.trunk, base);

@@ -250,7 +250,7 @@ export function prepareCorpusCheck({ corpus, sites, triage, here, log, summary, 
   const recorded = path.join(baseline, '.recorded.json');
   fs.mkdirSync(path.dirname(baseline), { recursive: true });
   let unrecorded = null;
-  withLock(`${baseline}.lock`, () => {
+  const refreshBaseline = () => {
     if (fs.existsSync(recorded)) {
       const prior = JSON.parse(fs.readFileSync(recorded, 'utf8')).unmeasured || [];
       const retry = unbaselinedSites(root, baseline, sites, prior).filter((site) => {
@@ -270,11 +270,15 @@ export function prepareCorpusCheck({ corpus, sites, triage, here, log, summary, 
     const reported = corpusOutcome({ sites: result.sites }).unmeasured;
     const unreported = unbaselinedSites(root, baseline, sites).filter((site) => !result.sites?.some((s) => s.site === site));
     fs.writeFileSync(recorded, JSON.stringify({ seconds: (Date.now() - start) / 1000, wordpress, unmeasured: [...reported, ...unreported.map((site) => `${site}: ${lossReason(result, site)}`)] }, null, 2));
+  };
+  const { baselined, unbaselined } = withLock(`${baseline}.lock`, () => {
+    refreshBaseline();
+    // Take the inventory under the writer lock: the other cadence can share
+    // this baseline when the release tag is at the PR check's trunk commit.
+    const baselined = !fs.existsSync(recorded) ? [] : baselinedSites(baseline, sites);
+    Object.assign(summary, { baseline, wordpress, sites: baselined, unbaselined: fs.existsSync(recorded) ? JSON.parse(fs.readFileSync(recorded, 'utf8')).unmeasured : unrecorded?.length ? unrecorded : [triage.baselineLabel ? `no site measured on ${baselineLabel}` : 'no site measured at trunk'] });
+    return { baselined, unbaselined: baselined.length ? unbaselinedSites(root, baseline, sites, summary.unbaselined) : [] };
   }, { purpose: 'corpus_baseline' });
-  // Sites trunk itself cannot measure have no baseline: reported, never dropped silently.
-  const baselined = !fs.existsSync(recorded) ? [] : baselinedSites(baseline, sites);
-  Object.assign(summary, { baseline, wordpress, sites: baselined, unbaselined: fs.existsSync(recorded) ? JSON.parse(fs.readFileSync(recorded, 'utf8')).unmeasured : unrecorded?.length ? unrecorded : [triage.baselineLabel ? `no site measured on ${baselineLabel}` : 'no site measured at trunk'] });
-  const unbaselined = baselined.length ? unbaselinedSites(root, baseline, sites, summary.unbaselined) : [];
   const replay = (at, on) => corpusRun('replay', ['--blocks-engine', at.transformer, '--baseline', baseline, '--sites', on.join(','), ...(at.importer ? ['--importer-source', at.importer] : [])]);
   // Recheck the baseline transformer once per site across heads, even when
   // concurrent heads ask for the same site. Use the importer sources an
