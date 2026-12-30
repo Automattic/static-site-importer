@@ -173,6 +173,11 @@ foreach ( $cases as $case => $documents ) {
 		$default = "$dir/templates/single-product.html";
 		$markup  = is_file( $default ) ? file_get_contents( $default ) : '';
 		$second  = Static_Site_Importer_Site_Plan_Persistence::served_document( $state, $state['ordered_pages'][1] );
+		// The page is the captured one, with a place for WooCommerce's messages.
+		$own_page = str_replace( $cart, '<!-- wp:woocommerce/store-notices /-->' . $cart, $documents[1] );
+		if ( 1 < substr_count( $markup, 'wp:woocommerce/store-notices' ) ) {
+			$failures[] = "$case: the default needs one place for messages.";
+		}
 		if ( 'wrapped' === $case && ( ! str_contains( $markup, '"columnSpan":2' ) || ! str_contains( $markup, 'wp-block-group photo' ) || ! str_contains( $markup, 'wp:woocommerce/product-image-gallery' ) || preg_match( '/aaaaaaaaaaaa|bbbbbbbbbbbb/', $markup ) || ! str_contains( $second, 'bbbbbbbbbbbb' ) ) ) {
 			$failures[] = 'Keep gallery placement without sharing a product presentation.';
 		}
@@ -192,7 +197,7 @@ foreach ( $cases as $case => $documents ) {
 		} elseif ( str_contains( $markup . $second, 'wp:post-terms' ) ) {
 			$failures[] = "$case added public links for catalog data.";
 		}
-		if ( 'linked' === $case && ( $documents[1] !== $second || str_contains( $markup, '/shop/winter' ) ) ) {
+		if ( 'linked' === $case && ( $own_page !== $second || str_contains( $markup, '/shop/winter' ) ) ) {
 			$failures[] = 'Keep the source archive link and breadcrumb only on the captured product.';
 		}
 		if ( in_array( $case, array( 'bound', 'plain' ), true ) && ( ! str_contains( $markup, $cart ) || $second !== $markup ) ) {
@@ -231,7 +236,7 @@ foreach ( $cases as $case => $documents ) {
 			if ( ! str_contains( $markup, 'wp-block-group columns' ) || ! str_contains( $markup, $gallery ) || ! str_contains( $markup, $cart ) || ! str_contains( $markup, 'woocommerce/product-price' ) || preg_match( '/North|South|Wool|Linen/', $markup ) ) {
 				$failures[] = 'The default must keep the shared grid and use live fields only.';
 			}
-			if ( $documents[1] !== $second ) {
+			if ( $own_page !== $second ) {
 				$failures[] = 'Keep the original breadcrumb, destination and details.';
 			}
 		}

@@ -485,6 +485,7 @@ final class Static_Site_Importer_Woo_Plan {
 					}
 				}
 			}
+			$markup = Static_Site_Importer_Product_Layout::with_store_notices( $markup );
 		}
 		return $markup;
 	}
