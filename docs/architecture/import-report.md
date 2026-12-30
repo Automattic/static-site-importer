@@ -41,6 +41,7 @@ Degrade codes SSI and Blocks Engine own are classified by code, before any expli
 | `static_site_importer_url_route_omitted` | `omitted_unit` | `route` | `static-site-importer` |
 | `font_face_unavailable` | `omitted_unit` | `asset` | `static-site-importer` |
 | `provider_purchase_action_omitted` | `omitted_unit` | `control` | `static-site-importer` |
+| `overlapping_provider_binding` | `omitted_unit` | `control` | `static-site-importer` |
 | `omitted_artifact_files`, `omitted_artifact_file` | `omitted_unit` | `file` | `blocks-engine` |
 
 A source form a provider replaced on the persisted page (`fallback_resolution.state` `resolved_by_provider`, receipt role `form` or `order_lookup`) keeps its `html_form_fallback` row for audit, but the row is reported as a conversion: severity `info`, loss class and repair bucket `native_conversion`, and a message that says the provider replaced the form with a WordPress block. The message does not say the form works yet: setup that is still needed, such as a payment account for donations, is in the form's `handoff_items`. It does not count as a warning.
@@ -75,6 +76,8 @@ When a capture marks interactions as unreproduced, `source_interactivity_unrepro
 Single compiler diagnostics keep `unit`, `owning_layer`, `reason_code`, `source_path`, `path`, `url`, `selector`, numeric `metrics` and `omitted_count` through the compiler diagnostic bound.
 
 ### Compact summary
+
+An `overlapping_provider_binding` error names the source path and both controls and selectors. It counts one lost runtime mapping, not a lost page. The import still completes; only the quality gate fails. Preflight keeps the larger declared range, or the first declaration when ranges are equal.
 
 The host-facing `import_report_summary` keeps `quality_pass` and the ordered `failure_reasons` list unchanged. `quality_errors` is the ordered subset of `failure_reasons` that the quality gate classifies as errors (`Static_Site_Importer_Quality_Gates::REASON_SEVERITIES`), a verdict on the whole import rather than on one diagnostic row: a nonempty list indicates likely broken output, while `quality_pass: false` with `quality_errors: []` indicates warning-only quality findings. The finalized `quality` and `import_validation_result` also carry this subset. Severity does not change whether a materialized import succeeds.
 

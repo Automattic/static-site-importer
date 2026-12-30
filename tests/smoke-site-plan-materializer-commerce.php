@@ -170,24 +170,6 @@ $grid_projected  = is_array( $grid_resolved ) ? ( $grid_resolved['entities'][ $g
 $assert( $grid_card( $grid_url ) === ( $grid_projected['item_template']['block_markup'] ?? '' ) && $grid_card( $grid_url ) === ( $grid_projected['items'][0]['slots']['image']['markup'] ?? '' ), 'resolved collection item template and slot markup replace canonical asset tokens', (string) wp_json_encode( $grid_projected ) );
 
 $binding_preflight_cases = array(
-	'overlap' => array(
-		'code' => 'static_site_importer_runtime_binding_claim_conflict',
-		'lifecycle' => array(
-			'entities' => array(
-				'outer' => array( 'adapter' => array(), 'manifest' => array( 'products' => array( array( 'bindings' => array( array( 'source_path' => 'index.html', 'search_block_markup' => '<div><span>nested</span></div>', 'occurrence' => 1 ) ) ) ) ) ),
-				'inner' => array( 'adapter' => array(), 'manifest' => array( 'products' => array( array( 'bindings' => array( array( 'source_path' => 'index.html', 'search_block_markup' => '<span>nested</span>', 'occurrence' => 1 ) ) ) ) ) ),
-			),
-		),
-	),
-	'duplicate' => array(
-		'code' => 'static_site_importer_runtime_binding_claim_conflict',
-		'lifecycle' => array(
-			'entities' => array(
-				'first' => array( 'adapter' => array(), 'manifest' => array( 'products' => array( array( 'bindings' => array( array( 'source_path' => 'index.html', 'search_block_markup' => $resolved_anchor, 'occurrence' => 1 ) ) ) ) ) ),
-				'second' => array( 'adapter' => array(), 'manifest' => array( 'products' => array( array( 'bindings' => array( array( 'source_path' => 'index.html', 'search_block_markup' => $resolved_anchor, 'occurrence' => 1 ) ) ) ) ) ),
-			),
-		),
-	),
 	'missing' => array(
 		'code' => 'static_site_importer_runtime_binding_cardinality_mismatch',
 		'lifecycle' => array( 'entities' => array( 'missing' => array( 'adapter' => array(), 'manifest' => array( 'products' => array( array( 'bindings' => array( array( 'source_path' => 'index.html', 'search_block_markup' => '<!-- wp:paragraph --><p>missing</p><!-- /wp:paragraph -->', 'occurrence' => 1 ) ) ) ) ) ) ) ),
@@ -211,12 +193,179 @@ foreach ( $binding_preflight_cases as $case_name => $binding_preflight_case ) {
 	if ( 'protected' === $case_name ) {
 		$case_prepared['resolved']['pages'][0]['skip_materialization'] = true;
 	}
-	if ( 'overlap' === $case_name ) {
-		$case_prepared['resolved']['pages'][0]['resolved_block_markup'] = '<div><span>nested</span></div>';
-	}
 	$inserts_before_binding_preflight = $GLOBALS['ssi_plan_insert_calls'];
 	$binding_preflight                = Static_Site_Importer_Prepared_Plan_Application::materialize( $case_prepared, $binding_preflight_case['lifecycle'], null, array(), array() );
 	$assert( is_wp_error( $binding_preflight ) && $binding_preflight_case['code'] === $binding_preflight->get_error_code() && 0 === $binding_preflight_callbacks && $inserts_before_binding_preflight === $GLOBALS['ssi_plan_insert_calls'], $case_name . ' runtime bindings reject before companion, dependency, provider, or WordPress mutation' );
+}
+
+$collision_artifact = array(
+	'entrypoint' => 'index.html',
+	'files'      => array( 'index.html' => '<main><form id="contact" action="/contact" method="post"><label>Email<input type="email" name="email"></label><p><a id="basket" href="/basket">See basket</a></p><button type="submit">Send</button></form></main>' ),
+);
+$collision_plan = ( new ArtifactCompiler() )->compile( $collision_artifact )->toArray()['source_reports']['wordpress_site_plan'];
+$register_plan_blocks( $collision_plan );
+$cart_link = '<a id="basket" href="/basket">See basket</a>';
+
+/** WordPress helpers used by the real form mapper in this harness. */
+function wp_strip_all_tags( string $text ): string {
+	return strip_tags( $text );
+}
+/** Serialize a single block using the harness's block runtime. */
+function serialize_block( array $block ): string {
+	global $block_runtime;
+	return $block_runtime->serializeBlocks( array( $block ) );
+}
+require_once __DIR__ . '/fixtures/core-html-api.php';
+
+foreach ( array( 'overlap', 'duplicate', 'classic-overlap', 'classic-duplicate' ) as $case_name ) {
+	$case_args     = array( 'slug' => 'binding-collision-' . $case_name );
+	$classic       = str_starts_with( $case_name, 'classic-' );
+	$duplicate     = str_ends_with( $case_name, 'duplicate' );
+	$cart_selector = 'classic-duplicate' === $case_name ? '#contact' : 'a#basket';
+	if ( $classic ) {
+		$case_args['theme_materialization']    = 'classic';
+		$case_args['classic_theme_projection'] = Static_Site_Importer_Classic_Theme_Projection::build( $collision_artifact, $collision_plan );
+	}
+	$case_prepared  = Static_Site_Importer_Site_Plan_Preparation::prepare_for_materialization( $collision_plan, $case_args );
+	$case_lifecycle = Static_Site_Importer_Entity_Materializer_Registry::plan_runtime_lifecycle( $collision_plan, array() );
+	$form_id        = array_key_first( $case_lifecycle['entities'] );
+	if ( $classic ) {
+		$case_lifecycle['entities'][ $form_id ]['manifest']['forms'][0]['selector'] = 'form#contact';
+	}
+	$form                                                           = $case_lifecycle['entities'][ $form_id ]['manifest']['forms'][0];
+	$case_lifecycle['dependencies']                                 = array();
+	$case_lifecycle['entities'][ $form_id ]['adapter']['materializer'] = static function ( array $manifest ) use ( $register_document_blocks, $block_runtime ): array {
+		$map                      = new ReflectionMethod( Static_Site_Importer_Form_Seeder::class, 'seed_form' );
+		$row                      = $map->invoke( null, $manifest['forms'][0], true, Static_Site_Importer_Form_Seeder::scope_allocator(), array() );
+		$row['fallback_identity'] = $manifest['forms'][0]['fallback_identity'];
+		$register_document_blocks( $block_runtime->parseBlocks( $row['block_markup'] ) );
+		return array( 'status' => 'completed', 'counts' => array( $row['status'] => 1 ), 'forms' => array( $row ) );
+	};
+	$loser_calls   = 0;
+	$loser_binding = $form['bindings'][0];
+	if ( ! $duplicate ) {
+		$loser_binding['search_block_markup'] = $cart_link;
+	}
+	$loser_binding['role'] = 'commerce_cart_link';
+	$case_lifecycle['entities']['cart'] = array(
+		'adapter' => array(
+			'entity_collection' => 'cart_links',
+			'entity_type'       => 'cart_link',
+			'materializer'      => static function () use ( &$loser_calls ): array {
+				++$loser_calls;
+				return array();
+			},
+		),
+		'manifest' => array( 'cart_links' => array( array( 'source_path' => 'index.html', 'selector' => $cart_selector, 'bindings' => array( $loser_binding ) ) ) ),
+	);
+	if ( ! $duplicate ) {
+		$case_lifecycle['entities'] = array_reverse( $case_lifecycle['entities'], true );
+	}
+	$result = Static_Site_Importer_Prepared_Plan_Application::materialize( $case_prepared, $case_lifecycle, null, array(), array() );
+	$assert( ! is_wp_error( $result ) && 'completed' === $result['receipt']['status'] && 0 === $loser_calls, $case_name . ' imports without dispatching the losing provider: ' . ( is_wp_error( $result ) ? $result->get_error_message() : $loser_calls ) );
+	$post_id = $result['receipt']['completed']['pages']['index.html'];
+	$stored  = get_post( $post_id )->post_content;
+	if ( $classic ) {
+		$classic_binding = $result['receipt']['completed']['runtime_declarations']['classic_html_bindings'][0];
+		$stored_pages    = json_decode( (string) file_get_contents( $GLOBALS['ssi_plan_root'] . '/' . $case_args['slug'] . '/classic-pages.json' ), true ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Inspect the generated fixture.
+		$assert( str_contains( $stored_pages['pages']['index.html']['html'] ?? '', $classic_binding['reconciliation_identity'] ), 'classic page stores the winning form render token' );
+		$stored = $classic_binding['render']['content'];
+	}
+	$assert( str_contains( $stored, 'wp:jetpack/contact-form' ) && str_contains( $stored, 'wp:jetpack/field-email' ) && str_contains( $stored, $cart_link ), $case_name . ' persists a mapped form and the original cart link markup' );
+	$project = new ReflectionMethod( Static_Site_Importer_Theme_Generator::class, 'project_materialization_result' );
+	$public  = $project->invoke( null, $result, $case_args );
+	$code    = Static_Site_Importer_Diagnostic_Loss_Classes::OVERLAPPING_PROVIDER_BINDING;
+	$summary = $public['import_report_summary'] ?? array();
+	$assert( false === ( $summary['quality_pass'] ?? null ) && in_array( $code, $summary['quality_errors'] ?? array(), true ) && 1 === ( $summary['affected_page_count'] ?? null ), $case_name . ' fails the quality gate and attributes the loss to the imported page' );
+	$losses = array_values( array_filter( $public['import_report']['diagnostics'] ?? array(), static fn( array $row ): bool => $code === ( $row['code'] ?? '' ) ) );
+	$loss   = $losses[0] ?? array();
+	$assert( 1 === count( $losses ) && 'omitted_unit' === $loss['loss_class'] && 'error' === $loss['severity'] && 'index.html' === $loss['source_path'] && 'cart_link' === $loss['entity_type'] && $cart_selector === $loss['selector'] && 'form' === $loss['kept_entity_type'] && $form['selector'] === $loss['kept_selector'], $case_name . ' names both controls and selectors in one error' );
+}
+
+$purchase_source   = 'index.html';
+$purchase_selector = 'form#purchase';
+$purchase_artifact = array(
+	'entrypoint' => $purchase_source,
+	'files'      => array( $purchase_source => '<main><form id="purchase" action="/cart/add" method="post"><input type="hidden" name="id" value="kite-variant"><a id="basket" href="/basket">See basket</a><button type="submit">Add to cart</button></form></main>' ),
+);
+$purchase_plan     = ( new ArtifactCompiler() )->compile( $purchase_artifact )->toArray()['source_reports']['wordpress_site_plan'];
+$purchase_fallback = array(
+	'diagnostic_code'  => 'html_form_fallback',
+	'form_intent'      => 'commerce_add_to_cart',
+	'source_path'      => $purchase_source,
+	'selector'         => $purchase_selector,
+	'controls'         => array( array( 'type' => 'hidden', 'name' => 'id', 'value' => 'kite-variant' ) ),
+	'bindings'         => array(
+		array(
+			'source_path'         => $purchase_source,
+			'search_block_markup' => $purchase_plan['pages'][0]['canonical_block_markup'],
+			'occurrence'          => 1,
+		),
+	),
+);
+$register_plan_blocks( $purchase_plan );
+$product_adapter                 = Static_Site_Importer_Woo_Product_Seeder::adapter();
+$product_adapter['materializer'] = static fn(): array => array(
+	'status'   => 'completed',
+	'counts'   => array( 'created' => 1 ),
+	'products' => array( array( 'id' => 42, 'slug' => 'paper-kite', 'status' => 'created' ) ),
+);
+foreach ( array( 'catalog-only', 'kept-cart-link', 'omitted-product' ) as $case_name ) {
+	$case_args = array(
+		'slug'                     => 'classic-purchase-' . $case_name,
+		'theme_materialization'    => 'classic',
+		'classic_theme_projection' => Static_Site_Importer_Classic_Theme_Projection::build( $purchase_artifact, $purchase_plan ),
+	);
+	$product = array( 'name' => 'Paper Kite', 'slug' => 'paper-kite', 'source_page' => $purchase_source );
+	if ( 'omitted-product' === $case_name ) {
+		$product['source_path'] = $purchase_source;
+		$product['selector']    = 'a#basket';
+		$product['variants']    = array( array( 'source_id' => 'kite-variant' ) );
+	}
+	$case_lifecycle = array(
+		'entities'     => array( 'catalog' => array( 'adapter' => $product_adapter, 'manifest' => array( 'products' => array( $product ) ) ) ),
+		'dependencies' => array(),
+	);
+	$kept_selector = 'omitted-product' === $case_name ? $purchase_selector : 'a#basket';
+	if ( 'catalog-only' !== $case_name ) {
+		$cart                              = array( 'source_path' => $purchase_source, 'selector' => $kept_selector );
+		$case_lifecycle['entities']['cart'] = array(
+			'adapter'  => array(
+				'entity_collection'        => 'cart_links',
+				'entity_type'              => 'cart_link',
+				'materializer'             => static fn(): array => array( 'status' => 'completed', 'counts' => array( 'mapped' => 1 ), 'cart_links' => array( $cart + array( 'status' => 'mapped' ) ) ),
+				'classic_binding_callback' => static fn(): array => array( 'kind' => 'shortcode', 'content' => '[test_cart_link]' ),
+			),
+			'manifest' => array( 'cart_links' => array( $cart ) ),
+		);
+	}
+	$case_prepared = Static_Site_Importer_Site_Plan_Preparation::prepare_for_materialization( $purchase_plan, $case_args );
+	$assert( 'prepared' === $case_prepared['status'], 'classic purchase fixture prepares' );
+	// Inject producer fallback evidence after canonical plan validation.
+	$case_prepared['plan']['quality']['fallbacks'][] = $purchase_fallback;
+	$result                                        = Static_Site_Importer_Prepared_Plan_Application::materialize( $case_prepared, $case_lifecycle, null, array(), array() );
+	$assert( ! is_wp_error( $result ) && 'completed' === $result['receipt']['status'], $case_name . ' classic purchase import completes: ' . ( is_wp_error( $result ) ? $result->get_error_message() : '' ) );
+	$classic_bindings = $result['receipt']['completed']['runtime_declarations']['classic_html_bindings'];
+	$theme_dir        = $GLOBALS['ssi_plan_root'] . '/' . $case_args['slug'];
+	$stored_pages     = json_decode( (string) file_get_contents( $theme_dir . '/classic-pages.json' ), true ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Inspect the generated fixture.
+	$stored_bindings  = json_decode( (string) file_get_contents( $theme_dir . '/classic-bindings.json' ), true ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Inspect the generated fixture.
+	$stored_html      = $stored_pages['pages'][ $purchase_source ]['html'] ?? '';
+	$binding_id       = $classic_bindings[0]['reconciliation_identity'] ?? '';
+	$assert( 1 === count( $classic_bindings ) && 1 === count( $stored_bindings ) && str_contains( $stored_html, '<!--static-site-importer-binding:' . $binding_id . '-->' ), $case_name . ' stores exactly one provider render token and record' );
+	$stored_render = $stored_bindings[ $binding_id ]['content'] ?? '';
+	$assert( 42 === ( $result['entities']['catalog']['products'][0]['id'] ?? null ), $case_name . ' retains the seeded catalog row' );
+	$public = $project->invoke( null, $result, $case_args );
+	$losses = array_values( array_filter( $public['import_report']['diagnostics'] ?? array(), static fn( array $row ): bool => $code === ( $row['code'] ?? '' ) ) );
+	if ( 'catalog-only' === $case_name ) {
+		$assert( empty( $losses ) && ! str_contains( $stored_html, '<form' ) && '[add_to_cart id="42" show_price="false"]' === $stored_render, 'classic catalog-only fallback replaces the source form with WooCommerce output' );
+	} else {
+		$assert( '[test_cart_link]' === $stored_render, $case_name . ' retains the control kept in preflight' );
+		$assert( 'kept-cart-link' !== $case_name || str_contains( $stored_html, '<form' ), 'the omitted recovered purchase form remains in the classic source markup' );
+		$summary = $public['import_report_summary'];
+		$assert( false === $summary['quality_pass'] && in_array( $code, $summary['quality_errors'], true ) && 1 === $summary['affected_page_count'], $case_name . ' fails the quality gate for one affected page' );
+		$omitted_selector = 'kept-cart-link' === $case_name ? $purchase_selector : 'a#basket';
+		$assert( 1 === count( $losses ) && $purchase_source === $losses[0]['source_path'] && 'error' === $losses[0]['severity'] && 'product' === $losses[0]['entity_type'] && $omitted_selector === $losses[0]['selector'] && 'cart_link' === $losses[0]['kept_entity_type'] && $kept_selector === $losses[0]['kept_selector'], $case_name . ' reports one omission and identifies both controls' );
+	}
 }
 
 $binding_method        = new ReflectionMethod( Static_Site_Importer_Entity_Materializer_Registry::class, 'block_bindings' );

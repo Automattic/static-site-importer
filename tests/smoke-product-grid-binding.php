@@ -338,7 +338,19 @@ $preflight_lifecycle_conflict = array(
 	),
 );
 $preflight_conflict           = Static_Site_Importer_Runtime_Entity_Binding_Validation::preflight_runtime_entity_binding_anchors( $preflight_plan, $preflight_lifecycle_conflict, array() );
-$assert( is_wp_error( $preflight_conflict ) && 'static_site_importer_runtime_binding_claim_conflict' === $preflight_conflict->get_error_code(), 'preflight-still-rejects-a-duplicate-claim-for-every-non-grid-role' );
+$assert( 1 === count( $preflight_conflict['diagnostics'] ?? array() ), 'preflight-omits-the-second-non-grid-claim' );
+$kept_products = $preflight_conflict['lifecycle']['entities']['products-declaration']['manifest']['products'];
+$assert( array( 'a', 'b' ) === array_column( $kept_products, 'slug' ) && array( $non_collection_binding ) === $kept_products[0]['bindings'] && array() === $kept_products[1]['bindings'], 'duplicate-product-controls-keep-both-catalog-rows-and-the-first-binding' );
+
+// The same arbitration runs for template parts, without dropping the losing
+// product's other placement or coalescing equal bytes at different occurrences.
+$part_plan = array( 'template_parts' => array( array_merge( $shared_page, array( 'resolved_block_markup' => $expected_region . $expected_region ) ) ) );
+$part_lifecycle = $preflight_lifecycle_conflict;
+$other_binding = array_merge( $non_collection_binding, array( 'occurrence' => 2 ) );
+$part_lifecycle['entities']['products-declaration']['manifest']['products'][1]['bindings'][] = $other_binding;
+$part_preflight = Static_Site_Importer_Runtime_Entity_Binding_Validation::preflight_runtime_entity_binding_anchors( $part_plan, $part_lifecycle, array() );
+$part_products = $part_preflight['lifecycle']['entities']['products-declaration']['manifest']['products'];
+$assert( 1 === count( $part_preflight['diagnostics'] ?? array() ) && array( $other_binding ) === $part_products[1]['bindings'], 'template-part-conflict-preserves-the-losing-products-other-occurrence' );
 
 // --- 8. Quality_Gates reconciliation: the finding joins its completed
 //        `commerce_product_grid` receipt page-and-selector-scoped ----------
@@ -496,7 +508,7 @@ $mixed_preflight_lifecycle = array(
 	),
 );
 $mixed_preflight           = Static_Site_Importer_Runtime_Entity_Binding_Validation::preflight_runtime_entity_binding_anchors( array( 'pages' => $mixed_pages ), $mixed_preflight_lifecycle, array() );
-$assert( is_wp_error( $mixed_preflight ) && 'static_site_importer_runtime_binding_claim_conflict' === $mixed_preflight->get_error_code(), 'preflight-still-rejects-two-single-entity-claims-on-one-occurrence-alongside-legitimate-shared-grid-claims' );
+$assert( 1 === count( $mixed_preflight['diagnostics'] ?? array() ), 'preflight-omits-one-single-claim-alongside-legitimate-shared-grid-claims' );
 
 // block_bindings(): the shared entity's seeded id must appear in *both*
 // grids' resolved hand-picked product lists, each anchored to its own page,
@@ -571,7 +583,7 @@ $mixed_lifecycle   = array(
 	),
 );
 $mixed_unadopted   = Static_Site_Importer_Runtime_Entity_Binding_Validation::preflight_runtime_entity_binding_anchors( $mixed_plan, $mixed_lifecycle, array() );
-$assert( is_wp_error( $mixed_unadopted ) && 'static_site_importer_runtime_binding_claim_conflict' === $mixed_unadopted->get_error_code(), 'mixed-grid-nested-controls-overlap-the-collection-before-adoption' );
+$assert( ! empty( $mixed_unadopted['diagnostics'] ), 'mixed-grid-nested-controls-overlap-the-collection-before-adoption' );
 
 $mixed_adopted = Static_Site_Importer_Product_Fallback_Reconciler::with_adopted_product_regions( $mixed_lifecycle, $mixed_plan, array() );
 $card_c        = $mixed_adopted['entities']['products-declaration']['manifest']['products'][2]['bindings'] ?? array();
@@ -588,7 +600,7 @@ $mixed_partial_lifecycle['entities']['products-declaration']['manifest']['produc
 $mixed_partial_adopted    = Static_Site_Importer_Product_Fallback_Reconciler::with_adopted_product_regions( $mixed_partial_lifecycle, $mixed_plan, array() );
 $assert( array( $mixed_partial ) === ( $mixed_partial_adopted['entities']['products-declaration']['manifest']['products'][2]['bindings'] ?? array() ), 'mixed-grid-partly-overlapping-controls-keep-their-own-claim' );
 $mixed_partial_preflight  = Static_Site_Importer_Runtime_Entity_Binding_Validation::preflight_runtime_entity_binding_anchors( $mixed_plan, $mixed_partial_adopted, array() );
-$assert( is_wp_error( $mixed_partial_preflight ) && 'static_site_importer_runtime_binding_claim_conflict' === $mixed_partial_preflight->get_error_code(), 'mixed-grid-preflight-still-rejects-a-partial-overlap' );
+$assert( 1 === count( $mixed_partial_preflight['diagnostics'] ?? array() ), 'mixed-grid-preflight-omits-the-shorter-partial-overlap' );
 
 // The grid's cards share no item template, so its finding carries no grid
 // anchor; the collection joins it through the container every member was
@@ -695,7 +707,7 @@ $dialog_lifecycle = array(
 	),
 );
 $dialog_unadopted = Static_Site_Importer_Runtime_Entity_Binding_Validation::preflight_runtime_entity_binding_anchors( $dialog_plan, $dialog_lifecycle, array() );
-$assert( is_wp_error( $dialog_unadopted ) && 'static_site_importer_runtime_binding_claim_conflict' === $dialog_unadopted->get_error_code(), 'card-cart-dialogs-overlap-the-collection-before-adoption' );
+$assert( ! empty( $dialog_unadopted['diagnostics'] ), 'card-cart-dialogs-overlap-the-collection-before-adoption' );
 
 $dialog_adopted = Static_Site_Importer_Product_Fallback_Reconciler::with_adopted_product_regions( $dialog_lifecycle, $dialog_plan, array() );
 $dialog_carts   = $dialog_adopted['entities']['carts-declaration']['manifest']['carts'] ?? array();
@@ -740,7 +752,7 @@ foreach (
 	$conflict_adopted   = Static_Site_Importer_Product_Fallback_Reconciler::with_adopted_product_regions( $conflict_lifecycle, $dialog_plan, array() );
 	$assert( 1 === count( $conflict_adopted['entities']['carts-declaration']['manifest']['carts'][0]['bindings'] ?? array() ), 'card-cart-dialogs-' . $label . '-cart-claim-is-kept' );
 	$conflict_preflight = Static_Site_Importer_Runtime_Entity_Binding_Validation::preflight_runtime_entity_binding_anchors( $dialog_plan, $conflict_adopted, array() );
-	$assert( is_wp_error( $conflict_preflight ) && 'static_site_importer_runtime_binding_claim_conflict' === $conflict_preflight->get_error_code(), 'card-cart-dialogs-preflight-still-rejects-a-' . $label . '-cart-claim' );
+	$assert( ! empty( $conflict_preflight['diagnostics'] ), 'card-cart-dialogs-preflight-resolves-a-' . $label . '-cart-claim' );
 }
 
 // The grid's completed receipt proves each card's cart-view finding, which
