@@ -401,8 +401,9 @@ final class Static_Site_Importer_Diagnostic_Projection {
 			$warnings[] = $check;
 		}
 
-		$reasons = is_array( $quality['failure_reasons'] ?? null ) ? array_values( $quality['failure_reasons'] ) : array();
-		$summary = array(
+		$reasons     = is_array( $quality['failure_reasons'] ?? null ) ? array_values( $quality['failure_reasons'] ) : array();
+		$page_impact = Static_Site_Importer_Diagnostic_Loss_Classes::page_impact_counts( $diagnostics, $source_documents );
+		$summary     = array(
 			'schema'                                  => 'static-site-importer/import-metrics/v1',
 			'version'                                 => 1,
 			'report_version'                          => (int) ( $report['version'] ?? 0 ),
@@ -449,6 +450,8 @@ final class Static_Site_Importer_Diagnostic_Projection {
 			'loss_count'                              => array_sum( Static_Site_Importer_Diagnostic_Loss_Classes::loss_counts( $diagnostics ) ),
 			'loss_counts'                             => Static_Site_Importer_Diagnostic_Loss_Classes::loss_counts( $diagnostics ),
 			'omitted_page_count'                      => count( Static_Site_Importer_Diagnostic_Loss_Classes::omitted_page_paths( $diagnostics ) ),
+			'affected_page_count'                     => $page_impact['affected_page_count'],
+			'unattributed_loss_count'                 => $page_impact['unattributed_loss_count'],
 			'warning_summaries'                       => self::compact_import_report_diagnostic_summaries_by_severity( $warnings, 'warning' ),
 			'error_summaries'                         => self::compact_import_report_diagnostic_summaries_by_severity( $diagnostics, 'error' ),
 			'diagnostics'                             => self::compact_import_report_diagnostics( $diagnostics ),
