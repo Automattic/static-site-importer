@@ -413,6 +413,45 @@ export async function saveEdit(page, timeout = 120_000) {
   if (failure) throw unobserved(`Editor did not save the probe edit: ${failure}`);
 }
 
+// Runs in the editor: how many blocks of the open post differ from its saved
+// content, per `block.attribute`. A block that is new, gone or replaced counts
+// once as `block`, and its inner blocks are not compared.
+export function openedBlockChanges() {
+  const { select } = window.wp.data;
+  const editor = select('core/editor');
+  const { content } = editor.getCurrentPost();
+  const changes = {};
+  const count = (name) => { changes[name] = (changes[name] ?? 0) + 1; };
+  const compare = (saved, open) => {
+    for (let at = 0; at < Math.max(saved.length, open.length); at++) {
+      const [was, is] = [saved[at], open[at]];
+      if (was?.name !== is?.name) { count(`${(is ?? was).name}.block`); continue; }
+      for (const name of new Set([...Object.keys(was.attributes), ...Object.keys(is.attributes)])) {
+        if (JSON.stringify(was.attributes[name]) !== JSON.stringify(is.attributes[name])) count(`${is.name}.${name}`);
+      }
+      compare(was.innerBlocks, is.innerBlocks);
+    }
+  };
+  compare(window.wp.blocks.parse(content?.raw ?? content ?? ''), editor.getEditorBlocks());
+  return changes;
+}
+
+// Fails a page the editor changes just by opening it: its owner is asked to
+// save, or warned on leaving, without having edited anything. A block does this
+// when it corrects its saved attributes on mount, so blocks get `settle` ms to
+// mount. The evidence also counts defaults a block fills in without marking
+// the page as changed.
+export async function opensUnsaved(page, settle = 3_000) {
+  const dirty = await page.waitForFunction(() => window.wp.data.select('core/editor').isEditedPostDirty(), null, { timeout: settle })
+    .then(() => true, (error) => { if (timedOut(error)) return false; throw error; });
+  if (!dirty) return;
+  const changed = await page.evaluate(openedBlockChanges);
+  const names = Object.keys(changed);
+  // Provider blocks (forms, products) are written by the importer, the rest by the engine.
+  const owner = names.length && names.every((name) => /^(jetpack|woocommerce)\//.test(name)) ? { owner_repo: 'static-site-importer' } : {};
+  throw Object.assign(new Error('The page opens with unsaved changes'), { evidence: { message: 'The page opens with unsaved changes', changed }, ...owner });
+}
+
 // Runs in the editor: the blocks of the page's template and of every template
 // part it includes (nested parts too), each with the theme document it comes
 // from and whether the editor validated it. wp.blocks.parse validates each
@@ -675,7 +714,7 @@ export async function editorPages(wpUrl, site, wpCli, report = () => {}, cells, 
           // The style probe can count failures only after it sampled the
           // saved blocks. An interrupted probe is not one failing block.
           const measured = !error.unmeasured && (name !== 'editor_block_controls' || Number.isInteger(error.evidence?.count));
-          const finding = { stage: 'editability', check: name, measured, owner_repo: 'blocks-engine', subject: name, route, width: 1440, evidence: image ? { image, error: evidence } : evidence };
+          const finding = { stage: 'editability', check: name, measured, owner_repo: error.owner_repo ?? 'blocks-engine', subject: name, route, width: 1440, evidence: image ? { image, error: evidence } : evidence };
           if (retryLater && timedOut(error)) retryLater({ key, original, image, finding });
           else report(finding);
         }
@@ -715,6 +754,8 @@ export async function editorPages(wpUrl, site, wpCli, report = () => {}, cells, 
           if (missing.length) throw Object.assign(new Error('Canvas text differs from the front end'), { evidence: canvasParityEvidence(a, b, missing) });
         } finally { await front.close(); }
       });
+      // Before any probe clicks or edits.
+      await check('editor_opens_unsaved', () => opensUnsaved(page));
       if (applicable('editor_real_controls')) await check('editor_real_controls', async () => {
         await (await reachableText(frame)).click();
         if (!await page.locator('.block-editor-block-toolbar, .block-editor-block-inspector').count()) throw new Error('No block toolbar or inspector for selected text');

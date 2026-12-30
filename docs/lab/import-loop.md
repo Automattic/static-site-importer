@@ -1831,6 +1831,10 @@ probe acts once, on the active item's copy: the others are inert previews. The
 replacement must then add copies of the picture on the front end, so a loop
 that ignores the saved template is reported even when another image already
 shows that picture.
+`editor_opens_unsaved` fails a page that has unsaved changes as soon as it opens,
+before any probe touches it. Its evidence counts the blocks that differ from the
+saved content, per `block.attribute`. When only provider blocks (`jetpack/*`,
+`woocommerce/*`) differ, the finding belongs to Static Site Importer.
 A List View failure reports the group count, total block count, max depth, and
 the deepest root-to-leaf chain with each level's className/anchor
 (`list-view.mjs`), so the finding names the DOM chain to inspect in the capture.
