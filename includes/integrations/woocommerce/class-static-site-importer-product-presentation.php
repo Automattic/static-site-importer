@@ -154,6 +154,11 @@ final class Static_Site_Importer_Product_Presentation {
 			if ( 'quantity' === $role && ( isset( $stepper['styles']['width'] ) || self::stepper_fits_members( $stepper ) ) ) {
 				$styles['min_width'] ??= '0';
 			}
+			// Woo names its own font for the number. A field that inherits shows
+			// the font around it, which its caption reports.
+			if ( 'quantity' === $role && 'inherit' === ( $styles['font'] ?? '' ) ) {
+				$styles['font_family'] ??= $label['font_family'] ?? 'inherit';
+			}
 			$purchase[ $role ] = $styles;
 			$indexes[ $role ]  = $index;
 			$declarations      = self::declarations( $styles );

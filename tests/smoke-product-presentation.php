@@ -1199,7 +1199,7 @@ if ( $capture !== Static_Site_Importer_Product_Presentation::validate_overlay( $
 }
 // Each icon stands off its outer edge only, in its own button's color. The
 // capture shows the start value, where the source disables "fewer": that color
-// is the limit's.
+// is the limit's, and the number shows the font around it.
 $sided = $marked;
 foreach ( array( 0 => array( 'padding_inline_start', '#c7c7c7' ), 2 => array( 'padding_inline_end', '#40362f' ) ) as $flank => list( $side, $color ) ) {
 	$sided['presentation_graph']['controls'][ $flank ]['control']['styles'] += array( $side => '4px', 'color' => $color );
@@ -1209,6 +1209,8 @@ foreach ( array( 0 => array( 'padding_inline_start', '#c7c7c7' ), 2 => array( 'p
 	unset( $part );
 }
 $sided['controls'][0]['disabled'] = true;
+$sided['presentation_graph']['controls'][1]['control']['styles']['font']     = 'inherit';
+$sided['presentation_graph']['controls'][1]['label']['styles']['font_family'] = 'Lato,sans-serif';
 $capture = Static_Site_Importer_Product_Presentation::capture( $sided );
 $paint   = static fn( string $padding, string $color ): string => 'padding:7px 0 !important;' . $padding . ':4px !important;color:' . $color . ' !important;opacity:1 !important;';
 foreach ( array(
@@ -1223,6 +1225,9 @@ foreach ( array(
 }
 if ( str_contains( $capture['rules']['quantity-button'], 'padding' ) || ! str_contains( $capture['css'], '__button--minus:disabled{color:#c7c7c7' ) ) {
 	throw new RuntimeException( 'One stepper button gave its padding or limit to the other: ' . $capture['css'] );
+}
+if ( ! str_contains( $capture['rules']['quantity'], 'font-family:Lato,sans-serif !important;' ) ) {
+	throw new RuntimeException( 'The number lost the font it inherits: ' . $capture['rules']['quantity'] );
 }
 if ( $capture !== Static_Site_Importer_Product_Presentation::validate_overlay( $capture ) ) {
 	throw new RuntimeException( 'Sided stepper receipt rejected.' );
