@@ -2130,6 +2130,42 @@ the previous pass (blockers removed, regressed, unchanged, newly measured), and 
 closed issue the loop filed whose finding still reproduces once the measured inputs contain
 its merged fix (until then it is `awaiting_release`).
 
+### Exact match: `exact-match.mjs`
+
+The checks above accept an import that a visitor can use. `exact-match.mjs`
+measures how far it still is from a 1:1 clone. It changes neither `findings` nor
+`accepted`. Each function returns `{ remaining, unmeasured }`, with entries
+`{ check, route, width, subject, evidence }` and a `reason` on the unmeasured:
+
+- `exactVisual({ wpUrl, captureRoot, routes, importedRoutes, widths })`
+  (`exact_visual`): the served capture against the import at 390, 768 and 1440.
+- `openStateVisual({ …, routeForUrl, liveUrl })` (`open_state_visual`): each
+  recorded control pressed on both sides, and the opened looks compared. With
+  `liveUrl` the source is the live page first, then the capture. It never
+  presses a submit button, or a control not known to open something.
+- `editorVisual({ …, site, wpCli, width })` (`editor_visual`): the editor canvas
+  against the imported front end at one width. It saves no content, but sets the
+  first administrator's editor preferences.
+
+`exact-look.mjs` reads words, media, fields and painted boxes with position and
+style, and compares them. Pixels are the cross-check: a difference that paints
+the same is dropped, and pixels no entry accounts for are reported. A move is
+reported where it starts.
+
+The source is loaded twice, and so is every comparison that finds something.
+What does not repeat is unmeasured. Some differences of Chromium's own drawing
+are allowed: one pixel of position, one level of a color channel, an eighth of
+the local contrast (picture scaling), and a hundredth of the area of a picture
+with the same bytes, size and fit.
+
+`exactVisual` compares with the capture. What the capture lost is reported as a
+difference even where the import looks like the live page.
+
+Limits: Chromium only; animations are compared at rest; an icon or picture that
+is hidden behind something else in an open state is not compared; a large box of
+another color hides pixel differences on top of it, but not differences in text,
+media and position.
+
 ### Open limits
 
 - Canvas parity compares the text, color and font an editor sees with the
