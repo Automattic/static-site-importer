@@ -11,7 +11,9 @@
  * - a non-entry page that is not static content (server code, or only a
  *   JavaScript app mount) is dropped with
  *   `static_site_importer_non_static_page_dropped`, and the remaining pages import;
- * - the entrypoint fails closed.
+ * - the entrypoint fails closed; a root feed or server page that only shares
+ *   the HTML home page's name (`index.xml`, `index.php`) is left out like any
+ *   other file.
  *
  * Run from the repository root:
  * php tests/smoke-intake-admission.php
@@ -34,7 +36,8 @@ $app_shell = '<!doctype html><html><head><title>Directory</title><script src="a.
 $document  = static fn ( string $title, string $body ): string => '<!doctype html><html><head><title>' . $title . '</title><link rel="stylesheet" href="styles.css"></head><body><main><h1>' . $title . '</h1>' . $body . '</main></body></html>';
 // Site-relative source tree: two clean pages, a page carrying server code,
 // a page that only mounts a JavaScript app, a server page, a build-source
-// asset, and a stylesheet.
+// asset, a stylesheet, and a root feed and server page that share the home
+// page's name.
 $tree = static fn ( string $home_body = '<p>Welcome.</p><a href="about.html">About</a> <a href="blog.html">Blog</a>', ?string $home = null ): array => array(
 	'index.html'     => $home ?? $document( 'Home', $home_body ),
 	'directory.html' => $app_shell,
@@ -43,6 +46,8 @@ $tree = static fn ( string $home_body = '<p>Welcome.</p><a href="about.html">Abo
 	'feed.php'       => '<?php echo "feed";',
 	'assets/app.ts'  => 'export const app = 1;',
 	'styles.css'     => 'body{font-family:serif}',
+	'index.xml'      => '<?xml version="1.0" encoding="utf-8"?><rss version="2.0"><channel><title>News</title><link>https://example.com/</link><description>News</description></channel></rss>',
+	'index.php'      => '<?php require "index.html";',
 );
 $zip_bytes = static function ( array $files ): string {
 	$path = tempnam( sys_get_temp_dir(), 'ssi-intake-zip-' );
@@ -130,9 +135,11 @@ $transports = array(
 
 $expected_findings = array(
 	array( Static_Site_Importer_Content_Policy::FILE_SKIPPED, 'website/assets/app.ts', 'non_static_extension', 'file' ),
+	array( Static_Site_Importer_Content_Policy::FILE_SKIPPED, 'website/index.xml', 'active_markup_document', 'file' ),
 	array( Static_Site_Importer_Content_Policy::PAGE_DROPPED, 'website/blog.html', 'server_side_code', 'page' ),
 	array( Static_Site_Importer_Content_Policy::PAGE_DROPPED, 'website/directory.html', 'client_rendered_app_shell', 'page' ),
 	array( Static_Site_Importer_Content_Policy::PAGE_DROPPED, 'website/feed.php', 'non_static_extension', 'page' ),
+	array( Static_Site_Importer_Content_Policy::PAGE_DROPPED, 'website/index.php', 'non_static_extension', 'page' ),
 );
 $finding_tuples    = static function ( array $rows ): array {
 	$tuples = array_map( static fn ( array $row ): array => array( (string) $row['code'], (string) $row['source_path'], (string) $row['reason_code'], (string) ( $row['unit'] ?? '' ) ), $rows );
@@ -160,7 +167,7 @@ foreach ( $transports as $transport => $build ) {
 		);
 	}
 	$summary = $result['result']['import_report_summary'] ?? array();
-	$assert( false === ( $summary['fail_import'] ?? true ) && 4 === ( $summary['loss_counts']['omitted_unit'] ?? 0 ), "$transport: the compact summary counts the four losses without failing the import" );
+	$assert( false === ( $summary['fail_import'] ?? true ) && 6 === ( $summary['loss_counts']['omitted_unit'] ?? 0 ), "$transport: the compact summary counts the six losses without failing the import" );
 
 	// The entrypoint fails closed on the same transport.
 	$imports_before = count( $GLOBALS['ssi_harness_imports'] );

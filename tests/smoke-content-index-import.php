@@ -79,6 +79,35 @@ try {
 	$aliases = array_column( $extracted['aliases'], 'to', 'from' );
 	$assert( 'search/label/Travel.html' === ( $aliases['search/label/Travel'] ?? null ) && ! isset( $aliases['2025/01/post-0.html'] ), 'Index redirects become aliases; self-redirects drop: ' . json_encode( $aliases ) );
 
+	// A post's categories stay apart from its tags, also when both use one name.
+	$category_index = array(
+		'schema' => 'data-liberation-agent/content-index/v1',
+		'posts'  => array( array( 'kind' => 'post', 'path' => '/post.html', 'permalink' => 'https://example.test/post', 'terms' => array( 'Sea' ), 'categories' => array( ' SEA ', 7 ) ) ),
+		'terms'  => array(
+			array( 'kind' => 'term-archive', 'name' => 'Sea', 'path' => '/terms/tag.html', 'sourceUrl' => 'https://example.test/blog/tags/sea', 'generated' => true ),
+			array( 'kind' => 'term-archive', 'name' => 'SEA', 'taxonomy' => 'category', 'path' => '/terms/category.html', 'sourceUrl' => 'https://example.test/blog/categories/sea', 'generated' => true ),
+		),
+	);
+	$categorized    = Static_Site_Importer_Content_Index::extract(
+		array(
+			'files' => array(
+				array( 'path' => 'website/post.html', 'content' => '' ),
+				array( 'path' => 'website/terms/tag.html', 'content' => '' ),
+				array( 'path' => 'website/terms/category.html', 'content' => '' ),
+				array( 'path' => 'website/content-index.json', 'content' => json_encode( $category_index ) ),
+			),
+		)
+	);
+	$declared       = array_map( static fn( array $file ): array => $file['metadata']['declared_content'], $categorized['artifact']['files'] );
+	$assert(
+		array(
+			array( 'terms' => array( 'Sea' ), 'categories' => array( ' SEA ' ) ),
+			array( 'term_archive' => array( 'name' => 'Sea', 'generated' => true ) ),
+			array( 'term_archive' => array( 'name' => 'SEA', 'taxonomy' => 'category', 'generated' => true ) ),
+		) === $declared,
+		'Categories and tags are declared separately: ' . json_encode( $declared )
+	);
+
 	// Declared titles distinguish an explicit empty title from an absent title.
 	foreach ( array(
 		'non-empty' => array( array( 'title' => '  Source title  ' ), array( 'title' => 'Source title' ) ),

@@ -500,14 +500,28 @@ final class Static_Site_Importer_Block_Theme_Scorecard {
 				continue;
 			}
 			$carriers = array();
+			$menus    = array();
+			// The plan names the pages it kept a header on. A header built from
+			// plain boxes has no landmark tag, so when no header part exists, the
+			// same saved menu on two of those pages confirms it.
+			$header_sources = 'header' === ( $diagnostic['area'] ?? '' ) && ! isset( $required_areas['header'] ) ? ( $diagnostic['provenance']['sources'] ?? array() ) : array();
 			foreach ( $route_blocks as $key => $blocks ) {
 				if ( isset( $sectioned[ $key ] ) ) {
 					continue;
 				}
+				$path = (string) ( $routes[ $key ]['route'] ?? $key );
 				foreach ( self::shell_carriers( $blocks ) as $area ) {
 					if ( ! isset( $diagnostic['area'] ) || $area === $diagnostic['area'] ) {
-						$carriers[ $area ][ (string) ( $routes[ $key ]['route'] ?? $key ) ] = true;
+						$carriers[ $area ][ $path ] = true;
 					}
+				}
+				foreach ( isset( $header_sources[ $path ] ) ? self::page_menu_refs( $blocks ) : array() as $ref ) {
+					$menus[ $ref ][ $path ] = true;
+				}
+			}
+			foreach ( $menus as $paths ) {
+				if ( count( $paths ) > 1 ) {
+					$retained['header'] = true;
 				}
 			}
 			foreach ( $carriers as $area => $paths ) {
@@ -732,6 +746,27 @@ final class Static_Site_Importer_Block_Theme_Scorecard {
 			}
 		}
 		return array_keys( $areas );
+	}
+
+	/**
+	 * Saved menus a route's content renders outside sectioning content and
+	 * footers.
+	 *
+	 * @param array<int,array<string,mixed>> $blocks Parsed blocks.
+	 * @return list<int>
+	 */
+	private static function page_menu_refs( array $blocks ): array {
+		$refs = array();
+		foreach ( $blocks as $block ) {
+			$ref = (int) ( $block['attrs']['ref'] ?? 0 );
+			if ( 'core/navigation' === $block['blockName'] && $ref > 0 ) {
+				$refs[] = $ref;
+			}
+			if ( ! in_array( $block['attrs']['tagName'] ?? '', array( 'article', 'section', 'aside', 'main', 'footer' ), true ) ) {
+				array_push( $refs, ...self::page_menu_refs( $block['innerBlocks'] ?? array() ) );
+			}
+		}
+		return $refs;
 	}
 
 	/**

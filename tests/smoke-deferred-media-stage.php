@@ -87,6 +87,10 @@ try {
 	foreach ( $featured as $name => $url ) {
 		$files[] = array( 'path' => 'lead-' . $name . '.html', 'content' => '<html><head><title>Lead ' . $name . '</title></head><body><main><h1>Lead ' . $name . '</h1><p>Body ' . $name . '.</p></main></body></html>' );
 	}
+	// Pages that only declare a share image: one queued, one not.
+	foreach ( array( 'a', 'remote' ) as $name ) {
+		$files[] = array( 'path' => 'share-' . $name . '.html', 'content' => '<html><head><title>Share ' . $name . '</title><meta property="og:image" content="https://source.example/' . $name . '.png"></head><body><main><h1>Share ' . $name . '</h1></main></body></html>' );
+	}
 	$plan      = ( new ArtifactCompiler() )->compile( array( 'entrypoint' => 'index.html', 'files' => $files ) )->toArray()['source_reports']['wordpress_site_plan'];
 	$late_file = $root . '/website/deferred-media/c/image.png';
 	rename( $late_file, $late_file . '.late' );
@@ -127,6 +131,9 @@ try {
 		$findings = array_filter( $receipt['completed']['media_library_findings'], static fn( array $row ): bool => 'lead-' . $name . '.html' === basename( $row['source_path'] ) );
 		$assert( array( $reason ) === array_column( $findings, 'reason' ), 'The receipt reports the fallback once, with its reason: ' . $name );
 	}
+	$share_id = (int) get_post_thumbnail_id( $post_ids['share-a'] );
+	$assert( $share_id > 0, 'A queued share image becomes the post thumbnail.' );
+	$assert( 0 === (int) get_post_thumbnail_id( $post_ids['share-remote'] ), 'A share image outside the queue sets no thumbnail.' );
 	rename( $late_file . '.late', $late_file );
 	$original         = (string) get_post_field( 'post_content', $imported_post_id );
 	$assert( str_contains( $original, 'https://source.example/a.png' ), 'Before the media stage, content shows the source image.' );
@@ -179,6 +186,7 @@ try {
 	$assert( str_contains( $content, 'https://source.example/missing.png' ), 'A failed entry keeps its source URL.' );
 	$entries = get_option( $ref )['entries'];
 	$assert( $thumbnail_id === $entries['deferred-media/b/image.png']['attachment_id'], 'The media stage reuses the featured image attachment.' );
+	$assert( $share_id === $entries['deferred-media/a/image.png']['attachment_id'], 'The media stage reuses the share image attachment.' );
 	$late = $entries['deferred-media/c/image.png'];
 	$assert( array( $late['url'], $alt, $late['attachment_id'] ) === $lead_image( 'c' ), 'The media stage binds a fallback image once its file arrives.' );
 	echo "Deferred media stage smoke passed.\n";

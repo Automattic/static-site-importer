@@ -46,6 +46,10 @@ final class Static_Site_Importer_Prepared_Plan_Application {
 		if ( is_wp_error( $preflight ) ) {
 			return $preflight;
 		}
+		if ( is_array( $preflight ) ) {
+			$lifecycle                = $preflight['lifecycle'];
+			$lifecycle['diagnostics'] = array_merge( $lifecycle['diagnostics'] ?? array(), $preflight['diagnostics'] );
+		}
 		$page_ready = ! empty( $args['page_ready_checkpoint'] );
 		if ( $page_ready && Static_Site_Importer_Entity_Materializer_Registry::page_ready_requires_final_hydration( $lifecycle, $args ) ) {
 			return new WP_Error(
@@ -168,10 +172,33 @@ final class Static_Site_Importer_Prepared_Plan_Application {
 		if ( ! $page_ready ) {
 			$bind = Static_Site_Importer_Entity_Materializer_Registry::operation( 'bind_provider_fallbacks' );
 			if ( null !== $bind ) {
-				$lifecycle = $bind( $lifecycle, $entities, $prepared['plan']['quality']['fallbacks'] ?? array(), $prepared['resolved'] );
+				$classic_projection = $classic ? $args['classic_theme_projection'] : null;
+				$bound              = $bind( $lifecycle, $entities, $prepared['plan']['quality']['fallbacks'] ?? array(), $prepared['resolved'], $classic_projection );
+				// Catalog fallback recovery can add anchors after product IDs are known.
+				// Check those too, before producing or applying any replacement markup.
+				$recovered = null !== $classic_projection
+					? Static_Site_Importer_Runtime_Entity_Binding_Validation::preflight_classic_runtime_entity_bindings( $classic_projection, $bound, $args, $lifecycle['entities'] )
+					: Static_Site_Importer_Runtime_Entity_Binding_Validation::preflight_runtime_entity_binding_anchors( $prepared['resolved'], $bound, $args );
+				if ( is_wp_error( $recovered ) ) {
+					return self::lifecycle_failure(
+						array(
+							'code'    => $recovered->get_error_code(),
+							'message' => $recovered->get_error_message(),
+						),
+						$lifecycle,
+						$dependencies,
+						$entities,
+						'runtime_entity_bindings'
+					);
+				}
+				$lifecycle = $bound;
+				if ( is_array( $recovered ) ) {
+					$lifecycle                = $recovered['lifecycle'];
+					$lifecycle['diagnostics'] = array_merge( $lifecycle['diagnostics'] ?? array(), $recovered['diagnostics'] );
+				}
 			}
 		}
-		$bindings = $page_ready ? array() : Static_Site_Importer_Entity_Materializer_Registry::block_bindings( $lifecycle, $entities, Static_Site_Importer_Site_Plan_Preparation::runtime_binding_documents( $prepared['resolved'] ?? array() ) );
+		$bindings = $page_ready || $classic ? array() : Static_Site_Importer_Entity_Materializer_Registry::block_bindings( $lifecycle, $entities, Static_Site_Importer_Site_Plan_Preparation::runtime_binding_documents( $prepared['resolved'] ?? array() ) );
 		if ( is_wp_error( $bindings ) ) {
 			return self::lifecycle_failure(
 				array(
@@ -184,7 +211,7 @@ final class Static_Site_Importer_Prepared_Plan_Application {
 				'runtime_entity_bindings'
 			);
 		}
-		$prepared['args']['runtime_entity_bindings'] = $classic ? array() : self::resolve_binding_asset_references( $bindings, $prepared['plan'] ?? array(), $prepared['resolved'] ?? array() );
+		$prepared['args']['runtime_entity_bindings'] = self::resolve_binding_asset_references( $bindings, $prepared['plan'] ?? array(), $prepared['resolved'] ?? array() );
 		if ( $classic ) {
 			$classic_bindings = Static_Site_Importer_Entity_Materializer_Registry::classic_bindings( $lifecycle, $entities );
 			if ( is_wp_error( $classic_bindings ) ) {

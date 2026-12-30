@@ -97,8 +97,9 @@ test('the client gate resumes with a released package without building it', (t) 
   const tools = path.join(root, 'tools'), gates = path.join(tools, 'gates');
   const bin = path.join(root, 'bin'), frozen = path.join(root, 'frozen'), output = path.join(root, 'export');
   for (const dir of [gates, bin, frozen]) fs.mkdirSync(dir, { recursive: true });
-  for (const file of ['gates/client-candidate.sh', 'capture-dir.mjs', 'client-cache.mjs', 'studio.mjs', 'lock.mjs', 'entry.mjs', 'compare-client.json', 'loop.json']) {
-    fs.copyFileSync(path.join(repo, 'lab/import-loop', file), path.join(tools, file));
+  const loop = path.join(repo, 'lab/import-loop');
+  for (const file of [...fs.globSync('*.mjs', { cwd: loop }), 'gates/client-candidate.sh', 'compare-client.json', 'loop.json']) {
+    fs.copyFileSync(path.join(loop, file), path.join(tools, file));
   }
   const pkg = 'https://example.test/releases/client.tgz', url = 'https://example.com/';
   const receipt = 'capture-receipt.json';

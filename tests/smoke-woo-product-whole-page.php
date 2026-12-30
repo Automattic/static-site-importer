@@ -47,7 +47,7 @@ require_once __DIR__ . '/support/plain-text-sanitizer.inc';
 require_once dirname( __DIR__ ) . '/vendor/autoload.php';
 require_once __DIR__ . '/fixtures/core-block-parser.php';
 ssi_test_require_core_block_parser( require __DIR__ . '/fixtures/wordpress-core-root.php' );
-require_once __DIR__ . '/fixtures/core-html-api.php';
+require_once __DIR__ . '/fixtures/core-html-api-attribute-stubs.php';
 require_once __DIR__ . '/fixtures/integration-modules.php';
 foreach ( array( 'entity-materializer-registry', 'whole-page-handoff', 'source-route', 'site-plan-persistence', 'form-fallback-contract', 'import-report', 'diagnostic-projection', 'report-diagnostics', 'quality-gates' ) as $file ) {
 	require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-' . $file . '.php';
@@ -154,6 +154,35 @@ $assert( $expected_template === file_get_contents( $template ), 'Product single 
 $assert( $expected_template === Static_Site_Importer_Site_Plan_Persistence::served_document( $state, $state['ordered_pages'][0] ), 'Served-document proof reads the composed template.' );
 $assert( empty( $state['resolved']['writes'] ) && ! is_file( $state['theme_dir'] . '/templates/page-mug.html' ), 'Unused page-specific route template is not left in the theme or pending writes.' );
 $assert( $route_template === $state['rollback']['files'][ $state['theme_dir'] . '/templates/page-mug.html' ]['content'], 'Removed route template participates in rollback.' );
+// A plan can assign the page a template named after its whole route. Another
+// page with the product's slug must not keep that template alive.
+$assigned_case = static function ( array $others ) use ( $media_pages, $report, $route_template ): array {
+	$write = static fn( string $kind, string $target, string $data ): array => array( 'kind' => $kind, 'target_path' => $target, 'payload' => array( 'encoding' => 'utf8', 'data' => $data ) );
+	$page  = $media_pages[0];
+	$page['slug'] = 'mug';
+	$page['metadata']['post_meta']['_wp_page_template'] = 'page-products-mug';
+	$assigned = array(
+		'resolved' => array( 'writes' => array(
+			$write( 'theme_template', 'templates/page-products-mug.html', $route_template ),
+			$write( 'theme_json', 'theme.json', '{"settings":{},"customTemplates":[{"name":"page-products-mug","title":"Mug","postTypes":["page"]},{"name":"page-other","title":"Other","postTypes":["page"]}]}' ),
+		) ),
+		'args' => array( 'whole_page_provider_results' => $report['whole_page_results'] ),
+		'ordered_pages' => array_merge( array( $page ), $others ), 'diagnostics' => array(), 'source_route_aliases' => array(),
+		'applied' => array( 'runtime_declarations' => array( 'entity_bindings' => array() ) ),
+		'theme_dir' => sys_get_temp_dir() . '/ssi-product-assigned-' . uniqid(),
+	);
+	wp_mkdir_p( $assigned['theme_dir'] . '/templates' );
+	$written = Static_Site_Importer_Template_Writer::write_whole_page_template( $assigned, (int) $report['products'][0]['id'], $page['source_path'], $assigned['ordered_pages'][0] );
+	return array( $written, array_column( $assigned['resolved']['writes'], 'payload', 'target_path' ) );
+};
+$namesake = array( 'source_path' => 'website/mug/index.html', 'slug' => 'mug', 'metadata' => array( 'post_meta' => array( '_wp_page_template' => 'default' ) ) );
+list( $written, $writes ) = $assigned_case( array( $namesake ) );
+$assert( is_string( $written ) && str_contains( $written, 'route-frame' ), 'The product template keeps the frame of the page\'s assigned template.' );
+$assert( ! isset( $writes['templates/page-products-mug.html'] ), 'The assigned page template is dropped once its page is a product.' );
+$assert( array( 'page-other' ) === array_column( json_decode( $writes['theme.json']['data'], true )['customTemplates'], 'name' ) && str_contains( $writes['theme.json']['data'], '"settings":{}' ), 'The editor no longer offers the dropped page template.' );
+$sharing = array( 'source_path' => 'website/story/index.html', 'slug' => 'story', 'metadata' => array( 'post_meta' => array( '_wp_page_template' => 'page-products-mug' ) ) );
+list( , $writes ) = $assigned_case( array( $sharing ) );
+$assert( isset( $writes['templates/page-products-mug.html'] ) && 2 === count( json_decode( $writes['theme.json']['data'], true )['customTemplates'] ), 'A template another page uses stays.' );
 $completed_binding = $state['applied']['runtime_declarations']['entity_bindings'][0];
 $quality_report = Static_Site_Importer_Import_Report::from_array( array(
 	'quality' => array( 'fallback_count' => 1 ),

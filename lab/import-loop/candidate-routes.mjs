@@ -11,11 +11,15 @@
 // every position would differ for that one reason. For those pages
 // (`fixedViewports`) the client's phone pages get the source's viewport, and
 // the layout visitors are really served is recorded for the advisory.
+//
+// On a route with a login form (`forms`), the imported page is compared as
+// login-form.mjs says, and its decision is recorded.
 import fs from 'node:fs';
 import { createRequire } from 'node:module';
 import { parse } from 'parse5';
 import { readCaptureHtml } from './capture-includes.mjs';
 import { routeDocument } from './lib.mjs';
+import { acceptLoginForm } from './login-form.mjs';
 import { receiptRoute } from './site-metadata.mjs';
 
 // What core's _block_template_viewport_meta_tag() prints.
@@ -69,14 +73,15 @@ export async function servedCandidates(wpUrl, routes, importedRoutes) {
 
 // A client command (playwright.mjs clientCommand) that visits the pages `file`
 // maps: `routes` (URL → permalink URL), `viewports` (URL → fixedViewports entry),
-// the `source` URL no page may request, and the `record` file for served layouts.
+// the `source` URL no page may request, the `record` file for served layouts,
+// and `forms` (URL → route) with the `website` they were captured in and their own record.
 export const withCandidateRoutes = ([program, wrapper, entry, ...args], file) => [program, wrapper, entry, '--candidate-routes', file, ...args];
 
 // Patch the Playwright the client itself resolves, before the client loads it.
 const { IMPORT_LOOP_CANDIDATE_ROUTES: file, IMPORT_LOOP_CLIENT_ENTRY: entry } = process.env;
 if (file && entry) {
-  const { routes, viewports, source, record } = JSON.parse(fs.readFileSync(file, 'utf8'));
-  const served = new Map(Object.entries(routes)), fixed = new Map(Object.entries(viewports));
+  const { routes, viewports, source, record, forms = {}, website, formRecord } = JSON.parse(fs.readFileSync(file, 'utf8'));
+  const served = new Map(Object.entries(routes)), fixed = new Map(Object.entries(viewports)), logins = new Map(Object.entries(forms)), decisions = new Map();
   const { chromium } = createRequire(entry)('playwright');
   const launch = chromium.launch.bind(chromium);
   const layouts = new Map();
@@ -96,11 +101,23 @@ if (file && entry) {
     };
     browser.newPage = async (options, ...more) => {
       const page = await newPage(options, ...more);
-      const goto = page.goto.bind(page);
+      const navigate = page.goto.bind(page);
+      let form = null;
+      const goto = async (...to) => {
+        const response = await navigate(...to);
+        if (form && response?.ok()) {
+          const width = page.viewportSize()?.width, profile = options?.isMobile ? 'mobile' : 'desktop';
+          const decision = await acceptLoginForm(page, () => newPage(options), { website, route: form });
+          decisions.set(`${form}@${width}@${profile}`, { route: form, width, profile, ...decision });
+          fs.writeFileSync(formRecord, JSON.stringify([...decisions.values()]));
+        }
+        return response;
+      };
       // Navigation URL → viewport content to compare it with.
       const applied = new Map();
       page.goto = async (url, ...rest) => {
         const asked = URL.parse(url)?.href, to = served.get(asked) ?? url;
+        form = logins.get(asked) ?? null;
         const viewport = fixed.get(asked), width = page.viewportSize()?.width;
         // Only a phone browser reads the tag; a wider screen fits the source's width.
         if (!options?.isMobile || !viewport || !(width < viewport.width)) return goto(to, ...rest);

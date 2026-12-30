@@ -155,6 +155,14 @@ foreach ( array( '<linearGradient id="brand"', '<stop offset="1" stop-color="#30
 }
 $assert( $sanitized_logo === Static_Site_Importer_Svg_Sanitizer::sanitized( $sanitized_logo ), 'sanitization-is-idempotent' );
 
+// A drop shadow is artwork: without its effect the filter is empty and the shape is not painted.
+$shadow = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 90"><defs><filter id="s"><feDropShadow in="SourceGraphic" dx="2" dy="4" stdDeviation="3" flood-color="#123" flood-opacity="0.4" result="r"/></filter></defs><rect x="20" y="20" width="120" height="50" fill="#c63" filter="url(#s)"/></svg>';
+$shadow_result = Static_Site_Importer_Svg_Sanitizer::sanitize( $shadow );
+$assert( ! $shadow_result['removed'] && $shadow === $shadow_result['svg'], 'drop-shadow-survives-unchanged' );
+$hostile_shadow = '<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"><filter id="s"><feDropShadow dx="2" flood-color="url(https://example.test/a)" style="flood-color:url(https://example.test/b)" href="https://example.test/c" xlink:href="javascript:window.ran=1" onload="window.ran=2" class="kept"><script>window.ran=3</script><foreignObject/><animate attributeName="href" to="javascript:window.ran=4"/></feDropShadow><feImage href="https://example.test/d"/></filter></svg>';
+$assert( '<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"><filter id="s"><feDropShadow dx="2" class="kept"/></filter></svg>' === Static_Site_Importer_Svg_Sanitizer::sanitized( $hostile_shadow ), 'drop-shadow-carries-nothing-active' );
+$assert( ! $active( (string) Static_Site_Importer_Inert_Asset_Policy::published_bytes( $hostile_shadow, 'assets/shadow.svg' ) ), 'published-drop-shadow-carries-nothing-active' );
+
 // 4. Capture records that name a sanitized SVG's source bytes follow the sanitized file.
 $records = array(
 	'version' => 1,

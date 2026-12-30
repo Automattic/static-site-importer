@@ -33,7 +33,7 @@ const PRESSES_PER_PAGE = 20;
 // cannot pass for the press's effect. Animation frames, videos and events are
 // not held: learn what they change and discount pending viewport entrances.
 function watchPage() {
-  let holding = false, learning = false, activity = 0, press = 0, log = [], calls = [], restless = new Map(), moving = [], resting = null, active = null;
+  let holding = false, learning = false, activity = 0, press = 0, log = [], calls = [], restless = new Map(), moving = [], resting = null, active = null, amount;
   const entrance = '[data-blocks-engine-capture-viewport-entrance]';
   let pendingEntrances = new Map();
   const later = window.setTimeout.bind(window);
@@ -96,7 +96,18 @@ function watchPage() {
   // What a control that says it opens something shows: a menu can open by CSS
   // alone, or on hover, before the press.
   const targets = (el) => (el.getAttribute('aria-controls') ?? '').split(/\s+/).filter(Boolean).map((id) => document.getElementById(id)).filter(Boolean);
-  const openState = (el) => [el.getAttribute('aria-expanded'), new Map(targets(el).map((target) => [target, visible(target)]))];
+  // A menu item's label can leave its state to the toggle button beside it.
+  const toggleOf = (el) => (el.hasAttribute('aria-expanded') ? el : el.closest('li')?.querySelector(':scope > button[aria-expanded]') ?? el);
+  const openState = (el) => [toggleOf(el).getAttribute('aria-expanded'), new Map(targets(el).map((target) => [target, visible(target)]))];
+  // The number input a control may step: the only one in a small box that holds
+  // no more than a stepper's two buttons.
+  const stepped = (el) => {
+    for (let box = el.parentElement, up = 0; box && box !== document.body && up < 3; box = box.parentElement, up++) {
+      const inputs = box.querySelectorAll('input[type="number"],input[role="spinbutton"]');
+      if (inputs.length) return inputs.length === 1 && box.querySelectorAll('button,[role="button"],a').length <= 2 ? inputs[0] : null;
+    }
+    return null;
+  };
   // Whether a visitor can read all of an element's text.
   const reach = (el) => {
     const { width, height, bottom } = el.getBoundingClientRect();
@@ -137,8 +148,23 @@ function watchPage() {
       const box = [...el.getClientRects()].find(({ width, height }) => width > 0 && height > 0) ?? el.getBoundingClientRect();
       const x = box.left + box.width / 2, y = box.top + box.height / 2, hit = document.elementFromPoint(x, y);
       // A control that lets the pointer through is pressed on what holds it.
-      if (!hit || !(el.contains(hit) || hit.contains(el))) return { skipped: 'covered' };
+      if (!hit || !(el.contains(hit) || hit.contains(el) || toggleOf(el).contains(hit))) return { skipped: 'covered' };
       return { x, y };
+    },
+    // Move the number a control steps one step, up if there is room, so that it
+    // is off its limit. False when it has no room, null when there is no number.
+    offLimit(index) {
+      const el = find(index), input = el && stepped(el);
+      if (!input) return null;
+      const limit = (name, none) => { const n = parseFloat(input.getAttribute(name) || input.getAttribute(`aria-value${name}`)); return Number.isNaN(n) ? none : n; };
+      const min = limit('min', -Infinity), max = limit('max', Infinity), step = parseFloat(input.step) || 1;
+      const value = Math.min(max, Math.max(min, parseFloat(input.value) || 0));
+      const next = [value + step, value - step].map((n) => Number(n.toFixed(10))).find((n) => n >= min && n <= max);
+      if (next === undefined) return false;
+      // The prototype's setter: frameworks such as React shadow it on the input.
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, next);
+      for (const type of ['input', 'change']) input.dispatchEvent(new Event(type, { bubbles: true }));
+      return true;
     },
     learn() {
       log = []; learning = true; activity = performance.now();
@@ -167,7 +193,7 @@ function watchPage() {
         restless.set(record.target, (restless.get(record.target) ?? new Set()).add(keyOf(record)));
         if (record.type === 'childList' && !record.target.contains(find(index))) moving.push(record.target);
       }
-      log = []; calls = []; active = document.activeElement;
+      log = []; calls = []; active = document.activeElement; amount = stepped(find(index))?.value;
     },
     release() { holding = false; learning = false; observer.disconnect(); },
     // What the press changed so far, or null. A change that was undone is none.
@@ -176,6 +202,8 @@ function watchPage() {
       if (calls.length) return calls[0];
       const el = find(index), first = new Map();
       if (!el) return 'document';
+      // A script that sets a value changes no attribute and sends no event.
+      if (stepped(el)?.value !== amount) return 'input';
       const now = document.activeElement;
       if (now && now !== active && now !== document.body && !now.contains(el) && !el.contains(now)) return 'focus';
       const [expanded, visibility] = openState(el);
@@ -212,7 +240,8 @@ function readControls({ components }) {
   const squeeze = (text) => (text || '').replace(/\s+/g, ' ').trim();
   const shown = (el) => {
     const { width, height, left, right, bottom } = el.getBoundingClientRect();
-    return el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }) && width > 0 && height > 0 && right > 0 && left < innerWidth && bottom + scrollY > 0;
+    // A control shrunk to a pixel is there for the keyboard: no one can press it.
+    return el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }) && width > 1 && height > 1 && right > 0 && left < innerWidth && bottom + scrollY > 0;
   };
   const destination = (el) => el.matches('a[href]') && !/^\s*(#?\s*$|javascript:)/i.test(el.getAttribute('href'));
   const triggers = components.map(({ kind, selectors }) => ({ kind, els: new Set(selectors.flatMap(query)) }));
@@ -302,8 +331,8 @@ async function pressControl(page, index, touch, events, patience) {
 
 // One finding per route, width, owner and selector, and one unmeasured finding
 // per route and width whose page or control could not be tried. `coverage`
-// counts the presses and lists the controls something covers and those past
-// the limit: they are not judged.
+// counts the presses and lists the controls something covers, steppers without
+// room to step and those past the limit: they are not judged.
 export async function deadControlsFindings({ wpUrl, captureRoot, routes, routeForUrl, importedRoutes = new Map(), inScope = () => true }) {
   const website = path.resolve(captureRoot, 'website');
   const findings = [], coverage = { pages: 0, pressed: 0, not_pressed: [], over_limit: [] };
@@ -360,8 +389,17 @@ export async function deadControlsFindings({ wpUrl, captureRoot, routes, routeFo
           at = address(); clean = true;
         };
         const read = () => page.evaluate(readControls, { components: [] });
-        const press = async ({ key, copy }, patience) => {
-          const index = pairControls(await read(), []).find((other) => other.key === key && other.copy === copy)?.index;
+        const locate = async ({ key, copy }) => pairControls(await read(), []).find((other) => other.key === key && other.copy === copy)?.index;
+        const press = async (control, patience, offLimit = false) => {
+          let index = await locate(control);
+          if (offLimit && index !== undefined) {
+            const moved = await page.evaluate((i) => loopWatch.offLimit(i), index);
+            if (moved === null) return { effect: null };
+            if (!moved) return { skipped: 'at_limit' };
+            // Let the page answer the new value before the press is judged.
+            await page.waitForTimeout(LOAD_SETTLE_MS);
+            index = await locate(control);
+          }
           if (index === undefined) return { skipped: 'not_shown' };
           const result = await pressControl(page, index, options.hasTouch, events, patience);
           if (result.effect) clean = false;
@@ -384,8 +422,8 @@ export async function deadControlsFindings({ wpUrl, captureRoot, routes, routeFo
             .sort((a, b) => a.order - b.order);
           if (queue.length > PRESSES_PER_PAGE) coverage.over_limit.push({ route, width, count: queue.length - PRESSES_PER_PAGE });
           const pressed = queue.slice(0, PRESSES_PER_PAGE), results = new Map();
-          const attempt = async (control, patience) => {
-            try { results.set(control, await press(control, patience)); } catch (error) { clean = false; results.set(control, { error: error.message.split('\n')[0] }); }
+          const attempt = async (control, patience, offLimit) => {
+            try { results.set(control, await press(control, patience, offLimit)); } catch (error) { clean = false; results.set(control, { error: error.message.split('\n')[0] }); }
           };
           for (const control of pressed) {
             if (!clean) await load();
@@ -404,6 +442,11 @@ export async function deadControlsFindings({ wpUrl, captureRoot, routes, routeFo
             const beside = pressed.find((other) => other !== control && other.place === control.place && ['document', 'scroll'].includes(results.get(other).effect));
             if (results.get(control).effect === null && beside) {
               try { await press(beside, PATIENCE_MS[1]); if ((await press(control, PATIENCE_MS[1])).effect) results.set(control, { effect: 'document' }); } catch { clean = false; }
+            }
+            // "Fewer" does nothing at the minimum.
+            if (results.get(control).effect === null) {
+              if (!clean) await load();
+              await attempt(control, PATIENCE_MS[1], true);
             }
             const { effect, skipped, error } = results.get(control);
             if (skipped) coverage.not_pressed.push({ route, width, label: control.label, reason: skipped });

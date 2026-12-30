@@ -170,7 +170,7 @@ class Static_Site_Importer_Form_Presentation_Overlay {
 				return array( 'error' => 'provider presentation target map contains an unsafe target.' );
 			}
 			$destinations = $target['destinations'] ?? array();
-			if ( ! self::has_only_keys( $target, array( 'index', 'control', 'label', 'destinations' ) ) || ! is_array( $destinations ) || ! array_is_list( $destinations ) || empty( $destinations ) || count( $destinations ) > 8 ) {
+			if ( ! self::has_only_keys( $target, array( 'index', 'control', 'label', 'destinations' ) ) || ! is_array( $destinations ) || ! array_is_list( $destinations ) || empty( $destinations ) || count( $destinations ) > 9 ) {
 				return array( 'error' => 'provider presentation target map contains an unsafe target.' );
 			}
 			$clean = array(
@@ -178,7 +178,7 @@ class Static_Site_Importer_Form_Presentation_Overlay {
 				'destinations' => array(),
 			);
 			foreach ( $destinations as $destination ) {
-				if ( ! is_array( $destination ) || ! self::has_only_keys( $destination, array( 'role', 'selector', 'checked', 'properties', 'aliases', 'resets', 'priority', 'dropdown' ) ) || ! in_array( $destination['dropdown'] ?? true, array( true ), true ) || ( isset( $destination['checked'] ) && ( ! is_string( $destination['checked'] ) || ! self::safe_selector( $destination['checked'], $map['scope'] ) ) ) || ! in_array( $destination['priority'] ?? '', array( '', 'important' ), true ) || ! in_array( $destination['role'] ?? null, array( 'control', 'control_box', 'label', 'required_marker', 'control_container' ), true ) || ! is_string( $destination['selector'] ?? null ) || ! self::safe_selector( $destination['selector'], $map['scope'] ) || ! is_array( $destination['properties'] ?? null ) || ! array_is_list( $destination['properties'] ) || ( empty( $destination['properties'] ) && empty( $destination['resets'] ) ) || count( $destination['properties'] ) > count( self::presentation_property_map() ) || array_diff( $destination['properties'], array_keys( self::presentation_property_map() ) ) || ! self::safe_presentation_aliases( $destination['aliases'] ?? array(), $destination['properties'] ) || ! self::safe_presentation_resets( $destination['resets'] ?? array() ) ) {
+				if ( ! is_array( $destination ) || ! self::has_only_keys( $destination, array( 'role', 'selector', 'checked', 'properties', 'aliases', 'resets', 'priority', 'dropdown' ) ) || ! in_array( $destination['dropdown'] ?? true, array( true ), true ) || ( isset( $destination['checked'] ) && ( ! is_string( $destination['checked'] ) || ! self::safe_selector( $destination['checked'], $map['scope'] ) ) ) || ! in_array( $destination['priority'] ?? '', array( '', 'important' ), true ) || ! in_array( $destination['role'] ?? null, array( 'control', 'control_box', 'label', 'group_caption', 'required_marker', 'control_container' ), true ) || ! is_string( $destination['selector'] ?? null ) || ! self::safe_selector( $destination['selector'], $map['scope'] ) || ! is_array( $destination['properties'] ?? null ) || ! array_is_list( $destination['properties'] ) || ( empty( $destination['properties'] ) && empty( $destination['resets'] ) ) || count( $destination['properties'] ) > count( self::presentation_property_map() ) || array_diff( $destination['properties'], array_keys( self::presentation_property_map() ) ) || ! self::safe_presentation_aliases( $destination['aliases'] ?? array(), $destination['properties'] ) || ! self::safe_presentation_resets( $destination['resets'] ?? array() ) ) {
 					return array( 'error' => 'provider presentation target map contains an unsafe destination.' );
 				}
 				$clean['destinations'][] = array_filter( array(
@@ -629,7 +629,7 @@ class Static_Site_Importer_Form_Presentation_Overlay {
 			if ( ! is_array( $control ) || ! is_int( $control['index'] ?? null ) ) {
 				continue;
 			}
-			foreach ( array( 'control', 'control_box', 'label', 'required_marker' ) as $role ) {
+			foreach ( array( 'control', 'control_box', 'label', 'group_caption', 'required_marker' ) as $role ) {
 				if ( ! isset( $control[ $role ]['styles'] ) || ! is_array( $control[ $role ]['styles'] ) ) {
 					continue;
 				}
@@ -705,9 +705,10 @@ class Static_Site_Importer_Form_Presentation_Overlay {
 					$pass['losses'][] = self::presentation_loss( 'control_container_unsupported', is_int( $index ) ? $index : 0, 'control_container' );
 					continue;
 				}
+				// Together, as in the base pass: a fact one destination leaves to another is no loss.
+				$styles = self::resolve_presentation_cascade( $variant['style_patch'], $variant['provenance'] ?? array(), $variant['precedence'] ?? array() );
+				self::present( $pass, $destinations, $styles, $index, 'control_container', $condition, false );
 				foreach ( $destinations as $destination ) {
-					$styles = self::resolve_presentation_cascade( $variant['style_patch'], $variant['provenance'] ?? array(), $variant['precedence'] ?? array() );
-					self::present( $pass, array( $destination ), $styles, $index, 'control_container', $condition, false );
 					self::control_container_chrome( $pass['declared'], $destination, $variant['style_patch'], $index, $condition, $pass['chrome'], $pass['losses'] );
 				}
 				continue;
@@ -977,7 +978,7 @@ class Static_Site_Importer_Form_Presentation_Overlay {
 					break;
 				}
 				if ( $candidate[1] === $parts[1] && $candidate[3] === $parts[3] && $candidate[4] === $parts[4] && substr_count( $candidate[2] . ', ' . $parts[2], ', ' ) < 128 ) {
-					$candidate[2]       .= ', ' . $parts[2];
+					$candidate[2]        = self::selector_union( $candidate[2], $parts[2] );
 					$parsed[ $index ]    = $candidate;
 					$compacted[ $index ] = $candidate[1] . $candidate[2] . '{' . $candidate[3] . '}' . $candidate[4];
 					$previous            = end( $parsed );
@@ -993,7 +994,7 @@ class Static_Site_Importer_Form_Presentation_Overlay {
 			}
 			if ( null !== $previous && $previous[3] === $parts[3] ) {
 				if ( $previous[1] === $parts[1] && $previous[4] === $parts[4] && substr_count( $previous[2] . ', ' . $parts[2], ', ' ) < 128 ) {
-					$previous[2] .= ', ' . $parts[2];
+					$previous[2] = self::selector_union( $previous[2], $parts[2] );
 				} elseif ( $previous[2] === $parts[2] && '}' === $previous[4] && '}' === $parts[4] && str_starts_with( $previous[1], '@media ' ) && str_starts_with( $parts[1], '@media ' ) ) {
 					$queries  = CssValueSplitter::splitTopLevel( substr( $previous[1], 7, -1 ) . ',' . substr( $parts[1], 7, -1 ), array( ',' ) );
 					$previous = count( $queries ) <= 128 ? $previous : null;
@@ -1014,6 +1015,16 @@ class Static_Site_Importer_Form_Presentation_Overlay {
 			$parsed[]    = $parts;
 		}
 		return $compacted;
+	}
+
+	/**
+	 * Two selector lists as one, each selector named once.
+	 *
+	 * @param string $left  First selector list.
+	 * @param string $right Second selector list.
+	 */
+	private static function selector_union( string $left, string $right ): string {
+		return implode( ', ', array_unique( array_merge( explode( ', ', $left ), explode( ', ', $right ) ) ) );
 	}
 
 	/**
@@ -1066,7 +1077,8 @@ class Static_Site_Importer_Form_Presentation_Overlay {
 	 * option holds only its own input, whose state it can also show. Labels
 	 * reached as `> label` are unclassed provider markup (the editor RichText or
 	 * a choice option label) under the node that carries the label class, and
-	 * the provider's required marker is likewise an unclassed span.
+	 * the provider's required marker is likewise an unclassed span. A dropdown's
+	 * `select` and its icon sit inside that dropdown's control.
 	 *
 	 * @param string $left  First selector list.
 	 * @param string $right Second selector list.
@@ -1489,6 +1501,12 @@ class Static_Site_Importer_Form_Presentation_Overlay {
 			$condition['query'] = (string) preg_replace( array( '/\s+/', '/\( /', '/ \)/', '/ ?, ?/' ), array( ' ', '(', ')', ',' ), trim( $condition['query'] ) );
 		}
 		return $condition;
+	}
+
+	/** Whether a variant's patch reaches the overlay, or its condition drops it. */
+	public static function emits_condition( mixed $condition ): bool {
+		$condition = self::canonical_condition( $condition );
+		return null === $condition || self::is_media_all( $condition ) || self::safe_condition( $condition );
 	}
 
 	private static function safe_condition( mixed $condition ): bool {
@@ -2095,7 +2113,8 @@ class Static_Site_Importer_Form_Presentation_Overlay {
 		'opacity'       => '1',
 		'visibility'    => 'visible',
 		'clip-path'     => 'none',
-		'position'      => 'static',
+		'position'      => 'relative',
+		'inset'         => 'auto',
 		'box-sizing'    => 'content-box',
 		'border-radius' => '0',
 	);

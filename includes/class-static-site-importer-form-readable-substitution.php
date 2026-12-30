@@ -20,6 +20,9 @@ use Automattic\BlocksEngine\PhpTransformer\WordPress\RenderMetadataVocabulary;
 class Static_Site_Importer_Form_Readable_Substitution {
 	private const LABEL_TEXT_FACTS = array( 'color', 'font', 'font_family', 'font_size', 'font_style', 'font_variant', 'font_weight', 'letter_spacing', 'line_height', 'text_align', 'text_decoration', 'text_transform' );
 
+	/** How a source row arranges its choices, on the provider's option list. */
+	private const CHOICE_ROW_PROPERTIES = array( 'display', 'flex_direction', 'flex_wrap', 'grid_template_columns', 'grid_template_rows', 'gap', 'row_gap', 'column_gap', 'align_items', 'justify_content' );
+
 	/** How a field-box label arranges its caption and control. */
 	private const FIELD_BOX_ARRANGEMENT_FACTS = array( 'display', 'flex_direction', 'gap', 'align_items', 'justify_content' );
 
@@ -302,7 +305,12 @@ class Static_Site_Importer_Form_Readable_Substitution {
 		'opacity'       => '1',
 		'visibility'    => 'visible',
 		'clip-path'     => 'none',
-		'position'      => 'static',
+		// The provider nudges its choice inputs down and anchors its own check
+		// mark to that nudge. The proxy sits where the source centres it, so the
+		// input releases the nudge and stays the check mark's containing block.
+		'position'      => 'relative',
+		'inset'         => 'auto',
+		'transform'     => 'none',
 		// A proxy element's defaults, which the provider checkbox lacks.
 		'box-sizing'    => 'content-box',
 		'border'        => '0',
@@ -423,13 +431,23 @@ class Static_Site_Importer_Form_Readable_Substitution {
 	 */
 	public static function choice_proxy_presentation( array $graph, array $indices ): array {
 		$glyphs = array();
+		$bytes  = 0;
+		foreach ( $graph['controls'] ?? array() as $control ) {
+			$glyph = isset( $indices[ $control['index'] ?? -1 ] ) ? self::choice_proxy_glyph( $control['control_proxy']['glyph'] ?? null ) : null;
+			if ( null !== $glyph ) {
+				$glyphs[ $control['index'] ] = $glyph;
+				$bytes                      += strlen( (string) $glyph['rest'] ) + ( $glyph['checked'] === $glyph['rest'] ? 0 : strlen( (string) $glyph['checked'] ) );
+			}
+		}
+		if ( $bytes > self::MAX_GLYPHS_BYTES ) {
+			$glyphs = array();
+		}
 		foreach ( $graph['controls'] ?? array() as $key => $control ) {
 			if ( isset( $indices[ $control['index'] ?? -1 ] ) ) {
 				$proxy = $control['control_proxy'];
 				unset( $proxy['glyph'] );
-				$glyph = self::choice_proxy_glyph( $control['control_proxy']['glyph'] ?? null );
+				$glyph = $glyphs[ $control['index'] ] ?? null;
 				if ( null !== $glyph ) {
-					$glyphs[ $control['index'] ] = $glyph;
 					// The glyph shows at rest only when the producer says it does.
 					if ( null !== $glyph['rest'] ) {
 						$proxy['styles'] = self::with_glyph_paint( $proxy['styles'], $glyph['rest'], $glyph['size'] );
@@ -456,6 +474,9 @@ class Static_Site_Importer_Form_Readable_Substitution {
 		}
 		// A checkmark whose proxy reports no other checked paint still has a checked state.
 		foreach ( array_diff_key( $glyphs, $checked ) as $index => $glyph ) {
+			if ( $glyph['checked'] === $glyph['rest'] ) {
+				continue;
+			}
 			$variant = self::with_checked_glyph(
 				array(
 					'index'       => $index,
@@ -479,6 +500,12 @@ class Static_Site_Importer_Form_Readable_Substitution {
 		}
 		return $graph;
 	}
+
+	/**
+	 * What the pictures of one form's choices may add to its stylesheet, whose
+	 * size is bounded. Past it the choices show their text instead.
+	 */
+	private const MAX_GLYPHS_BYTES = 12288;
 
 	/** The glyph paint properties: the image, centred once at the reported size. */
 	private const GLYPH_PAINT = array( 'background_image', 'background_position', 'background_repeat', 'background_size' );
@@ -902,7 +929,7 @@ class Static_Site_Importer_Form_Readable_Substitution {
 		}
 		// Ancestors that share the classes leave the slot undecided.
 		$parent = 1 === count( $matches ) ? ( $nodes[ $matches[0] ]['parent'] ?? 'form' ) : 'form';
-		if ( 'form' === $parent ) {
+		if ( 'form' === $parent && ( array() === $matches || ! self::page_keeps_form( $form, $nodes[ $matches[0] ] ) ) ) {
 			return null;
 		}
 		$displays = array( $nodes[ $parent ]['layout']['display'] ?? null );
@@ -912,6 +939,24 @@ class Static_Site_Importer_Form_Readable_Substitution {
 			}
 		}
 		return array() !== array_intersect( $displays, array( 'flex', 'inline-flex', 'grid', 'inline-grid' ) ) ? $nodes[ $matches[0] ] : null;
+	}
+
+	/**
+	 * Whether the provider replaces a wrapper that is the form's own child, so
+	 * the page keeps the form around it (a form that draws its background with
+	 * an element beside its fields). The replaced block is then the wrapper's.
+	 *
+	 * @param array<string,mixed> $form Provider form manifest row.
+	 * @param array<string,mixed> $slot Layout node of the form's child.
+	 */
+	private static function page_keeps_form( array $form, array $slot ): bool {
+		$tag = new WP_HTML_Tag_Processor( (string) ( $form['bindings'][0]['search_block_markup'] ?? '' ) );
+		if ( ! $tag->next_tag() ) {
+			return false;
+		}
+		$replaced = Static_Site_Importer_Form_Presentation::class_tokens( array( 'class' => (string) $tag->get_attribute( 'class' ) ) );
+		$own      = array_column( $form['layout_graph']['nodes'], null, 'id' )['form']['source']['classes'] ?? array();
+		return array() === array_diff( $slot['source']['classes'], $replaced ) && ( array() === $own || array() !== array_diff( $own, $replaced ) );
 	}
 
 	/**
@@ -989,8 +1034,17 @@ class Static_Site_Importer_Form_Readable_Substitution {
 			$field = $state->field_blocks[ $index ];
 			// A choice group's label is its caption; the first choice's own label is an option.
 			if ( ! isset( $state->radio_groups['groups'][ $index ] ) && 'control' === ( $block['form_field']['kind'] ?? null ) && is_string( $block['form_field']['label'] ?? null ) ) {
-				$field = self::with_label_text_frame( $field, $block['form_field']['label'] );
-				$field = self::with_label_markup( $field, $block['form_field']['label'] );
+				$framed = self::with_label_text_frame( $field, $block['form_field']['label'] );
+				if ( $framed !== $field ) {
+					self::release_label_frame_height( $state, $index );
+				}
+				$field = self::with_label_markup( $framed, $block['form_field']['label'] );
+			}
+			if ( isset( $state->radio_groups['groups'][ $index ], self::group_caption_rows( $state )[ $index ] ) ) {
+				$field = self::with_group_caption_class( $field, self::group_caption_class( $state->scope, $index ) );
+			}
+			if ( isset( $state->radio_groups['groups'][ $index ], self::group_caption_rows( $state )[ $index ] ) ) {
+				$field = self::with_group_caption_class( $field, self::group_caption_class( $state->scope, $index ) );
 			}
 			if ( 'core/button' === $field['name'] && preg_match_all( '/(?:^|\s)ssi-source-submit--(\S+)/', $field['attrs']['className'] ?? '', $source ) ) {
 				// The wrapper is the source button's box (with_source_box_submit_wrapper()).
@@ -1247,6 +1301,63 @@ class Static_Site_Importer_Form_Readable_Substitution {
 	}
 
 	/**
+	 * The producer's captions of the choice groups that became one field, by
+	 * the group's first control.
+	 *
+	 * @return array<int,array<string,mixed>>
+	 */
+	private static function group_caption_rows( Static_Site_Importer_Form_Plan_State $state ): array {
+		return array_intersect_key( array_column( $state->form['presentation_graph']['group_captions'] ?? array(), null, 'index' ), $state->radio_groups['groups'] ?? array() );
+	}
+
+	/** The hook a choice group's provider caption carries for its source caption's presentation. */
+	private static function group_caption_class( string $scope, int $index ): string {
+		return Static_Site_Importer_Form_Presentation_Descriptor::presentation_node_class( $scope, $index, 'label' );
+	}
+
+	/** Add the caption hook to a choice field's label block. */
+	private static function with_group_caption_class( array $field, string $class_name ): array {
+		foreach ( $field['innerBlocks'] ?? array() as $key => $child ) {
+			if ( self::provider_markup( 'label' ) === ( $child['name'] ?? '' ) ) {
+				$field['innerBlocks'][ $key ]['attrs']['className'] = trim( ( $child['attrs']['className'] ?? '' ) . ' ' . $class_name );
+			}
+		}
+		return $field;
+	}
+
+	/**
+	 * Presentation of choice group captions: the source caption's own, on the
+	 * provider's caption of the group.
+	 *
+	 * The provider paints its legend itself, and drops the attributes a capture
+	 * swaps the source's classes by on another device, so the source rules
+	 * alone cannot be relied on to reach it.
+	 *
+	 * @param Static_Site_Importer_Form_Plan_State $state Plan state.
+	 * @return array{destinations:array<int,array<string,mixed>>,rows:array<int,array<string,mixed>>}
+	 */
+	public static function group_caption_presentation( Static_Site_Importer_Form_Plan_State $state ): array {
+		$result = array(
+			'destinations' => array(),
+			'rows'         => array(),
+		);
+		foreach ( self::group_caption_rows( $state ) as $index => $row ) {
+			$result['rows'][ $index ]         = array(
+				'styles'     => $row['styles'],
+				'provenance' => $row['provenance'],
+			);
+			$result['destinations'][ $index ] = array(
+				'part'       => 'label',
+				'role'       => 'group_caption',
+				'selector'   => '.' . $state->scope . ' .' . self::group_caption_class( $state->scope, $index ),
+				'properties' => array_keys( Static_Site_Importer_Form_Presentation_Overlay::presentation_property_keys() ),
+				'resets'     => array(),
+			);
+		}
+		return $result;
+	}
+
+	/**
 	 * Find the sole option in its source wrapper, without carrying its box onto the field.
 	 * The readable tree can lower a label to a group or shell; topology tells us
 	 * whether the source label actually wraps this control. Without a label, the
@@ -1422,7 +1533,7 @@ class Static_Site_Importer_Form_Readable_Substitution {
 			}
 			$triggers = array_merge( $triggers, $indices );
 		}
-		if ( null === $control || array( $control - 1 ) !== $triggers ) {
+		if ( null === $control || array() === $triggers || Static_Site_Importer_Form_Field_Markup::country_triggers( $state->controls, $control ) !== $triggers ) {
 			return null;
 		}
 		$field = $state->field_blocks[ $control ] ?? array();
@@ -2112,13 +2223,31 @@ class Static_Site_Importer_Form_Readable_Substitution {
 		if ( 0 < $index && array() === $children && ! $keeps_box ) {
 			return null;
 		}
-		$source_children       = is_array( $block['innerBlocks'] ?? null ) ? $block['innerBlocks'] : array();
+		$source_children = is_array( $block['innerBlocks'] ?? null ) ? $block['innerBlocks'] : array();
+		if ( 1 === count( $children ) && self::is_option_box( $block, $state ) ) {
+			return $children[0];
+		}
 		$block['innerBlocks']  = $children;
 		$block['innerContent'] = $slots;
 		$row                   = self::radio_row_wrapper( $block, $state, $source_children );
 		$block                 = null === $row ? $block : self::with_saved_class( $block, self::radio_row_wrapper_class( $state->scope, $row ) );
 		$fieldset              = self::radio_fieldset_wrapper( $block, $state, $source_children );
 		return null === $fieldset ? $block : self::with_saved_class( $block, self::radio_fieldset_wrapper_class( $state->scope, $fieldset ) );
+	}
+
+	/**
+	 * Whether a group held one radio of a provider radio field with several
+	 * options. It was that option's own box, which the provider option now
+	 * presents; the field in its place holds every option.
+	 */
+	private static function is_option_box( array $block, Static_Site_Importer_Form_Plan_State $state ): bool {
+		$held = self::control_indices( $block );
+		foreach ( $state->radio_option_groups as $group ) {
+			if ( 1 === count( $held ) && count( $group['controls'] ) > 1 && in_array( $held[0], $group['controls'], true ) ) {
+				return true;
+			}
+		}
+		return false;
 	}
 
 	/** Whether a readable slot is a source `<input type="hidden">`. */
@@ -2753,8 +2882,9 @@ class Static_Site_Importer_Form_Readable_Substitution {
 			$text  = trim( html_entity_decode( wp_strip_all_tags( $child['innerHTML'] ?? '' ), ENT_QUOTES | ENT_HTML5, 'UTF-8' ) );
 			// A separate group caption becomes the field caption, at this
 			// source position, rather than also surviving as paragraph copy.
+			// A field label nobody sees takes no caption away.
 			$group = $state->radio_groups['groups'][ $index ] ?? null;
-			if ( is_array( $group ) && '' !== $text && ( $group['label'] ?? null ) === $text ) {
+			if ( is_array( $group ) && false !== ( $group['label_visible'] ?? null ) && '' !== $text && ( $group['label'] ?? null ) === $text ) {
 				$state->field_blocks[ $index ] = self::with_legend_caption( $field, $child['innerHTML'] ?? '' );
 				$consumed[ $slot ]             = true;
 				continue;
@@ -2899,6 +3029,18 @@ class Static_Site_Importer_Form_Readable_Substitution {
 	}
 
 	/**
+	 * A text frame sized its height by the source label around it. The provider
+	 * label carries the frame's classes itself, and is as tall as its text.
+	 */
+	private static function release_label_frame_height( Static_Site_Importer_Form_Plan_State $state, int $index ): void {
+		foreach ( $state->presentation_descriptors[ $index ]['destinations'] ?? array() as $key => $destination ) {
+			if ( 'label' === ( $destination['part'] ?? null ) ) {
+				$state->presentation_descriptors[ $index ]['destinations'][ $key ]['resets']['height'] = 'auto';
+			}
+		}
+	}
+
+	/**
 	 * A provider label links and styles the same words as the source label.
 	 *
 	 * The label text is already settled (its description and required marker
@@ -3017,7 +3159,12 @@ class Static_Site_Importer_Form_Readable_Substitution {
 		if ( 'span' !== $tag || '' === $style ) {
 			return null;
 		}
-		$class = trim( $element->getAttribute( 'class' ) . ( 1 === preg_match( '/(?:^|;)\s*color\s*:/i', $style ) ? ' has-inline-color' : '' ) );
+		$colored = 1 === preg_match( '/(?:^|;)\s*color\s*:/i', $style );
+		if ( ! str_contains( $style, '--blocks-engine-richtext-marker:' ) ) {
+			// Browsers paint a `<mark>` black on yellow.
+			$style .= ( 1 === preg_match( '/(?:^|;)\s*background-color\s*:/i', $style ) ? '' : ';background-color:transparent' ) . ( $colored ? '' : ';color:inherit' );
+		}
+		$class = trim( $element->getAttribute( 'class' ) . ( $colored ? ' has-inline-color' : '' ) );
 		return array( '<mark style="' . esc_attr( $style ) . '"' . ( '' === $class ? '' : ' class="' . esc_attr( $class ) . '"' ) . '>', '</mark>' );
 	}
 
@@ -3036,7 +3183,7 @@ class Static_Site_Importer_Form_Readable_Substitution {
 		$kept = array();
 		foreach ( explode( ';', $style ) as $declaration ) {
 			list( $property, $value ) = array_map( 'trim', explode( ':', $declaration, 2 ) + array( 1 => '' ) );
-			if ( in_array( strtolower( $property ), array( 'color', 'font-size', 'font-style', 'font-weight', 'letter-spacing', 'text-decoration', 'text-transform' ), true ) && 1 === preg_match( '/^[\w\s#%.,()+*\/-]+$/D', $value ) && 1 !== preg_match( '/url\s*\(/i', $value ) ) {
+			if ( in_array( strtolower( $property ), array( 'background-color', 'color', 'font-size', 'font-style', 'font-weight', 'letter-spacing', 'text-decoration', 'text-transform' ), true ) && 1 === preg_match( '/^[\w\s#%.,()+*\/-]+$/D', $value ) && 1 !== preg_match( '/url\s*\(/i', $value ) ) {
 				$kept[] = strtolower( $property ) . ':' . $value;
 			}
 		}
@@ -3408,10 +3555,11 @@ class Static_Site_Importer_Form_Readable_Substitution {
 	 * own (the provider stacks its options in a flex column), so the row states
 	 * the initial values its source box leaves implicit.
 	 *
-	 * @param mixed $layout The row's captured layout facts.
+	 * @param mixed                    $layout     The row's captured layout facts.
+	 * @param array<string,mixed>|null $source_row The producer's own fact for the row, when it reports one.
 	 * @return array{styles:array<string,string>,destination:array<string,mixed>}|null
 	 */
-	public static function choice_row_presentation( Static_Site_Importer_Form_Plan_State $state, mixed $layout, string $row_id ): ?array {
+	public static function choice_row_presentation( Static_Site_Importer_Form_Plan_State $state, mixed $layout, string $row_id, ?array $source_row = null ): ?array {
 		$display = is_array( $layout ) ? ( $layout['display'] ?? null ) : null;
 		if ( 'flex' === $display ) {
 			$layout    += array(
@@ -3441,14 +3589,28 @@ class Static_Site_Importer_Form_Readable_Substitution {
 				'align_items'     => 'align_items',
 				'justify_content' => 'justify_content',
 			);
-		} else {
+		} elseif ( null === $source_row ) {
 			return null;
+		} else {
+			$properties = array();
 		}
 		$styles = array();
 		foreach ( $properties as $fact => $property ) {
 			if ( is_string( $layout[ $fact ] ?? null ) && '' !== $layout[ $fact ] ) {
 				$styles[ $property ] = $layout[ $fact ];
 			}
+		}
+		if ( null !== $source_row ) {
+			// Every fact is stated, so a width that changes one starts from the
+			// browser's default rather than from the provider's column of options.
+			$defaults = array(
+				'display'        => 'block',
+				'flex_direction' => 'row',
+				'flex_wrap'      => 'nowrap',
+				'gap'            => '0',
+				'align_items'    => 'stretch',
+			);
+			$styles   = array_merge( $defaults, array_intersect_key( $source_row['styles'], array_flip( self::CHOICE_ROW_PROPERTIES ) ), $styles );
 		}
 		$hook = Static_Site_Importer_Form_Presentation::layout_node_class( $state->scope, $row_id );
 		return array(
@@ -3457,7 +3619,7 @@ class Static_Site_Importer_Form_Readable_Substitution {
 				'part'       => 'choice_row',
 				'role'       => 'control_container',
 				'selector'   => '.' . $state->scope . ' .' . $hook,
-				'properties' => array_keys( $styles ),
+				'properties' => null === $source_row ? array_keys( $styles ) : self::CHOICE_ROW_PROPERTIES,
 				'resets'     => array(),
 				'priority'   => 'important',
 				// The editor list is the options block, which carries the same class.

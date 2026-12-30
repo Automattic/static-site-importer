@@ -91,3 +91,29 @@ test('a control the pointer passes through is judged by what a click there opens
   const covered = await evaluate(['/covered/']);
   assert.deepEqual(covered.map((f) => [f.subject, f.measured, f.evidence.unjudged.map((c) => c.reason)]), [['captured_popups', false, ['click_failed']]]);
 });
+
+test('a popup is opened on a phone page wider than the screen', { timeout: 180_000 }, async (t) => {
+  // The phone shows part of the page's viewport, so the button it scrolls to
+  // is not where the page's own coordinates put it.
+  const body = (attributes = '') => `<!doctype html><meta name="viewport" content="width=device-width, initial-scale=1"><h2 style="width: 900px; height: 3000px">Story</h2><button${attributes}>Share</button><div style="height: 900px"></div>`;
+  const captured = `${body(` ${at}dialog-trigger="share"`)}<div hidden ${at}dialog-panel="share">Copy the link</div>`;
+  const page = (style = '') => `${body()}<dialog>Copy the link</dialog><style>${style}</style><script>document.querySelector('button').onclick = () => document.querySelector('dialog').showModal();</script>`;
+  const evaluate = await serve(t, { '/wide/': page(), '/covered/': page('body::after { content: ""; position: fixed; inset: 0 }') }, captured);
+  const findings = await evaluate(['/wide/', '/covered/']);
+  const cells = findings.flatMap((f) => f.occurrences.map(({ route, width, evidence }) => [route, width, evidence.unjudged?.map((c) => c.reason)]));
+  assert.deepEqual(cells, [['/covered/', 390, ['click_failed']], ['/covered/', 1440, ['click_failed']]]);
+});
+
+test('buttons that share one captured key are each opened', { timeout: 180_000 }, async (t) => {
+  // A source that repeats an id captures both of its buttons under one key.
+  // A phone shows only the second.
+  const button = (id) => `<button class="${id}" ${at}dialog-trigger="share">Share</button>`;
+  const style = '<meta name="viewport" content="width=device-width"><style>@media (max-width: 600px) { .above { display: none } }</style>';
+  const captured = `<!doctype html>${style}${button('above')}<p>Story</p>${button('below')}<div hidden ${at}dialog-panel="share">Copy the link</div>`;
+  const page = (dead = 'none') => `<!doctype html>${style}${button('above')}<p>Story</p>${button('below')}<dialog>Copy the link</dialog>
+<script>document.querySelectorAll('button:not(.${dead})').forEach((b) => b.onclick = () => document.querySelector('dialog').showModal());</script>`;
+  const evaluate = await serve(t, { '/working/': page(), '/above/': page('above'), '/below/': page('below') }, captured);
+  const findings = await evaluate(['/working/', '/above/', '/below/']);
+  const cells = findings.flatMap((f) => f.occurrences.map(({ route, width, evidence }) => [f.subject, route, width, evidence.controls?.length]));
+  assert.deepEqual(cells, [['popup_opens_nothing', '/below/', 390, 1], ['popup_opens_nothing', '/above/', 1440, 1], ['popup_opens_nothing', '/below/', 1440, 1]]);
+});
