@@ -58,7 +58,7 @@ export async function runOutcomeCorpus({ manifest: manifestPath, output, compare
         const fixtureRoot = path.join(directory, 'fixtures', 'websites');
         const intake = materializeGeneratedArtifactFixtures({ artifactRoot, fixtureRoot });
         if (intake.count !== 1) throw new Error('Each corpus entry must contain exactly one captured site');
-        imported = await runUrlLoopMatrix({ fixtureRoot, fixtureId: intake.fixtures[0].id, staticSiteImporter: toolchain.staticSiteImporter, blocksEngine: toolchain.blocksEngine, ssiIdentity: toolchain.identities.ssi, blocksEngineIdentity: toolchain.identities.blocks_engine, matrixArgs: toolchain.matrixArgs, output: path.join(directory, 'import', 'homeboy-bench-result.json') });
+        imported = await runUrlLoopMatrix({ fixtureRoot, fixtureId: intake.fixtures[0].id, staticSiteImporter: toolchain.staticSiteImporter, blocksEngine: toolchain.blocksEngine, ssiIdentity: toolchain.identities.ssi, blocksEngineIdentity: toolchain.identities.blocks_engine, matrixArgs: toolchain.matrixArgs, output: path.join(directory, 'import', 'homeboy-workload-result.json') });
       }
       write(path.join(directory, 'import.json'), imported);
       if (imported.failures?.length) throw new Error('Capture/import failed; see import.json');

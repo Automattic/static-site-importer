@@ -55,8 +55,7 @@ The wrapper composes the existing Homeboy surfaces rather than replacing the
 lower-level bench:
 
 - `homeboy rig install <checkout>/lab --id static-site-importer-fixture-matrix --reinstall`
-- `homeboy rig sync static-site-importer-fixture-matrix`
-- `homeboy bench --rig static-site-importer-fixture-matrix --profile fixture-matrix --iterations 1`
+- `homeboy workload run --kind bench --rig static-site-importer-fixture-matrix --extension nodejs --workload static-site-fixture-matrix --setting iterations=1 --setting warmup=0 --wait`
 
 It sets the SSI matrix bench environment for the canonical fixture root, Static
 Site Importer checkout, WP Codebox execution, and optional Blocks Engine PHP
@@ -71,6 +70,13 @@ to point at a different repo/package, or run a final release/bump proof with
 The fixture matrix is a deterministic transformer feedback gate, not a
 performance benchmark. The rig and wrapper run a single Homeboy bench iteration
 by default; use repeated runs only for explicitly separate performance work.
+The wrapper waits for the terminal workload result. Empty selections and results
+with zero, failed, or unexecuted fixtures print an operator summary and exit 1.
+A workload crash without a matrix result reports the failed phase and retry command.
+Homeboy's workload engine does not apply the rig's absolute fixture gates or
+inject the rig's WordPress provider environment. The wrapper evaluates fixture
+counts itself; make WP Codebox available on the execution host's `PATH` or
+pass a host-appropriate `--wp-codebox-bin`.
 
 ### Derived Fixture Coverage
 
@@ -905,14 +911,13 @@ the composed Homeboy commands before running the matrix.
 
 ### Local Placement
 
-`homeboy bench` receives typed placement explicitly. To run the matrix on this
+`homeboy workload run --kind bench` receives typed placement explicitly. To run the matrix on this
 machine against local checkouts, a local fixture root, and a local WP Codebox,
 pass `--local` to `lab/fixture-matrix/run-fixture-matrix.mjs`. The wrapper passes
-`--placement local` to the bench command. Local setup commands remain local
-because `homeboy rig install` and `homeboy rig sync` do not support placement.
-Lab execution translates component/checkout paths into the remote workspace but forwards
-`--shared-state`/`--artifact-root` verbatim, so local-only paths fail on the
-runner (`Permission denied`).
+`--placement local` to the workload command. Rig installation remains local.
+Lab execution translates checkout paths into the remote workspace. The wrapper
+passes `--shared-state` as the `shared_state` workload setting and `--artifact-root`
+as the Homeboy persisted artifact root; explicit paths must be usable on the runner.
 
 ```
 node lab/fixture-matrix/run-fixture-matrix.mjs \
@@ -924,7 +929,7 @@ node lab/fixture-matrix/run-fixture-matrix.mjs \
 ```
 
 `--runner local` is accepted as an alias for `--local`. The wrapper maps it to
-the same `--placement local` bench plan and does not pass `--runner local`
+the same `--placement local` workload plan and does not pass `--runner local`
 through to Homeboy.
 
 ### Lab Offload
@@ -938,18 +943,18 @@ node lab/fixture-matrix/run-fixture-matrix.mjs \
   --blocks-engine <blocks-engine-checkout>
 ```
 
-This passes `--placement lab --runner homeboy-lab` to Homeboy. Use `--lab-only`
+This passes `--runner homeboy-lab` to Homeboy, which implies Lab placement. Use `--lab-only`
 without `--local` when any Lab runner is acceptable; it passes `--placement lab`
 without a named runner.
 
 Use `--allow-local-fallback` when a Lab preference may fall back to the local
-machine. The wrapper passes `--placement lab-or-local` (and preserves a named
-`--runner` when supplied).
+machine. The wrapper passes `--placement lab-or-local`; do not combine it
+with `--runner`.
 
 ### Default / Auto Routing
 
 With no `--local`, `--runner`, `--lab-only`, or `--allow-local-fallback`, the wrapper passes
-`--placement auto` to `homeboy bench`. Homeboy selects the execution location
+`--placement auto` to `homeboy workload run --kind bench`. Homeboy selects the execution location
 from its command contract, controller pressure, and ready Lab capacity. If you
 need deterministic local execution, pass `--local`; if you need deterministic
 Lab execution, pass `--runner <id>` or `--lab-only`.
@@ -970,10 +975,9 @@ Notes:
   #1597 the recipe is rejected at schema validation
   (`steps[N].command must be equal to one of the allowed values`). Point
   `--wp-codebox-bin` at a current-`main` build to unblock it.
-- The rig `check` pipeline asserts the SSI checkout exists
-  (`<ssi>/static-site-importer.php`). If the checkout/worktree was removed (e.g.
-  by workspace hygiene), the bench fails with `rig.pipeline_failed` on the
-  `check` step — recreate the checkout before running.
+- The workload needs the SSI checkout and its hydrated dependencies. If the
+  checkout/worktree was removed, recreate it and install its dependencies before
+  running the matrix.
 - Fixture roots must contain real fixture subdirectories with `index.html`.
     Symlinked fixture directories are excluded. Execution and promotion lanes fail
     closed when selection is empty or coverage reports malformed/duplicate/omitted
