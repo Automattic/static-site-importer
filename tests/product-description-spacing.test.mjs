@@ -21,6 +21,7 @@ const live = (source, description) => JSON.parse(execFileSync('php', ['-r', `
   echo json_encode(array(
     'name' => $block['blockName'],
     'html' => '<div class="entry-content ' . ($block['attrs']['className'] ?? '') . ' wp-block-post-content">' . wpautop($description) . '</div>',
+    'order' => Static_Site_Importer_Product_Grid_Runtime::LAYER_ORDER,
     'css'  => Static_Site_Importer_Product_Grid_Runtime::layout_css(),
   ));
 `, '--', source, description], { encoding: 'utf8' }));
@@ -36,6 +37,7 @@ test('a live product description takes the space of the captured text', async ()
     'no margin, line breaks kept': '.details{margin:0;white-space:pre-wrap}',
     'one line': '.details{margin:0;white-space:nowrap;width:40px}',
     'own margin': '.details{margin:10px 0 30px}',
+    'own margin in a layer': '@layer utilities{.details{margin:10px 0 30px}}',
     'browser margin': '',
   };
   const browser = await chromium.launch();
@@ -46,7 +48,8 @@ test('a live product description takes the space of the captured text', async ()
       assert.equal(copy.name, 'core/post-content');
       for (const [style, css] of Object.entries(styles)) {
         const measure = async (html) => {
-          await page.setContent(`<!doctype html><style>${copy.css}</style><style>body{font:16px/24px sans-serif}pre{font:inherit}.box{display:flow-root}${css}</style><div class="box">${html}</div>`);
+          // WordPress prints the layer order first and the runtime's rules after the theme's.
+          await page.setContent(`<!doctype html><style>${copy.order}</style><style>body{font:16px/24px sans-serif}pre{font:inherit}.box{display:flow-root}${css}</style><style>${copy.css}</style><div class="box">${html}</div>`);
           return page.evaluate(() => {
             const box = document.querySelector('.box');
             const range = document.createRange();
