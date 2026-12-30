@@ -422,6 +422,25 @@ $frame = Static_Site_Importer_Product_Presentation::capture( $fitted )['rules'][
 if ( str_contains( $frame, 'fit-content' ) || str_contains( $frame, 'transparent' ) || ! str_contains( $frame, 'background:#fafafa' ) ) {
 	throw new RuntimeException( 'A painted frame keeps its background, and one with an unsized control its track: ' . $frame );
 }
+// One photo shared by a desktop and a phone keeps each device's box.
+$shared_photo = array(
+	'blockName'    => 'core/image',
+	'attrs'        => array( 'metadata' => array( 'blocksEngineImageSelection' => array( 'src' => 'cake.jpg', 'deviceInline' => '{"mobile":"object-fit:cover;width:240px;height:238px"}' ) ) ),
+	'innerBlocks'  => array(),
+	'innerHTML'    => '<figure class="wp-block-image"><img src="cake.jpg" alt="Cake" style="object-fit:cover;width:498px;height:495px"/></figure>',
+	'innerContent' => array(),
+);
+$shared_gallery = Static_Site_Importer_Product_Presentation::capture( array( 'gallery' => Static_Site_Importer_Product_Presentation::gallery_attrs( $shared_photo ) ) );
+$shared_scope   = '.' . $shared_gallery['className'] . '.' . $shared_gallery['className'];
+foreach ( array( $shared_scope . ' .flex-viewport{width:498px !important;height:495px', 'html[data-blocks-engine-capture-selected-document="mobile"] ' . $shared_scope . ' .flex-viewport{width:240px !important;height:238px', 'html[data-blocks-engine-capture-selected-document="mobile"] ' . $shared_scope . ' .woocommerce-product-gallery__image img{height:238px' ) as $rule ) {
+	if ( ! str_contains( $shared_gallery['css'], $rule ) ) {
+		throw new RuntimeException( 'Shared product photo lost a device box: ' . $rule . ' in ' . $shared_gallery['css'] );
+	}
+}
+if ( $shared_gallery !== Static_Site_Importer_Product_Presentation::validate_overlay( $shared_gallery ) ) {
+	throw new RuntimeException( 'Shared product photo receipt rejected.' );
+}
+
 // SSI #3883: a stepper frame and a gallery wrapper in one capture must keep
 // the capture's slot order through validation (the order feeds the class hash).
 $stepper_gallery            = $frame_cases['quantity stepper'];
