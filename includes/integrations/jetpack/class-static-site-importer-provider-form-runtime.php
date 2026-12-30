@@ -477,8 +477,8 @@ final class Static_Site_Importer_Provider_Form_Runtime_V1 {
 			$opening->remove_with_space( 'selected' );
 			// Keep the provider's other attributes first and the source pair last.
 			$disabled = isset( $data[ $ordinal - 1 ][3] ) ? ' disabled="disabled"' : '';
-			$attrs   = ' value="' . htmlspecialchars( $value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8' ) . '"' . ( $selected ? ' selected="selected"' : '' ) . $disabled;
-			$edits[] = array( $start, $length, substr( $opening->get_updated_html(), 0, -1 ) . $attrs . '>' );
+			$attrs    = ' value="' . htmlspecialchars( $value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8' ) . '"' . ( $selected ? ' selected="selected"' : '' ) . $disabled;
+			$edits[]  = array( $start, $length, substr( $opening->get_updated_html(), 0, -1 ) . $attrs . '>' );
 		}
 		if ( count( $data ) !== $ordinal ) {
 			return $html;
