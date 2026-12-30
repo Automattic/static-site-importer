@@ -165,6 +165,13 @@ test('a control that a header covers is pressed where it can be reached', async 
   assert.deepEqual([...new Set(remaining.map(({ route }) => route))], ['/differs/']);
 });
 
+test('a control that holds its space inside its box is compared by what it draws', async (t) => {
+  const section = (style) => shell(`p{margin:0}#more{display:block;border:0;background:none;${style}}`, '<main><p>Garden</p><div id="text" hidden><p style="margin-bottom:900px">Every day.</p><p>Closed in winter.</p></div><button id="more" aria-expanded="false">More</button><p>See you soon.</p></main>', 'document.getElementById("more").onclick=(event)=>{event.currentTarget.setAttribute("aria-expanded","true");document.getElementById("text").hidden=false};').replace('1500px}', '1500px;margin-top:900px}');
+  const options = await site(t, { '/same/': section('margin:0;padding:12px 0 4px').replace('>More<', '><span style="position:absolute;width:1px;height:1px;overflow:hidden;margin-top:-9px">Show</span>More<') }, trigger('#more'));
+  fs.writeFileSync(path.join(options.captureRoot, 'website/same/index.html'), section('margin:12px 0 4px;padding:0'));
+  assert.deepEqual(await openStateVisual({ ...options, widths: [1440] }), { remaining: [], unmeasured: [] });
+});
+
 test('a native select stands for a sort menu when it offers the same choices', async (t) => {
   const choices = ['Newest', 'Price', 'Name'];
   const menu = shell('[role="listbox"][hidden]{display:none}', `<main><div><button id="sort" aria-haspopup="listbox"><span>Sort by: </span><span>Newest</span></button><div role="listbox" hidden>${choices.map((choice) => `<div role="option">${choice}</div>`).join('')}</div></div></main>`, 'document.getElementById("sort").onclick=()=>{document.querySelector("[role=listbox]").hidden=false};');

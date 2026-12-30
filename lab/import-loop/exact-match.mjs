@@ -287,13 +287,22 @@ async function press(page, selector, { hover, touch, idle = false, top = null },
   const look = async () => ({ ...await page.evaluate(readLook, { viewport: true }), png: readPng(await page.screenshot({ animations: 'disabled' })) });
   // A control that stays in the window when the page scrolls needs none. One
   // that something covers there, such as a header that stays, goes lower, and
-  // the import's goes where the source's went.
+  // the import's goes where the source's went. What the control draws is what
+  // is placed: its box can hold more space on one side than on the other.
   const show = (places) => page.evaluate(({ query, tops }) => {
     const el = document.querySelector(query);
     for (let node = el; node; node = node.parentElement) if (/^(fixed|sticky)$/.test(getComputedStyle(node).position)) return null;
     if (!el?.getClientRects().length) return null;
+    // Text kept for screen readers sits in a box of a pixel.
+    const boxed = (node) => { const { width, height } = node.getBoundingClientRect(); return width > 1 && height > 1; };
+    const drawnTop = () => {
+      const drawn = [...el.querySelectorAll('svg,img')].map((node) => node.getBoundingClientRect()), texts = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+      while (texts.nextNode()) if (texts.currentNode.data.trim() && boxed(texts.currentNode.parentElement)) { const range = document.createRange(); range.selectNode(texts.currentNode); drawn.push(range.getBoundingClientRect()); }
+      const tops = drawn.filter(({ width, height }) => width > 1 && height > 1).map(({ y }) => y);
+      return tops.length ? Math.min(...tops) : el.getBoundingClientRect().top;
+    };
     for (const [i, to] of tops.entries()) {
-      scrollBy({ top: el.getBoundingClientRect().top - to, behavior: 'instant' });
+      scrollBy({ top: drawnTop() - to, behavior: 'instant' });
       const { x, y, width, height } = el.getBoundingClientRect(), hit = document.elementFromPoint(x + width / 2, y + height / 2);
       if (i === tops.length - 1 || (hit && (el.contains(hit) || hit.contains(el)))) return to;
     }
