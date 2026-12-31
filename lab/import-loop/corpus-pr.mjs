@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Frozen-corpus check for trusted open pull requests and Blocks Engine releases.
+// Corpus check for trusted open pull requests and Blocks Engine releases.
 //
 // This script replays allowlisted same-repository transformer and importer
 // pull requests and posts the verdict as the commit status
@@ -10,7 +10,7 @@
 // A release request runs alone against its last release tag, before heads a
 // loop confirm is shipping (lib.mjs waitingLandings), ready PRs and drafts.
 // Transformer and importer PR heads replay --concurrency at a time, and
-// tools heads run alone, sharing the base tree's evaluations.
+// tools and capture client heads run alone, sharing base measurements.
 // A head (or parallel group) starts only if its estimate fits --budget-minutes.
 //
 // Usage: node corpus-pr.mjs --corpus <dir> --runs <dir> [--sites a,b] [--max N] [--concurrency N] [--budget-minutes N] [--wp-version <version>] [--measure releases|pull-requests] [--dry-run]
@@ -20,6 +20,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { prepareCorpusCheck, corpusStatus } from './corpus-check.mjs';
+import { clientCorpus, clientRepo, clientStatus, CLIENT_HEAD_MS, touchesClient } from './client-corpus.mjs';
 import { toolsGate, touchesToolsNotCandidate } from './gates/tools.mjs';
 import { TOOLS_PATHS } from './tools-paths.mjs';
 import { CORPUS_CONTEXT, gh, headDir, mergedHead, PR_TRUST_FIELDS, repoClone, toolsTargetSignatures, treeAt, trustedAccounts, trustedPullRequest, waitingLandings } from './lib.mjs';
@@ -85,24 +86,24 @@ export function toolsHeadEstimate(args, runHomeboy = (...argv) => JSON.parse(exe
   return seconds.length ? seconds[Math.floor(seconds.length / 2)] * 1000 * 1.25 : TOOLS_HEAD_DEFAULT_MS;
 }
 
-// Walk the queue once. Tools heads and release requests run alone, while
+// Walk the queue once. Tools, client heads and release requests run alone, while
 // consecutive product PR heads share a check in groups up to concurrency.
 // Never start past the first head that does not fit the budget.
-export async function admitHeads(heads, { deadline, toolsMs = TOOLS_HEAD_DEFAULT_MS, productMs = PRODUCT_GROUP_DEFAULT_MS, concurrency = 1, measureTools, measureProduct, now = Date.now }) {
+export async function admitHeads(heads, { deadline, toolsMs = TOOLS_HEAD_DEFAULT_MS, productMs = PRODUCT_GROUP_DEFAULT_MS, concurrency = 1, measureClient, measureTools, measureProduct, now = Date.now }) {
   let i = 0;
   while (i < heads.length) {
     const head = heads[i];
     const start = now();
-    if (start + (head.tools ? toolsMs : productMs) > deadline) break;
-    if (head.tools) {
-      await measureTools(head);
+    if (start + (head.client ? CLIENT_HEAD_MS : head.tools ? toolsMs : productMs) > deadline) break;
+    if (head.tools || head.client) {
+      await (head.client ? measureClient : measureTools)(head);
       const duration = now() - start;
       head.seconds = duration / 1000;
-      if (head.status?.state !== 'error') toolsMs = Math.max(toolsMs, duration);
+      if (head.tools && head.status?.state !== 'error') toolsMs = Math.max(toolsMs, duration);
       i++;
     } else {
       const first = i++;
-      while (!head.releaseRequest && i < heads.length && i - first < concurrency && !heads[i].tools && !heads[i].releaseRequest) i++;
+      while (!head.releaseRequest && i < heads.length && i - first < concurrency && !heads[i].tools && !heads[i].client && !heads[i].releaseRequest) i++;
       await measureProduct(heads.slice(first, i));
       productMs = Math.max(productMs, now() - start);
     }
@@ -189,7 +190,7 @@ export function prepareReleaseHead(head, { clone, work, claims, triage, scratch 
   return { ...triage, trunk: base, transformer: path.join(baseDir, paths[0]), baselineLabel: 'the last release' };
 }
 
-export async function runCorpusPr(argv, { setup = trunkSetup, github = gh, allowlist } = {}) {
+export async function runCorpusPr(argv, { setup = trunkSetup, github = gh, allowlist, checkClient = clientCorpus } = {}) {
   const started = Date.now();
   const { values: args } = parseArgs({ args: argv, options: { corpus: { type: 'string' }, runs: { type: 'string' }, sites: { type: 'string' }, max: { type: 'string' }, concurrency: { type: 'string' }, 'budget-minutes': { type: 'string' }, 'wp-version': { type: 'string' }, measure: { type: 'string', default: '' }, 'dry-run': { type: 'boolean' } } });
   if (!['', 'releases', 'pull-requests'].includes(args.measure)) throw new Error('--measure must be releases or pull-requests (empty measures both)');
@@ -249,7 +250,8 @@ export async function runCorpusPr(argv, { setup = trunkSetup, github = gh, allow
   const pending = requested ? [releaseHead(requested)] : [];
   if (withPullRequests) allowlist ??= trustedAccounts();
   for (const [name, repo] of withPullRequests ? Object.entries(repos) : []) {
-    if (!['transformer', 'importer'].includes(repo.candidate.slot)) continue;
+    const client = name === clientRepo && repo.candidate.slot === 'client';
+    if (!client && !['transformer', 'importer'].includes(repo.candidate.slot)) continue;
     const prs = JSON.parse(github('pr', 'list', '-R', repo.github, '--state', 'open', '--base', repo.branch, '--limit', '200', '--json', `number,headRefOid,isDraft,url,files,body,closingIssuesReferences,${PR_TRUST_FIELDS}`));
     for (const pr of corpusPullRequests(prs, repo.github, allowlist)) {
       if (repo === transformer && releaseRequests.has(pr.headRefOid)) continue;
@@ -264,15 +266,15 @@ export async function runCorpusPr(argv, { setup = trunkSetup, github = gh, allow
       if (['success', 'failure'].includes(prior?.state) && (!tools || prior.description?.startsWith('tools: '))) continue;
       // A head that changes none of the candidate's paths imports exactly as
       // its base does: a replay measures only noise, so it passes unreplayed.
-      if (!tools && !touchesCandidate(pr.files, repo.candidate.paths)) {
+      if (!tools && !(client ? touchesClient(pr.files) : touchesCandidate(pr.files, repo.candidate.paths))) {
         log(pr.url, 'changes no candidate path; not replayed');
-        post({ repo, pr }, 'success', `changes no ${repo.candidate.slot} path; nothing to replay`);
+        post({ repo, pr }, 'success', client ? 'client: changes no package files; nothing to replay' : `changes no ${repo.candidate.slot} path; nothing to replay`);
         continue;
       }
       // A head waits from its commit, or from its last unfinished attempt, so
       // one that keeps failing to measure does not hold the front of the queue.
       const committed = JSON.parse(github('api', `repos/${repo.github}/commits/${pr.headRefOid}`)).commit.committer.date;
-      pending.push({ name, repo, pr, tools, waitingSince: prior && Date.parse(prior.created_at) > Date.parse(committed) ? prior.created_at : committed });
+      pending.push({ name, repo, pr, tools, client, waitingSince: prior && Date.parse(prior.created_at) > Date.parse(committed) ? prior.created_at : committed });
     }
   }
   const landings = withPullRequests ? waitingLandings(args.runs) : [];
@@ -280,13 +282,13 @@ export async function runCorpusPr(argv, { setup = trunkSetup, github = gh, allow
   const max = Number(args.max || 4);
   const shipping = ordered.filter((h) => !h.releaseRequest && landings.some((l) => l.repo === h.repo.github && l.head === h.pr.headRefOid)).length;
   log(`${pending.length} unmeasured heads (${shipping} a confirm is shipping); measuring up to ${max}, ${concurrency} at a time, at trunk ${trunk.slice(0, 8)} and ${release}`);
-  const importerTip = withPullRequests ? tip('static-site-importer') : undefined;
+  let importerTip;
   const heads = [];
   for (const head of ordered) {
     if (heads.length >= max) break;
-    if (head.releaseRequest) { heads.push(head); continue; }
+    if (head.releaseRequest || head.client) { heads.push(head); continue; }
     const { name, repo, pr, tools } = head;
-    const base = name === 'blocks-engine' ? trunk : importerTip;
+    const base = name === 'blocks-engine' ? trunk : (importerTip ??= tip('static-site-importer'));
     claims.hold(headDir({ repo: name }, pr, { base, work }));
     const dir = mergedHead({ repo: name }, pr, { clone: clone(name), candidate: tools ? { paths: TOOLS_PATHS } : repo.candidate, base, work });
     // A head that conflicts with its base cannot ship as is; GitHub reports that conflict itself.
@@ -298,7 +300,7 @@ export async function runCorpusPr(argv, { setup = trunkSetup, github = gh, allow
   }
   // Mark each head as replaying only when it starts. Keep the release marker
   // so an interrupted run can be picked up on the next cadence.
-  const replaying = (head) => post(head, 'pending', `${head.releaseRequest ? 'release: ' : ''}replaying the frozen capture corpus`);
+  const replaying = (head) => post(head, 'pending', head.client ? 'client: capturing local corpus sites' : `${head.releaseRequest ? 'release: ' : ''}replaying the frozen capture corpus`);
   const finish = (head, sites, status = corpusStatus(head.verdict, sites, head.releaseRequest ? 'the last release' : 'trunk')) => {
     head.status = status;
     if (head.tools) head.status.description = `tools: ${head.status.description}`.slice(0, 140);
@@ -310,6 +312,31 @@ export async function runCorpusPr(argv, { setup = trunkSetup, github = gh, allow
   const toolsBase = path.resolve(here, '../..');
   const deferred = await admitHeads(heads, {
     deadline, concurrency,
+    measureClient: async (head) => {
+      replaying(head);
+      const { name, pr } = head;
+      const key = head.key = pr.url;
+      head.verdict = { failing: [], reasons: [] };
+      try {
+        const branch = tip(name), repo = clone(name);
+        gitNetwork(['-C', repo, 'fetch', '-q', '--no-tags', '--no-write-fetch-head', 'origin', `pull/${pr.number}/head`]);
+        // Compare the exact listed head to the branch it actually forked from,
+        // not a synthetic merge with the branch's current unrelated changes.
+        const baseCommit = localGit(repo, 'merge-base', branch, pr.headRefOid);
+        const out = fs.mkdtempSync(path.join(replayOut, 'client-head-'));
+        try {
+          const paths = head.repo.candidate.paths;
+          const outcome = await checkClient({ baseCommit, release, zip: triage.reimport.ssi_zip, cache: work, out: replayOut,
+            base: () => treeAt(baseCommit, path.join(out, 'base'), { clone: repo, paths }),
+            head: () => treeAt(pr.headRefOid, path.join(out, 'head'), { clone: repo, paths }),
+            hold: claims.hold, log: (...line) => log(key, ...line) });
+          if (outcome.kept_path) onKept(outcome.kept_path);
+          finish(head, outcome.sites, clientStatus(outcome));
+        } finally { fs.rmSync(out, { recursive: true, force: true }); }
+      } catch (error) {
+        finish(head, [], { state: 'error', description: `client: ${error.message}`.slice(0, 140) });
+      }
+    },
     toolsMs: Number.isFinite(deadline) && heads.some((h) => h.tools) ? toolsHeadEstimate(args) : undefined,
     measureProduct: async (group) => {
       group.forEach(replaying);

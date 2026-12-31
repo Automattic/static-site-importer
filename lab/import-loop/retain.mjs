@@ -291,8 +291,8 @@ function removeWork(work, rel, cutoff, registered) {
 }
 
 // Expires the children of <runs>/corpus-pr one at a time: replay-* output after
-// `replayDays`, and after `days` the trees runs reuse (trunk-*, importer-*, each
-// of heads/*). The newest trunk and importer trees stay, since the next run
+// `replayDays`, and after `days` the client baselines and trees runs reuse
+// (trunk-*, importer-*, each of heads/*). The newest trunk and importer trees stay, since the next run
 // most likely reuses them. Anything else there is not known to be disposable
 // and stays.
 export function expireCorpusWork(runs, days = maxAgeDays(), replayDays = Math.min(days, REPLAY_MAX_AGE_DAYS)) {
@@ -306,7 +306,8 @@ export function expireCorpusWork(runs, days = maxAgeDays(), replayDays = Math.mi
   const registered = children.length ? listSites() : null;
   const expired = [
     ...children.filter((name) => name.startsWith('replay-')).map((name) => [name, cutoff(replayDays)]),
-    ...[...older('trunk-'), ...older('importer-'), ...dirs(path.join(work, 'heads')).map((dir) => path.join('heads', path.basename(dir)))].map((name) => [name, cutoff(days)]),
+    ...[...older('trunk-'), ...older('importer-'), ...children.filter((name) => name.startsWith('client-base-')),
+      ...dirs(path.join(work, 'heads')).map((dir) => path.join('heads', path.basename(dir)))].map((name) => [name, cutoff(days)]),
   ].filter(([rel, before]) => {
     const removed = removeWork(work, rel, before, registered);
     if (removed) emptyTrash(work);

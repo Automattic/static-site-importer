@@ -342,7 +342,7 @@ test('a release compares with its latest ancestor release, also on recheck after
   }
 });
 
-test('corpus-pr defers either kind of head without letting the queue jump ahead', async () => {
+test('corpus-pr runs solo heads alone and never jumps the queue', async () => {
   const { admitHeads, orderPending } = await import('../corpus-pr.mjs');
   const repo = { github: 'Automattic/blocks-engine' };
   const shipping = { repo, pr: { headRefOid: 'shipping' } };
@@ -351,11 +351,13 @@ test('corpus-pr defers either kind of head without letting the queue jump ahead'
   const releaseQueue = orderPending([shipping, other, request], [{ repo: repo.github, head: 'shipping' }]);
   assert.deepEqual(releaseQueue, [request, shipping, other]);
   const minutes = (n) => n * 60_000;
-  const tools = { tools: true }, transformer = {}, importer = {};
+  const tools = { tools: true }, client = { client: true }, transformer = {}, importer = {};
   for (const [queue, budget, started, firstDeferred] of [
     [[tools, transformer, importer], 44, [[tools]], 1],
     [[transformer, importer, tools], 49, [[transformer, importer]], 2],
     [[transformer, tools, importer], 80, [[transformer], [tools], [importer]], 3],
+    [[transformer, client, importer], 66, [[transformer], [client], [importer]], 3],
+    [[client, transformer], 5, [], 0],
     [releaseQueue, 29, [], 0],
     [releaseQueue, 59, [[request]], 1],
     [releaseQueue, 60, [[request], [shipping, other]], 3],
@@ -365,6 +367,7 @@ test('corpus-pr defers either kind of head without letting the queue jump ahead'
     const deferred = await admitHeads(queue, {
       deadline: minutes(budget), toolsMs: minutes(20), productMs: minutes(30), concurrency: 2, now: () => clock,
       measureTools: async (head) => { calls.push([head]); clock += minutes(15); },
+      measureClient: async (head) => { calls.push([head]); clock += minutes(6); },
       measureProduct: async (heads) => { calls.push(heads); clock += minutes(30); },
     });
     assert.deepEqual(calls, started);
