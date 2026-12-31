@@ -17,7 +17,9 @@ import { visualCells, WIDTHS } from './visual.mjs';
 const here = import.meta.dirname;
 const config = JSON.parse(fs.readFileSync(path.join(here, 'compare-client.json'), 'utf8'));
 export const clientRepo = config.owner_repo;
-export const CLIENT_HEAD_MS = 6 * 60_000;
+// Lab runs took 316 s cold and 162 s with a cached base: budget six minutes in the queue, but allow up to 20 under load.
+export const CLIENT_HEAD_ESTIMATE_MS = 6 * 60_000;
+const CLIENT_HEAD_TIMEOUT_MS = 20 * 60_000;
 
 // DLA's published npm files plus the inputs to its package build.
 export const touchesClient = (files) => (files || []).some(({ path: file }) =>
@@ -42,7 +44,7 @@ export async function clientCorpus({ sites = path.join(here, 'client-sites'), ca
   prepare = prepareClient, measure = measureSite, hold = (dir) => dir, log = () => {} }) {
   const names = fs.readdirSync(sites, { withFileTypes: true }).filter((entry) => entry.isDirectory()).map(({ name }) => name).sort();
   if (!names.length) throw new Error('no local client sites');
-  const signal = AbortSignal.timeout(CLIENT_HEAD_MS);
+  const signal = AbortSignal.timeout(CLIENT_HEAD_TIMEOUT_MS);
   const work = fs.mkdtempSync(path.join(out, 'client-'));
   const inputs = { work, zip, signal };
   const results = new Map(), packages = new Map();

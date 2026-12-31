@@ -20,7 +20,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { prepareCorpusCheck, corpusStatus } from './corpus-check.mjs';
-import { clientCorpus, clientRepo, clientStatus, CLIENT_HEAD_MS, touchesClient } from './client-corpus.mjs';
+import { clientCorpus, clientRepo, clientStatus, CLIENT_HEAD_ESTIMATE_MS, touchesClient } from './client-corpus.mjs';
 import { toolsGate, touchesToolsNotCandidate } from './gates/tools.mjs';
 import { TOOLS_PATHS } from './tools-paths.mjs';
 import { CORPUS_CONTEXT, gh, headDir, mergedHead, PR_TRUST_FIELDS, repoClone, toolsTargetSignatures, treeAt, trustedAccounts, trustedPullRequest, waitingLandings } from './lib.mjs';
@@ -94,7 +94,7 @@ export async function admitHeads(heads, { deadline, toolsMs = TOOLS_HEAD_DEFAULT
   while (i < heads.length) {
     const head = heads[i];
     const start = now();
-    if (start + (head.client ? CLIENT_HEAD_MS : head.tools ? toolsMs : productMs) > deadline) break;
+    if (start + (head.client ? CLIENT_HEAD_ESTIMATE_MS : head.tools ? toolsMs : productMs) > deadline) break;
     if (head.tools || head.client) {
       await (head.client ? measureClient : measureTools)(head);
       const duration = now() - start;
