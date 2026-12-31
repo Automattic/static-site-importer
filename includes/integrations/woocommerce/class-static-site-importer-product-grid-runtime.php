@@ -88,6 +88,7 @@ final class Static_Site_Importer_Product_Grid_Runtime {
 		add_filter( 'woocommerce_empty_price_html', array( self::class, 'price_label' ), 10, 2 );
 		add_filter( 'render_block_woocommerce/add-to-cart-form', array( self::class, 'render_bound_layout' ), 20, 2 );
 		add_filter( 'render_block_woocommerce/product-image-gallery', array( self::class, 'photo_sizes' ), 20, 2 );
+		add_filter( 'render_block_woocommerce/product-image', array( self::class, 'card_photo_files' ), 20, 2 );
 		add_filter( 'render_block_woocommerce/cart', array( self::class, 'render_device_view' ), 20, 2 );
 		add_filter( 'render_block_woocommerce/checkout', array( self::class, 'render_device_view' ), 20, 2 );
 		add_filter( 'post_class', array( self::class, 'item_classes' ), 10, 2 );
@@ -418,6 +419,57 @@ final class Static_Site_Importer_Product_Grid_Runtime {
 			if ( is_string( $sizes ) && null !== $tags->get_attribute( 'data-large_image' ) ) {
 				$tags->set_attribute( 'sizes', ( str_starts_with( $sizes, 'auto' ) ? 'auto, ' : '' ) . sprintf( '(max-width: %1$dpx) 100vw, %1$dpx', $width ) );
 			}
+		}
+		return $tags->get_updated_html();
+	}
+
+	/**
+	 * Offer the browser the files the source cut a photo to for its cards.
+	 *
+	 * WordPress lists only files of the photo's own shape. A card that fills a
+	 * frame of another shape cuts the photo itself, so the source's cut files
+	 * show the same picture there. A photo without such files, or a frame the
+	 * owner gave another shape, stays as WooCommerce prints it.
+	 *
+	 * @param string $content Rendered block.
+	 * @param array  $block   Parsed block.
+	 */
+	public static function card_photo_files( string $content, array $block ): string {
+		$attrs = $block['attrs'] ?? array();
+		$shape = $attrs['metadata']['staticSiteImporterFieldPresentation']['photoShape'] ?? '';
+		$frame = $attrs['style']['dimensions']['aspectRatio'] ?? $attrs['aspectRatio'] ?? $shape;
+		$sized = array( (string) ( $attrs['width'] ?? '' ), (string) ( $attrs['height'] ?? '' ) );
+		if ( preg_match( '/^[\d.]+px$/D', $sized[0] ) && preg_match( '/^[\d.]+px$/D', $sized[1] ) ) {
+			$frame = (float) $sized[0] . '/' . (float) $sized[1];
+		}
+		$tags = new WP_HTML_Tag_Processor( $content );
+		if ( '' === $shape || 'cover' !== ( $attrs['scale'] ?? 'cover' ) || ! is_string( $frame ) || ! preg_match( '~^\s*([\d.]+)\s*(?:/\s*([\d.]+)\s*)?$~D', $frame, $sides )
+			|| (float) $sides[1] <= 0 || (float) ( $sides[2] ?? 1 ) <= 0 || ! $tags->next_tag( array( 'tag_name' => 'IMG' ) ) ) {
+			return $content;
+		}
+		$ratio    = (float) $sides[1] / (float) ( $sides[2] ?? 1 );
+		$id       = (int) $tags->get_attribute( 'data-image-id' );
+		$metadata = $id > 0 ? wp_get_attachment_metadata( $id ) : false;
+		$url      = $id > 0 ? wp_get_attachment_url( $id ) : false;
+		$files    = array();
+		foreach ( is_array( $metadata ) && is_string( $url ) ? $metadata['sizes'] ?? array() : array() as $name => $size ) {
+			// A pixel of rounding is no other shape.
+			if ( preg_match( '/^ssi-source-\d+x\d+$/D', (string) $name ) && abs( $size['width'] / $ratio - $size['height'] ) <= 1 ) {
+				$files[ (int) $size['width'] ] = dirname( $url ) . '/' . $size['file'] . ' ' . (int) $size['width'] . 'w';
+			}
+		}
+		if ( ! $files ) {
+			return $content;
+		}
+		$width  = (int) $tags->get_attribute( 'width' );
+		$listed = $tags->get_attribute( 'srcset' );
+		$listed = is_string( $listed ) && '' !== $listed ? $listed : $tags->get_attribute( 'src' ) . ' ' . $width . 'w';
+		foreach ( explode( ', ', $listed ) as $candidate ) {
+			$files += array( (int) substr( (string) strrchr( $candidate, ' ' ), 1 ) => $candidate );
+		}
+		$tags->set_attribute( 'srcset', implode( ', ', $files ) );
+		if ( ! is_string( $tags->get_attribute( 'sizes' ) ) ) {
+			$tags->set_attribute( 'sizes', ( 'lazy' === $tags->get_attribute( 'loading' ) ? 'auto, ' : '' ) . sprintf( '(max-width: %1$dpx) 100vw, %1$dpx', $width ) );
 		}
 		return $tags->get_updated_html();
 	}
@@ -1107,7 +1159,8 @@ final class Static_Site_Importer_Product_Grid_Runtime {
 	 *
 	 * WooCommerce prints a product picture's size on the page and leaves it out
 	 * in the editor, where the source's framing rules (`attr(width)`) then do
-	 * not apply.
+	 * not apply. Nor does the editor know the source's own files of a card's
+	 * photo: its picture takes the size and files the page prints for it.
 	 *
 	 * The page prints no pagination for a list that fits on one page, where the
 	 * editor draws an example of seven. A page of fewer products than it can hold
@@ -1189,13 +1242,54 @@ final class Static_Site_Importer_Product_Grid_Runtime {
 		var rule = '[data-block="' + list + '"]:not(:has(li.wc-block-product:nth-child(' + Number( props.edit.context.query.perPage ) + ' of :not([style*="display: none"])))) [data-block="' + id + '"]:not(.is-selected,.has-child-selected){display:none}';
 		return el( wp.element.Fragment, null, el( props.BlockEdit, props.edit ), list ? wp.element.createPortal( el( 'style', null, rule ), ( frame && frame.contentDocument || document ).head ) : null );
 	}
+	var pictures = {}, printedOn = [ 'width', 'height', 'loading', 'sizes', 'srcset' ];
+	// Page and editor can name two sizes of one photo.
+	function photo( url ) {
+		return url.replace( /(-\d+x\d+)+(?=\.\w+$)/, '' );
+	}
+	function asPrinted( image, id ) {
+		var printed = pictures[ id + ' ' + photo( image.src ) ];
+		printedOn.forEach( function ( one ) {
+			if ( printed && null !== printed[ one ] && printed[ one ] !== image.getAttribute( one ) ) {
+				image.setAttribute( one, printed[ one ] );
+			}
+		} );
+		return Boolean( printed );
+	}
+	function CardPhoto( props ) {
+		var id = props.edit.clientId, product = props.edit.context.postId;
+		var saved = wp.data.useSelect( function ( select ) {
+			var block = select( 'core/block-editor' ).getBlock( id );
+			return block ? wp.blocks.serialize( block ) : '';
+		}, [ id ] );
+		wp.element.useEffect( function () {
+			var current = true;
+			if ( saved ) {
+				printedSlot( saved, product ).then( function ( html ) {
+					var holder = document.createElement( 'template' ), frame = document.querySelector( 'iframe[name="editor-canvas"]' );
+					holder.innerHTML = html || '';
+					var image = holder.content.querySelector( 'img' );
+					if ( ! current || ! image ) {
+						return;
+					}
+					pictures[ id + ' ' + photo( image.src ) ] = Object.fromEntries( printedOn.map( function ( one ) { return [ one, image.getAttribute( one ) ]; } ) );
+					( frame && frame.contentDocument || document ).querySelectorAll( '[data-block="' + id + '"] img' ).forEach( function ( shown ) { asPrinted( shown, id ); } );
+				} );
+			}
+			return function () { current = false; };
+		}, [ saved, product ] );
+		return el( props.BlockEdit, props.edit );
+	}
 	wp.hooks.addFilter( 'blocks.registerBlockType', name, function ( settings, type ) {
 		var uses = settings.usesContext || [];
 		return 0 !== type.indexOf( 'core/' ) || uses.includes( 'postId' ) ? settings : Object.assign( {}, settings, { usesContext: uses.concat( 'postId' ) } );
 	} );
 	var sized = new WeakSet();
-	function printSize( event ) {
+	function printSize( event, id ) {
 		var image = event.target;
+		if ( 'img' === image.localName && asPrinted( image, id ) ) {
+			return;
+		}
 		if ( 'img' === image.localName && image.naturalWidth && ( sized.has( image ) || ! image.hasAttribute( 'width' ) ) ) {
 			sized.add( image );
 			image.setAttribute( 'width', image.naturalWidth );
@@ -1205,7 +1299,7 @@ final class Static_Site_Importer_Product_Grid_Runtime {
 	wp.hooks.addFilter( 'editor.BlockListBlock', name, function ( BlockListBlock ) {
 		return function ( props ) {
 			var card = 'woocommerce/product-image' === props.name && ( props.attributes.className || '' ).split( ' ' ).includes( {$card_class} );
-			return el( BlockListBlock, card ? Object.assign( {}, props, { wrapperProps: Object.assign( {}, props.wrapperProps, { onLoadCapture: printSize } ) } ) : props );
+			return el( BlockListBlock, card ? Object.assign( {}, props, { wrapperProps: Object.assign( {}, props.wrapperProps, { onLoadCapture: function ( event ) { printSize( event, props.clientId ); } } ) } ) : props );
 		};
 	} );
 	wp.hooks.addFilter( 'editor.BlockEdit', name, function ( BlockEdit ) {
@@ -1213,6 +1307,9 @@ final class Static_Site_Importer_Product_Grid_Runtime {
 			var slot = ( props.attributes.metadata || {} )[ {$slot_key} ], product = ( props.context || {} ).postId;
 			if ( 'core/query-pagination' === props.name && ( props.context.query || {} ).perPage && ! props.context.query.inherit ) {
 				return el( Pagination, { BlockEdit: BlockEdit, edit: props } );
+			}
+			if ( 'woocommerce/product-image' === props.name && product && ( ( props.attributes.metadata || {} ).staticSiteImporterFieldPresentation || {} ).photoShape ) {
+				return el( CardPhoto, { BlockEdit: BlockEdit, edit: props } );
 			}
 			return slot && product && slot.template && slot.template.product_id !== product ? el( OtherProduct, { BlockEdit: BlockEdit, edit: props } ) : el( BlockEdit, props );
 		};

@@ -1,6 +1,6 @@
 <?php
 /**
- * One product photo from the files a source page serves of it.
+ * One product photo from the files a source serves of it.
  *
  * @package StaticSiteImporter
  */
@@ -19,7 +19,7 @@ final class Static_Site_Importer_Photo_Renditions {
 	private const MEAN_DIFFERENCE = 2.0;
 	private const MAX_DIFFERENCE  = 24;
 
-	/** @var array<string,list<int>|null> Samples by content hash. */
+	/** @var array<string,list<int>|null> Samples by content hash and shape. */
 	private static array $samples = array();
 
 	/**
@@ -59,6 +59,52 @@ final class Static_Site_Importer_Photo_Renditions {
 		return $photo;
 	}
 
+	/**
+	 * What a picture shows, small enough to keep for every picture of a listing.
+	 *
+	 * @return array{width:int,height:int,bytes:int,sample:list<int>}|null Null when this server cannot read the picture.
+	 */
+	public static function look( string $bytes ): ?array {
+		$size   = self::size( $bytes );
+		$sample = null === $size ? null : self::sample( $bytes );
+		return null === $size || null === $sample ? null : array(
+			'width'  => $size[0],
+			'height' => $size[1],
+			'bytes'  => strlen( $bytes ),
+			'sample' => $sample,
+		);
+	}
+
+	/**
+	 * The files a listing shows of this photo cut to another shape, around its
+	 * center: one per size.
+	 *
+	 * @param string $photo Bytes of the whole photo.
+	 * @param array<string,array{width:int,height:int,bytes:int,sample:list<int>}> $looks Pictures the listing shows, by target path.
+	 * @return list<string> Target paths, narrowest first.
+	 */
+	public static function crops( string $photo, array $looks ): array {
+		$own   = self::size( $photo );
+		$crops = array();
+		foreach ( null === $own ? array() : $looks as $target_path => $look ) {
+			// A pixel of rounding is no other shape.
+			if ( $look['width'] > $own[0] || $look['height'] > $own[1] || abs( $look['width'] * $own[1] / $own[0] - $look['height'] ) <= 1 ) {
+				continue;
+			}
+			$sample = self::sample( $photo, $look['width'] / $look['height'] );
+			if ( null === $sample || ! self::same_sample( $sample, $look['sample'] ) ) {
+				continue;
+			}
+			$key = sprintf( '%06d-%06d', $look['width'], $look['height'] );
+			// Two files of one size: the lighter one.
+			if ( ! isset( $crops[ $key ] ) || $look['bytes'] < $looks[ $crops[ $key ] ]['bytes'] ) {
+				$crops[ $key ] = $target_path;
+			}
+		}
+		ksort( $crops );
+		return array_values( $crops );
+	}
+
 	/** @return array{0:int,1:int}|null Pixel size of a raster image. */
 	private static function size( string $bytes ): ?array {
 		$size = @getimagesizefromstring( $bytes ); // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Captured bytes that are no raster image have no size.
@@ -68,24 +114,50 @@ final class Static_Site_Importer_Photo_Renditions {
 	private static function same_picture( string $one, string $two ): bool {
 		$one = self::sample( $one );
 		$two = self::sample( $two );
-		if ( null === $one || null === $two ) {
-			return false;
-		}
-		$differences = array_map( static fn( int $a, int $b ): int => abs( $a - $b ), $one, $two );
-		return $differences && max( $differences ) <= self::MAX_DIFFERENCE && array_sum( $differences ) / count( $differences ) <= self::MEAN_DIFFERENCE;
+		return null !== $one && null !== $two && self::same_sample( $one, $two );
 	}
 
-	/** @return list<int>|null Channel values of the picture at the compared size; null when this server cannot read the format. */
-	private static function sample( string $bytes ): ?array {
-		$hash = hash( 'sha256', $bytes );
+	/**
+	 * @param list<int> $one Channel values.
+	 * @param list<int> $two Channel values.
+	 */
+	private static function same_sample( array $one, array $two ): bool {
+		$total = 0;
+		foreach ( $one as $index => $value ) {
+			$difference = abs( $value - ( $two[ $index ] ?? PHP_INT_MAX ) );
+			$total     += $difference;
+			// Other pictures leave here, mostly within a few channels.
+			if ( $difference > self::MAX_DIFFERENCE ) {
+				return false;
+			}
+		}
+		return $one && $total / count( $one ) <= self::MEAN_DIFFERENCE;
+	}
+
+	/**
+	 * Channel values of the picture at the compared size; null when this server cannot read the format.
+	 *
+	 * @param float|null $ratio Width by height of the part around the center to compare, or the whole picture.
+	 * @return list<int>|null
+	 */
+	private static function sample( string $bytes, ?float $ratio = null ): ?array {
+		$hash = hash( 'sha256', $bytes ) . ( null === $ratio ? '' : sprintf( ' %.3F', $ratio ) );
 		if ( ! array_key_exists( $hash, self::$samples ) ) {
-			self::$samples[ $hash ] = self::imagick_sample( $bytes ) ?? self::gd_sample( $bytes );
+			self::$samples[ $hash ] = self::imagick_sample( $bytes, $ratio ) ?? self::gd_sample( $bytes, $ratio );
 		}
 		return self::$samples[ $hash ];
 	}
 
+	/** @return array{0:int,1:int,2:int,3:int} Width, height, left and top of the largest part of this ratio around the center. */
+	private static function part( int $width, int $height, ?float $ratio ): array {
+		$ratio     ??= $width / $height;
+		$part_width  = max( 1, min( $width, (int) round( $height * $ratio ) ) );
+		$part_height = max( 1, min( $height, (int) round( $width / $ratio ) ) );
+		return array( $part_width, $part_height, intdiv( $width - $part_width, 2 ), intdiv( $height - $part_height, 2 ) );
+	}
+
 	/** @return list<int>|null */
-	private static function imagick_sample( string $bytes ): ?array {
+	private static function imagick_sample( string $bytes, ?float $ratio ): ?array {
 		if ( ! class_exists( 'Imagick' ) ) {
 			return null;
 		}
@@ -95,6 +167,7 @@ final class Static_Site_Importer_Photo_Renditions {
 			$image->setImageBackgroundColor( 'white' );
 			$image = $image->mergeImageLayers( Imagick::LAYERMETHOD_FLATTEN );
 			$image->transformImageColorspace( Imagick::COLORSPACE_SRGB );
+			$image->cropImage( ...self::part( $image->getImageWidth(), $image->getImageHeight(), $ratio ) );
 			$image->resizeImage( self::SAMPLE, self::SAMPLE, Imagick::FILTER_BOX, 1 );
 			return array_map( 'intval', $image->exportImagePixels( 0, 0, self::SAMPLE, self::SAMPLE, 'RGB', Imagick::PIXEL_CHAR ) );
 		} catch ( Exception ) {
@@ -103,14 +176,15 @@ final class Static_Site_Importer_Photo_Renditions {
 	}
 
 	/** @return list<int>|null */
-	private static function gd_sample( string $bytes ): ?array {
+	private static function gd_sample( string $bytes, ?float $ratio ): ?array {
 		$image = function_exists( 'imagecreatefromstring' ) ? @imagecreatefromstring( $bytes ) : false; // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- A format this server cannot read has no sample.
 		if ( false === $image ) {
 			return null;
 		}
 		$small = imagecreatetruecolor( self::SAMPLE, self::SAMPLE );
 		imagefill( $small, 0, 0, (int) imagecolorallocate( $small, 255, 255, 255 ) );
-		imagecopyresampled( $small, $image, 0, 0, 0, 0, self::SAMPLE, self::SAMPLE, imagesx( $image ), imagesy( $image ) );
+		list( $width, $height, $left, $top ) = self::part( imagesx( $image ), imagesy( $image ), $ratio );
+		imagecopyresampled( $small, $image, 0, 0, $left, $top, self::SAMPLE, self::SAMPLE, $width, $height );
 		$values = array();
 		for ( $y = 0; $y < self::SAMPLE; $y++ ) {
 			for ( $x = 0; $x < self::SAMPLE; $x++ ) {

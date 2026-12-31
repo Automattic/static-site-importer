@@ -1788,6 +1788,8 @@ final class Static_Site_Importer_Media_Library_Materializer {
 	/**
 	 * Register the sizes a page shows one photo in, so WordPress serves the
 	 * source's own file where it needs that size and its own files elsewhere.
+	 * A file cut to another shape is a size too: WordPress offers it only for
+	 * pictures of that shape, and deletes it with the attachment.
 	 *
 	 * @param array<string,string> $renditions Bytes by plan target path.
 	 * @param string               $dir        Temporary staging directory.
@@ -1801,9 +1803,12 @@ final class Static_Site_Importer_Media_Library_Materializer {
 		foreach ( $renditions as $target_path => $bytes ) {
 			$file = $dir . '/' . basename( $target_path );
 			$size = false !== file_put_contents( $file, $bytes ) ? wp_getimagesize( $file ) : false; // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Temporary staging of verified plan bytes.
-			if ( $size && wp_image_matches_ratio( $metadata['width'], $metadata['height'], $size[0], $size[1] ) ) {
-				$files[ $size[0] ] = array(
+			if ( $size ) {
+				$whole = wp_image_matches_ratio( $metadata['width'], $metadata['height'], $size[0], $size[1] );
+
+				$files[ $whole ? $size[0] : $size[0] . 'x' . $size[1] ] = array(
 					'file'   => $file,
+					'width'  => $size[0],
 					'url'    => $target_path,
 					'height' => $size[1],
 					'mime'   => $size['mime'],
@@ -1823,8 +1828,8 @@ final class Static_Site_Importer_Media_Library_Materializer {
 	/**
 	 * Copy verified files beside their attachment and list them as its sizes.
 	 *
-	 * @param array<string,mixed>                                                               $metadata Attachment metadata.
-	 * @param array<int,array{file:string,url:string,height:int,mime:string,hash:string|false}> $files    Files by width.
+	 * @param array<string,mixed> $metadata Attachment metadata.
+	 * @param array<int|string,array{file:string,url:string,width?:int,height:int,mime:string,hash:string|false}> $files Files by width, or by `<width>x<height>` for another shape.
 	 * @return array<string,string> Uploaded URLs by the files' `url`.
 	 */
 	private static function store_renditions( int $attachment_id, array $metadata, array $files ): array {
@@ -1841,8 +1846,9 @@ final class Static_Site_Importer_Media_Library_Materializer {
 		if ( is_string( $original ) && is_readable( $original ) ) {
 			$uploaded[ hash_file( 'sha256', $original ) ] = basename( $original );
 		}
-		foreach ( $files as $width => $source ) {
-			$key      = 'ssi-source-' . $width;
+		foreach ( $files as $name_of_size => $source ) {
+			$width    = $source['width'] ?? (int) $name_of_size;
+			$key      = 'ssi-source-' . $name_of_size;
 			$existing = $metadata['sizes'][ $key ] ?? null;
 			if ( is_array( $existing ) && is_readable( $directory . '/' . $existing['file'] ) && hash_file( 'sha256', $directory . '/' . $existing['file'] ) === $source['hash'] ) {
 				$urls[ $source['url'] ]      = $base_url . $existing['file'];

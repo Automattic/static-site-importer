@@ -33,6 +33,7 @@
     ["woocommerce_empty_price_html", ["Static_Site_Importer_Product_Grid_Runtime", "price_label"], 10, 2],
     ["render_block_woocommerce/add-to-cart-form", ["Static_Site_Importer_Product_Grid_Runtime", "render_bound_layout"], 20, 2],
     ["render_block_woocommerce/product-image-gallery", ["Static_Site_Importer_Product_Grid_Runtime", "photo_sizes"], 20, 2],
+    ["render_block_woocommerce/product-image", ["Static_Site_Importer_Product_Grid_Runtime", "card_photo_files"], 20, 2],
     ["render_block_woocommerce/cart", ["Static_Site_Importer_Product_Grid_Runtime", "render_device_view"], 20, 2],
     ["render_block_woocommerce/checkout", ["Static_Site_Importer_Product_Grid_Runtime", "render_device_view"], 20, 2],
     ["post_class", ["Static_Site_Importer_Product_Grid_Runtime", "item_classes"], 10, 2],

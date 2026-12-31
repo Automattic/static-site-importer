@@ -517,11 +517,17 @@ final class Static_Site_Importer_Prepared_Plan_Application {
 
 		$sources    = array();
 		$photo_sets = array();
+		$listings   = array();
 		foreach ( $lifecycle['entities'] ?? array() as $prepared_entity ) {
 			if ( ! is_array( $prepared_entity ) ) {
 				continue;
 			}
 			$collection = (string) ( $prepared_entity['adapter']['entity_collection'] ?? '' );
+			foreach ( is_array( $prepared_entity['manifest']['product_grids'] ?? null ) ? $prepared_entity['manifest']['product_grids'] : array() as $grid ) {
+				foreach ( is_array( $grid['items'] ?? null ) ? $grid['items'] : array() as $item ) {
+					$listings[ sanitize_title( (string) ( $item['product'] ?? '' ) ) ][ (string) ( $grid['source_path'] ?? '' ) ] = true;
+				}
+			}
 			$products   = is_array( $prepared_entity['manifest'][ $collection ] ?? null ) ? $prepared_entity['manifest'][ $collection ] : array();
 			foreach ( $products as $product ) {
 				if ( ! is_array( $product ) ) {
@@ -538,6 +544,7 @@ final class Static_Site_Importer_Prepared_Plan_Application {
 				$photo_sets[]  = array(
 					'sources' => $image_sources,
 					'route'   => (string) ( $product['source_route'] ?? '' ),
+					'product' => sanitize_title( (string) ( $product['slug'] ?? '' ) ),
 				);
 			}
 		}
@@ -603,21 +610,24 @@ final class Static_Site_Importer_Prepared_Plan_Application {
 				$resolved_images[ $source ] = $image;
 			}
 		}
-		return self::with_photo_renditions( $resolved_images, $photo_sets, $plan['assets'] ?? array(), $root, $resolve );
+		return self::with_photo_renditions( $resolved_images, $photo_sets, $listings, $plan['assets'] ?? array(), $root, $resolve );
 	}
 
 	/**
 	 * Give each product photo the largest file its pages show of it, and the
-	 * other sizes. Product data often names a small file made for sharing.
+	 * other sizes. Product data often names a small file made for sharing. A
+	 * listing can show the photo cut to the shape of its cards, in files that
+	 * its product page does not show.
 	 *
 	 * @param array<string,array{bytes:string,mime_type:string,target_path:string,theme_dir:string,record:array|null,renditions?:array<string,string>}> $images Resolved images by manifest source.
-	 * @param list<array{sources:list<string>,route:string}> $sets Manifest sources and page of each product.
+	 * @param list<array{sources:list<string>,route:string,product:string}> $sets Manifest sources, page and slug of each product.
+	 * @param array<string,array<string,true>>  $listings Pages whose product grids show a product, by product slug.
 	 * @param array<mixed>                      $assets Plan assets.
 	 * @param string                            $root   Artifact directory of the site root.
 	 * @param callable                          $resolve Target path => resolved image or null.
 	 * @return array<string,array{bytes:string,mime_type:string,target_path:string,theme_dir:string,record:array|null,renditions?:array<string,string>}>
 	 */
-	private static function with_photo_renditions( array $images, array $sets, array $assets, string $root, callable $resolve ): array {
+	private static function with_photo_renditions( array $images, array $sets, array $listings, array $assets, string $root, callable $resolve ): array {
 		$pages = array();
 		$shown = array();
 		foreach ( $assets as $asset ) {
@@ -632,6 +642,7 @@ final class Static_Site_Importer_Prepared_Plan_Application {
 		require_once __DIR__ . '/class-static-site-importer-photo-renditions.php';
 		require_once __DIR__ . '/class-static-site-importer-source-route.php';
 		$photos = $images;
+		$looks  = array();
 		$routes = array();
 		foreach ( array_keys( $shown ) as $page ) {
 			$path = '' !== $root && str_starts_with( $page, $root . '/' ) ? substr( $page, strlen( $root ) ) : $page;
@@ -649,8 +660,20 @@ final class Static_Site_Importer_Prepared_Plan_Application {
 				}
 			}
 			$candidates = array_values( array_filter( array_map( $resolve, array_keys( $targets ) ) ) );
+			$listed     = array();
+			foreach ( array_keys( $listings[ $set['product'] ] ?? array() ) as $page ) {
+				foreach ( $sources ? array_keys( $shown[ $page ] ?? array() ) : array() as $target_path ) {
+					if ( ! array_key_exists( $target_path, $looks ) ) {
+						$looks[ $target_path ] = Static_Site_Importer_Photo_Renditions::look( $resolve( $target_path )['bytes'] ?? '' );
+					}
+					$listed[ $target_path ] = $looks[ $target_path ];
+				}
+			}
 			foreach ( $sources as $source ) {
 				$photo = Static_Site_Importer_Photo_Renditions::largest( $images[ $source ], $candidates );
+				foreach ( Static_Site_Importer_Photo_Renditions::crops( $photo['bytes'], array_filter( $listed ) ) as $target_path ) {
+					$photo['renditions'][ $target_path ] = (string) ( $resolve( $target_path )['bytes'] ?? '' );
+				}
 				// Another product may name the same file without a page that shows it.
 				if ( $photo !== $images[ $source ] ) {
 					$photos[ $source ] = $photo;

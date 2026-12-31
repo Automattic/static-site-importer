@@ -3,7 +3,8 @@
  * The sizes a page shows one photo in are sizes of one attachment.
  *
  * WordPress lists every size of the attachment's own ratio in `srcset`, so a
- * visitor gets the source's own file where it has the size the page needs. The
+ * visitor gets the source's own file where it has the size the page needs. A
+ * file cut to another shape is a size of that shape. The
  * page's sharing image does not replace the photo its product has.
  *
  * Run: php tests/smoke-photo-renditions.php
@@ -117,8 +118,9 @@ $result = Static_Site_Importer_Media_Library_Materializer::plan_image_attachment
 );
 $assert( 7 === $result['id'], 'The photo is one attachment.', $result );
 $sizes = $GLOBALS['metadata'][7]['sizes'];
-$assert( array( 300, 480 ) === array_column( $sizes, 'width' ), 'The attachment keeps its own sizes and gains the source size; a crop and the original are no extra size.', $sizes );
-$added = end( $sizes );
+$assert( array( 300, 480, 320 ) === array_column( $sizes, 'width' ), 'The attachment keeps its own sizes and gains the source sizes; the original is no extra size.', $sizes );
+$assert( array( 'square.png', 320, 320 ) === array( $sizes['ssi-source-320x320']['file'] ?? '', $sizes['ssi-source-320x320']['width'] ?? 0, $sizes['ssi-source-320x320']['height'] ?? 0 ), 'A file cut to another shape is named after both its sides.', $sizes );
+$added = $sizes['ssi-source-480'];
 $assert( 'phone.png' === $added['file'] && 320 === $added['height'] && file_get_contents( $uploads . '/phone.png' ) === $phone, 'The size is the source file itself.', $added );
 $assert( array() === glob( sys_get_temp_dir() . '/ssi-media-*/shop/assets/*' ), 'Staged files are removed.' );
 
