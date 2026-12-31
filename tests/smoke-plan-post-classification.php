@@ -76,7 +76,7 @@ $plan     = $compiler->compile(
  */
 $materialize = static function ( array $plan, string $slug, array &$collect ): array {
 	$result = Static_Site_Importer_Site_Plan_Persistence::materialize( $plan, array( 'slug' => $slug ) );
-	$pages  = $result['completed']['pages'] ?? $result['pages'] ?? array();
+	$pages  = $result['completed']['pages'] ?? array();
 	foreach ( $pages as $path => $id ) {
 		$id = (int) $id;
 		if ( $id > 0 ) {
@@ -94,7 +94,7 @@ try {
 	$assert( isset( $result['status'] ) && 'completed' === $result['status'], 'materialization-completes', (string) ( $result['status'] ?? 'missing-status' ) );
 
 	if ( isset( $result['status'] ) && 'completed' === $result['status'] ) {
-		$pages    = $result['pages'] ?? $result['completed']['pages'] ?? array();
+		$pages    = $result['completed']['pages'] ?? array();
 		$page_id  = (int) ( $pages['index.html'] ?? 0 );
 		$post_id  = (int) ( $pages['blog/hello.html'] ?? 0 );
 		$dated_id = (int) ( $pages['2024/03/dated-post.html'] ?? 0 );
@@ -134,7 +134,7 @@ try {
 		$reet_result = $materialize( $plan, $slug, $prior );
 		$reet_status = isset( $reet_result['status'] ) ? $reet_result['status'] : '';
 		$assert( 'completed' === $reet_status, 're-import-completes', (string) ( $reet_result['status'] ?? 'missing-status' ) );
-		$reet_pages = $reet_result['pages'] ?? $reet_result['completed']['pages'] ?? array();
+		$reet_pages = $reet_result['completed']['pages'] ?? array();
 		$reet_post_id = (int) ( $reet_pages['blog/hello.html'] ?? 0 );
 		$reet_notes_id = (int) ( $reet_pages['notes/essay.html'] ?? 0 );
 		$assert( $reet_post_id === $post_id, 're-import-reuses-existing-post-id' );
