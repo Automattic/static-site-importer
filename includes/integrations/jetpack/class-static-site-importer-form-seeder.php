@@ -1272,8 +1272,12 @@ class Static_Site_Importer_Form_Seeder {
 			if ( 'jetpack/options' !== ( $inner['name'] ?? '' ) || count( $inner['innerBlocks'] ?? array() ) !== count( $members ) ) {
 				continue;
 			}
+			$boxes = null === $row ? array() : self::option_box_classes( $state->form, $row, $members );
 			if ( null !== $row ) {
 				$inner['attrs']['className'] = Static_Site_Importer_Form_Presentation::layout_node_class( $state->scope, $row );
+				foreach ( $boxes as $class ) {
+					$inner['attrs']['className'] .= ' ' . Static_Site_Importer_Provider_Form_Runtime_V1::OPTION_BOX_MARKER . $class;
+				}
 			}
 			foreach ( $inner['innerBlocks'] as $position => &$option ) {
 				$option['attrs']['className'] = Static_Site_Importer_Form_Presentation_Descriptor::presentation_node_class( $state->scope, $members[ $position ], 'option' );
@@ -1287,11 +1291,47 @@ class Static_Site_Importer_Form_Seeder {
 			$state->radio_option_groups[] = array(
 				'controls'     => $members,
 				'row'          => $row,
+				'boxed'        => array() !== $boxes,
 				'fieldset'     => $fieldset,
 				'fieldset_box' => null === $fieldset ? array() : self::radio_fieldset_box( $state->form, $fieldset ),
 			);
 		}
 		unset( $inner );
+	}
+
+	/**
+	 * Source classes of the element that holds each choice's label in a grid.
+	 *
+	 * The provider option stands for the label. A source can hold every label in
+	 * an element of its own that is the grid's item and cuts off what the label
+	 * draws; the runtime gives the option that element back, and the source
+	 * stylesheet styles it. In a flex row the option takes the item's own size.
+	 *
+	 * @param array<string,mixed> $form    Producer form.
+	 * @param string              $row     Layout node of the row that holds the choices.
+	 * @param array<int,int>      $members Source control indexes, in option order.
+	 * @return list<string> No classes when the choices have no such element, or not one alike.
+	 */
+	private static function option_box_classes( array $form, string $row, array $members ): array {
+		$nodes = array_column( $form['layout_graph']['nodes'] ?? array(), null, 'id' );
+		if ( 'grid' !== ( $nodes[ $row ]['layout']['display'] ?? null ) ) {
+			return array();
+		}
+		$found = array();
+		foreach ( $members as $index ) {
+			$label = $nodes[ $nodes[ 'control-' . $index ]['parent'] ?? '' ] ?? array();
+			$box   = $nodes[ $label['parent'] ?? '' ] ?? array();
+			if ( 'label' !== ( $label['source']['tag'] ?? null ) || ( $box['parent'] ?? null ) !== $row || 1 !== ( $box['in_flow_children'] ?? null ) ) {
+				return array();
+			}
+			$classes = array_filter(
+				$box['source']['classes'] ?? array(),
+				static fn( mixed $name ): bool => is_string( $name ) && ! str_starts_with( $name, 'blocks-engine-' ) && 1 === preg_match( '/^[A-Za-z_][A-Za-z0-9_-]{0,79}$/D', $name )
+			);
+			sort( $classes );
+			$found[ implode( ' ', $classes ) ] = $classes;
+		}
+		return 1 === count( $found ) ? current( $found ) : array();
 	}
 
 	/**
@@ -1444,6 +1484,7 @@ class Static_Site_Importer_Form_Seeder {
 			'control_containers' => array(),
 		);
 		$rows    = array();
+		$boxed   = array_flip( array_merge( array(), ...array_column( array_filter( $state->radio_option_groups, static fn( array $group ): bool => $group['boxed'] ), 'controls' ) ) );
 		$proxied = self::proxied_options( $state );
 		$graph   = self::with_option_boxes( $state->form['presentation_graph'] ?? array(), array_merge( array(), ...array_column( $state->radio_option_groups, 'controls' ) ), $state->form['layout_graph'] ?? array() );
 		$graph   = Static_Site_Importer_Form_Readable_Substitution::choice_proxy_presentation( $graph, $proxied );
@@ -1606,8 +1647,9 @@ class Static_Site_Importer_Form_Seeder {
 				} elseif ( $is_proxied && ! isset( $checked[ $index ] ) ) {
 					$states[ $option . ' > input:checked' ] = array( 'background' => 'currentcolor' );
 				} elseif ( Static_Site_Importer_Form_Readable_Substitution::paints_a_frame( $row['label']['styles'] ?? array() ) && self::hides_choice_input( $row['control']['styles'] ?? array() ) ) {
-					$states[ $option . ':has(> input:checked)' ]       = array( 'box-shadow' => 'inset 0 0 0 2px currentcolor' );
-					$states[ $option . ':has(> input:focus-visible)' ] = array( 'outline' => '2px solid currentcolor' );
+					$states[ $option . ':has(> input:checked)' ] = array( 'box-shadow' => 'inset 0 0 0 2px currentcolor' );
+					// A box around the option can cut off a ring drawn outside of it.
+					$states[ $option . ':has(> input:focus-visible)' ] = array( 'outline' => '2px solid currentcolor' ) + ( isset( $boxed[ $index ] ) ? array( 'outline-offset' => '-2px' ) : array() );
 				}
 				if ( $pictured && false === ( $state->form['controls'][ $index ]['choice_text_visible'] ?? null ) ) {
 					// The source shows the picture alone. The text stays the option's name.

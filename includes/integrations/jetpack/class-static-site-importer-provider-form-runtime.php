@@ -29,6 +29,9 @@ final class Static_Site_Importer_Provider_Form_Runtime_V1 {
 	/** Marks a control, or the label of a choice, that the source disables. */
 	public const DISABLED_CLASS = 'ssi-disabled-control';
 
+	/** Prefix of a source class of the element around each choice of a group. */
+	public const OPTION_BOX_MARKER = 'ssi-option-box--';
+
 	/** Marks a source group framing one provider control and its decoration. */
 	public const CONTROL_FRAME_CLASS = Static_Site_Importer_Form_Fallback_Contract::CONTROL_FRAME_CLASS;
 
@@ -644,8 +647,37 @@ final class Static_Site_Importer_Provider_Form_Runtime_V1 {
 		) ?? $html;
 	}
 
+	/**
+	 * Put each choice of a group back into the source element that held it.
+	 *
+	 * Its classes travel on the option list as `ssi-option-box--` markers, once
+	 * for all choices. They name the new element, so the source stylesheet
+	 * styles it, such as cutting off what the choice draws beyond it.
+	 */
+	private static function with_option_boxes( string $html ): string {
+		$marker = '/^' . self::OPTION_BOX_MARKER . '([A-Za-z_][A-Za-z0-9_-]{0,79})$/D';
+		if ( ! preg_match( '/<div\b[^>]*\bclass=("|\')([^"\']*\b' . self::OPTION_BOX_MARKER . '[^"\']*)\1[^>]*>/i', $html, $list, PREG_OFFSET_CAPTURE ) ) {
+			return $html;
+		}
+		$start  = $list[0][1];
+		$end    = self::element_end( $html, $start );
+		$tokens = preg_split( '/\s+/', trim( $list[2][0] ) );
+		if ( null === $end || false === $tokens ) {
+			return $html;
+		}
+		$classes = array();
+		foreach ( preg_grep( $marker, $tokens ) as $token ) {
+			$classes[] = substr( $token, strlen( self::OPTION_BOX_MARKER ) );
+		}
+		$open    = str_replace( $list[2][0], implode( ' ', preg_grep( $marker, $tokens, PREG_GREP_INVERT ) ), $list[0][0] );
+		$choices = substr( $html, $start + strlen( $list[0][0] ), $end - $start - strlen( $list[0][0] ) );
+		$boxed   = preg_replace( '/<label\b[^>]*>.*?<\/label>/is', '<div class="' . implode( ' ', $classes ) . '">$0</div>', $choices );
+		return is_string( $boxed ) ? substr( $html, 0, $start ) . $open . $boxed . substr( $html, $end ) : $html;
+	}
+
 	/** Apply field help, choice label, phone destination and native sizing hooks. */
 	public static function project_wrapper_classes( string $html ): string {
+		$html = self::with_option_boxes( $html );
 		// A telephone field without the country selector renders as a plain tel
 		// input ($is_plain_tel). It has no shell, carrier, or prefix box for those
 		// hooks to style.
