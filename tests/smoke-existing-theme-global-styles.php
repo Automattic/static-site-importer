@@ -64,7 +64,7 @@ $input = array(
 		'files' => array(
 			array( 'path' => 'index.html', 'content' => $html( $slug ) ),
 			array( 'path' => $slug . '.html', 'content' => $html( 'Second ' . $slug ) ),
-			array( 'path' => 'style.css', 'content' => 'body{color:#123456}h1{color:#234567}@media(min-width:700px){h1{color:#345678}}@supports(display:grid){header{display:grid}}@container(min-width:300px){footer{color:red}}main{background-image:url(pixel.png)}' ),
+			array( 'path' => 'style.css', 'content' => 'body{color:#123456}h1{color:#234567}@media(min-width:700px){h1{color:#345678}}@supports(display:grid){h1{letter-spacing:1px}}@container(min-width:300px){h1{word-spacing:1px}}main{background-image:url(pixel.png)}' ),
 			array( 'path' => 'pixel.png', 'content_base64' => 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Wl6ZQAAAABJRU5ErkJggg==' ),
 		),
 	),
