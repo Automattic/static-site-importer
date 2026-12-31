@@ -264,7 +264,10 @@ final class Static_Site_Importer_Theme_Bootstrap_Files {
 	private static function owner( array $tokens, int $start ): string {
 		$name = $tokens[ $start + 2 ] ?? null;
 		if ( null === $name || ! $name->is( T_STRING ) ) {
-			for ( $index = $start - 1; $index >= 0 && ! $tokens[ $index ]->is( array( ';', '}' ) ); --$index ) {
+			for ( $index = $start - 1; $index >= 0; --$index ) {
+				if ( $tokens[ $index ]->is( array( ';', '}' ) ) ) {
+					break;
+				}
 				if ( $tokens[ $index ]->is( array( T_CONSTANT_ENCAPSED_STRING, T_VARIABLE ) ) ) {
 					$name = $tokens[ $index ];
 					break;
