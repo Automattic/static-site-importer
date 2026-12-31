@@ -29,7 +29,7 @@ export const DEVICES = [
 ];
 
 // In a blank page: the captured page's controls in document order, each with
-// its key, label and what its panel holds. The attributes are those of the
+// its key, label, what its panel holds and which choices it offers. The attributes are those of the
 // capture vocabulary (Blocks Engine's CaptureEvidence DIALOG_* and
 // DISCLOSURE_LABEL). A panel that differs once open is recorded on its trigger.
 function readControls({ html, media }) {
@@ -48,17 +48,26 @@ function readControls({ html, media }) {
     try { opened = JSON.parse(trigger.getAttribute(attribute('dialog-panel-state')))?.html; } catch { /* the panel itself is the evidence */ }
     const panel = opened ? parse(opened).body : [...captured.querySelectorAll(`[${attribute('dialog-panel')}]`)].find((el) => el.getAttribute(attribute('dialog-panel')) === key);
     const label = trigger.getAttribute(attribute('disclosure-label')) || trigger.getAttribute('aria-label') || trigger.textContent;
-    return { key, label: label.replace(/\s+/g, ' ').trim(), texts: panel ? contents(panel).slice(0, 40) : [] };
+    // What the panel lets a visitor choose from, apart from a title or an apply button around it.
+    const choices = [...panel?.querySelectorAll('option,[role="option"],[role="menuitemradio"],[role="radio"],input[type="radio"]') ?? []].map((el) => (el.getAttribute('aria-label') || el.closest('label')?.textContent || el.textContent).replace(/\s+/g, '').toLowerCase()).filter(Boolean);
+    return { key, label: label.replace(/\s+/g, ' ').trim(), texts: panel ? contents(panel).slice(0, 40) : [], choices };
   });
 }
 
 // In the captured page: for each key, which of the controls that carry it a
-// visitor sees at this width. A source that repeats an id repeats the key.
+// visitor sees at this width: its names and place, or null. A source that
+// repeats an id repeats the key.
 function visibleControls() {
   const name = 'data-blocks-engine-capture-dialog-trigger', seen = {};
   for (const el of document.querySelectorAll(`[${name}]`)) {
-    const { width, height, left, right } = el.getBoundingClientRect();
-    (seen[el.getAttribute(name)] ??= []).push(el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }) && width > 0 && height > 0 && right > 0 && left < innerWidth);
+    const { width, height, left, right, top } = el.getBoundingClientRect(), [cx, cy] = [left + width / 2, top + height / 2];
+    const shown = el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }) && width > 0 && height > 0 && right > 0 && left < innerWidth;
+    (seen[el.getAttribute(name)] ??= []).push(!shown ? null : {
+      names: [el.getAttribute('aria-label'), el.textContent, el.getAttribute('title')].filter((text) => text?.trim()),
+      rect: { x: left, y: top + scrollY, width, height },
+      // A small control on a picture, such as a magnifier.
+      picture: [...document.images].some((img) => { const box = img.getBoundingClientRect(); return box.width * box.height > 4 * width * height && cx > box.x && cx < box.right && cy > box.y && cy < box.bottom; }),
+    });
   }
   return seen;
 }
@@ -191,11 +200,39 @@ async function openPopup(page, index, { texts }, touch) {
   return opened || (state.expanded && !rest.expanded) ? { reason: 'opens_invisibly', ...how, ...(opened ? { panel: state.panels.at(-1) } : {}) } : { reason: 'opens_nothing', ...how };
 }
 
+// A captured control the import shows under no name of its own may have a
+// stand-in there: a native select for a drawn list of choices, or the picture
+// itself for a magnifier on it. That one opens the popup when a press shows
+// what the captured panel holds, or when the select offers every choice, whose
+// list the browser draws. One that shows none of it may stand for something
+// else, so it proves nothing. Returns whether it was closed again, or null.
+async function openStandIn(page, mark, index, { place, texts, choices }, touch) {
+  await page.evaluate(() => document.querySelectorAll('[data-loop-state]').forEach((el) => el.removeAttribute('data-loop-state')));
+  // A shop fades its gallery in after the page has loaded.
+  let kind = await page.evaluate(mark, place);
+  for (const deadline = Date.now() + SETTLE_MS; kind === null && Date.now() < deadline; kind = await page.evaluate(mark, place)) await page.waitForTimeout(100);
+  if (kind === null) return null;
+  if (kind === 'choices') {
+    return await page.evaluate((wanted) => {
+      const select = document.querySelector('[data-loop-state="chosen"]');
+      const offered = [...select.options].filter((option) => !option.disabled).map((option) => option.text.replace(/\s+/g, '').toLowerCase());
+      return !select.disabled && getComputedStyle(select).pointerEvents !== 'none' && wanted.length > 1 && wanted.every((text) => offered.includes(text));
+    }, choices.length ? choices : texts) ? { closed: true } : null;
+  }
+  await page.evaluate((at) => {
+    document.querySelectorAll(`[data-loop-popup="${at}"]`).forEach((el) => el.removeAttribute('data-loop-popup'));
+    document.querySelector('[data-loop-state="chosen"]').setAttribute('data-loop-popup', at);
+  }, index);
+  const result = await openPopup(page, index, { texts }, touch);
+  return result.reason ? null : result;
+}
+
 // One finding per route, width and reason (a popup that opens nothing and one
 // that opens unseen are different defects), and one unmeasured finding per
 // route and width whose page or control could not be tried. `coverage` lists
-// what was clicked and the captured controls the import does not show: those
-// are not judged, because an import may replace a control with its own.
+// what was clicked and the captured controls that neither the import nor a
+// stand-in for them opened (openStandIn): those are not judged, because an
+// import may replace a control with its own.
 export async function capturedPopupsFindings({ wpUrl, captureRoot, routes, importedRoutes = new Map(), inScope = () => true }) {
   const website = path.resolve(captureRoot, 'website');
   const findings = [], coverage = { clicked: 0, not_shown: [], over_limit: [] };
@@ -206,6 +243,8 @@ export async function capturedPopupsFindings({ wpUrl, captureRoot, routes, impor
     if (html.includes('data-blocks-engine-capture-dialog-trigger=')) documents.set(route, html);
   }
   if (!documents.size) return { findings, coverage, measured: true };
+  // Imported here: that module reads DEVICES of this one as it loads.
+  const { markImportedControl } = await import('./exact-match.mjs');
   const browser = await chromium.launch();
   try {
     const blank = await browser.newPage();
@@ -230,20 +269,26 @@ export async function capturedPopupsFindings({ wpUrl, captureRoot, routes, impor
         try {
           await sourcePage.goto(CAPTURE_ORIGIN + sourceRoute, { waitUntil: 'load', timeout: NAVIGATION_TIMEOUT_MS });
           const seen = await sourcePage.evaluate(visibleControls);
-          const shown = controls.filter(({ key }) => seen[key]?.shift());
+          const shown = controls.flatMap((control) => { const place = seen[control.key]?.shift(); return place ? [{ ...control, place }] : []; });
           if (shown.length) await load();
           for (const control of new Set(controls.map(identity))) tried.set(control, (tried.get(control) ?? 0) + 1);
           for (const [index, control] of shown.entries()) {
             const { label } = control;
             if (index >= CLICKS_PER_PAGE) { coverage.over_limit.push({ route, width, count: shown.length - index }); break; }
             if (!control.texts.length) { unjudged.push({ label, reason: 'no_panel_content' }); continue; }
-            let result, block;
+            let result = null, block;
             // A failure counts when it repeats on a fresh page: the first click
             // can come before the page's scripts are ready.
             for (let attempt = 0; attempt < 2; attempt++) {
               let found;
               ({ found, block } = (await page.evaluate(markControls, shown))[index]);
-              if (!found) { result = null; break; }
+              if (!found) {
+                result = null;
+                const standIn = await openStandIn(page, markImportedControl, index, control, options.hasTouch).catch(() => null);
+                if (!standIn?.closed) await load();
+                if (standIn) { result = standIn; break; }
+                continue;
+              }
               try { result = await openPopup(page, index, control, options.hasTouch); } catch (error) { result = { reason: 'click_failed', error: error.message.split('\n')[0] }; }
               if (result.reason || !result.closed) await load();
               if (!result.reason) break;
