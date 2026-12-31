@@ -131,7 +131,7 @@ Some measurements count for `solved` only. They never appear in `findings`, so t
 
 When only changed routes are evaluated, the other routes keep their `solved` entries from the earlier evaluation. A check of the whole site that was not run again is listed as unmeasured.
 
-The `solved_candidate` status of a [test fixture](fixture-matrix.md#solved-fixture-corpus-and-promotion) is a separate result: a fixture has no source site to compare with. The `solved` field in the loop's own pass records (`score.mjs`) is older and only means that a pass has no blockers, which is what `accepted` says here.
+The `solved_candidate` status of a [test fixture](fixture-matrix.md#solved-fixtures-and-promotion) is a separate result: a fixture has no source site to compare with. The `solved` field in the loop's own pass records (`score.mjs`) is older and only means that a pass has no blockers, which is what `accepted` says here.
 
 ## 4. Find the owning repository
 
