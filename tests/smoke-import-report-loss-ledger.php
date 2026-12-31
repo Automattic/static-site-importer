@@ -257,7 +257,7 @@ $intake_row = array(
 	'reason_code' => 'non_static_extension',
 	'message'     => 'Skipped website/assets/style.php: only static content can be imported, so references to it are unresolved.',
 );
-// The other intake decisions: a dropped non-entry page and an oversize archive entry.
+// Other intake decisions, including evidence omitted without losing a page.
 $more_intake_rows = array(
 	array(
 		'code'        => 'static_site_importer_non_static_page_dropped',
@@ -279,6 +279,14 @@ $more_intake_rows = array(
 		'reason_code' => 'entry_uncompressed_bytes_exceeded',
 		'metrics'     => array( 'uncompressed_bytes' => 30000000 ),
 		'message'     => 'Skipped website/assets/clip.mp4: the archive entry exceeds the entry_uncompressed_bytes limit, so references to it are unresolved.',
+	),
+	array(
+		'code'     => 'static_site_importer_capture_report_skipped',
+		'severity' => 'warning',
+		'stage'    => 'bundle_intake',
+		'path'     => 'interaction-states.json',
+		'metrics'  => array( 'bytes' => 33554433, 'max_bytes' => 33554432 ),
+		'message'  => 'Skipped the declared capture report interaction-states.json (33554433 bytes): it exceeds the 32 MiB report limit (33554432 bytes).',
 	),
 	array(
 		'code'        => 'static_site_importer_svg_active_content_removed',
@@ -417,6 +425,7 @@ $expected = array(
 	'static_site_importer_svg_active_content_removed' => array( 'degraded_unit', 'file', 'static-site-importer', 'website/assets/logo.svg' ),
 	'static_site_importer_script_content_dropped'     => array( 'degraded_unit', 'block', 'static-site-importer', 'website/work.html' ),
 	'static_site_importer_archive_entry_skipped'     => array( 'omitted_unit', 'file', 'static-site-importer', 'website/assets/clip.mp4' ),
+	'static_site_importer_capture_report_skipped'     => array( 'omitted_unit', 'report', 'static-site-importer', 'interaction-states.json' ),
 	'static_site_importer_url_route_omitted'         => array( 'omitted_unit', 'route', 'static-site-importer', 'https://example.com/gone/' ),
 	'font_face_unavailable'                          => array( 'omitted_unit', 'asset', 'static-site-importer', 'https://fonts.example.test/inter.woff2' ),
 	'font_producer_source_unavailable'               => array( 'omitted_unit', 'asset', 'static-site-importer', 'website/assets/style.css' ),
@@ -630,12 +639,12 @@ $assert( array( 'bytes' => 70000, 'limit_bytes' => 65536 ) === ( $compact['runti
 $assert( '/manifest.json' === ( $compact['wordpress_site_plan_omitted_link_declaration']['value'] ?? '' ), 'compact-row-keeps-value' );
 $assert( 1 === ( $summary['omitted_page_count'] ?? null ), 'compact-omitted-page-count' );
 $assert( 1 === ( $summary['affected_page_count'] ?? null ) && 37 === ( $summary['unattributed_loss_count'] ?? null ), 'composed-report-counts-omitted-page-and-unattributed-losses' );
-$assert( 39 === ( $summary['loss_count'] ?? null ), 'compact-loss-count', wp_json_encode_fallback( $summary['loss_counts'] ?? null ) );
+$assert( 40 === ( $summary['loss_count'] ?? null ), 'compact-loss-count', wp_json_encode_fallback( $summary['loss_counts'] ?? null ) );
 $assert(
 	array(
 		'page_compile_omitted'         => 1,
 		'degraded_unit'                => 15,
-		'omitted_unit'                 => 23,
+		'omitted_unit'                 => 24,
 		'unsupported_loss'             => 0,
 		'importer_materialization_bug' => 0,
 	) === ( $summary['loss_counts'] ?? null ),

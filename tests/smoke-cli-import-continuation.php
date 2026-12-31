@@ -595,8 +595,7 @@ $assert(
 $undeclared_report = Static_Site_Importer_Request_Bundle::files( $report_dir );
 $assert( is_wp_error( $undeclared_report ) && 'static_site_importer_cli_request_bundle_file_too_large' === $undeclared_report->get_error_code(), 'request-bundle-still-budgets-an-undeclared-json-file-as-page-source' );
 
-// Growth past the report budget is still refused, under its own error code and
-// with a message that names the report the way the media budget names its limit.
+// An oversized optional report does not spend any of the aggregate budget.
 $over_report_dir = sys_get_temp_dir() . '/ssi-request-bundle-report-budget-' . bin2hex( random_bytes( 6 ) );
 mkdir( $over_report_dir );
 $over_report_dir = realpath( $over_report_dir );
@@ -604,14 +603,13 @@ file_put_contents( $over_report_dir . '/index.html', '<main>Report budget</main>
 $over_report_handle = fopen( $over_report_dir . '/asset-evidence.json', 'w' );
 ftruncate( $over_report_handle, 33554433 );
 fclose( $over_report_handle );
-$over_report = Static_Site_Importer_Request_Bundle::files( $over_report_dir, array( 'asset-evidence.json' ) );
-$assert( is_wp_error( $over_report ) && 'static_site_importer_cli_request_bundle_report_file_too_large' === $over_report->get_error_code(), 'request-bundle-refuses-a-declared-report-past-the-report-budget-under-its-own-code' );
-$assert( str_contains( $over_report->get_error_message(), 'asset-evidence.json' ) && str_contains( $over_report->get_error_message(), '32 MiB' ), 'request-bundle-report-rejection-message-names-the-report-and-its-limit' );
-
-// Aggregate refusals name the full total and budget, not a per-file remainder.
 $report_aggregate_handle = fopen( $over_report_dir . '/diagnostics.json', 'w' );
 ftruncate( $report_aggregate_handle, 33554432 );
 fclose( $report_aggregate_handle );
+$over_report = Static_Site_Importer_Request_Bundle::files( $over_report_dir, array( 'asset-evidence.json', 'diagnostics.json' ) );
+$assert( is_array( $over_report ) && array( 'diagnostics.json', 'index.html' ) === array_column( $over_report['files'], 'path' ), 'request-bundle-keeps-source-after-skipping-an-oversized-optional-report' );
+
+// Aggregate refusals name the full total and budget, not a per-file remainder.
 $report_aggregate_handle = fopen( $over_report_dir . '/asset-evidence.json', 'w' );
 ftruncate( $report_aggregate_handle, 33554432 );
 fclose( $report_aggregate_handle );
