@@ -19,7 +19,8 @@ const OPENED_MS = 700;
 // Rows of an opened menu whose distance differs by more look different.
 const ROW_TOLERANCE_PX = 4;
 
-const norm = (name) => name.replace(/\s+/g, '').toLowerCase();
+// WordPress writes the sign of an accordion as text into its button.
+const norm = (name) => name.replace(/\s+/g, '').toLowerCase().replace(/(.)[+−–×▾▼›→↓]+$/u, '$1');
 
 // In the page: let the clock run from the given date. Playwright's own clock
 // also hides the page's navigation timing, which WordPress reads before its
@@ -69,6 +70,21 @@ export function judge(original, reaction) {
   return { state: 'works', ...(Math.abs(rows[0] - rows[1]) > ROW_TOLERANCE_PX ? { rows } : {}) };
 }
 
+// The texts that came with a press. A menu's links often stand in the footer
+// too, so a text also counts when it shows more often than before.
+function appeared(before, after) {
+  const left = Map.groupBy(before, ({ text }) => text);
+  return after.filter(({ text, y }) => {
+    const same = left.get(text);
+    if (!same?.length) return true;
+    if (after.filter((other) => other.text === text).length <= before.filter((other) => other.text === text).length) return false;
+    const at = same.findIndex((other) => other.y === y);
+    if (at < 0) return true;
+    same.splice(at, 1);
+    return false;
+  });
+}
+
 async function react(tab, page, control) {
   let result = { skipped: 'not_shown' };
   for (const patience of PATIENCE_MS) {
@@ -78,12 +94,12 @@ async function react(tab, page, control) {
       await page.context().clearCookies();
       await tab.load();
     }
-    const before = new Set((await page.evaluate(visibleTexts)).map(({ text }) => text));
+    const before = await page.evaluate(visibleTexts);
     result = await tab.press(control, patience);
     if (result.effect) {
       // A press that left the page has nothing to compare here.
       const opened = result.effect === 'navigation' ? [] : await page.waitForTimeout(OPENED_MS).then(() => page.evaluate(visibleTexts)).catch(() => []);
-      return { ...result, opened: opened.filter(({ text }) => !before.has(text)) };
+      return { ...result, opened: appeared(before, opened) };
     }
     tab.spoil();
   }
@@ -116,7 +132,7 @@ export async function scoreControls({ sourceUrl, importUrl, now = '2027-01-15T12
         if (!original.effect) continue;
         row.reacts++;
         // WordPress names its menu button itself.
-        const menu = original.opened.filter(({ link }) => link).length > 1 && ('aria-expanded' in control.aria || 'aria-controls' in control.aria || /men[uü]|nav/i.test(control.names.join(' ')));
+        const menu = original.opened.filter(({ link }) => link).length > 1;
         original.menu = menu;
         const { state, rows } = judge(original, await react(imported.tab, imported.page, (controls) => counterpart({ ...control, menu }, controls)));
         if (state === 'works') row.works++; else row.broken.push({ label: control.label.slice(0, 60), state, did: original.effect });
