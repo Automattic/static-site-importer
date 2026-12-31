@@ -41,6 +41,25 @@ final class Static_Site_Importer_Svg_Sanitizer {
 
 	private const SVG_NAMESPACE = 'http://www.w3.org/2000/svg';
 
+	private const TEXT_ATTRIBUTES = array( 'font-family', 'font-size', 'font-weight', 'font-style', 'font-stretch', 'font-variant', 'letter-spacing', 'text-anchor' );
+	private const IMAGE_BOX       = array( 'x', 'y', 'width', 'height' );
+
+	/** Element-specific additions shared by KSES and the standalone cleaner. */
+	public const DRAWING_ATTRIBUTES = array(
+		'g'        => self::TEXT_ATTRIBUTES,
+		'text'     => array( ...self::TEXT_ATTRIBUTES, 'transform', 'stroke', 'stroke-width', 'paint-order' ),
+		'tspan'    => array( ...self::TEXT_ATTRIBUTES, 'transform' ),
+		'textpath' => array( 'href', 'xlink:href', 'startoffset', 'text-anchor' ),
+		'use'      => array( 'href', 'xlink:href', ...self::IMAGE_BOX, 'transform' ),
+		'image'    => array( 'href', 'xlink:href', ...self::IMAGE_BOX, 'preserveaspectratio' ),
+	);
+
+	/** Base64 raster types, not active document formats. */
+	public const RASTER_DATA_URL = '~\\Adata:image/(?:avif|gif|jpe?g|png|webp);base64,[a-z0-9+/=]+\\z~i';
+
+	/** Origin-relative or document-relative raster paths, never a scheme or authority. */
+	public const LOCAL_RASTER_URL = '#\A/?[a-z0-9_.%+@,~-][a-z0-9_./%+@,~-]*\.(?:avif|gif|jpe?g|png|webp)(?:\?[^\x00-\x20\x7f]*)?\z#i';
+
 	/** Whether a path or MIME type names an SVG document. */
 	public static function is_svg( string $path, string $mime_type = '' ): bool {
 		$mime = strtolower( trim( explode( ';', $mime_type, 2 )[0] ) );
@@ -90,6 +109,7 @@ final class Static_Site_Importer_Svg_Sanitizer {
 	 * compiler already resolved (a theme write whose `url()` names the site's
 	 * own font or image) are checked with `$remove_remote` false: everything
 	 * that can run is still removed, only fetches of resolved URLs stay.
+	 * The narrower <image> href policy applies in both modes.
 	 *
 	 * @param string $svg           Untrusted SVG document or inline SVG fragment.
 	 * @param bool   $remove_remote Whether remote references are removed too.
@@ -264,6 +284,14 @@ final class Static_Site_Importer_Svg_Sanitizer {
 				$node->parentNode?->replaceChild( $root->ownerDocument->createTextNode( $node->data ), $node );
 			}
 		}
+		// The library has already cleaned the tree and checked the <use> graph.
+		// Resolve against surviving IDs, not IDs on nodes it stripped.
+		$ids = array();
+		foreach ( self::query_nodes( $xpath, '//*[@id]' ) as $node ) {
+			if ( $node instanceof DOMElement ) {
+				$ids[ $node->getAttribute( 'id' ) ] = true;
+			}
+		}
 		foreach ( self::query_nodes( $xpath, '//*' ) as $element ) {
 			if ( ! $element instanceof DOMElement ) {
 				continue;
@@ -277,6 +305,20 @@ final class Static_Site_Importer_Svg_Sanitizer {
 			foreach ( iterator_to_array( $element->attributes ) as $attribute ) {
 				$attribute_name = strtolower( $attribute->localName );
 				$value          = strtolower( (string) preg_replace( '/[\x00-\x20]+/', '', html_entity_decode( $attribute->value, ENT_QUOTES | ENT_HTML5, 'UTF-8' ) ) );
+				if ( 'href' === $attribute_name && in_array( $name, array( 'use', 'textpath' ), true ) ) {
+					$target = \enshrined\svgSanitize\Helper::extractIdReferenceFromHref( $attribute->value );
+					if ( null === $target || ! isset( $ids[ $target ] ) ) {
+						$removed = true;
+						if ( 'use' === $name && 'href' === $attribute->nodeName ) {
+							// Dropping only href could activate an xlink:href fallback
+							// that the library's <use> graph did not measure.
+							$element->parentNode?->removeChild( $element );
+							break;
+						}
+						$element->removeAttributeNode( $attribute );
+						continue;
+					}
+				}
 				if ( str_starts_with( $attribute_name, 'on' ) || ( in_array( $attribute_name, array( 'href', 'src', 'action', 'formaction' ), true ) && 1 === preg_match( '/^(?:javascript:|vbscript:|data:(?!image\/(?:png|jpe?g|gif|webp|avif);))/', $value ) ) ) {
 					$element->removeAttributeNode( $attribute );
 					$removed = true;
