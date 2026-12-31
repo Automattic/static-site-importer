@@ -53,7 +53,8 @@ Versioned machine-readable contracts. Schemas here are loaded by tests; do not m
 
 Measuring and improving import quality.
 
-- [The import loop](lab/import-loop.md): capture, re-import, evaluate, reduce, file, fix and confirm, by hand or automated with Homeboy.
+- [The import loop](lab/import-loop.md): capture, re-import, evaluate, reduce, file, fix and confirm, by hand.
+- [Import loop reference](lab/import-loop-reference.md): how the checks measure, how the acceptance gate decides, and the Homeboy automation.
 - [Fixture matrix](lab/fixture-matrix.md): runs the Blocks Engine corpus through the importer, and decides which fixtures are solved.
 - [Outcome corpus](lab/outcome-corpus.md): the private outcome corpus and its runtime integration.
 - [Runtime acceptance](lab/runtime-acceptance.md): the validation harness, JS block validation and every disposable-runtime acceptance runner.
