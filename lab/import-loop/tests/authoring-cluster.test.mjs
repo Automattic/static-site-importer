@@ -204,6 +204,10 @@ test('a matching page in a mixed template can corroborate a layout in another te
   assert.deepEqual(failing([rows[0], rows[2]]), ['/page-directory-0/'], 'one matching page still proves no shared layout');
   assert.deepEqual(failing(rows), []);
   assert.equal(authoringParityPasses(rows), true);
+
+  const posts = pageRows(probe, { 'page-most': Array(18).fill(directory), 'page-notes': [probe], 'page-mixed': [directory, probe, at(240, 960)] })
+    .map(row => ({ ...row, cluster: row.cluster.replace('page ×', 'post ×') }));
+  assert.deepEqual(failing(posts), ['/page-most-0/'], 'a stray match does not excuse a new post that differs from most posts');
 });
 
 test('an inline paragraph is not measured as the content column', async () => {
