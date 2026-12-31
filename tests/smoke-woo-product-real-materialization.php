@@ -259,3 +259,30 @@ foreach ( $plan['assets'] as $asset ) {
 	}
 	$assert( ! is_file( $GLOBALS['ssi_plan_root'] . '/real-gallery/' . $asset['target_path'] ), 'Replaced photo is not packaged: ' . $asset['target_path'] );
 }
+
+// The import records which captured product styles the store, so a product added
+// later keeps that design once the captured ones are gone (#4809).
+function get_queried_object_id(): int { return $GLOBALS['ssi_store_view'] ?? 0; }
+function update_meta_cache(): void {}
+function is_singular( string $type ): bool { return get_post_type( get_queried_object_id() ) === $type; }
+Static_Site_Importer_Product_Grid_Runtime::register();
+$GLOBALS['ssi_plan_options']['template'] = 'real-gallery';
+$store_identity = get_post_meta( $id, '_blocks_engine_reconciliation_identity', true );
+$assert( 1 === preg_match( '/^[a-f0-9]{64}$/', $store_identity ), 'The captured product carries its document identity.' );
+// A re-import keeps the recorded document while it still captures it, and otherwise records its first one.
+$store_option   = Static_Site_Importer_Product_Grid_Runtime::STORE_DOCUMENTS_OPTION;
+$store_records  = get_option( $store_option );
+$other_identity = get_post_meta( $other_id, '_blocks_engine_reconciliation_identity', true );
+foreach ( array( $other_identity => $other_id, str_repeat( '0', 64 ) => $id ) as $recorded => $kept ) {
+	update_option( $store_option, array( 'real-gallery' => array( 'id' => 9999, 'identity' => (string) $recorded, 'route' => '/item' ), 'another-theme' => array( 'id' => 3, 'identity' => 'x', 'route' => '/x' ) ) );
+	$reimport = array( 'theme_dir' => $GLOBALS['ssi_plan_root'] . '/real-gallery', 'page_ids' => array( $store_identity => $id, $other_identity => $other_id ) );
+	$assert( Static_Site_Importer_Woo_Plan::record_store_document( $reimport ), 'A re-import records the store document.' );
+	$assert( $kept === get_option( $store_option )['real-gallery']['id'] && 3 === get_option( $store_option )['another-theme']['id'], 'A re-import keeps the document it still captures, and the records of other themes.' );
+}
+update_option( $store_option, $store_records );
+wp_delete_post( $id, true );
+wp_delete_post( $other_id, true );
+$GLOBALS['ssi_store_view'] = wp_insert_post( array( 'post_type' => 'product', 'post_name' => 'added', 'post_title' => 'Added product', 'post_status' => 'publish', 'post_content' => '' ), true );
+$store_document = apply_filters( 'blocks_engine_document_id', $GLOBALS['ssi_store_view'] );
+$assert( $store_identity === get_post_meta( $store_document, '_blocks_engine_reconciliation_identity', true ), 'An added product keeps the imported design after the captured products are deleted.' );
+$assert( '/item/real/abc123' === apply_filters( 'blocks_engine_served_route', null, $store_document ), 'An added product keeps the menu section of the captured product.' );

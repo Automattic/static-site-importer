@@ -457,6 +457,10 @@ final class Static_Site_Importer_Site_Plan_Persistence {
 			$persisted_content = function_exists( 'get_post_field' ) ? get_post_field( 'post_content', $post ) : null;
 			self::complete_entity_bindings( $state, (string) $page['source_path'], is_string( $persisted_content ) ? $persisted_content : '', array( 'post_id' => $post ) );
 		}
+		$record_store = Static_Site_Importer_Entity_Materializer_Registry::operation( 'record_store_document' );
+		if ( null !== $record_store && ! $record_store( $state ) ) {
+			return self::failed_receipt( $state, 'store_document_record_failed' );
+		}
 		return null;
 	}
 

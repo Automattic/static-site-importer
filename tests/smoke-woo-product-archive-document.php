@@ -28,9 +28,9 @@ function get_posts( array $args ): array {
 	);
 	$ids     = array();
 	foreach ( $GLOBALS['ssi_document_posts'] as $id => $post ) {
-		$matches = $args['post_type'] === $post['type'] && $args['post_status'] === ( $post['status'] ?? 'publish' );
+		$matches = $args['post_type'] === $post['type'] && in_array( $post['status'] ?? 'publish', (array) $args['post_status'], true );
 		foreach ( $clauses as $clause ) {
-			$matches = $matches && isset( $post[ $clause['key'] ] ) && ( 'EXISTS' === $clause['compare'] || in_array( $post[ $clause['key'] ], $clause['value'], true ) );
+			$matches = $matches && '' !== ( $post[ $clause['key'] ] ?? '' ) && ( 'EXISTS' === $clause['compare'] || in_array( $post[ $clause['key'] ], $clause['value'], true ) );
 		}
 		if ( $matches ) {
 			$ids[] = $id;
@@ -48,6 +48,21 @@ function get_queried_object_id(): int {
 /** Whether the queried store view is a post of this type. */
 function is_singular( string $type ): bool {
 	return ( $GLOBALS['ssi_document_posts'][ get_queried_object_id() ]['type'] ?? '' ) === $type;
+}
+
+/** The active theme. */
+function get_template(): string {
+	return 'imported-theme';
+}
+
+/** The type of a fixture post. */
+function get_post_type( int $id ): string {
+	return $GLOBALS['ssi_document_posts'][ $id ]['type'] ?? '';
+}
+
+/** The public path of a fixture page. */
+function get_page_uri( int $id ): string {
+	return dirname( $GLOBALS['ssi_document_posts'][ $id ]['_static_site_importer_source_route'] );
 }
 
 /** Fixture metadata needs no cache. */
@@ -204,8 +219,21 @@ $post = static fn( string $type, string $route = '', bool $captured = false, str
 		'_blocks_engine_reconciliation_identity' => $captured ? str_repeat( 'a', 64 ) : '',
 	)
 );
+// Each captured post has its own identity.
+$identified      = static function ( array $posts ): array {
+	foreach ( $posts as $id => &$fields ) {
+		$fields['_blocks_engine_reconciliation_identity'] = isset( $fields['_blocks_engine_reconciliation_identity'] ) ? hash( 'sha256', (string) $id ) : '';
+	}
+	return $posts;
+};
+// The generated theme picks a view's styles by this identity.
+$served_identity = static function ( int $queried, bool $is_cart ): string {
+	$GLOBALS['ssi_queried_id']  = $queried;
+	$GLOBALS['ssi_store_pages'] = array( 'cart' => $is_cart ? $queried : 0 );
+	return (string) get_post_meta( apply_filters( 'blocks_engine_document_id', $queried ), '_blocks_engine_reconciliation_identity', true );
+};
 foreach ( array(
-	// label => posts, queried ID, expected document ID.
+	// label => posts, queried ID, post whose document is served.
 	'product-uses-its-source-page'                  => array( array( 101 => $post( 'page', 'catalog/widget/index.html', true ), 102 => $post( 'product', '/catalog/widget' ) ), 102, 101 ),
 	'source-page-may-be-a-flat-file'                => array( array( 111 => $post( 'page', 'catalog/widget.html', true ), 112 => $post( 'product', '/catalog/widget' ) ), 112, 111 ),
 	'encoded-route-names-a-decoded-source-file'     => array( array( 116 => $post( 'page', 'catalog/café/index.html', true ), 117 => $post( 'product', '/catalog/caf%C3%A9' ) ), 117, 116 ),
@@ -221,12 +249,84 @@ foreach ( array(
 	'route-prefix-names-no-page'                    => array( array( 201 => $post( 'page', 'catalog/widget-two/index.html', true ), 202 => $post( 'product', '/catalog/widget' ) ), 202, 202 ),
 	'ordinary-page-keeps-its-document'              => array( array( 211 => $post( 'page', 'catalog/widget/index.html', true ), 212 => $post( 'product', '/catalog/widget' ), 213 => $post( 'page' ) ), 213, 213 ),
 ) as $case => list( $posts, $queried, $expected ) ) {
-	$GLOBALS['ssi_document_posts'] = $posts;
-	$GLOBALS['ssi_queried_id']     = $queried;
-	$GLOBALS['ssi_store_pages']    = array( 'cart' => str_starts_with( $case, 'cart-' ) ? $queried : 0 );
-	$actual                        = apply_filters( 'blocks_engine_document_id', $queried );
-	$assert( $expected === $actual, $case, 'expected ' . $expected . ', got ' . $actual );
+	$GLOBALS['ssi_document_posts'] = $identified( $posts );
+	$assert( $GLOBALS['ssi_document_posts'][ $expected ]['_blocks_engine_reconciliation_identity'] === $served_identity( $queried, str_starts_with( $case, 'cart-' ) ), $case, 'expected the document of post ' . $expected );
 }
+
+// Deleting or unpublishing the captured product leaves the design with the
+// other products and store pages (#4809).
+$GLOBALS['ssi_store_option'] = array();
+add_filter( 'pre_option', static fn( mixed $value, string $name ): mixed => 'static_site_importer_store_documents' === $name ? $GLOBALS['ssi_store_option'] : $value, 20, 2 );
+add_filter(
+	'pre_update_option_static_site_importer_store_documents',
+	static function ( mixed $value, mixed $previous ): mixed {
+		$GLOBALS['ssi_store_option'] = $value;
+		return $previous; // Nothing left for Core to write to the database.
+	},
+	10,
+	2
+);
+$delete   = static function ( int $id ): void {
+	do_action( 'before_delete_post', $id, null );
+	unset( $GLOBALS['ssi_document_posts'][ $id ] );
+};
+$status   = static fn( string $to ): callable => static function ( int $id ) use ( $to ): void {
+	$GLOBALS['ssi_document_posts'][ $id ]['status'] = $to;
+};
+$sequence = 300;
+foreach ( array(
+	'drafted'                => array( array( $status( 'draft' ) ), 1 ),
+	'private'                => array( array( $status( 'private' ) ), 1 ),
+	'trashed'                => array( array( $status( 'trash' ) ), 1 ),
+	'deleted'                => array( array( $delete ), 1 ),
+	'trashed, then deleted'  => array( array( $status( 'trash' ), $delete ), 1 ),
+	'one of several drafted' => array( array( $status( 'draft' ) ), 2 ),
+	'one of several deleted' => array( array( $delete ), 2 ),
+) as $case => list( $steps, $products ) ) {
+	foreach ( array( 'recorded at import', 'imported before the record' ) as $import ) {
+		$first    = $sequence + 1;
+		$new      = $sequence + 8;
+		$cart     = $sequence + 9;
+		$posts    = array( $first => $post( 'product', '/shop/widget', true ) ) + ( 2 === $products ? array( $first + 1 => $post( 'product', '/shop/other', true ) ) : array() );
+		$sequence += 10;
+
+		$GLOBALS['ssi_document_posts'] = $identified( $posts + array( $new => $post( 'product' ), $cart => $post( 'page' ) ) );
+		$identity                      = $GLOBALS['ssi_document_posts'][ $first ]['_blocks_engine_reconciliation_identity'];
+		$GLOBALS['ssi_store_option']   = 'recorded at import' === $import ? array( get_template() => array( 'id' => $first, 'identity' => $identity, 'route' => '/shop/widget' ) ) : array();
+		foreach ( $steps as $step ) {
+			$step( $first );
+		}
+		foreach ( array( 'product' => $new, 'cart' => $cart ) as $view => $queried ) {
+			$label = "captured product $case ($import): $view";
+			$assert( $identity === $served_identity( $queried, 'cart' === $view ), $label . ' keeps the design' );
+			$assert( '/shop/widget' === apply_filters( 'blocks_engine_served_route', null, apply_filters( 'blocks_engine_document_id', $queried ) ), $label . ' keeps the current menu section' );
+		}
+		$assert( '' === get_post_meta( $new, '_blocks_engine_reconciliation_identity', true ), "captured product $case ($import): the added product is not taken for a captured document" );
+		// The theme marks a link current when its address is the document's; a deleted post has none.
+		$linked = null;
+		$ask    = static function ( string $content ) use ( &$linked, $new ): string {
+			$GLOBALS['ssi_queried_id'] = $new;
+			$linked                    = apply_filters( 'blocks_engine_document_id', $new );
+			return $content;
+		};
+		add_filter( 'render_block_core/navigation-link', $ask );
+		apply_filters( 'render_block_core/navigation-link', '' );
+		remove_filter( 'render_block_core/navigation-link', $ask );
+		$assert( isset( $GLOBALS['ssi_document_posts'][ $first ] ) ? $first === $linked : 0 === $linked, "captured product $case ($import): menu links never compare with a missing post" );
+		$assert( '/shop/widget' === apply_filters( 'blocks_engine_served_route', null, $linked ), "captured product $case ($import): menu links keep the current section" );
+	}
+}
+// The design may come from a page that a product's route names.
+$GLOBALS['ssi_store_option']   = array();
+$GLOBALS['ssi_document_posts'] = $identified( array( 501 => $post( 'page', 'shop/widget/index.html', true ), 502 => $post( 'product', '/shop/widget' ), 503 => $post( 'page' ) ) );
+$identity                      = $GLOBALS['ssi_document_posts'][501]['_blocks_engine_reconciliation_identity'];
+$delete( 502 );
+$assert( $identity === $served_identity( 503, true ), 'the page a deleted product names still styles the cart' );
+// A shop that was not imported records nothing.
+$GLOBALS['ssi_store_option']   = array();
+$GLOBALS['ssi_document_posts'] = array( 511 => $post( 'product' ) );
+$delete( 511 );
+$assert( array() === $GLOBALS['ssi_store_option'], 'an ordinary product leaves no record' );
 unset( $GLOBALS['ssi_document_posts'], $GLOBALS['ssi_queried_id'], $GLOBALS['ssi_store_pages'] );
 if ( $failures ) {
 	fwrite( STDERR, implode( "\n", $failures ) . "\n" ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_fwrite -- CLI diagnostic.

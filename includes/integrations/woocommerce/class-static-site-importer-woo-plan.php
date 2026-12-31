@@ -257,6 +257,28 @@ final class Static_Site_Importer_Woo_Plan {
 
 
 	/**
+	 * Record the document that styles store views, so that the views keep their
+	 * design when the owner deletes or unpublishes its product. A re-import keeps
+	 * the recorded document for as long as it still captures it.
+	 *
+	 * @param array<mixed> $state Materialization state with all imported posts.
+	 */
+	public static function record_store_document( array &$state ): bool {
+		$option   = Static_Site_Importer_Product_Grid_Runtime::STORE_DOCUMENTS_OPTION;
+		$theme    = basename( $state['theme_dir'] );
+		$previous = get_option( $option, array() );
+		$previous = is_array( $previous ) ? $previous : array();
+		$captured = array_filter( $state['page_ids'], static fn( $id ): bool => 'product' === get_post_type( (int) $id ) );
+		$id       = $captured[ $previous[ $theme ]['identity'] ?? '' ] ?? ( $captured ? min( $captured ) : Static_Site_Importer_Product_Grid_Runtime::first_store_document_id() );
+		$records  = array_filter( array( $theme => Static_Site_Importer_Product_Grid_Runtime::describe_document( (int) $id ) ) + $previous );
+		if ( $records === $previous ) {
+			return true;
+		}
+		Static_Site_Importer_Persistence_Journal::journal_option( $state, $option );
+		return Static_Site_Importer_Site_Plan_Persistence::write_option( $option, $records );
+	}
+
+	/**
 	 * Consolidate identical bound documents. The most common layout becomes
 	 * `single-product`, even when no layout repeats, so every product the
 	 * capture never visited renders in the site's own chrome. That default
@@ -321,6 +343,10 @@ final class Static_Site_Importer_Woo_Plan {
 			}
 			if ( null !== $frame ) {
 				$source = $state['ordered_pages'][ reset( $groups )[0] ]['source_path'];
+				$frame  = self::share_menu_box( $state, $frame, $source, array_merge( ...array_values( $groups ) ) );
+				if ( is_wp_error( $frame ) ) {
+					return $frame;
+				}
 				$result = self::write_product_template( $state, 'templates/single-product.html', $source, $frame );
 				if ( is_wp_error( $result ) ) {
 					return $result;
@@ -347,6 +373,60 @@ final class Static_Site_Importer_Woo_Plan {
 		return true;
 	}
 
+
+	/**
+	 * Keep the menu box a default frame repeats from its captured pages in one
+	 * template part that all of them reference. Blocks Engine shares repeated
+	 * markup before this frame exists. At most one part is added: an owner would
+	 * not recognise the product layout in fragments.
+	 *
+	 * @param array<mixed> $state   Materialization state.
+	 * @param int[]        $members Page indexes of the captured products.
+	 * @return string|WP_Error The frame, with the reference when the box is shared.
+	 */
+	private static function share_menu_box( array &$state, string $frame, string $source, array $members ) {
+		$documents = array();
+		foreach ( $members as $index ) {
+			$documents[ $index ] = (string) Static_Site_Importer_Site_Plan_Persistence::served_document( $state, $state['ordered_pages'][ $index ] );
+		}
+		$box = Static_Site_Importer_Product_Layout::repeated_menu_box( $frame, $documents );
+		if ( null === $box || null === Static_Site_Importer_Product_Layout::part_reference( '', $frame ) ) {
+			return $frame;
+		}
+		$parts = array();
+		foreach ( $state['resolved']['writes'] ?? array() as $write ) {
+			if ( preg_match( '~^parts/([^/]+)\.html$~D', $write['target_path'], $match ) ) {
+				$parts[ $match[1] ] = 'utf8' === ( $write['payload']['encoding'] ?? '' ) ? trim( $write['payload']['data'] ) : '';
+			}
+		}
+		$slug = array_search( $box, $parts, true );
+		if ( false === $slug ) {
+			$slug = 'product-page-menu';
+			for ( $number = 2; isset( $parts[ $slug ] ); ++$number ) {
+				$slug = 'product-page-menu-' . $number;
+			}
+			if ( ! Static_Site_Importer_Template_Writer::register_template_part( $state, $slug, 'Product page menu' ) ) {
+				return $frame;
+			}
+			$written = self::write_product_template( $state, 'parts/' . $slug . '.html', $source, $box );
+			if ( is_wp_error( $written ) ) {
+				return $written;
+			}
+		}
+		$reference = (string) Static_Site_Importer_Product_Layout::part_reference( (string) $slug, $frame );
+		foreach ( $documents as $index => $document ) {
+			if ( ! str_contains( $document, $box ) ) {
+				continue;
+			}
+			$page = $state['ordered_pages'][ $index ];
+			Static_Site_Importer_Persistence_Journal::journal_file( $state, $state['theme_dir'] . '/' . $page['served_template'] );
+			$written = Static_Site_Importer_Site_Plan_Persistence::write_served_document( $state, $page, str_replace( $box, $reference, $document ) );
+			if ( is_wp_error( $written ) ) {
+				return $written;
+			}
+		}
+		return str_replace( $box, $reference, $frame );
+	}
 
 	/**
 	 * Words and image sources a served document shows outside its bound

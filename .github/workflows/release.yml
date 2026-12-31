@@ -38,7 +38,7 @@ jobs:
       source-sha: ${{ steps.source.outputs.sha }}
       refresh-pending: ${{ steps.source.outputs.refresh-pending }}
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
         with:
           fetch-depth: 0
           token: ${{ github.token }}
@@ -97,7 +97,7 @@ jobs:
       # pin-caused test failure; the job still stays red and blocks main.
       - name: Set up Node for the browser test gate
         if: steps.pins.outputs.changed == 'true'
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: '24'
           cache: npm
@@ -202,7 +202,7 @@ jobs:
       HOMEBOY_EXTENSIONS_REF: 7c3784ac6818a554ecabef7704504cbce7490564
     steps:
       - name: Checkout prepared source
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
         with:
           ref: ${{ needs.refresh.outputs.source-sha }}
           path: static-site-importer
@@ -217,14 +217,14 @@ jobs:
           echo "ref=php-transformer-v${TRANSFORMER_VERSION}" >> "$GITHUB_OUTPUT"
 
       - name: Checkout pinned Blocks Engine
-        uses: actions/checkout@v6
+        uses: actions/checkout@v7
         with:
           repository: Automattic/blocks-engine
           ref: ${{ steps.blocks-engine.outputs.ref }}
           path: blocks-engine
 
       - name: Setup pinned Node
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: ${{ env.NODE_VERSION }}
 
@@ -278,7 +278,7 @@ jobs:
 
       - name: Upload gate evidence
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: release-import-gate-${{ needs.refresh.outputs.source-sha }}
           path: ${{ runner.temp }}/gate-evidence
@@ -306,6 +306,22 @@ jobs:
       action-ref: 20e804a3e8d4baf0df39ed38506a023662e5869e # v2.33.1
     secrets: inherit
 
+  # Homeboy reports what it released; the public Playground link follows. While
+  # one publication runs, GitHub keeps only the newest of the waiting ones.
+  publish-playground:
+    name: Publish the release to Playground
+    needs: release
+    if: ${{ !cancelled() && needs.release.outputs.released == 'true' && !inputs.dry-run }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ needs.release.outputs.release-tag }}
+        run: gh workflow run release-php-wasm-zstd.yml --repo "$GITHUB_REPOSITORY" --ref main -f release_tag="$RELEASE_TAG"
+
   resolve-refresh-pr:
     name: Retire resolved Blocks Engine refresh PR
     needs: [refresh, release]
@@ -315,7 +331,7 @@ jobs:
       contents: write
       pull-requests: write
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
         with:
           ref: main
       - name: Close refresh PR and delete incident branch

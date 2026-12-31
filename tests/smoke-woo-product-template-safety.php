@@ -324,6 +324,93 @@ foreach ( $singles as $case => list( $document, $copies ) ) {
 		rmdir( $dir );
 	}
 }
+// A saved menu in a box is the only content the default keeps from the captured
+// page, so both templates share that box as one template part.
+if ( ! function_exists( 'get_post_field' ) ) {
+	function get_post_field( $field, $post ) {
+		unset( $field );
+		return array(
+			501 => '<!-- wp:navigation-link {"label":"Back to home","url":"/"} /-->',
+			502 => '<!-- wp:navigation-link {"label":"Help","url":"/help"} /-->',
+			503 => '<!-- wp:navigation-link {"label":"North Scarf","url":"/north"} /-->',
+		)[ $post ] ?? '';
+	}
+}
+$menu       = static fn( int $ref, string $class ): string => '<!-- wp:group {"className":"' . $class . '"} --><div class="wp-block-group ' . $class . '"><!-- wp:navigation {"ref":' . $ref . '} /--></div><!-- /wp:group -->';
+$back       = $menu( 501, 'back-link phone-only' );
+$help       = $menu( 502, 'help' );
+$transport  = '<!-- wp:template-part {"slug":"header","tagName":"div","className":"shop-template-part"} /-->';
+$menu_page  = static fn( string $menus ): string => str_replace( '<!-- wp:template-part {"slug":"header"} /-->', $transport, $shell( $menus . $fields( $live ) ) );
+$reference  = static fn( string $slug ): string => '<!-- wp:template-part {"slug":"' . $slug . '","tagName":"div","className":"shop-template-part"} /-->';
+$theme_json = array( 'target_path' => 'theme.json', 'payload' => array( 'encoding' => 'utf8', 'data' => '{"version":3,"settings":{},"templateParts":[{"name":"header","title":"Header","area":"header"}]}' ) );
+$planned    = static fn( string $slug, string $data ): array => array( 'target_path' => "parts/$slug.html", 'payload' => array( 'encoding' => 'utf8', 'data' => $data ) );
+$menu_cases = array(
+	// Case => page, planned writes, part slug, part content, boxes that stay in both templates.
+	'one menu'                 => array( $menu_page( $back ), array( $theme_json ), 'product-page-menu', $back, array() ),
+	'two boxes, one part'      => array( $menu_page( $help . $back ), array( $theme_json ), 'product-page-menu', $back, array( $help ) ),
+	'a taken name'             => array( $menu_page( $back ), array( $theme_json, $planned( 'product-page-menu', $help ) ), 'product-page-menu-2', $back, array() ),
+	'a part that holds it'     => array( $menu_page( $back ), array( $theme_json, $planned( 'back-bar', $back . "\n" ) ), 'back-bar', null, array() ),
+	'a product menu'           => array( $menu_page( $menu( 503, 'trail' ) ), array( $theme_json ), null, null, array() ),
+	'no theme.json to name it' => array( $menu_page( $back ), array(), null, null, array( $back ) ),
+	'no transparent wrapper'   => array( $shell( $back . $fields( $live ) ), array( $theme_json ), null, null, array( $back ) ),
+);
+foreach ( $menu_cases as $case => list( $document, $writes, $slug, $content, $kept ) ) {
+	$dir  = sys_get_temp_dir() . '/ssi-menu-' . bin2hex( random_bytes( 8 ) );
+	$file = 'templates/single-product-north.html';
+	mkdir( $dir . '/templates', 0700, true );
+	mkdir( $dir . '/parts', 0700, true );
+	$state = array(
+		'theme_dir'     => $dir,
+		'source_ids'    => array( 'north' => 301 ),
+		'resolved'      => array( 'writes' => $writes ),
+		'ordered_pages' => array(
+			array(
+				'source_path'     => 'north',
+				'post_type'       => 'product',
+				'product_data'    => array( 'name' => 'North Scarf' ),
+				'served_template' => $file,
+			),
+		),
+	);
+	try {
+		file_put_contents( "$dir/$file", $document );
+		if ( true !== Static_Site_Importer_Woo_Plan::share_product_templates( $state ) ) {
+			throw new RuntimeException( "$case: menu sharing failed." );
+		}
+		$own     = file_get_contents( "$dir/$file" );
+		$default = file_get_contents( "$dir/templates/single-product.html" );
+		$parts   = array_map( static fn( $path ) => basename( $path, '.html' ), glob( "$dir/parts/*.html" ) );
+		if ( $parts !== ( null === $content ? array() : array( $slug ) ) || ( null !== $content && file_get_contents( "$dir/parts/$slug.html" ) !== $content ) ) {
+			$failures[] = "$case: expected at most one part for the menu box, got " . implode( ', ', $parts ) . '.';
+		}
+		if ( $own !== ( null === $slug ? $document : str_replace( $back, $reference( $slug ), $document ) ) ) {
+			$failures[] = "$case: only the menu box of the captured product's template may change.";
+		}
+		if ( null !== $slug && ( 1 !== substr_count( $default, $reference( $slug ) ) || str_contains( $default, 'back-link' ) ) ) {
+			$failures[] = "$case: the default must reference the same part.";
+		}
+		foreach ( $kept as $box ) {
+			if ( ! str_contains( $default, $box ) || ! str_contains( $own, $box ) ) {
+				$failures[] = "$case: a box that is not shared stays in both templates.";
+			}
+		}
+		$theme = array_column( array_column( $state['resolved']['writes'], 'payload', 'target_path' ), 'data' )[0] ?? '';
+		$names = array_column( json_decode( $theme, true )['templateParts'] ?? array(), 'title', 'name' );
+		if ( $writes && ( null === $content ? array( 'header' => 'Header' ) : array( 'header' => 'Header', $slug => 'Product page menu' ) ) !== $names ) {
+			$failures[] = "$case: theme.json names " . wp_json_encode( $names ) . '.';
+		}
+		if ( null !== $content && ( array( 'exists' => false ) !== ( $state['rollback']['files'][ "$dir/parts/$slug.html" ] ?? null ) || ! in_array( "parts/$slug.html", array_column( $state['applied']['files'], 'target_path' ), true ) || $document !== ( $state['rollback']['files'][ "$dir/$file" ]['content'] ?? null ) ) ) {
+			$failures[] = "$case: rollback and the import receipt must know the changed files.";
+		}
+	} finally {
+		foreach ( glob( "$dir/*/*.html" ) as $written ) {
+			unlink( $written );
+		}
+		rmdir( "$dir/templates" );
+		rmdir( "$dir/parts" );
+		rmdir( $dir );
+	}
+}
 if ( $failures ) {
 	throw new RuntimeException( implode( "\n", $failures ) );
 }

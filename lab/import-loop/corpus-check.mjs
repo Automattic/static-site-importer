@@ -88,6 +88,7 @@ function namingUnmeasured(verdict, names) {
 // Structure and weight that moved against the baseline follow the cell verdict.
 // Cells that flip between runs count as flaky, and cells the base also shows
 // count as pre-existing; neither fails a head.
+const NO_MEASURED_SITES = 'No corpus sites were measured.';
 const cellCount = (list, label) => list.length ? [`${list.reduce((n, f) => n + f.cells.length, 0)} ${label}: ${list.map((f) => f.site).join(', ')}`] : [];
 export function corpusStatus({ failing, reasons, structure = [], flaky = [], preexisting = [], unbaselined = [] }, sites, baselineLabel = 'trunk') {
   const regressed = failing.flatMap((f) => f.corpus || []);
@@ -96,6 +97,7 @@ export function corpusStatus({ failing, reasons, structure = [], flaky = [], pre
   const flickered = notes.length ? ` (${notes.join('; ')})` : '';
   if (regressed.length) return { state: 'failure', description: `${namingUnmeasured(`worse on ${regressed.map((r) => `${r.site} (${r.cells.length})`).join(', ')}`, unbaselined)}${flickered}${moved}`.slice(0, STATUS_LIMIT) };
   if (reasons.length) return { state: 'error', description: reasons[0].slice(0, STATUS_LIMIT) };
+  if (!sites?.length) return { state: 'error', description: NO_MEASURED_SITES };
   const count = unbaselined.length ? `${sites.length} of ${sites.length + unbaselined.length}` : sites.length;
   return { state: 'success', description: `${namingUnmeasured(`no regression on ${count} corpus sites`, unbaselined)}${flickered}${moved}`.slice(0, STATUS_LIMIT) };
 }
@@ -340,6 +342,7 @@ export function prepareCorpusCheck({ corpus, sites, triage, here, log, summary, 
       head.verdict.failing.push({ corpus, baseline });
     } else if (outcome.rebaseline.length) head.verdict.reasons.push(`corpus baseline needs a rebaseline: ${outcome.rebaseline.map((r) => `${r.site} (measured on ${r.baseline}, now ${r.measured})`).join(', ')}`.slice(0, 500));
     else if (outcome.unmeasured.length) head.verdict.reasons.push(`corpus replay could not measure: ${outcome.unmeasured.join('; ').slice(0, 500)}`);
+    else if (!result.sites?.length) head.verdict.reasons.push(NO_MEASURED_SITES);
     return { pr: head.key, seconds, ...outcome };
   }
 }
