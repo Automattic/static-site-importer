@@ -101,6 +101,17 @@ test('what the import lacks stays a difference while the live page has not shown
 });
 
 // Its place can still differ for another reason: here, the heading under it.
+test('a page that a phone scales is compared as it is drawn unscaled', async (t) => {
+  // The same page, with the button on another layer.
+  const page = (layer, color = '#08f') => `<!doctype html><html><head><meta name="viewport" content="width=320"><style>body{margin:0;background:#f6f0e5}main{height:2000px}
+.bar{position:fixed;right:15.4px;bottom:14.7px}button{display:block;width:50px;height:50px;border:0;border-radius:50%;background:${color};box-shadow:0 2px 8px rgba(0,0,0,.3);${layer}}</style></head><body><main></main><div class="bar"><button aria-label="Menu"></button></div></body></html>`;
+  const options = await site(t, { '/same/': page('will-change:transform'), '/recolored/': page('will-change:transform', '#07d') });
+  for (const route of options.routes) fs.writeFileSync(path.join(options.captureRoot, 'website', route, 'index.html'), page(''));
+  const { remaining, unmeasured } = await exactVisual({ ...options, widths: [390] });
+  assert.deepEqual(unmeasured, []);
+  assert.deepEqual([...new Set(remaining.map(({ route }) => route))], ['/recolored/']);
+});
+
 test('a control that is clipped away is not a difference', async (t) => {
   const over = (style) => `<div style="position:absolute;left:40px;top:40px;${style}">${icon(true)}</div>`;
   const options = await site(t, { '/clipped/': page({ color: '#aa2222', extra: over('clip-path:inset(100%)') }), '/shown/': page({ color: '#aa2222', extra: over('clip-path:inset(10%)') }) });

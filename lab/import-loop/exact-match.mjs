@@ -47,6 +47,16 @@ async function open(page, url) {
   await page.waitForLoadState('networkidle', { timeout: 5_000 }).catch(() => {});
 }
 
+// A phone scales a page laid out at a fixed width to its window. Chromium then
+// draws each layer at its own fraction of a pixel, and which layers there are
+// depends on how the page is built: two pages that are the same pixel for pixel
+// differ along round and slanted edges. In a window of its own width the page
+// keeps its layout and is drawn unscaled.
+async function showUnscaled(page) {
+  const { width, height } = page.viewportSize(), own = await page.evaluate(() => document.documentElement.clientWidth);
+  if (own !== width) await page.setViewportSize({ width: own, height: Math.round((height * own) / width) });
+}
+
 function captureDocuments(captureRoot, routes) {
   const website = path.resolve(captureRoot, 'website'), documents = new Map();
   for (const route of routes) {
@@ -102,6 +112,7 @@ export async function exactVisual({ wpUrl, captureRoot, routes, importedRoutes =
       await prepare?.(context);
       const page = await context.newPage();
       await open(page, url);
+      if (contextAt(width).isMobile) await showUnscaled(page);
       await page.waitForTimeout(patience);
       await page.evaluate(scrollThrough);
       const broken = await page.evaluate(settleLook);
@@ -446,6 +457,7 @@ export async function openStateVisual({ wpUrl, captureRoot, routes, routeForUrl,
       const page = await context.newPage();
       requestsOf.set(page, watchRequests(page));
       await open(page, url);
+      if (options.isMobile) await showUnscaled(page);
       leavingsOf.set(page, await holdPage(page));
       await page.evaluate(scrollThrough);
       await page.evaluate(settleLook);
