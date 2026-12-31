@@ -24,7 +24,6 @@ final class Static_Site_Importer_Companion_Runtimes {
 		$runtimes = array(
 			array(
 				'feature'                   => 'html_section_editor',
-				'theme_only'                => true,
 				'theme_hooks_require_files' => true,
 				'files'                     => array(
 					'editor/html-section-canvas.css' => array(
@@ -37,6 +36,14 @@ final class Static_Site_Importer_Companion_Runtimes {
 					"\t\tadd_theme_support( 'editor-styles' );",
 					"\t\tadd_editor_style( 'ssi-runtime/editor/html-section-canvas.css' );",
 					"\t}",
+					'} );',
+				),
+				'plugin_hooks'              => static fn ( string $prefix ): array => array(
+					"add_filter( 'block_editor_settings_all', static function ( \$settings ) {",
+					"\tif ( {$prefix}_is_current_owner() ) {",
+					"\t\t\$settings['styles'][] = array( 'css' => (string) file_get_contents( __DIR__ . '/editor/html-section-canvas.css' ) );",
+					"\t}",
+					"\treturn \$settings;",
 					'} );',
 				),
 				'editor_scripts'            => array(
@@ -108,15 +115,14 @@ final class Static_Site_Importer_Companion_Runtimes {
 		return null !== $key ? ! empty( $payload[ $key ] ) : in_array( $runtime['feature'], Static_Site_Importer_Companion_Plugin::declared_runtime_features( $payload, array( $runtime['feature'] ) ), true );
 	}
 
-	/** Emit theme-owner hooks declared by the runtime adapters. */
-	public static function theme_hooks( string $owner, string $fn_prefix, array $files ): array {
+	/** Emit owner-specific hooks declared by the runtime adapters. */
+	public static function owner_hooks( string $owner, string $fn_prefix, array $files ): array {
 		$lines = array();
-		if ( 'theme' === $owner ) {
-			foreach ( self::declarations() as $runtime ) {
-				$callback = $runtime['theme_hooks'] ?? null;
-				if ( is_callable( $callback ) && ( empty( $runtime['theme_hooks_require_files'] ) || array_intersect_key( $files, $runtime['files'] ) ) ) {
-					$lines = array_merge( $lines, $callback( $fn_prefix ) );
-				}
+		foreach ( self::declarations() as $runtime ) {
+			$callback       = $runtime[ $owner . '_hooks' ] ?? null;
+			$requires_files = 'plugin' === $owner || ! empty( $runtime['theme_hooks_require_files'] );
+			if ( is_callable( $callback ) && ( ! $requires_files || array_intersect_key( $files, $runtime['files'] ) ) ) {
+				$lines = array_merge( $lines, $callback( $fn_prefix ) );
 			}
 		}
 		return $lines;

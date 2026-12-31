@@ -19,9 +19,9 @@ $markup = <<<'HTML'
 <h1>Made to be<br><em>carried.</em></h1>
 <h3>Before<em>inline</em></h3>
 <div class="loose">Loose &copy; text</div>
-<a class="cta" href="/original">Read more</a>
+<a class="cta" href="/original">Explore the collection</a>
 <img class="hero" src='/old.svg' srcset="/old.svg 1x" sizes="100px" width="100" height="50" alt="Old">
-<picture><source srcset="/old.svg 1x" media="(min-width: 100px)"><img src="/old.svg" alt="Picture" width="100" height="50"></picture>
+<a class="picture-link" href="/picture"><picture><source srcset="/old.svg 1x" media="(min-width: 100px)"><img src="/old.svg" alt="Picture" width="100" height="50"></picture></a>
 <b class="tag">New</b>
 <a class="social" aria-label="Social" href="/social"><svg width="24" height="24" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8" /></svg></a>
 <svg aria-label="Drawing" width="32" height="24" viewBox="0 0 32 24"><path d="M0 24L16 0L32 24Z" /></svg>
@@ -68,18 +68,19 @@ $feature_payload = $declare( $markup );
 $asset           = 'ssi-runtime/editor/ssi-html-sections.js';
 $canvas_style    = 'ssi-runtime/editor/html-section-canvas.css';
 $package         = Static_Site_Importer_Generated_Runtime_Package::theme( $feature_payload );
-$plugin          = Static_Site_Importer_Companion_Plugin::scaffold( array_replace( $feature_payload, array( 'post_source_routes' => true ) ) );
-$plugin_assets   = array( $plugin['slug'] . '/editor/ssi-html-sections.js', $plugin['slug'] . '/editor/html-section-canvas.css' );
-if ( Static_Site_Importer_Companion_Plugin::has_materializable_content( $feature_payload ) ) {
-	WP_CLI::error( 'HTML editing alone should not require a companion plugin.' );
+$plugin          = Static_Site_Importer_Companion_Plugin::scaffold( $feature_payload );
+if ( is_wp_error( $plugin ) ) {
+	WP_CLI::error( $plugin->get_error_message() );
 }
+$plugin_assets = array( $plugin['slug'] . '/editor/ssi-html-sections.js', $plugin['slug'] . '/editor/html-section-canvas.css' );
 foreach ( array( '<!-- wp:paragraph --><p>Native</p><!-- /wp:paragraph -->', '<!-- wp:html --><style>p{color:red}</style><!-- note --><div>&nbsp;</div><!-- /wp:html -->' ) as $negative ) {
 	$without = Static_Site_Importer_Generated_Runtime_Package::theme( $declare( $negative ) );
-	if ( isset( $without['files'][ $asset ] ) || isset( $without['files'][ $canvas_style ] ) ) {
+	$plain   = Static_Site_Importer_Companion_Plugin::scaffold( $declare( $negative ) + array( 'post_source_routes' => true ) );
+	if ( isset( $without['files'][ $asset ] ) || isset( $without['files'][ $canvas_style ] ) || array_intersect( array_keys( $plain['files'] ), $plugin_assets ) ) {
 		WP_CLI::error( 'HTML editor shipped without visible raw HTML.' );
 	}
 }
-if ( ! empty( $declare( $markup, array( 'skip_materialization' => true ) )['runtime_features'] ) || ! isset( $package['files'][ $asset ], $package['files'][ $canvas_style ] ) || array_intersect( array_keys( $plugin['files'] ), $plugin_assets ) ) {
+if ( ! empty( $declare( $markup, array( 'skip_materialization' => true ) )['runtime_features'] ) || ! isset( $package['files'][ $asset ], $package['files'][ $canvas_style ] ) || array_diff( $plugin_assets, array_keys( $plugin['files'] ) ) ) {
 	WP_CLI::error( 'HTML editor packaging did not follow document content and owner.' );
 }
 $theme = get_theme_root() . '/ssi-html-fixture';
@@ -89,6 +90,9 @@ body { margin: 0; font: 16px/1.4 sans-serif; }
 .ssi-edit-fixture > *, .ssi-edit-fixture .wp-block-heading { margin: 0; }
 .ssi-edit-fixture .cta { display: inline-block; padding: 8px; background: #254; color: #fff; transform: skew(-7deg); }
 .ssi-edit-fixture svg { fill: #254; }
+.ssi-edit-fixture .star { display: inline-block; width: 12px; height: 12px; background: #254; clip-path: polygon(50% 0%, 62% 35%, 100% 38%, 72% 63%, 80% 100%, 50% 80%, 20% 100%, 28% 63%, 0% 38%, 38% 35%); }
+.ssi-edit-fixture :is(h1, .cta):focus { outline: 12px solid white; }
+img[src='/old.svg'] { background: #ada; }
 @media(max-width: 600px) { .ssi-edit-fixture { grid-template-columns: 1fr; padding: 12px; } .ssi-edit-fixture h1 br { display: none; } }
 CSS;
 $files = Static_Site_Importer_Stylesheet_Materializer::stylesheet_writes( $theme, 'SSI HTML Fixture', $css, array(), array() );
@@ -111,8 +115,11 @@ foreach ( $files as $path => $bytes ) {
 switch_theme( 'ssi-html-fixture' );
 wp_set_current_user( (int) get_users( array( 'role' => 'administrator', 'fields' => 'ID', 'number' => 1 ) )[0] );
 $id = wp_insert_post( array( 'post_type' => 'page', 'post_status' => 'publish', 'post_title' => 'HTML sections', 'post_content' => wp_slash( $markup ) ) );
+$old_svg = '<svg xmlns="http://www.w3.org/2000/svg" width="100" height="50" viewBox="0 0 100 50"><rect width="100" height="50" fill="#b57"/><circle cx="50" cy="25" r="18" fill="#fff"/></svg>';
+file_put_contents( ABSPATH . 'old.svg', $old_svg ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_system_operations_file_put_contents -- Disposable site fixture.
 $png = $theme . '/replacement.png';
 $image = imagecreatetruecolor( 100, 50 );
+imagefill( $image, 0, 0, imagecolorallocate( $image, 48, 111, 104 ) );
 imagepng( $image, $png );
 $attachment = media_handle_sideload( array( 'name' => 'ssi-replacement.png', 'tmp_name' => $png ), $id, 'SSI replacement' );
 if ( is_wp_error( $attachment ) ) {

@@ -54,8 +54,26 @@ try {
 	}
 	await front.close();
 
-	const popover = page.locator('.ssi-html-element-popover');
-	const toolbar = () => page.getByRole('button', { name: /Edit section element|^\d+\. (Text|Link address|Image):|This HTML cannot be edited here/ });
+	const popover = page.locator('.components-popover:not(.components-tooltip, .block-editor-block-popover)');
+	const toolbar = () => page.getByRole('button', { name: 'Select element in this section', exact: true });
+	const linkButton = page.getByRole('button', { name: 'Edit link', exact: true });
+	const replaceButton = page.getByRole('button', { name: 'Replace', exact: true });
+	const altButton = page.getByRole('button', { name: 'Alternative text', exact: true });
+	const capture = async (name) => {
+		if (process.env.SSI_HTML_SCREENSHOTS) await page.screenshot({ path: `${process.env.SSI_HTML_SCREENSHOTS}/${name}.png`, animations: 'disabled' });
+	};
+	const noPopover = async () => assert.deepEqual(await popover.filter({ visible: true }).evaluateAll((nodes) => nodes.map((node) => [node.className, node.innerText])), []);
+	const paint = (locator) => locator.evaluate((node) => {
+		const css = node.ownerDocument.defaultView.getComputedStyle(node);
+		const box = node.getBoundingClientRect(), sectionBox = node.closest('section').getBoundingClientRect();
+		return { box: [box.x - sectionBox.x, box.y - sectionBox.y, box.width, box.height], outline: css.outlineWidth, color: css.outlineColor };
+	});
+	const assertLightOutline = async (target, before) => {
+		const during = await paint(target);
+		assert.deepEqual(during.box, before.box);
+		assert.equal(during.outline, '1px');
+		assert.notEqual(during.color, 'rgb(255, 255, 255)');
+	};
 	const choose = async (label) => {
 		if (!(await toolbar().count())) await section.locator('.star').click();
 		await toolbar().focus();
@@ -80,7 +98,8 @@ try {
 			node.addEventListener('click', () => win.ssiButtonActivations++);
 		});
 		await target.click();
-		if (selector === 'a') await popover.getByRole('button', { name: 'Edit text' }).click();
+		await noPopover();
+		if (selector === 'button' || selector === 'a') await capture(`nested-${selector}`);
 		assert.ok(await target.evaluate((node) => node.isContentEditable), `${selector} is editable inside the nested HTML block`);
 		await target.evaluate((node) => node.ownerDocument.getSelection().collapse(node.firstChild, node.firstChild.length));
 		await page.keyboard.type('Q');
@@ -95,6 +114,8 @@ try {
 		assert.equal(await edited(), markup);
 	}
 	await nested.locator('img').click();
+	await noPopover();
+	await altButton.click();
 	await popover.getByLabel('Alternative text').fill('Updated nested image');
 	await popover.getByLabel('Alternative text').press('Enter');
 	assert.equal(await edited(), markup.replace('alt="Nested image"', 'alt="Updated nested image"'));
@@ -148,7 +169,11 @@ try {
 			const caret = range.getBoundingClientRect(), box = node.getBoundingClientRect();
 			return { x: caret.x - box.x, y: caret.y - box.y + caret.height / 2 };
 		});
+		const beforePaint = await paint(target);
 		await target.click({ position });
+		await noPopover();
+		await assertLightOutline(target, beforePaint);
+		if (selector === 'h1' && key === 'End' && !width) await capture('heading-typing');
 		await page.keyboard.press(key);
 		const firstRun = () => target.evaluate((node) => node.firstChild.data);
 		const original = await firstRun();
@@ -162,6 +187,14 @@ try {
 		assert.equal(await edited(), markup);
 		if (sizing) await sizing.evaluate((style) => style.remove());
 	}
+	const picker = toolbar();
+	await picker.focus();
+	await page.keyboard.press('Enter');
+	for (const name of ['Made to be', 'Link: Explore the collection', 'Image: Old']) {
+		await page.getByRole('menuitem', { name, exact: true }).waitFor();
+	}
+	await capture('element-picker');
+	await page.keyboard.press('Escape');
 	await choose('Loose © text');
 	await typeRun(loose, 0, 'Loose © copy');
 	// Browser helpers and screenshot tools can mark a live editing host.
@@ -194,8 +227,13 @@ try {
 	await page.keyboard.press('Enter');
 	expected = expected.replace('First <i', 'Start <i').replace('second &amp; third', 'second &amp; fourth');
 	assert.equal(await edited(), expected);
+	await section.locator('.star').click();
+	await noPopover();
+	assert.equal(await heading.evaluate((node) => node.isContentEditable), false);
 	await frame.locator('.closed td').click();
-	await frame.getByRole('status').filter({ hasText: 'This HTML cannot be edited here' }).waitFor();
+	assert.equal(await linkButton.count(), 0);
+	assert.equal(await altButton.count(), 0);
+	await noPopover();
 	const afterLeaves = frame.locator('.after-leaves');
 	await afterLeaves.click();
 	await typeRun(afterLeaves, 0, 'Still editable');
@@ -203,15 +241,35 @@ try {
 	expected = expected.replace('After closed leaves', 'Still editable');
 	assert.equal(await edited(), expected);
 	const cta = section.locator('.cta');
-	await cta.click();
-	await popover.getByRole('button', { name: 'Cancel', exact: true }).click();
-	await popover.waitFor({ state: 'hidden' });
+	await loose.click();
+	await page.keyboard.press('End');
+	await page.keyboard.type('!');
+	const ctaPaint = await paint(cta);
+	await cta.click({ position: { x: 45, y: 18 } });
+	await assertLightOutline(cta, ctaPaint);
+	expected = expected.replace('Loose &copy; copy here', 'Loose &copy; copy here!');
+	assert.equal(await edited(), expected, 'Clicking a different target commits the previous text edit');
+	assert.ok(await cta.evaluate((node) => node.isContentEditable), 'The first click starts editing the button label');
+	await noPopover();
+	await linkButton.waitFor();
+	await capture('link-button-typing');
+	await page.keyboard.press('End');
+	await page.keyboard.type(' today');
+	assert.equal(await cta.textContent(), 'Explore the collection today');
+	await page.keyboard.press(process.platform === 'darwin' ? 'Meta+k' : 'Control+k');
+	expected = expected.replace('>Explore the collection<', '>Explore the collection today<');
 	assert.equal(await edited(), expected);
-	await cta.click();
-	await popover.getByRole('button', { name: 'Edit text' }).click();
-	await typeRun(cta, 0, 'Learn more');
-	await page.keyboard.press('Enter');
-	expected = expected.replace('>Read more<', '>Learn more<');
+	const address = popover.getByRole('combobox');
+	await address.waitFor();
+	assert.equal(await address.inputValue(), '/original');
+	await address.press('Escape');
+	await address.waitFor({ state: 'hidden' });
+	await linkButton.click();
+	await address.waitFor();
+	await capture('link-toolbar-control');
+	await address.fill('/collection');
+	await address.press('Enter');
+	expected = expected.replace('href="/original"', 'href="/collection"');
 	assert.equal(await edited(), expected);
 	const badge = section.locator('.tag');
 	await badge.click();
@@ -219,17 +277,32 @@ try {
 	await page.keyboard.press('Enter');
 	expected = expected.replace('>New</b>', '></b>');
 	assert.equal(await edited(), expected);
-	await section.locator('.hero').click();
+	const hero = section.locator('.hero');
+	const heroPaint = await paint(hero);
+	await hero.click();
+	await noPopover();
+	await assertLightOutline(hero, heroPaint);
+	assert.equal(await linkButton.count(), 0);
+	await capture('image-selected');
+	await altButton.click();
+	await popover.getByLabel('Alternative text').waitFor();
+	await capture('image-alt-control');
 	await popover.getByLabel('Alternative text').fill('New alt');
 	await popover.getByLabel('Alternative text').press('Enter');
 	expected = expected.replace('alt="Old"', 'alt="New alt"');
 	assert.equal(await edited(), expected);
 	await section.locator('.social').click();
+	await noPopover();
+	assert.equal(await replaceButton.count(), 0);
+	await linkButton.click();
 	const link = popover.getByRole('combobox');
 	await link.fill('javascript:alert(1)');
 	await link.press('Enter');
-	await popover.waitFor();
 	assert.equal(await edited(), expected);
+	if (!(await link.isVisible())) {
+		await page.keyboard.press('Escape');
+		await linkButton.click();
+	}
 	await link.fill('/different');
 	await link.press('Enter');
 	expected = expected.replace('href="/social"', 'href="/different"');
@@ -239,12 +312,27 @@ try {
 		['Image: Picture', `srcset="/old.svg 1x" media="(min-width: 100px)"><img src="/old.svg" alt="Picture"`, `media="(min-width: 100px)"><img src="${image}" alt="Replacement"`],
 	]) {
 		await choose(label);
-		await popover.getByRole('button', { name: 'Replace' }).click();
+		if (label === 'Image: Picture') {
+			await section.locator('picture img').click();
+			await linkButton.waitFor();
+			await noPopover();
+			await capture('linked-image-selected');
+			await linkButton.click();
+			assert.equal(await address.inputValue(), '/picture');
+			await address.fill('/new-picture');
+			await address.press('Enter');
+			expected = expected.replace('href="/picture"', 'href="/new-picture"');
+			assert.equal(await edited(), expected);
+		}
+		await replaceButton.click();
+		await page.getByRole('menuitem', { name: 'Open Media Library' }).waitFor();
+		await capture('image-replace-control');
+		await page.getByRole('menuitem', { name: 'Open Media Library' }).click();
 		const library = page.locator('.media-modal');
-		await library.getByRole('tab', { name: 'Media Library' }).click();
+		const libraryTab = library.getByRole('tab', { name: 'Media Library' });
+		if (await libraryTab.isVisible()) await libraryTab.click();
 		await library.getByRole('checkbox', { name: /SSI replacement/ }).first().click();
 		await library.getByRole('button', { name: 'Select', exact: true }).click();
-		await page.getByRole('button', { name: 'Apply', exact: true }).click();
 		expected = expected.replace(before, after);
 		assert.equal(await edited(), expected);
 	}

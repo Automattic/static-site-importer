@@ -1,8 +1,8 @@
 (function () {
 	'use strict';
-	const { createElement: el, Fragment, useEffect, useRef, useState } = wp.element;
-	const { BlockControls, LinkControl, MediaUpload, MediaUploadCheck } = wp.blockEditor;
-	const { Button, MenuItem, Popover, TextControl, ToolbarDropdownMenu, ToolbarGroup, __experimentalHStack: HStack, __experimentalVStack: VStack } = wp.components;
+	const { createElement: el, Fragment, useLayoutEffect, useRef, useState } = wp.element;
+	const { BlockControls, LinkControl, MediaReplaceFlow } = wp.blockEditor;
+	const { MenuItem, Popover, TextControl, ToolbarButton, ToolbarDropdownMenu, ToolbarGroup } = wp.components;
 	const { useRegistry, useSelect } = wp.data;
 	const { __ } = wp.i18n;
 	const store = 'core/block-editor';
@@ -14,7 +14,6 @@
 	const escape = (value) => value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 	const quote = (value) => escape(value).replace(/"/g, '&quot;').replace(/'/g, '&#39;');
 	const unavailable = () => __('This HTML cannot be edited here. Use Edit code.', 'static-site-importer');
-	const editElement = () => __('Edit section element', 'static-site-importer');
 
 	// A lexer, not an HTML parser. Only aligned canvas children can be edited.
 	// Offsets never come from the DOM and can only address one source fragment.
@@ -103,7 +102,7 @@
 			const parsed = probe.content.firstElementChild;
 			if (parsed?.localName !== entry.tag) {return false;}
 			const attrs = [...parsed.attributes].filter(({ name }) => !name.startsWith('on'));
-			return node.attributes.length === attrs.length && attrs.every(({ name, value }) => node.getAttribute(name) === value);
+			return [...node.attributes].filter(({ name }) => name !== 'data-ssi-html-image-selected').length === attrs.length && attrs.every(({ name, value }) => node.getAttribute(name) === value);
 		};
 		const visible = (node) => node.getClientRects().length && !node.closest('[hidden],[inert]') &&
 			node.ownerDocument.defaultView.getComputedStyle(node).visibility === 'visible';
@@ -130,7 +129,7 @@
 				const node = nodes[i];
 				if (entry.leaf || entry.comment || entry.tag === slot || entry.foreign) {continue;}
 				if (!entry.tag) {
-					if (aligned && parent.namespaceURI === htmlNS && visible(parent) && !parent.isContentEditable && !parent.querySelector(slot)) {
+					if (aligned && parent.namespaceURI === htmlNS && visible(parent) && !canvas.contains(parent.closest('[contenteditable]')) && !parent.querySelector(slot)) {
 						const { part, start, end, raw } = entry;
 						targets.push({ kind: 'text', node: parent, text: node, value: node.data, range: { part, start, end }, raw, decode });
 					}
@@ -151,15 +150,20 @@
 			target.sources = sources.map((node) => elements.get(node));
 			return target.sources.every(Boolean) && target.sources.length === elements.get(target.node.parentElement)?.children.filter((entry) => entry.tag === 'source').length;
 		});
-		const names = {
-			image: __('Image', 'static-site-importer'),
-			link: __('Link address', 'static-site-importer'),
-			text: __('Text', 'static-site-importer'),
-		};
-		return editableTargets.filter((target) => !target.text || (target.value.trim() && editableTargets.find((item) => item.text && item.node === target.node && item.value.trim()) === target)).map((target, index) => ({ ...target,
-			runs: target.text && targets.filter((item) => item.text && item.node === target.node), label: `${index + 1}. ${names[target.kind]}: ${(
-			target.kind !== 'text' && target.node.getAttribute('aria-label') || target.value.trim() || target.node.getAttribute('src') || target.node.localName
-		).slice(0, 70)}` }));
+		return editableTargets.filter((target) => !target.text || (target.value.trim() && editableTargets.find((item) => item.text && item.node === target.node && item.value.trim()) === target)).map((target) => ({ ...target,
+			runs: target.text && targets.filter((item) => item.text && item.node === target.node),
+		}));
+	}
+
+	function targetName({ kind, node, value }) {
+		const name = (node.getAttribute('aria-label') || (kind === 'link' ? node.innerText || node.querySelector('img')?.alt : value)?.trim() || value || node.getAttribute('src') || '').slice(0, 70);
+		if (kind === 'text') {return name;}
+		if (kind === 'link') {
+			/* translators: %s: link label or address. */
+			return name ? wp.i18n.sprintf(__('Link: %s', 'static-site-importer'), name) : __('Link', 'static-site-importer');
+		}
+		/* translators: %s: image description or address. */
+		return name ? wp.i18n.sprintf(__('Image: %s', 'static-site-importer'), name) : __('Image', 'static-site-importer');
 	}
 
 	function attribute(entry, name, value) {
@@ -204,11 +208,14 @@
 
 	// Keep the editing host and its children in place. Browser edits that change
 	// the structure are rolled back, not translated to source HTML.
-	function editText(target, caret, finish) {
+	function editText(target, caret, openLink, finish) {
 		const { node, runs } = target, doc = node.ownerDocument;
 		const selection = doc.getSelection();
 		const data = new Map(runs.map(({ text, value }) => [text, value]));
 		const editable = node.getAttribute('contenteditable');
+		const tabIndex = node.getAttribute('tabindex');
+		node.setAttribute('tabindex', '-1');
+		node.setAttribute('data-ssi-html-typing', '');
 		node.setAttribute('contenteditable', 'plaintext-only');
 		if (node.contentEditable !== 'plaintext-only') {node.contentEditable = 'true';}
 		const listeners = new AbortController();
@@ -237,6 +244,9 @@
 					for (const child of record.removedNodes) {subject.insertBefore(child, record.nextSibling);}
 				}
 			}
+			node.removeAttribute('data-ssi-html-typing');
+			if (tabIndex === null) {node.removeAttribute('tabindex');}
+			else {node.setAttribute('tabindex', tabIndex);}
 			if (editable === null) {node.removeAttribute('contenteditable');}
 			else {node.setAttribute('contenteditable', editable);}
 			finish(changes.includes(null) ? null : changes, invalid);
@@ -284,6 +294,11 @@
 				event.preventDefault();
 				if (type === 'keydown') {replace(selection.rangeCount && selection.getRangeAt(0), ' ');}
 			}
+			if (type === 'keydown' && !event.isComposing && (event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k' && openLink) {
+				event.preventDefault();
+				close(true);
+				openLink();
+			}
 			if (type === 'keydown' && !event.isComposing && ['Enter', 'Escape'].includes(event.key)) {
 				event.preventDefault();
 				close(event.key === 'Enter');
@@ -296,42 +311,38 @@
 		return { node, close };
 	}
 
-	function ElementPopover({ target, editLabel, close, commit }) {
-		const [value, setValue] = useState(target.value);
-		const [media, setMedia] = useState(null);
-		const [error, setError] = useState(0);
-		const applyLink = ({ url }) => {
-			if (/^(?:javascript|vbscript|data):/i.test(url.replace(/[\x00-\x20]/g, ''))) {
-				setError((count) => count + 1);
-				return;
+	function imageChanges({ node, entry, sources = [], value }, media) {
+		if (!media?.url || /^(?:blob|data):/i.test(media.url)) {return [];}
+		const changes = media.url === node.getAttribute('src') ? [] : [attribute(entry, 'src', media.url)];
+		if ((media.alt || '') !== value) {changes.push(attribute(entry, 'alt', media.alt || ''));}
+		for (const tag of [entry, ...sources]) {
+			for (const name of ['srcset', 'sizes', ...(tag === entry ? [] : ['src'])]) {
+				if (tag.attrs.has(name)) {changes.push(attribute(tag, name, null));}
 			}
-			commit(url === target.value ? [] : [attribute(target.entry, 'href', url)]);
+		}
+		return changes;
+	}
+
+	function AltText({ value, apply }) {
+		const [draft, setDraft] = useState(value);
+		return el('form', { style: { padding: 12, width: 'min(280px, 80vw)' }, onSubmit: (event) => { event.preventDefault(); apply(draft); } },
+			el(TextControl, { label: __('Alternative text', 'static-site-importer'), value: draft, onChange: setDraft, __nextHasNoMarginBottom: true }),
+			el(wp.components.Button, { type: 'submit', variant: 'primary' }, __('Apply', 'static-site-importer')));
+	}
+
+	// A path remembers the last selection, not a source offset. Every edit
+	// re-maps the selected node against the current source before writing.
+	function nodePath(node, canvas) {
+		const path = [];
+		for (; node !== canvas; node = node.parentElement) {path.unshift([...node.parentElement.children].indexOf(node));}
+		return path;
+	}
+
+	function controlsFor(targets, node, target) {
+		return {
+			link: targets.find((item) => item.kind === 'link' && item.node === node.closest('a')),
+			image: target?.kind === 'image' ? target : undefined,
 		};
-		const applyImage = (event) => {
-			event.preventDefault();
-			const changes = value === target.value ? [] : [attribute(target.entry, 'alt', value)];
-			if (media?.url) {
-				if (media.url !== target.node.getAttribute('src')) {changes.push(attribute(target.entry, 'src', media.url));}
-				for (const entry of [target.entry, ...(target.sources || [])]) {
-					for (const name of ['srcset', 'sizes', ...(entry === target.entry ? [] : ['src'])]) {
-						if (entry.attrs.has(name)) {changes.push(attribute(entry, name, null));}
-					}
-				}
-			}
-			commit(changes);
-		};
-		return el(Popover, { anchor: target.node, onClose: close, onFocusOutside: () => {}, placement: 'bottom-start' },
-			el('div', { className: 'ssi-html-element-popover', 'aria-label': target.label, role: 'group', style: { width: 'min(350px, 90vw)' } },
-				target.kind === 'link' ? el(Fragment, null,
-					editLabel && el(HStack, { style: { padding: '12px 16px 0' } }, el(Button, { variant: 'secondary', onClick: editLabel }, __('Edit text', 'static-site-importer'))),
-					el(LinkControl, { key: error, value: { url: target.value }, forceIsEditingLink: true, settings: [], onChange: applyLink, onCancel: close }),
-					!target.value.trim() && el(HStack, { style: { padding: '0 16px 16px' }, justify: 'flex-end' }, el(Button, { variant: 'tertiary', onClick: close }, __('Cancel', 'static-site-importer'))),
-					!!error && el('p', { role: 'alert', style: { margin: '0 16px 16px' } }, __('This link address is not allowed.', 'static-site-importer'))) :
-					el('form', { onSubmit: applyImage }, el(VStack, { spacing: 3, style: { padding: 16 } },
-						el(TextControl, { label: __('Alternative text', 'static-site-importer'), value, onChange: setValue, __nextHasNoMarginBottom: true }),
-						el(HStack, { justify: 'flex-start' }, el(MediaUploadCheck, null, el(MediaUpload, { allowedTypes: ['image'], onSelect: (image) => { setMedia(image); setValue(image.alt || ''); },
-							render: ({ open }) => el(Button, { variant: 'secondary', onClick: open }, media?.filename || __('Replace', 'static-site-importer')) }))),
-						el(HStack, { justify: 'flex-end' }, el(Button, { variant: 'tertiary', onClick: close }, __('Cancel', 'static-site-importer')), el(Button, { type: 'submit', variant: 'primary' }, __('Apply', 'static-site-importer')))))));
 	}
 
 	function getCanvas(clientId) {
@@ -344,8 +355,14 @@
 		const { clientId, isSelected } = props;
 		const registry = useRegistry();
 		const [popover, setPopover] = useState(null);
-		const [label, setLabel] = useState('');
+		const [selection, setSelection] = useState(null);
+		const pending = useRef(null);
+		const previousParts = useRef(null);
+		const pendingClick = useRef(null);
+		const linkButton = useRef(null);
+		const altButton = useRef(null);
 		const [notice, setNotice] = useState('');
+		const [linkError, setLinkError] = useState(0);
 		const active = useRef(null);
 		const parts = useSelect((select) => {
 			const editor = select(store);
@@ -362,50 +379,54 @@
 			for (const { part, start, end, value } of changes.sort((a, b) => b.start - a.start || b.end - a.end)) {
 				next[part] = next[part].slice(0, start) + value + next[part].slice(end);
 			}
+			pending.current = next;
 			registry.dispatch(store).updateBlock(clientId, { innerContent: next });
 		};
-		const start = (target, targets, caret) => {
+		const start = (target, targets, node, content, caret) => {
 			setNotice('');
-			setLabel(target.label);
-			if (!target.text) {return setPopover({ target, targets, original: parts });}
 			setPopover(null);
-			active.current = editText(target, caret, (changes, invalid) => {
+			const controls = controlsFor(targets, node, target);
+			setSelection(controls.link || controls.image ? { ...controls, parts, path: nodePath((controls.image || controls.link).node, content) } : null);
+			if (!target?.text) {return;}
+			active.current = editText(target, caret, controls.link && (() => setPopover('link')), (changes, invalid) => {
 				active.current = null;
 				if (invalid) {setNotice(__('The HTML structure changed. Your edit was not saved.', 'static-site-importer'));}
 				else if (changes === null || changes.length) {commit(parts, changes);}
 			});
 		};
-		const current = useRef(null);
-		current.current = (event, content) => {
-			const node = event.target;
-			if (active.current?.node.contains(node)) {
-				event.preventDefault();
-				event.stopPropagation();
-				return;
-			}
-			if (content.contains(node.closest(slot))) {return;}
+		const pick = (node, content, x, y) => {
 			const targets = mapCanvas(content, parts);
 			const doc = content.ownerDocument;
-			const position = doc.caretPositionFromPoint?.(event.clientX, event.clientY);
-			const caret = position ? { startContainer: position.offsetNode, startOffset: position.offset } : doc.caretRangeFromPoint?.(event.clientX, event.clientY);
+			const position = doc.caretPositionFromPoint?.(x, y);
+			const caret = position ? { startContainer: position.offsetNode, startOffset: position.offset } : doc.caretRangeFromPoint?.(x, y);
 			const target = targets.find((item) => item.kind === 'image' && item.node === node) ||
-				targets.find((item) => item.kind === 'link' && item.node === node.closest('a')) ||
-				targets.find((item) => item.node.contains(node) && item.runs?.some(({ text }) => text === caret?.startContainer)) ||
+				targets.find((item) => item.runs?.some(({ text }) => text === caret?.startContainer && node.contains(text))) ||
 				targets.find((item) => item.text && item.node === node);
+			start(target, targets, node, content, caret);
+		};
+		const pickCurrent = useRef(pick);
+		pickCurrent.current = pick;
+		const current = useRef(null);
+		current.current = (event, content) => {
+			const { target: node, clientX: x, clientY: y } = event;
+			if (content.contains(node.closest(slot))) {return;}
 			event.preventDefault();
 			event.stopPropagation();
-			registry.dispatch(store).selectBlock(clientId, null);
-			if (target) {start(target, targets, caret);}
-			else { setPopover(null); setNotice(unavailable()); }
+			// Let core finish moving focus before focusing our editing host.
+			wp.element.flushSync(() => registry.dispatch(store).selectBlock(clientId, null));
+			if (active.current?.node === node) {return;}
+			active.current?.close(true);
+			if (pending.current) {pendingClick.current = { path: nodePath(node, content), x, y };}
+			else {pick(node, content, x, y);}
 		};
 		// Keep listeners and the live editing host across ordinary Edit rerenders.
-		useEffect(() => {
+		useLayoutEffect(() => {
 			const content = getCanvas(clientId);
 			if (!Array.isArray(parts) || !content) {return;}
 			const click = (event) => current.current(event, content);
 			const mouseDown = (event) => {
-				// Focus on a raw control can move a nested block before mouseup.
-				if (event.button === 0 && content.closest(slot) && !content.contains(event.target.closest(slot)) && event.target.closest('a[href],button') && !active.current?.node.contains(event.target)) {
+				// Keep raw controls from moving editor focus before the captured click.
+				if (event.button === 0 && !content.contains(event.target.closest(slot)) && (event.target.closest('a[href],button') || active.current) && !active.current?.node.contains(event.target)) {
 					event.preventDefault();
 				}
 			};
@@ -419,24 +440,58 @@
 				content.removeAttribute('data-ssi-html-section-edit');
 			};
 		}, [clientId, parts]);
-		useEffect(() => { if (!isSelected) {setPopover(null);} }, [isSelected]);
-		const labelTarget = popover?.targets.find((item) => item.text && popover.target.node.contains(item.node));
+		useLayoutEffect(() => {
+			const ownEdit = pending.current === parts;
+			pending.current = null;
+			const click = pendingClick.current;
+			pendingClick.current = null;
+			const changed = previousParts.current !== parts;
+			previousParts.current = parts;
+			if (!isSelected || (changed && !ownEdit)) {setSelection(null); setPopover(null); return;}
+			if (!ownEdit) {return;}
+			const content = getCanvas(clientId);
+			const node = (click || selection)?.path.reduce((parent, index) => parent?.children[index], content);
+			if (click) {
+				if (node) {pickCurrent.current(node, content, click.x, click.y);}
+				else {setSelection(null); setPopover(null);}
+			} else if (node) {
+				const targets = mapCanvas(content, parts);
+				setSelection({ ...selection, ...controlsFor(targets, node, targets.find((item) => item.node === node && item.kind === 'image')), parts });
+			}
+		}, [clientId, isSelected, parts, selection]);
+		const { link, image } = isSelected && selection?.parts === parts ? selection : {};
+		useLayoutEffect(() => {
+			image?.node.setAttribute('data-ssi-html-image-selected', '');
+			return () => image?.node.removeAttribute('data-ssi-html-image-selected');
+		}, [image]);
+		const close = () => setPopover(null);
+		const apply = (target, name, value) => {
+			close();
+			commit(parts, value === target.value ? [] : [attribute(target.entry, name, value)]);
+		};
 		return el(Fragment, null, el(Edit, props),
-			isSelected && Array.isArray(parts) && el(BlockControls, null, el(ToolbarGroup, null, el(ToolbarDropdownMenu, {
-				label: notice || label || editElement(), icon: 'edit', text: notice || label || undefined,
-			}, ({ onClose }) => {
-				const content = getCanvas(clientId);
-				const targets = content ? mapCanvas(content, parts) : [];
-				return targets.length ? targets.map((target) => el(MenuItem, { key: target.label, onClick: () => {
-					onClose();
-					start(target, targets);
-				} }, target.label)) : el(MenuItem, { disabled: true }, unavailable());
-			}))),
-			isSelected && popover?.original === parts && popover?.target.node.isConnected && el(ElementPopover, {
-				key: popover.target.label, target: popover.target, close: () => setPopover(null),
-				editLabel: labelTarget && (() => start(labelTarget, popover.targets)),
-				commit: (changes) => { setPopover(null); commit(popover.original, changes); },
-			}),
+			isSelected && Array.isArray(parts) && el(BlockControls, null, el(ToolbarGroup, null,
+				el(ToolbarDropdownMenu, { label: __('Select element in this section', 'static-site-importer'), icon: 'list-view' }, ({ onClose }) => {
+					const content = getCanvas(clientId);
+					const targets = content ? mapCanvas(content, parts) : [];
+					return targets.length ? targets.filter((target) => !target.text || !targets.some((item) => item.kind === 'link' && item.node === target.node)).map((target, index) => el(MenuItem, { key: index, onClick: () => {
+						onClose();
+						const text = target.kind === 'link' && targets.find((item) => item.text && target.node.contains(item.node));
+						start(text || target, targets, target.node, content);
+					} }, targetName(target))) : el(MenuItem, { disabled: true }, unavailable());
+				}),
+				link && el(ToolbarButton, { icon: 'admin-links', label: __('Edit link', 'static-site-importer'), ref: linkButton, 'aria-haspopup': 'dialog', onClick: () => setPopover(popover === 'link' ? null : 'link'), 'aria-expanded': popover === 'link' }),
+				image && el(MediaReplaceFlow, { variant: 'toolbar', mediaURL: image.node.getAttribute('src'), allowedTypes: ['image'], onSelect: (media) => commit(parts, imageChanges(image, media)), onError: setNotice }),
+				image && el(ToolbarButton, { label: __('Alternative text', 'static-site-importer'), ref: altButton, 'aria-haspopup': 'dialog', onClick: () => setPopover(popover === 'alt' ? null : 'alt'), 'aria-expanded': popover === 'alt' }, __('Alternative text', 'static-site-importer')))),
+			link && popover === 'link' && el(Popover, { anchor: linkButton.current, onClose: close, placement: 'bottom-start' },
+				el(LinkControl, { key: linkError, value: { url: link.value }, forceIsEditingLink: true, settings: [], onChange: ({ url }) => {
+					if (/^(?:javascript|vbscript|data):/i.test(url.replace(/[\x00-\x20]/g, ''))) {
+						setNotice(__('This link address is not allowed.', 'static-site-importer'));
+						setLinkError((count) => count + 1);
+					} else {setNotice(''); apply(link, 'href', url);}
+				}, onCancel: close })),
+			image && popover === 'alt' && el(Popover, { anchor: altButton.current, onClose: close, placement: 'bottom-start' },
+				el(AltText, { value: image.value, apply: (value) => apply(image, 'alt', value) })),
 			isSelected && notice && el('span', { className: 'screen-reader-text', role: 'status' }, notice));
 	}
 

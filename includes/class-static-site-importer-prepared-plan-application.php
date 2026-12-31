@@ -135,7 +135,15 @@ final class Static_Site_Importer_Prepared_Plan_Application {
 			require_once __DIR__ . '/class-static-site-importer-existing-theme-runtime.php';
 			// Plugin-owned and host-theme runtimes follow the same declaration rule.
 			$runtime_payload = is_array( $runtime_payload ) ? Static_Site_Importer_Generated_Runtime_Package::with_declared_features( $runtime_payload, $lifecycle ) : null;
-			if ( is_array( $runtime_payload ) && Static_Site_Importer_Existing_Theme_Runtime::host() ) {
+			$host            = Static_Site_Importer_Existing_Theme_Runtime::host();
+			if ( ! $classic && ! $host ) {
+				$editor_payload = $runtime_payload ?? self::runtime_payload( (string) $prepared['theme']['slug'], (string) $prepared['theme']['name'], $args );
+				$editor_payload = Static_Site_Importer_Generated_Runtime_Package::with_html_section_editor( $editor_payload, $prepared['resolved'] ?? array() );
+				if ( in_array( 'html_section_editor', $editor_payload['runtime_features'] ?? array(), true ) ) {
+					$runtime_payload = $editor_payload;
+				}
+			}
+			if ( is_array( $runtime_payload ) && $host ) {
 				$projection = Static_Site_Importer_Existing_Theme_Runtime::project( $runtime_payload );
 				if ( is_wp_error( $projection ) ) {
 					return $projection;

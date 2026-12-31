@@ -290,7 +290,7 @@ class Static_Site_Importer_Companion_Plugin {
 		$block_namespace = self::block_namespace( $payload );
 		$preserved       = self::preserved_js( $payload, $block_namespace );
 		$editor_scripts  = self::editor_scripts( $payload );
-		foreach ( 'theme' === $owner ? Static_Site_Importer_Companion_Runtimes::declarations() : array() as $runtime ) {
+		foreach ( Static_Site_Importer_Companion_Runtimes::declarations() as $runtime ) {
 			if ( ! Static_Site_Importer_Companion_Runtimes::is_selected( $runtime, $payload ) ) {
 				continue;
 			}
@@ -546,6 +546,11 @@ class Static_Site_Importer_Companion_Plugin {
 		}
 		foreach ( is_array( $payload['editor_scripts'] ?? null ) ? $payload['editor_scripts'] : array() as $entry ) {
 			if ( is_array( $entry ) && isset( $entry['content'] ) && is_scalar( $entry['content'] ) && '' !== (string) $entry['content'] ) {
+				return true;
+			}
+		}
+		foreach ( Static_Site_Importer_Companion_Runtimes::declarations() as $runtime ) {
+			if ( ! empty( $runtime['editor_scripts'] ) && Static_Site_Importer_Companion_Runtimes::is_selected( $runtime, $payload ) ) {
 				return true;
 			}
 		}
@@ -943,7 +948,7 @@ class Static_Site_Importer_Companion_Plugin {
 			? sprintf( "\treturn get_stylesheet() === (string) ( %s_config()['owner_slug'] ?? '' );", $fn_prefix )
 			: sprintf( "\treturn ! function_exists( 'get_option' ) || (string) ( %s_config()['plugin_file'] ?? '' ) === (string) get_option( 'static_site_importer_active_companion_plugin', '' );", $fn_prefix );
 		$lines[] = '}';
-		$lines   = array_merge( $lines, Static_Site_Importer_Companion_Runtimes::theme_hooks( $owner, $fn_prefix, $runtime_files ) );
+		$lines   = array_merge( $lines, Static_Site_Importer_Companion_Runtimes::owner_hooks( $owner, $fn_prefix, $runtime_files ) );
 		$lines   = array_merge( $lines, $runtime['bootstrap'] );
 		$lines[] = '';
 		$lines[] = '/**';
