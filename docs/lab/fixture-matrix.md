@@ -118,6 +118,25 @@ Use `--allow-local-fallback` when a Lab preference may fall back to the local
 machine. The wrapper passes
 `--placement lab-or-local`; it cannot be combined with `--runner`.
 
+### Scores for a folder of sites
+
+`lab/fixture-matrix/score-sites.mjs` imports each site in a folder by itself, once
+per width, and keeps one row for each in `<out>/<importer>+<engine>.jsonl`: the share
+of pixels that differ from the source, the invalid blocks and the native block rate.
+A run that stops continues with the missing rows. Any two checkouts can be scored,
+so also pull request heads, and two files compared:
+
+```bash
+node lab/fixture-matrix/score-sites.mjs --sites <dir> --importer <ssi-checkout> \
+  --engine <blocks-engine-checkout> --wp-codebox-bin <bin> --out <dir> --widths 390,1280
+node lab/fixture-matrix/score-sites.mjs --compare <old.jsonl> <new.jsonl>
+```
+
+It needs WP Codebox 0.65.1 or newer; older versions cannot add a plugin to a running
+site, so designs with a form do not run. `score-released.json` is the Homeboy workflow
+that scores Blocks Engine's `fixtures/generated-sites` with the newest release every
+night at 22:00 UTC. It never blocks a pull request.
+
 ### Default / auto routing
 
 With no `--local`, `--runner`, `--lab-only`, or `--allow-local-fallback`, the wrapper passes

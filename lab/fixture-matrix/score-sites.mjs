@@ -49,7 +49,9 @@ export function compareScores(before, after, tolerance = 0.001) {
 
 const rank = (row) => (row.status === 'error' ? 1 : 0);
 const describe = (row) => row.status === 'error' ? 'did not run' : `${((row.mismatch ?? 0) * 100).toFixed(2)}%${row.invalid_blocks ? `, ${row.invalid_blocks} invalid blocks` : ''}`;
-export const readScores = (file) => readFileSync(file, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line));
+/** The rows of a score file; a repeated site counts with its newest row. */
+export const latestRows = (text) => [...new Map(text.split('\n').filter(Boolean).map((line) => JSON.parse(line)).map((row) => [`${row.site}@${row.width}`, row])).values()];
+const readScores = (file) => latestRows(readFileSync(file, 'utf8'));
 
 function lastJson(text) {
   const start = text.lastIndexOf('\n{\n');
