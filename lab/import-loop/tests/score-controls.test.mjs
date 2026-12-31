@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
-import { scoreControls } from '../score-controls.mjs';
+import { scoreControls } from '../../fixture-matrix/score-controls.mjs';
 
 const menu = (gap) => `<nav id="n" hidden style="display:grid;gap:${gap}px"><a href="/a">Rooms</a><a href="/b">Prices</a></nav>`;
 const pages = {
