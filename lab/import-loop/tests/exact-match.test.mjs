@@ -113,14 +113,13 @@ test('a page that a phone scales is compared as it is drawn unscaled', async (t)
 });
 
 test('a masked edge that another layer draws differently is no difference, and another mask is', async (t) => {
-  const mask = (path) => `url("data:image/svg+xml,${encodeURIComponent(`<svg xmlns='http://www.w3.org/2000/svg' viewBox='20 20 160 160' width='200' height='200' preserveAspectRatio='none'><path d='${path}'/></svg>`)}") 0 0/100% 100% no-repeat`;
-  const circle = 'M180 100c0 44.183-35.817 80-80 80s-80-35.817-80-80 35.817-80 80-80 80 35.817 80 80z';
-  const page = (layer, path = circle) => `<!doctype html><html><head><style>body{margin:0;background:#f6f0e5}main{padding:71.42px 52px 900px}.photo{width:212px;height:242px;background:#5ff;mask:${mask(path)}}section{${layer}}</style></head><body><main><section><div class="photo"></div></section></main></body></html>`;
-  const options = await site(t, { '/same/': page('will-change:transform'), '/other/': page('will-change:transform', circle.replace('M180 100', 'M179 100')) });
+  // Thin rings, whose drawing depends most on the fraction of a pixel they start at.
+  const page = (layer, reach = 80) => `<!doctype html><html><head><style>body{margin:0;background:#f6f0e5}section{padding:71.42px 52px 900px;${layer}}.photo{width:212px;height:242px;background:#246;mask:url("data:image/svg+xml,${encodeURIComponent(`<svg xmlns='http://www.w3.org/2000/svg' viewBox='20 20 160 160' width='200' height='200' preserveAspectRatio='none'>${[0, 12, 24, 36].map((less) => `<circle cx='100' cy='100' r='${reach - less - 1}' fill='none' stroke='#000' stroke-width='.8'/>`).join('')}</svg>`)}") 0 0/100% 100% no-repeat}</style></head><body><section><div class="photo"></div></section></body></html>`;
+  const options = await site(t, { '/same/': page('will-change:transform'), '/other/': page('will-change:transform', 77) });
   for (const route of options.routes) fs.writeFileSync(path.join(options.captureRoot, 'website', route, 'index.html'), page(''));
   const { remaining, unmeasured } = await exactVisual({ ...options, widths: [390] });
   assert.deepEqual(unmeasured, []);
-  assert.deepEqual(remaining.map(({ route, evidence }) => [route, evidence.kind]), [['/other/', 'pixels']]);
+  assert.deepEqual([...new Set(remaining.map(({ route }) => route))], ['/other/']);
 });
 
 test('a control that is clipped away is not a difference', async (t) => {
@@ -195,6 +194,15 @@ test('a control that holds its space inside its box is compared by what it draws
   const options = await site(t, { '/same/': section('margin:0;padding:12px 0 4px').replace('>More<', '><span style="position:absolute;width:1px;height:1px;overflow:hidden;margin-top:-9px">Show</span>More<') }, trigger('#more'));
   fs.writeFileSync(path.join(options.captureRoot, 'website/same/index.html'), section('margin:12px 0 4px;padding:0'));
   assert.deepEqual(await openStateVisual({ ...options, widths: [1440] }), { remaining: [], unmeasured: [] });
+});
+
+test('what differed before the press and shows through what opened is no open state difference', async (t) => {
+  const page = (color, dot = '#246') => shell('.photo{width:300px;height:200px}.veil{position:fixed;inset:0;background:rgba(255,255,255,.8)}.veil i{position:absolute;left:150px;top:150px;width:40px;height:40px;background:var(--dot)}.veil[hidden]{display:none}', `<main><button id="open" aria-haspopup="dialog">Open</button><img class="photo" alt="" src="data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="300" height="200"><rect width="300" height="200" fill="${color}"/></svg>`)}"></main><div class="veil" style="--dot:${dot}" hidden><i></i></div>`, 'document.getElementById("open").onclick=()=>{document.querySelector(".veil").hidden=false};');
+  const options = await site(t, { '/behind/': page('#a63'), '/above/': page('#a63', '#642') }, trigger('#open'));
+  for (const route of options.routes) fs.writeFileSync(path.join(options.captureRoot, 'website', route, 'index.html'), page('#36a'));
+  const { remaining, unmeasured } = await openStateVisual({ ...options, widths: [1440] });
+  assert.deepEqual(unmeasured, []);
+  assert.deepEqual([...new Set(remaining.map(({ route }) => route))], ['/above/']);
 });
 
 test('a native select stands for a sort menu when it offers the same choices', async (t) => {

@@ -102,11 +102,11 @@ async function lastingDifferences(loadReference, loadCandidate) {
     unstable.push(...entries.filter(({ id }) => !repeated.has(id)).map((entry) => ({ entry, reason: 'difference_not_repeated' })));
     entries = entries.filter(({ id }) => repeated.has(id));
   }
-  const unexplained = entries.filter(({ kind, rects }) => kind === 'pixels' && rects.length > 0);
+  const placesOf = ({ rects, importedRects }) => rects.concat(importedRects), unexplained = entries.filter((entry) => entry.kind === 'pixels' && placesOf(entry).length > 0);
   if (unexplained.length) {
-    const places = unexplained.flatMap(({ rects }) => rects), layered = [await loadReference(places), await loadCandidate(places)];
+    const places = unexplained.flatMap(placesOf), layered = [await loadReference(places), await loadCandidate(places)];
     const still = compareLooks(...layered);
-    entries = entries.filter((entry) => !unexplained.includes(entry) || still.some((other) => other.rects.concat(other.importedRects).some((rect) => entry.rects.some((own) => overlaps(rect, own)))));
+    entries = entries.filter((entry) => !unexplained.includes(entry) || still.some((other) => placesOf(other).some((rect) => placesOf(entry).some((own) => overlaps(rect, own)))));
   }
   return { entries, unstable, looks: [first, candidate] };
 }
@@ -530,9 +530,17 @@ export async function openStateVisual({ wpUrl, captureRoot, routes, routeForUrl,
   };
   // What the open states differ in and the closed ones do not.
   const cause = ({ id, kind, subject, moved }) => (moved ? `${kind}|${subject}|${JSON.stringify(moved)}` : id);
+  // A difference that shows through what opened over it, such as another file of
+  // a picture under a translucent layer, has lost its cause but was there before:
+  // no pixel of it differs more than it did.
+  const apart = (one, two, x, y) => (x < Math.min(one.width, two.width) && y < Math.min(one.height, two.height) ? Math.max(...[0, 1, 2].map((c) => Math.abs(one.data[(y * one.width + x) * 4 + c] - two.data[(y * two.width + x) * 4 + c]))) : 0);
+  const showsThrough = (source, imported, { kind, rects, importedRects }) => kind === 'pixels' && rects.concat(importedRects).length > 0 && rects.concat(importedRects).every(({ x, y, w, h }) => {
+    for (let py = Math.floor(y); py < y + h; py++) for (let px = Math.floor(x); px < x + w; px++) if (apart(source.opened.png, imported.opened.png, px, py) > apart(source.closed.png, imported.closed.png, px, py) + 1) return false;
+    return true;
+  });
   const onlyOpen = (source, imported) => {
     const before = new Set(compareLooks(source.closed, imported.closed).map(cause));
-    return compareLooks(source.opened, imported.opened).filter((entry) => !before.has(cause(entry)));
+    return compareLooks(source.opened, imported.opened).filter((entry) => !before.has(cause(entry)) && !showsThrough(source, imported, entry));
   };
   try {
     // By control: why it was not compared, and what differs from the captured
