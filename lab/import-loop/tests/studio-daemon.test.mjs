@@ -27,7 +27,7 @@ net.createServer(socket => socket.end()).listen(dir + '/daemon.sock');`);
   try {
     assert.equal(run('wp', 'option', 'get', 'home').status, 0);
     assert.ok(!fs.existsSync(pids), 'wp needs no daemon');
-    for (const verb of ['list', 'stop']) {
+    for (const verb of ['start', 'stop']) {
       const result = run('site', verb, '--path', dir);
       assert.equal(result.status, 0, result.stderr);
     }

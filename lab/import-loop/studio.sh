@@ -110,162 +110,55 @@ reap() {
   [ "${#gone[@]}" -gt 0 ] || return 0
   studio site delete --no-files "${gone[@]}" > /dev/null 2>&1 < /dev/null || return 0
 }
-# Keep the lock and registry outside Studio HOME and the job's private TMPDIR.
-# Reserve disjoint 100-port blocks, starting Studio's upward search at each
-# block's base. Studio does not take an upper bound, so the identity check
-# below is still needed for spillover, existing sites, and caller overrides.
-# Reclaim a block once its home directory is gone.
+# Allocate only for new sites; Studio keeps the ports in existing registries.
+# Reserve 100-port blocks across this account, independent of each job's HOME
+# or TMPDIR. Studio searches upward from the base and does not take an upper bound.
 base_port() (
   umask 077
+  if command -v flock > /dev/null; then
+    flock -x -w 30 9 || exit 1
+  else
+    # macOS has flock(2) but not the flock command. Lock the same inherited fd.
+    perl -e 'alarm 30; open(my $lock, "<&=9") && flock($lock, 2) or exit 1' || exit 1
+  fi
   mkdir -p "$port_state" || exit 1
-  flock -x -w 30 9 || exit 1
-  node - "$port_state" "$home" <<'JS'
+  node - "$port_state/homes.json" "$home" <<'JS'
 const fs = require('node:fs');
-const [state, home] = process.argv.slice(2);
-const file = `${state}/homes.json`;
+const [file, home] = process.argv.slice(2);
 const root = fs.realpathSync(home);
 function identity(path) {
   try {
-    const s = fs.statSync(path, { bigint: true });
-    return s.isDirectory() ? `${s.dev}:${s.ino}` : null;
+    const stat = fs.statSync(path, { bigint: true });
+    return stat.isDirectory() ? `${stat.dev}:${stat.ino}` : null;
   } catch (error) {
     if (['ENOENT', 'ENOTDIR'].includes(error.code)) return null;
     throw error;
   }
 }
 const id = identity(root);
+if (!id) throw new Error('Studio home disappeared during port allocation');
+// A removed (or replaced) home no longer holds a reservation.
 const homes = (fs.existsSync(file) ? JSON.parse(fs.readFileSync(file)) : [])
   .filter(entry => identity(entry.root) === entry.id);
-let entry = homes.find(entry => entry.root === root && entry.id === id);
-if (!entry) {
-  for (let port = 10000; port + 99 <= 32767; port += 100) {
-    if (homes.some(entry => entry.port === port)) continue;
-    entry = { root, id, port };
-    homes.push(entry);
-    fs.writeFileSync(`${file}.tmp`, JSON.stringify(homes));
-    fs.renameSync(`${file}.tmp`, file);
-    break;
-  }
+let port = homes.find(entry => entry.root === root)?.port;
+if (port === undefined) {
+  port = 10000;
+  while (homes.some(entry => entry.port === port)) port += 100;
+  if (port + 99 > 32767) throw new Error('no free Studio port blocks');
+  homes.push({ root, id, port });
+  fs.writeFileSync(`${file}.tmp`, JSON.stringify(homes));
+  fs.renameSync(`${file}.tmp`, file);
 }
-if (!entry) throw new Error('no free Studio port blocks');
-console.log(entry.port);
+console.log(port);
 JS
 ) 9> "$port_state.lock"
-
-verify_site() {
-  local target=$1 status listing=''
-  status=$(studio site status --path "$target" --format json 2> /dev/null) || status=''
-  # A custom domain's URL does not expose the underlying Studio server port.
-  if [[ ! $status =~ \"siteUrl\"[[:space:]]*:[[:space:]]*\"http://(localhost|127\.0\.0\.1):[0-9]+ ]]; then
-    listing=$(studio site list --format json 2> /dev/null) || listing=''
-  fi
-  node - "$target" "$status" "$listing" <<'JS'
-const fs = require('node:fs');
-const http = require('node:http');
-const path = require('node:path');
-const { randomUUID } = require('node:crypto');
-const [target, status, listing] = process.argv.slice(2);
-let port = 'unknown';
-const token = randomUUID();
-const name = `studio-probe-${randomUUID()}.txt`;
-const marker = path.join(target, name);
-let created = false;
-function probe(host, address) {
-  return new Promise((resolve, reject) => {
-    const req = http.get({ hostname: address, port, path: `/${name}`, headers: { Host: `${host}:${port}` } }, res => {
-      if (res.statusCode !== 200) return req.destroy(new Error(`HTTP ${res.statusCode}`));
-      let body = '';
-      res.setEncoding('utf8');
-      res.on('data', data => {
-        body += data;
-        if (!token.startsWith(body)) req.destroy(new Error('wrong probe body'));
-      });
-      res.on('end', () => body === token ? resolve() : reject(new Error('wrong probe body')));
-      res.on('error', reject);
-    });
-    const deadline = setTimeout(() => req.destroy(new Error('probe timed out')), 5000);
-    req.on('close', () => clearTimeout(deadline));
-    req.on('error', reject);
-  });
-}
-async function verify() {
-  try {
-    if (listing) {
-      const sites = JSON.parse(listing.slice(listing.indexOf('[')));
-      port = sites.find(site => path.resolve(site.path) === path.resolve(target))?.port ?? 'unknown';
-    } else {
-      const url = new URL(JSON.parse(status.slice(status.indexOf('{'))).siteUrl);
-      if (['localhost', '127.0.0.1'].includes(url.hostname) && url.port) port = Number(url.port);
-    }
-    if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error();
-  } catch { throw new Error('Studio did not report a site port'); }
-  // A static request avoids booting WordPress, triggering options, or running plugins.
-  const fd = fs.openSync(marker, 'wx', 0o644);
-  created = true;
-  try { fs.writeFileSync(fd, token); } finally { fs.closeSync(fd); }
-  try { await probe('127.0.0.1', '127.0.0.1'); }
-  catch (error) { throw new Error(`127.0.0.1: ${error.message}`); }
-  // localhost may use a different Host header or pick IPv6 before IPv4.
-  const addresses = new Set(['127.0.0.1', '::1']);
-  for (const { address } of await require('node:dns').promises.lookup('localhost', { all: true })) {
-    if (address === '::1' || address.startsWith('127.')) addresses.add(address);
-    else throw new Error(`localhost resolved to non-loopback ${address}`);
-  }
-  for (const address of addresses) {
-    try { await probe('localhost', address); }
-    catch (error) {
-      // With no IPv6 listener, localhost clients fall back to IPv4.
-      if (address === '::1' && ['ECONNREFUSED', 'EAFNOSUPPORT', 'EADDRNOTAVAIL'].includes(error.code)) continue;
-      throw new Error(`localhost (${address}): ${error.message}`);
-    }
-  }
-}
-function cleanup() { if (created) fs.unlinkSync(marker); }
-for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.once(signal, () => {
-  cleanup();
-  process.exit(1);
-});
-verify().finally(cleanup).catch(error => {
-  console.error(`studio_site_mismatch: ${JSON.stringify(target)} port ${port}: ${error.message.replace(/[\r\n]+/g, ' ')}`);
-  process.exitCode = 1;
-});
-JS
-}
 if [ "${1:-} ${2:-}" = 'site create' ] && [ -z "${STUDIO_BASE_PORT+x}" ]; then
   port_state=$(node -p 'require("os").userInfo().homedir')/.import-loop-studio-ports
   STUDIO_BASE_PORT=$(base_port) || { echo "studio_port_allocation_failed: $home" >&2; exit 1; }
   export STUDIO_BASE_PORT
 fi
 if [ "${1:-}" = site ]; then daemon || true; fi
-if [ "${1:-}" = site ] && { [ "${2:-}" = create ] || [ "${2:-}" = start ]; }; then
-  reap || true
-  target=$PWD verify=1 prev=''
-  for arg in "${@:3}"; do
-    if [ "$prev" = --path ]; then target=$arg; prev=''; continue; fi
-    if [ "$prev" = --start ] && [ "$arg" = false ]; then verify=0; fi
-    prev=''
-    case $arg in
-      --path) prev=$arg ;;
-      --path=*) target=${arg#--path=} ;;
-      --no-start | --start=false) [ "$2" != create ] || verify=0 ;;
-      --start) if [ "$2" = create ]; then verify=1; prev=$arg; fi ;;
-      --start=true) [ "$2" != create ] || verify=1 ;;
-      --help | -h | --version) verify=0; break ;;
-    esac
-  done
-  if [ "$verify" = 1 ]; then
-    case $target in '~') target=$HOME ;; '~/'*) target=$HOME/${target#\~/} ;; esac
-    # A false success must not leak a URL or credentials to consumers.
-    logs=$(mktemp -d)
-    trap 'rm -rf -- "$logs"' EXIT
-    result=0
-    studio "$@" > "$logs/out" 2> "$logs/err" || result=$?
-    if [ "$result" = 0 ]; then verify_site "$target"; fi
-    cat "$logs/out"
-    cat "$logs/err" >&2
-    exit "$result"
-  fi
-fi
+if [ "${1:-}" = site ] && { [ "${2:-}" = create ] || [ "${2:-}" = start ]; }; then reap || true; fi
 count() {
   local json=$1 site=${2#--path=} dir php=() pair counted='' status=0 why
   shift

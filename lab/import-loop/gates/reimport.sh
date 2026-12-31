@@ -114,7 +114,15 @@ fi
 # Every site the loop checks comes through here: from now on it serves pages as
 # a visitor's site does. The import itself ran in the mode Studio set.
 bash "$here/../development-mode-off.sh" "$site" || { stop; exit 1; }
-studio site start --path "$site" --skip-browser --skip-log-details > /dev/null 2>&1 || true
+# The old HTTP readiness check could fail on WordPress error pages we still
+# needed to inspect. A port collision is different: the URL is not ours.
+if ! start_output=$(studio site start --path "$site" --skip-browser --skip-log-details 2>&1); then
+  if [[ $start_output =~ Another\ WordPress\ Studio\ site\ is\ using\ port\ [0-9]+ ]]; then
+    stop
+    printf 'Error: gate transport failed: Studio could not start %s: %s\n' "$site" "${BASH_REMATCH[0]}" >&2
+    exit 1
+  fi
+fi
 url=$(studio site status --path "$site" --format json 2> /dev/null | sed -n '/^{/,$p' | jq -r '.siteUrl // empty' || true)
 url=${url%/}
 # No URL is Studio's fault, not the import's: name it as Homeboy recognises an

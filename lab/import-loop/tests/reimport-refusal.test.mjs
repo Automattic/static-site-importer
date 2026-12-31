@@ -81,7 +81,11 @@ PHP
     esac ;;
   'site status') [ -f "$path/.fake-port" ] || exit 1; printf 'Loading site…\\n{\\n  "siteUrl": "http://127.0.0.1:%s/"\\n}\\n' "$(cat "$path/.fake-port")" ;;
   'site stop' | 'site delete') [ -f "$path/.fake-server.pid" ] && kill -- "-$(cat "$path/.fake-server.pid")" 2> /dev/null; [ -d "$path" ] || exit 1 ;;
-  'site start') ;;
+  'site start')
+    case \${FAKE_IMPORT_MODE:-} in
+      port-taken) echo "Another WordPress Studio site is using port $(< "$path/.fake-port")" >&2; exit 1 ;;
+      maintenance-screen) echo 'Readiness check failed: HTTP 503' >&2; exit 1 ;;
+    esac ;;
   *) echo "unexpected: $cmd" >&2; exit 1 ;;
 esac
 `;
@@ -146,10 +150,23 @@ test('reimport.sh refuses a site left with .maintenance before it is served', ()
   assert.ok(run.calls.some((call) => call.startsWith('site stop')), 'stops the refused site');
 });
 
-test('reimport.sh refuses a home URL serving the Maintenance screen', () => {
+test('reimport.sh still diagnoses the Maintenance screen after a failed readiness check', () => {
   const run = reimport('maintenance-screen');
   assert.notEqual(run.status, 0);
   assert.match(run.stderr, /site_not_serving: .* answers 503 with Retry-After/);
+});
+
+test('reimport.sh stops before looking up or opening the URL when Studio reports a port collision', () => {
+  const run = reimport('port-taken', (f, env) => {
+    // Allow the fake Studio's readiness probe, but record the gate's HTTP probe.
+    const curl = execFileSync('sh', ['-c', 'command -v curl'], { encoding: 'utf8' }).trim();
+    fs.writeFileSync(path.join(f.root, 'curl'), `#!/bin/sh\ncase " $* " in *' -D '*) echo gate-curl >> "$FAKE_STUDIO_LOG" ;; esac\nexec ${JSON.stringify(curl)} "$@"\n`, { mode: 0o755 });
+    env.PATH = `${f.root}${path.delimiter}${env.PATH}`;
+  });
+  assert.equal(run.status, 1);
+  assert.equal(run.stdout, '');
+  assert.match(run.stderr, /^Error: gate transport failed: .*Another WordPress Studio site is using port \d+/m);
+  assert.ok(!run.calls.some((call) => /^(site status|gate-curl)/.test(call)), run.calls.join('\n'));
 });
 
 test('reimport.sh refuses an import Studio failed, with the importer reasons', () => {

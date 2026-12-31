@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { execFile, spawnSync } from 'node:child_process';
+import http from 'node:http';
+import { promisify } from 'node:util';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -16,8 +18,10 @@ function fakeStudio() {
   const log = path.join(dir, 'calls.log');
   fs.writeFileSync(bin, `#!/usr/bin/env bash
 echo "\${STUDIO_TAG:-plain} $*" >> ${JSON.stringify(log)}
-if [ "$1 $2" = "site start" ] && [ -n "\${STUDIO_FAIL_START:-}" ]; then echo "site start refused" >&2; exit 3; fi
-if [ "$1 $2" = "site status" ]; then echo '{"siteUrl":"http://localhost:9/"}'; fi
+if [ "$1 $2" = "site start" ]; then
+  if [ -n "\${STUDIO_TAKEN_PORT:-}" ]; then echo "Another WordPress Studio site is using port $STUDIO_TAKEN_PORT"; exit 1; fi
+  if [ -n "\${STUDIO_FAIL_START:-}" ]; then echo "site start refused" >&2; exit 3; fi
+fi
 `, { mode: 0o755 });
   const site = path.join(dir, 'site');
   fs.mkdirSync(site);
@@ -56,7 +60,6 @@ test('evaluate starts and stops the site with the Studio its --wp-cli names', as
     assert.deepEqual(calls(), [
       'loop site list --format json',
       `loop site start --path ${site} --skip-browser --skip-log-details`,
-      `loop site status --path ${site} --format json`,
       `loop site stop --path ${site}`,
     ]);
   });
@@ -68,6 +71,28 @@ test('evaluate starts and stops the site with the Studio its --wp-cli names', as
     assert.ok(result.stderr.includes(site), result.stderr);
     assert.match(result.stderr, /site start refused/);
   });
+});
+
+test('evaluate stops without opening a URL when Studio reports a port collision', async (t) => {
+  const { dir, bin, site, calls } = fakeStudio();
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  let requests = 0;
+  const server = http.createServer((req, res) => { requests += 1; res.end('another site'); });
+  await new Promise((resolve, reject) => server.once('error', reject).listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise((resolve) => server.close(resolve)));
+  const { port } = server.address();
+  await assert.rejects(promisify(execFile)(process.execPath, [evaluate, '--site', site, '--out', path.join(dir, 'eval'),
+    '--wp-url', `http://127.0.0.1:${port}`], {
+    timeout: 10_000,
+    env: { ...process.env, IMPORT_LOOP_STUDIO: bin, IMPORT_LOOP_STUDIO_HOME: path.join(dir, 'home'), STUDIO_TAKEN_PORT: String(port) },
+  }), (error) => {
+    assert.equal(error.code, 1);
+    assert.equal(error.stdout, '');
+    assert.match(error.stderr, /^Error: gate transport failed: .*Another WordPress Studio site is using port \d+/m);
+    return true;
+  });
+  assert.ok(calls().some((call) => call.startsWith('plain site start ')));
+  assert.equal(requests, 0);
 });
 
 test('evaluate retries a throwing browser check after the other checks finish', async (t) => {
@@ -235,7 +260,7 @@ test('a Studio server outlives the temp directory of the step that started it', 
       fs.rmSync(step, { recursive: true, force: true });
       return fs.readFileSync(log, 'utf8').trim();
     };
-    const used = studio('site', 'list');
+    const used = studio('site', 'start', '--path', site);
     assert.ok(fs.existsSync(path.join(used, 'prepend.php')), `the server's files were removed with ${used}`);
     assert.equal(fs.readFileSync(path.join(used, 'prepend.php'), 'utf8').trim(), [used, used, used].join('|'));
     // WP-CLI ends with its command and keeps the step's TMPDIR.

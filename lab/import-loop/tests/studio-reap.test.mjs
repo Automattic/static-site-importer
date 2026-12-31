@@ -1,139 +1,106 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { execFile } from 'node:child_process';
-import http from 'node:http';
+import { execFile, spawnSync } from 'node:child_process';
 import { promisify } from 'node:util';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
 const studioSh = new URL('../studio.sh', import.meta.url).pathname;
-const exec = promisify(execFile);
 
-// The stand-in claims it started the requested site even when the listener
-// actually serves another directory. Keep the HTTP server in the test process.
-function servingFixture(t, { failList = false, failDelete = false } = {}) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'studio-serving-'));
-  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
-  const bin = path.join(dir, 'studio.mjs');
+// A Studio CLI that logs each call and answers `site list --format json` with
+// the sites in $FAKE_SITES (one path per line), after a banner line as Studio does.
+function fixture({ failList = false, failDelete = false } = {}) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'studio-reap-'));
+  const bin = path.join(dir, 'studio');
   const log = path.join(dir, 'calls.log');
-  const sites = path.join(dir, 'sites.json');
-  fs.writeFileSync(sites, '[]');
-  fs.writeFileSync(bin, `
-import fs from 'node:fs';
-const port = process.env.FAKE_PORT;
-const [, , ...argv] = process.argv;
-const [, verb, ...args] = argv;
-fs.appendFileSync(${JSON.stringify(log)}, argv.join(' ') + '\\n');
-if (verb === 'list') {
-  if (${failList}) process.exit(1);
-  console.log('Loading sites…\\n' + fs.readFileSync(${JSON.stringify(sites)}, 'utf8'));
-} else if (verb === 'delete') process.exit(${Number(failDelete)});
-else if (verb === 'status') console.log('Loading site…\\n' + JSON.stringify({ siteUrl: 'http://localhost:' + port }));
-else if (args.includes('--no-start')) console.log(process.env.STUDIO_BASE_PORT);
-else console.log('Site URL: http://localhost:' + port);
-`);
-  const env = { ...process.env, IMPORT_LOOP_STUDIO: bin, IMPORT_LOOP_WP_VERSION: '6.9' };
-  delete env.STUDIO_BASE_PORT;
-  const run = (home, extra, ...args) => exec('bash', [studioSh, 'site', ...args], {
-    env: { ...env, IMPORT_LOOP_STUDIO_HOME: path.join(dir, home), ...extra }, timeout: 10000,
+  const sites = path.join(dir, 'sites');
+  fs.writeFileSync(bin, `#!/usr/bin/env bash
+echo "$*" >> ${JSON.stringify(log)}
+case "$1 $2" in
+  'site list')
+    ${failList ? 'exit 1' : ''}
+    echo 'Loading sites…'
+    node -e 'const fs = require("fs"); console.log(JSON.stringify(fs.readFileSync(process.argv[1], "utf8").split("\\n").filter(Boolean).map((p, i) => ({ id: String(i), name: "s" + i, path: p }))))' ${JSON.stringify(sites)} ;;
+  'site delete') ${failDelete ? 'exit 1' : ':'} ;;
+esac
+`, { mode: 0o755 });
+  const live = path.join(dir, 'live');
+  fs.mkdirSync(live);
+  const gone = [path.join(dir, 'gone-a'), path.join(dir, 'gone b')];
+  fs.writeFileSync(sites, [live, ...gone].join('\n'));
+  const run = (...args) => spawnSync('bash', [studioSh, ...args], {
+    encoding: 'utf8',
+    env: { ...process.env, IMPORT_LOOP_STUDIO: bin, IMPORT_LOOP_STUDIO_HOME: path.join(dir, 'home'), IMPORT_LOOP_WP_VERSION: '6.9' },
   });
-  const site = path.join(dir, 'requested site');
-  const other = path.join(dir, 'other');
-  for (const root of [site, other]) {
-    fs.mkdirSync(root);
-    fs.writeFileSync(path.join(root, 'index.html'), 'identical homepages');
-  }
-  const serve = async (root, host = '127.0.0.1', port = 0) => {
-    const server = http.createServer((req, res) => {
-      fs.readFile(path.join(root, req.url), (error, data) => {
-        res.writeHead(error ? 404 : 200);
-        res.end(data);
-      });
-    });
-    await new Promise((resolve, reject) => server.once('error', reject).listen(port, host, resolve));
-    t.after(() => new Promise((resolve) => server.close(resolve)));
-    return server.address().port;
-  };
   const calls = () => fs.readFileSync(log, 'utf8').trim().split('\n');
-  const register = (...paths) => fs.writeFileSync(sites, JSON.stringify(paths.map((path) => ({ path }))));
-  return { dir, run, serve, site, other, calls, register };
+  return { dir, live, gone, run, calls };
 }
 
-test('parallel creates agree on a base port per home and keep caller overrides', async (t) => {
-  const { run, site } = servingFixture(t);
-  const base = async (home, env = {}) => Number((await run(home, env, 'create', '--no-start', '--path', site)).stdout.trim());
+test('parallel creates reserve separate Studio port blocks and honor overrides', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'studio-ports-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const bin = path.join(dir, 'studio');
+  fs.writeFileSync(bin, '#!/bin/sh\n[ "$2" != create ] || printf "%s\\n" "${STUDIO_BASE_PORT-unset}"\n', { mode: 0o755 });
+  const env = { ...process.env, IMPORT_LOOP_STUDIO: bin };
+  delete env.STUDIO_BASE_PORT;
+  const base = async (home, extra) => (await promisify(execFile)('bash', [studioSh, 'site', 'create', '--no-start'], {
+    env: { ...env, IMPORT_LOOP_STUDIO_HOME: path.join(dir, home), ...extra }, timeout: 35_000,
+  })).stdout.trim();
   const [a, b, again] = await Promise.all([base('a'), base('b'), base('a')]);
-  for (const port of [a, b]) assert.ok(port >= 10000 && port <= 32767, String(port));
+  for (const port of [a, b]) assert.ok(Number(port) >= 10000 && Number(port) + 99 <= 32767, port);
   assert.ok(Math.abs(a - b) >= 100, `overlapping blocks at ${a} and ${b}`);
-  assert.equal(a, again);
-  assert.equal(await base('a', { STUDIO_BASE_PORT: '23456' }), 23456);
+  assert.equal(again, a);
+  assert.equal(await base('a', { STUDIO_BASE_PORT: '23456' }), '23456');
   assert.equal(await base('a'), a);
-});
-
-for (const verb of ['create', 'start']) {
-  test(`site ${verb} rejects another directory and accepts the right one without leaving files`, async (t) => {
-    const { run, serve, site, other } = servingFixture(t);
-    const wrong = await serve(other);
-    const right = await serve(site);
-    const call = (port) => run('home', { FAKE_PORT: String(port), STUDIO_BASE_PORT: '23456' }, verb, `--path=${site}`);
-    await assert.rejects(call(wrong), (error) => {
-      assert.equal(error.stdout, '');
-      assert.match(error.stderr, /^studio_site_mismatch: [^\n]+\n$/);
-      assert.ok(error.stderr.includes(site));
-      assert.ok(error.stderr.includes(String(wrong)));
-      assert.match(error.stderr, /127\.0\.0\.1.*404/);
-      return true;
-    });
-    assert.equal((await call(right)).stdout, `Site URL: http://localhost:${right}\n`);
-    assert.deepEqual(fs.readdirSync(site), ['index.html']);
-    assert.equal(fs.readFileSync(path.join(site, 'index.html'), 'utf8'), 'identical homepages');
-  });
-}
-
-test('site start rejects a different listener on the IPv6 localhost address', async (t) => {
-  const { run, serve, site, other } = servingFixture(t);
-  const port = await serve(site);
-  try { await serve(other, '::1', port); } catch (error) {
-    if (['EAFNOSUPPORT', 'EADDRNOTAVAIL'].includes(error.code)) return t.skip('IPv6 loopback is unavailable');
-    throw error;
-  }
-  await assert.rejects(run('home', { FAKE_PORT: String(port) }, 'start', '--path', site), /studio_site_mismatch: .*localhost.*404/);
 });
 
 test('site create and site start reap registered sites whose directory is gone', async (t) => {
   for (const verb of ['create', 'start']) {
-    await t.test(`site ${verb}`, async (t) => {
-      const { dir, site, other, run, serve, calls, register } = servingFixture(t);
-      const gone = [path.join(dir, 'gone-a'), path.join(dir, 'gone b')];
-      register(other, ...gone);
-      await run('home', { FAKE_PORT: String(await serve(site)) }, verb, '--path', site);
-      assert.deepEqual(calls().slice(0, 2), ['site list --format json', `site delete --no-files ${gone.join(' ')}`]);
-      assert.ok(calls()[2].startsWith(`site ${verb} --path ${site}`));
+    await t.test(`site ${verb}`, () => {
+      const { dir, live, gone, run, calls } = fixture();
+      try {
+        const target = path.join(dir, 'new');
+        const result = run('site', verb, '--path', target);
+        assert.equal(result.status, 0, result.stderr);
+        const log = calls();
+        assert.equal(log[0], 'site list --format json');
+        assert.equal(log[1], `site delete --no-files ${gone.join(' ')}`);
+        assert.ok(!log[1].includes(live), 'a site whose directory exists is left alone');
+        assert.ok(log[2].startsWith(`site ${verb} --path ${target}`));
+        assert.equal(log.length, 3);
+      } finally { fs.rmSync(dir, { recursive: true, force: true }); }
     });
   }
 });
 
-test('no site delete when every registered directory exists', async (t) => {
-  const { site, run, serve, calls, register } = servingFixture(t);
-  register(site);
-  await run('home', { FAKE_PORT: String(await serve(site)) }, 'start', '--path', site);
-  assert.ok(!calls().some((call) => call.startsWith('site delete')));
+test('no site delete when every registered directory exists', () => {
+  const { dir, live, run, calls } = fixture();
+  try {
+    fs.writeFileSync(path.join(dir, 'sites'), live);
+    assert.equal(run('site', 'start', '--path', live).status, 0);
+    assert.deepEqual(calls(), ['site list --format json', `site start --path ${live}`]);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
-test('a failed reap never blocks the start', async (t) => {
+test('a failed reap never blocks the create or start', async (t) => {
   for (const failure of [{ failList: true }, { failDelete: true }]) {
-    await t.test(Object.keys(failure)[0], async (t) => {
-      const { dir, site, run, serve, calls, register } = servingFixture(t, failure);
-      register(path.join(dir, 'gone'));
-      await run('home', { FAKE_PORT: String(await serve(site)) }, 'start', '--path', site);
-      assert.ok(calls().includes(`site start --path ${site}`));
+    await t.test(Object.keys(failure)[0], () => {
+      const { dir, run, calls } = fixture(failure);
+      try {
+        const target = path.join(dir, 'new');
+        const result = run('site', 'start', '--path', target);
+        assert.equal(result.status, 0, result.stderr);
+        assert.equal(calls().at(-1), `site start --path ${target}`);
+      } finally { fs.rmSync(dir, { recursive: true, force: true }); }
     });
   }
 });
 
-test('other commands do not reap', async (t) => {
-  const { site, run, calls } = servingFixture(t);
-  await run('home', {}, 'stop', '--path', site);
-  assert.deepEqual(calls(), [`site stop --path ${site}`]);
+test('other commands do not reap', () => {
+  const { dir, run, calls } = fixture();
+  try {
+    assert.equal(run('site', 'stop', '--path', dir).status, 0);
+    assert.deepEqual(calls(), [`site stop --path ${dir}`]);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
