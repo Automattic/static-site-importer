@@ -505,7 +505,12 @@ final class Static_Site_Importer_Woo_Product_Grid_Materializer {
 			}
 			$shape = 'woocommerce/product-image' === $replacement['blockName'] && 'cover' === ( $replacement['attrs']['scale'] ?? '' ) ? self::cut_photo_shape( array_keys( $items ) ) : '';
 			if ( '' !== $shape ) {
-				$replacement['attrs']['metadata']['staticSiteImporterFieldPresentation'] = array( 'photoShape' => $shape );
+				$replacement['attrs']['metadata']['staticSiteImporterFieldPresentation'] = array_filter(
+					array(
+						'photoShape'   => $shape,
+						'photoDevices' => self::device_photo_sizes( array_map( static fn( array $values ): string => (string) ( $values[ $slot['id'] ?? '' ]['markup'] ?? '' ), $items ) ),
+					)
+				);
 			}
 			$node = $replacement;
 			return true;
@@ -647,6 +652,42 @@ final class Static_Site_Importer_Woo_Product_Grid_Materializer {
 			}
 		}
 		return implode( '/', $shape );
+	}
+
+	/**
+	 * The size of the file the source's cards show on a device that does not
+	 * show the card's own file: the sources of the captured picture, by size
+	 * instead of by address, so they hold for every product of the loop.
+	 *
+	 * @param array<int,string> $markups Product id => captured image markup.
+	 * @return list<array{media:string,size:string}> Media condition and `<width>x<height>`, in source order.
+	 */
+	private static function device_photo_sizes( array $markups ): array {
+		$sizes = array();
+		foreach ( $markups as $product_id => $markup ) {
+			$sources  = self::single_block( $markup )['attrs']['metadata']['blocksEngineImageSelection']['sources'] ?? null;
+			$product  = is_array( $sources ) ? wc_get_product( $product_id ) : null;
+			$image_id = $product instanceof WC_Product ? (int) $product->get_image_id() : 0;
+			$metadata = $image_id > 0 ? wp_get_attachment_metadata( $image_id ) : array();
+			foreach ( is_array( $sources ) ? $sources : array() as $source ) {
+				$media = $source['media'] ?? null;
+				$file  = rawurldecode( trim( (string) ( $source['srcset'] ?? '' ) ) );
+				if ( ! is_string( $media ) || '' === $media || isset( $sizes[ $media ] ) ) {
+					continue;
+				}
+				foreach ( $metadata['sizes'] ?? array() as $name => $size ) {
+					$path = (string) ( $size[ Static_Site_Importer_Product_Grid_Runtime::PHOTO_SOURCE_KEY ] ?? '' );
+					if ( '' !== $path && str_ends_with( $file, '/' . $path ) && preg_match( Static_Site_Importer_Product_Grid_Runtime::CUT_PHOTO_SIZE, (string) $name ) ) {
+						$sizes[ $media ] = array(
+							'media' => $media,
+							'size'  => $size['width'] . 'x' . $size['height'],
+						);
+						break;
+					}
+				}
+			}
+		}
+		return array_values( $sizes );
 	}
 
 	/**
