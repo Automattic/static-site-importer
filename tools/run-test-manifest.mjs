@@ -25,6 +25,8 @@ function run() {
 
   const selectedEnvironments = args.has("--all")
     ? environments
+    : args.has("--wordpress-runtime")
+    ? new Set(["wordpress-runtime"])
     : new Set(["standalone-php", "node"])
   const selected = expandManifestTests(manifest.tests).filter((test) => selectedEnvironments.has(test.environment))
   if (selected.some((test) => test.environment === "standalone-php")) {
@@ -38,8 +40,12 @@ function run() {
       results.skipped.push(`${test.path} (operator-only acceptance: ${commandFor(test).join(" ")})`)
       continue
     }
-    if (test.environment === "wordpress-runtime" && !process.env.STATIC_SITE_IMPORTER_WP_CLI) {
-      results.skipped.push(`${test.path} (set STATIC_SITE_IMPORTER_WP_CLI to run WordPress runtime tests)`)
+    if (test.command?.[0] === "phpunit") {
+      results.skipped.push(`${test.path} (runs in Homeboy Test)`)
+      continue
+    }
+    if (test.known_failure) {
+      results.skipped.push(`${test.path} (known failure: ${test.known_failure})`)
       continue
     }
     if (test.environment === "browser-wp-codebox" && !process.env.STATIC_SITE_IMPORTER_THEME_DIR) {
@@ -58,6 +64,7 @@ function run() {
     const selectedCount = selected.filter((test) => test.environment === environment).length
     console.log(`${environment}: ${selectedCount ? `selected ${selectedCount}` : `skipped ${count}`}`)
   }
+  for (const failed of results.failed) console.log(`FAILED ${failed}`)
   console.log(`passed: ${results.passed.length}; failed: ${results.failed.length}; intentionally skipped: ${results.skipped.length}`)
   for (const skipped of results.skipped) console.log(`SKIP ${skipped}`)
   if (results.failed.length) process.exitCode = 1
@@ -76,7 +83,7 @@ export function commandFor(test) {
   if (test.command) return test.command
   if (test.environment === "standalone-php") return ["php", test.path]
   if (test.environment === "node") return ["node", "--test", test.path]
-  if (test.environment === "wordpress-runtime") return [...process.env.STATIC_SITE_IMPORTER_WP_CLI.split(" "), "eval-file", test.path]
+  if (test.environment === "wordpress-runtime") return ["node", "tools/run-wordpress-runtime-test.mjs", test.path]
   return ["node", test.path]
 }
 
@@ -87,6 +94,7 @@ export function validateManifest(candidate = manifest, directory = root) {
     if ("command" in test && (!Array.isArray(test.command) || !test.command.length || test.command.some((argument) => typeof argument !== "string" || !argument.trim()))) {
       fail(`command for ${test.path} must be a non-empty array of non-empty strings`)
     }
+    if ("known_failure" in test && !/#\d+/.test(test.known_failure)) fail(`known_failure for ${test.path} must name an issue`)
     if (!environments.has(test.environment)) fail(`unknown environment for ${test.path}: ${test.environment}`)
     if (isPattern(test.path)) {
       validatePattern(test)
