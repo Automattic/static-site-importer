@@ -48,8 +48,8 @@ test('parallel creates reserve separate Studio port blocks and honor overrides',
     env: { ...env, IMPORT_LOOP_STUDIO_HOME: path.join(dir, home), ...extra }, timeout: 35_000,
   })).stdout.trim();
   const [a, b, again] = await Promise.all([base('a'), base('b'), base('a')]);
-  for (const port of [a, b]) assert.ok(Number(port) >= 10000 && Number(port) + 99 <= 32767, port);
-  assert.ok(Math.abs(a - b) >= 100, `overlapping blocks at ${a} and ${b}`);
+  for (const port of [a, b]) assert.ok(Number(port) >= 10000 && Number(port) + 499 <= 32767, port);
+  assert.ok(Math.abs(a - b) >= 500, `overlapping blocks at ${a} and ${b}`);
   assert.equal(again, a);
   assert.equal(await base('a', { STUDIO_BASE_PORT: '23456' }), '23456');
   assert.equal(await base('a'), a);

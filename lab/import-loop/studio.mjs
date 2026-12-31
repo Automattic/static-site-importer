@@ -67,8 +67,8 @@ export const studio = (...argv) => run([STUDIO], argv);
 export function startSite(site, wpCli) {
   const started = run(studioOf(wpCli), ['site', 'start', '--path', site, '--skip-browser', '--skip-log-details']);
   if (started.error || started.status !== 0) {
-    const collision = `${started.stderr}\n${started.stdout}`.match(/Another WordPress Studio site is using port \d+/);
-    if (collision) throw new Error(`gate transport failed: Studio could not start ${site}: ${collision[0]}`);
+    const collision = `${started.stderr}\n${started.stdout}`.split('\n').find((line) => line.includes('EADDRINUSE'));
+    if (collision) throw new Error(`gate transport failed: Studio could not start ${site}: ${collision}`);
     process.stderr.write(`studio_start_failed: ${studioOf(wpCli).join(' ')} site start --path ${site} (${started.error?.message || `exit ${started.status}`})\n${started.stderr || ''}`);
   }
   return started;

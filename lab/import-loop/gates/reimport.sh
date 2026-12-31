@@ -117,9 +117,9 @@ bash "$here/../development-mode-off.sh" "$site" || { stop; exit 1; }
 # The old HTTP readiness check could fail on WordPress error pages we still
 # needed to inspect. A port collision is different: the URL is not ours.
 if ! start_output=$(studio site start --path "$site" --skip-browser --skip-log-details 2>&1); then
-  if [[ $start_output =~ Another\ WordPress\ Studio\ site\ is\ using\ port\ [0-9]+ ]]; then
+  if collision=$(grep -m 1 -F 'EADDRINUSE' <<< "$start_output"); then
     stop
-    printf 'Error: gate transport failed: Studio could not start %s: %s\n' "$site" "${BASH_REMATCH[0]}" >&2
+    printf 'Error: gate transport failed: Studio could not start %s: %s\n' "$site" "$collision" >&2
     exit 1
   fi
 fi

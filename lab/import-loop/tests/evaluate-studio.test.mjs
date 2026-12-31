@@ -19,7 +19,7 @@ function fakeStudio() {
   fs.writeFileSync(bin, `#!/usr/bin/env bash
 echo "\${STUDIO_TAG:-plain} $*" >> ${JSON.stringify(log)}
 if [ "$1 $2" = "site start" ]; then
-  if [ -n "\${STUDIO_TAKEN_PORT:-}" ]; then echo "Another WordPress Studio site is using port $STUDIO_TAKEN_PORT"; exit 1; fi
+  if [ -n "\${STUDIO_START_ERROR:-}" ]; then printf '%s\\n' "$STUDIO_START_ERROR"; exit 1; fi
   if [ -n "\${STUDIO_FAIL_START:-}" ]; then echo "site start refused" >&2; exit 3; fi
 fi
 `, { mode: 0o755 });
@@ -81,14 +81,15 @@ test('evaluate stops without opening a URL when Studio reports a port collision'
   await new Promise((resolve, reject) => server.once('error', reject).listen(0, '127.0.0.1', resolve));
   t.after(() => new Promise((resolve) => server.close(resolve)));
   const { port } = server.address();
+  const diagnostic = `python3 (http.server) is using port ${port}, which this site needs. Quit it and try again: listen EADDRINUSE: address already in use 127.0.0.1:${port}`;
   await assert.rejects(promisify(execFile)(process.execPath, [evaluate, '--site', site, '--out', path.join(dir, 'eval'),
     '--wp-url', `http://127.0.0.1:${port}`], {
     timeout: 10_000,
-    env: { ...process.env, IMPORT_LOOP_STUDIO: bin, IMPORT_LOOP_STUDIO_HOME: path.join(dir, 'home'), STUDIO_TAKEN_PORT: String(port) },
+    env: { ...process.env, IMPORT_LOOP_STUDIO: bin, IMPORT_LOOP_STUDIO_HOME: path.join(dir, 'home'), STUDIO_START_ERROR: diagnostic },
   }), (error) => {
     assert.equal(error.code, 1);
     assert.equal(error.stdout, '');
-    assert.match(error.stderr, /^Error: gate transport failed: .*Another WordPress Studio site is using port \d+/m);
+    assert.ok(error.stderr.split('\n').includes(`Error: gate transport failed: Studio could not start ${site}: ${diagnostic}`), error.stderr);
     return true;
   });
   assert.ok(calls().some((call) => call.startsWith('plain site start ')));

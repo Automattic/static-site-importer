@@ -83,7 +83,10 @@ PHP
   'site stop' | 'site delete') [ -f "$path/.fake-server.pid" ] && kill -- "-$(cat "$path/.fake-server.pid")" 2> /dev/null; [ -d "$path" ] || exit 1 ;;
   'site start')
     case \${FAKE_IMPORT_MODE:-} in
-      port-taken) echo "Another WordPress Studio site is using port $(< "$path/.fake-port")" >&2; exit 1 ;;
+      port-taken)
+        port=$(< "$path/.fake-port")
+        echo "Another WordPress Studio site is using port $port, which this site needs. Quit it and try again: listen EADDRINUSE: address already in use 127.0.0.1:$port" >&2
+        exit 1 ;;
       maintenance-screen) echo 'Readiness check failed: HTTP 503' >&2; exit 1 ;;
     esac ;;
   *) echo "unexpected: $cmd" >&2; exit 1 ;;
@@ -165,7 +168,7 @@ test('reimport.sh stops before looking up or opening the URL when Studio reports
   });
   assert.equal(run.status, 1);
   assert.equal(run.stdout, '');
-  assert.match(run.stderr, /^Error: gate transport failed: .*Another WordPress Studio site is using port \d+/m);
+  assert.match(run.stderr, /^Error: gate transport failed: .*Another WordPress Studio site is using port (\d+), which this site needs\. Quit it and try again: listen EADDRINUSE: address already in use 127\.0\.0\.1:\1$/m);
   assert.ok(!run.calls.some((call) => /^(site status|gate-curl)/.test(call)), run.calls.join('\n'));
 });
 

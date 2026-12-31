@@ -111,7 +111,7 @@ reap() {
   studio site delete --no-files "${gone[@]}" > /dev/null 2>&1 < /dev/null || return 0
 }
 # Allocate only for new sites; Studio keeps the ports in existing registries.
-# Reserve 100-port blocks across this account, independent of each job's HOME
+# Reserve 500-port blocks across this account, independent of each job's HOME
 # or TMPDIR. Studio searches upward from the base and does not take an upper bound.
 base_port() (
   umask 077
@@ -142,9 +142,10 @@ const homes = (fs.existsSync(file) ? JSON.parse(fs.readFileSync(file)) : [])
   .filter(entry => identity(entry.root) === entry.id);
 let port = homes.find(entry => entry.root === root)?.port;
 if (port === undefined) {
+  const blockSize = 500;
   port = 10000;
-  while (homes.some(entry => entry.port === port)) port += 100;
-  if (port + 99 > 32767) throw new Error('no free Studio port blocks');
+  while (homes.some(entry => entry.port === port)) port += blockSize;
+  if (port + blockSize - 1 > 32767) throw new Error('no free Studio port blocks');
   homes.push({ root, id, port });
   fs.writeFileSync(`${file}.tmp`, JSON.stringify(homes));
   fs.renameSync(`${file}.tmp`, file);
