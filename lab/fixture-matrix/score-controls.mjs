@@ -87,11 +87,15 @@ export async function scoreControls({ sourceUrl, importUrl, now = '2027-01-15T12
       const open = async (url) => {
         const context = await browser.newContext(options);
         await context.addInitScript(watchPage);
-        const page = await context.newPage();
+        const page = await context.newPage(), errors = new Set();
+        const report = (text) => errors.add(text.split('\n')[0].slice(0, 200));
+        page.on('pageerror', (error) => report(String(error)));
+        // A file that does not load is no error of a script.
+        page.on('console', (message) => { if (message.type() === 'error' && !/^Failed to load resource/.test(message.text())) report(message.text()); });
         await page.clock.setFixedTime(new Date(now));
         const tab = controlPage(context, page, { url, touch: Boolean(options.hasTouch) });
         await tab.load();
-        return { page, tab };
+        return { page, tab, errors };
       };
       const [source, imported] = await Promise.all([open(sourceUrl), open(importUrl)]);
       const all = pairControls(await source.tab.read(), []).filter(({ copy }) => copy === 0);
@@ -107,7 +111,8 @@ export async function scoreControls({ sourceUrl, importUrl, now = '2027-01-15T12
         if (state === 'works') row.works++; else row.broken.push({ label: control.label.slice(0, 60), state, did: original.effect });
         if (rows) row.rows.push({ label: control.label.slice(0, 60), original: rows[0], imported: rows[1] });
       }
-      return row;
+      const known = source.errors;
+      return { ...row, script_errors: [...imported.errors].filter((text) => !known.has(text)), original_script_errors: known.size };
     }));
   } finally { await browser.close(); }
 }

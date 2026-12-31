@@ -11,7 +11,7 @@ const pages = {
     <button onclick="document.body.append('Saved')">Save</button><button>Decoration</button>`,
   '/import': `<style>[hidden]{display:none!important}</style><div class="wp-block-navigation"><button aria-label="Open menu" onclick="n.hidden=!n.hidden">=</button></div>${menu(2)}
     <button>Next</button><p>First slide</p>
-    <button onclick="document.body.append('Something else')">Zoom</button><button>Decoration</button>`,
+    <button onclick="document.body.append('Something else')">Zoom</button><button>Decoration</button><script>missing()</script>`,
 };
 
 test('a control counts only when the original reacts, and says how the import differs', async () => {
@@ -19,8 +19,9 @@ test('a control counts only when the original reacts, and says how the import di
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   const at = `http://127.0.0.1:${server.address().port}`;
   try {
-    for (const { reacts, works, broken, rows } of await scoreControls({ sourceUrl: `${at}/original`, importUrl: `${at}/import` })) {
+    for (const { reacts, works, broken, rows, script_errors } of await scoreControls({ sourceUrl: `${at}/original`, importUrl: `${at}/import` })) {
       assert.deepEqual([reacts, works], [4, 1]);
+      assert.deepEqual(script_errors, ['ReferenceError: missing is not defined']);
       assert.deepEqual(broken.map(({ label, state }) => [label, state]), [['Next', 'dead'], ['Zoom', 'opens_something_else'], ['Save', 'missing']]);
       assert.deepEqual(rows.map(({ label, original, imported }) => [label, original - imported]), [['Menu', 18]]);
     }
