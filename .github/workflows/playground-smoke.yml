@@ -17,13 +17,13 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
         with:
           node-version: 24
           cache: npm
       - run: npm ci
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           repository: Automattic/blocks-engine
           ref: 12c93f35529c563257d144b511b0dbd30eb89ebe
@@ -58,7 +58,7 @@ jobs:
           mkdir -p .studio-cli/nightly
           curl -fsSL https://appscdn.wordpress.com/downloads/wordpress-com-studio-cli/linux-x64/nightly/full-install | tar xz -C .studio-cli/nightly
           IMPORT_LOOP_STUDIO="$PWD/.studio-cli/nightly/bin/studio" node --test lab/import-loop/tests/editor-smoke.test.mjs
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: failure()
         with:
           name: playground-browser-failure
