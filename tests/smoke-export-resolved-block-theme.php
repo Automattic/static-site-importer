@@ -2,8 +2,7 @@
 /**
  * Integration coverage for WordPress block template and Global Styles export.
  *
- * Run against WordPress with SSI skipped so this test loads the worktree class:
- * studio wp --skip-plugins=static-site-importer eval-file tests/smoke-export-resolved-block-theme.php
+ * Run with: node tools/run-wordpress-runtime-test.mjs tests/smoke-export-resolved-block-theme.php
  *
  * @package StaticSiteImporter
  */
@@ -21,7 +20,7 @@ if ( ! function_exists( 'blocks_engine_php_transformer_convert_format' ) ) {
 
 require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-theme-exporter.php';
 
-$slug      = 'ssi-export-runtime-' . wp_generate_password( 8, false, false );
+$slug      = 'ssi-export-runtime-' . strtolower( wp_generate_password( 8, false, false ) );
 $theme_dir = WP_CONTENT_DIR . '/themes/' . $slug;
 $old_theme = get_stylesheet();
 $options   = array( 'show_on_front' => get_option( 'show_on_front' ), 'page_on_front' => get_option( 'page_on_front' ) );
