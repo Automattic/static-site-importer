@@ -64,16 +64,17 @@ const describe = (row) => row.status === 'error' ? 'did not run' : `${((row.mism
 export const latestRows = (text) => [...new Map(text.split('\n').filter(Boolean).map((line) => JSON.parse(line)).map((row) => [`${row.site}@${row.width}`, row])).values()];
 const readScores = (file) => latestRows(readFileSync(file, 'utf8'));
 
-/** Keeps the pictures of a run as <site>-<width>-source.png, -candidate, -diff and <site>-editor.png. */
+/** Keeps the pictures of a run as <site>-<width>-source.png, -candidate, -diff, <site>-editor.png and
+ * <site>-editor-page.png: the published page at the editor's width. */
 export function keepImages(site, from, to) {
   if (!existsSync(from)) return;
   mkdirSync(to, { recursive: true });
   for (const file of readdirSync(from, { recursive: true })) {
-    const kind = String(file).match(/(presentation-editor|source|candidate|diff)\.png$/)?.[1];
+    const kind = String(file).match(/(presentation-editor|presentation-frontend|source|candidate|diff)\.png$/)?.[1];
     if (!kind || /presentation-diff\.png$/.test(file)) continue;
     // A PNG states its width in bytes 16 to 19.
     const width = readFileSync(path.join(from, file)).readUInt32BE(16);
-    cpSync(path.join(from, file), path.join(to, kind === 'presentation-editor' ? `${site}-editor.png` : `${site}-${width}-${kind}.png`));
+    cpSync(path.join(from, file), path.join(to, `${site}-${{ 'presentation-editor': 'editor', 'presentation-frontend': 'editor-page' }[kind] ?? `${width}-${kind}`}.png`));
   }
 }
 
