@@ -120,22 +120,29 @@ machine. The wrapper passes
 
 ### Scores for a folder of sites
 
-`lab/fixture-matrix/score-sites.mjs` imports each site in a folder by itself, once
-per width, and keeps one row for each in `<out>/<importer>+<engine>.jsonl`: the share
-of pixels that differ from the source, the invalid blocks and the native block rate.
-A run that stops continues with the missing rows. Any two checkouts can be scored,
-so also pull request heads, and two files compared:
+`lab/fixture-matrix/score-sites.mjs` imports each site in a folder once, compares it
+at every width, and keeps one row per site and width in `<out>/<importer>+<engine>.jsonl`:
+the share of pixels that differ from the source, the invalid blocks and the native block
+rate. It imports without the source's scripts, as an import by a user does, and both
+pages see the same fixed date. A run that stops continues with the missing rows.
+
+The [Generated Site Scores](../../.github/workflows/generated-site-scores.yml) workflow
+runs it on GitHub Actions for Blocks Engine's `fixtures/generated-sites`, every night at
+22:00 UTC and on demand for any importer and engine ref, including `refs/pull/<n>/head`:
 
 ```bash
-node lab/fixture-matrix/score-sites.mjs --sites <dir> --importer <ssi-checkout> \
-  --engine <blocks-engine-checkout> --wp-codebox-bin <bin> --out <dir> --widths 390,1280
+gh workflow run generated-site-scores.yml -f engine-ref=refs/pull/123/head -f sites=claude-50
+gh run download <run-id> -n generated-site-scores
 node lab/fixture-matrix/score-sites.mjs --compare <old.jsonl> <new.jsonl>
 ```
 
-It needs WP Codebox 0.65.1 or newer; older versions cannot add a plugin to a running
-site, so designs with a form do not run. `score-released.json` is the Homeboy workflow
-that scores Blocks Engine's `fixtures/generated-sites` with the newest release every
-night at 22:00 UTC. It never blocks a pull request.
+Compare only runs of this workflow with each other: another machine draws text a little
+differently. The page is compared at rest, so a menu, slideshow or button that does
+nothing does not show in the score. The scores never block a pull request.
+
+Run it by hand with `--sites`, `--importer`, `--engine`, `--wp-codebox-bin` and `--out`;
+`--only` takes a list of sites. It needs WP Codebox 0.65.1 or newer; older versions
+cannot add a plugin to a running site, so designs with a form do not run.
 
 ### Default / auto routing
 
