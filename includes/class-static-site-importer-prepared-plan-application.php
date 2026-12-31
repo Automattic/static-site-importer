@@ -528,7 +528,7 @@ final class Static_Site_Importer_Prepared_Plan_Application {
 					$listings[ sanitize_title( (string) ( $item['product'] ?? '' ) ) ][ (string) ( $grid['source_path'] ?? '' ) ] = true;
 				}
 			}
-			$products   = is_array( $prepared_entity['manifest'][ $collection ] ?? null ) ? $prepared_entity['manifest'][ $collection ] : array();
+			$products = is_array( $prepared_entity['manifest'][ $collection ] ?? null ) ? $prepared_entity['manifest'][ $collection ] : array();
 			foreach ( $products as $product ) {
 				if ( ! is_array( $product ) ) {
 					continue;
