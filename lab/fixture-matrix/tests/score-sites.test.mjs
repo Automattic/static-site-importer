@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { compareScores, latestRows, scoreRow } from '../score-sites.mjs';
+import { compareScores, latestRows, scoreRow, scoreRows } from '../score-sites.mjs';
 
 const summary = (...gate_failure_reasons) => ({ gate_failure_reasons, passed_fixture_count: gate_failure_reasons.length ? 0 : 1, not_run_fixture_count: 0 });
 const visual = { category: 'visual_mismatch', reason: 'Aligned visual parity mismatch: 250/1000 pixels (25.00%) exceed the 0.00% threshold.' };
@@ -28,4 +28,11 @@ test('two versions are compared per site and width', () => {
 test('a repeated site counts with its newest row', () => {
   const rows = latestRows('{"site":"a","width":390,"status":"error"}\n{"site":"a","width":1280,"mismatch":0.3}\n{"site":"a","width":390,"mismatch":0.1}\n');
   assert.deepEqual(rows.map(({ width, mismatch }) => [width, mismatch]), [[390, 0.1], [1280, 0.3]]);
+});
+
+test('one import gives a row per width, each with its own difference', () => {
+  const phone = { ...visual, surface_id: 'front-page-w1280', reason: visual.reason.replace('250/1000', '10/1000') };
+  assert.deepEqual(scoreRows('a', [390, 1280], summary(visual, phone)).map(({ width, mismatch }) => [width, mismatch]), [[390, 0.25], [1280, 0.01]]);
+  assert.deepEqual(scoreRows('a', [390, 1280], summary(phone)).map(({ status, mismatch }) => [status, mismatch]), [['passed', 0], ['failed', 0.01]]);
+  assert.deepEqual(scoreRows('a', [390, 1280], undefined).map(({ status }) => status), ['error', 'error']);
 });

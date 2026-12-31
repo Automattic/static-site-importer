@@ -25,6 +25,8 @@ export const FIXTURE_MATRIX_RUN_FIELDS = Object.freeze({
   visualParity: { env: 'SSI_FIXTURE_MATRIX_VISUAL_PARITY', boolean: true, default: true, always: true, projections: { recipe: 'visualParity' } },
   visualParityViewportWidth: { env: 'SSI_FIXTURE_MATRIX_VISUAL_PARITY_VIEWPORT_WIDTH', integer: { min: 1 }, projections: { recipe: 'visualParityViewport.width' } },
   visualParityViewportHeight: { env: 'SSI_FIXTURE_MATRIX_VISUAL_PARITY_VIEWPORT_HEIGHT', integer: { min: 1 }, projections: { recipe: 'visualParityViewport.height' } },
+  visualParityExtraWidths: { env: 'SSI_FIXTURE_MATRIX_VISUAL_PARITY_EXTRA_WIDTHS', list: true, projections: { recipe: 'visualParityExtraWidths' } },
+  visualParityFrozenTime: { env: 'SSI_FIXTURE_MATRIX_VISUAL_PARITY_FROZEN_TIME', string: true, projections: { recipe: 'visualParityFrozenTime' } },
   visualParityGate: { env: 'SSI_FIXTURE_MATRIX_VISUAL_PARITY_GATE', boolean: true, default: true, always: true, projections: { gate: 'visualParity.gate' } },
   pixelThreshold: { env: 'SSI_FIXTURE_MATRIX_VISUAL_PARITY_PIXEL_THRESHOLD', number: true, projections: { recipe: 'pixelThreshold', gate: 'visualParity.threshold' } },
   visualParityAlignment: { env: 'SSI_FIXTURE_MATRIX_VISUAL_PARITY_ALIGNMENT', boolean: true, projections: { gate: 'visualParity.alignment' } },
