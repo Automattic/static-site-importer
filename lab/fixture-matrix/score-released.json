@@ -1,0 +1,28 @@
+{
+  "schema": "homeboy/workflow/v1",
+  "id": "generated-site-scores",
+  "inputs": {
+    "tools": { "required": true },
+    "dir": { "required": true },
+    "wp_codebox_bin": { "required": true },
+    "pause_while": { "default": "" }
+  },
+  "env": { "public": ["PATH", "HOME"] },
+  "every": { "interval": "24h", "at": "22:00Z", "overlap": "skip" },
+  "budget": { "max_step_runs": 1, "deadline": "9h" },
+  "steps": [
+    {
+      "id": "score",
+      "timeout": "530m",
+      "exec": {
+        "program": "bash",
+        "args": [
+          "{{inputs.tools}}/lab/fixture-matrix/score-released.sh",
+          "{{inputs.dir}}",
+          "{{inputs.wp_codebox_bin}}",
+          "{{inputs.pause_while}}"
+        ]
+      }
+    }
+  ]
+}
