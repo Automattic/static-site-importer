@@ -123,8 +123,9 @@ machine. The wrapper passes
 `lab/fixture-matrix/score-sites.mjs` imports each site in a folder once, compares it
 at every width, and keeps one row per site and width in `<out>/<importer>+<engine>.jsonl`:
 the share of pixels that differ from the source, the invalid blocks and the native block
-rate, and whether the editor shows the page as published. It imports without the source's scripts, as an import by a user does, and both
-pages see the same fixed date. A run that stops continues with the missing rows.
+rate, and whether the editor shows the page as published. It imports without the source's
+scripts, as an import by a user does; `--scripts kept` keeps them. Both pages see the same
+fixed date. A run that stops continues with the missing rows.
 
 The [Generated Site Scores](../../.github/workflows/generated-site-scores.yml) workflow
 runs it on GitHub Actions for Blocks Engine's `fixtures/generated-sites`, every night at
@@ -137,13 +138,18 @@ node lab/fixture-matrix/score-sites.mjs --compare <old.jsonl> <new.jsonl>
 ```
 
 Compare only runs of this workflow with each other: another machine draws text a little
-differently. The page is compared at rest, so a menu, slideshow or button that does
-nothing does not show in the score. The scores never block a pull request.
+differently. The scores never block a pull request.
+
+The pictures compare the page at rest. While the import is up, `score-controls.mjs` also
+presses each button of the original front page at both widths, and the same button of the
+import when the original reacted. A row's `controls` says how many react in the original
+(`reacts`), how many of those do the same in the import (`works`), and why the others do
+not (`broken`): `dead`, `missing` or `opens_something_else`. `rows` lists menus whose links
+stand closer or wider than in the original, `script_errors` what only the import reports.
 
 Run it by hand with `--sites`, `--importer`, `--engine`, `--wp-codebox-bin` and `--out`;
-`--only` takes a list of sites. It needs WP Codebox 0.65.1 or newer; older versions
-cannot add a plugin to a running site, so designs with a form do not run. Before
-0.65.3 the editor pictures miss every web font, so the editor column is wrong.
+`--only` takes a list of sites. It needs WP Codebox 0.65.5 or newer; older versions
+fail a run whose import was held for the button test.
 
 ### Default / auto routing
 
