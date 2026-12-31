@@ -88,6 +88,17 @@ add_filter(
 	0
 );
 
+// Store views keep the imported design without the product it was captured from.
+add_filter(
+	'static_site_importer_provider_operations',
+	static function ( array $operations ): array {
+		return $operations + array(
+			'record_store_document' => array( Static_Site_Importer_Woo_Plan::class, 'record_store_document' ),
+		);
+	},
+	0
+);
+
 // WooCommerce's own pages take their titles from the site language.
 add_filter(
 	'static_site_importer_provider_operations',
