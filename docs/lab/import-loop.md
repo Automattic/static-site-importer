@@ -1150,17 +1150,18 @@ requests to the original Cook for conflicts or non-flaky failures. It merges
 only the exact head whose GitHub status rollup is green, including the
 required `import-loop/corpus` status. After a base update or Cook repair,
 landing requires green CI on the new SHA (including the full import-loop
-suite in CI for loop changes) and that SHA's own corpus status. Confirm
-posts the corpus verdict it just replayed as each head's `import-loop/corpus`
-status, so a confirmed head reaches landing with its status already set; the
-`corpus-pr` cadence covers new SHAs after a base update or repair. While
-`homeboy agent-task ship` runs, confirm records each landing it waits on
+suite in CI for loop changes) and that SHA's own corpus status. Confirm posts
+its frozen replay verdict as `import-loop/corpus` for transformer and importer
+heads. It leaves capture-client statuses to the `corpus-pr` cadence, which
+also covers new SHAs after a base update or repair. Ship waits if the required
+status is missing. Its wait is bounded at 50 minutes, or 105 minutes for a batch
+with a capture-client head to allow for the cadence and queued measurements.
+While `homeboy agent-task ship` runs, confirm records each landing it waits on
 (repository, PR URL, head SHA) as a file under `<runs>/landings/` and removes
-it when ship returns; `corpus-pr.mjs` replays those heads before any other
-(`orderPending`). A record whose confirm has exited, or older than two hours,
-is ignored. No human
-approval is part of the contract: the loop runs unsupervised.
-The next pass re-measures the finding as usual.
+it when ship returns; `corpus-pr.mjs` gives those heads priority over other
+pull requests. A record whose confirm has exited, or older than two hours,
+is ignored. No human approval is part of the contract: the loop runs
+unsupervised. The next pass re-measures the finding as usual.
 
 `confirm.json` records `landing` outcomes for confirmed PRs when landing is
 enabled: `merged`, `waiting` (with a reason), `repair_requested`, or `blocked`.

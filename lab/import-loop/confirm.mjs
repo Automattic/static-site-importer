@@ -134,7 +134,8 @@ for (const item of scope) {
 // and release (corpus-check.mjs). Without --corpus the check is reported as
 // not configured; a head it cannot measure stays unconfirmed.
 const corpus = await corpusCheck({ corpus: args.corpus, sites: args['corpus-sites'], triage, here, log,
-  heads: [...verdicts.values()].filter((v) => !v.failing.length && !v.reasons.length && v.at).map((v) => {
+  // Client heads need fresh captures, not frozen replays. Leave their status to corpus-pr.mjs.
+  heads: [...verdicts.values()].filter((v) => !v.failing.length && !v.reasons.length && v.at && v.at.at.candidate.slot !== 'client').map((v) => {
     const { item, pr, at } = v.at;
     const dir = mergedHead(item, pr, at);
     return { verdict: v, key: `${pr.github}#${pr.number}`, ...(at.candidate.slot === 'transformer' ? { transformer: path.join(dir, at.candidate.paths[0]) } : at.candidate.slot === 'importer' ? { transformer: triage.transformer, importer: dir, importerBase: treeAt(at.base, path.join(path.resolve(args.work), `importer-${at.base.slice(0, 12)}`), { clone: at.clone, paths: at.candidate.paths }) } : { skip: `the frozen corpus does not exercise ${at.candidate.slot} candidates` }) };
@@ -197,6 +198,10 @@ const landingOutcome = (child) => ({ state: child.state, reason: child.operator_
 const historyTimeoutOverride = Number(process.env.IMPORT_LOOP_HISTORY_TIMEOUT_MS);
 const HISTORY_TIMEOUT_MS = Number.isSafeInteger(historyTimeoutOverride) && historyTimeoutOverride > 0 ? historyTimeoutOverride : 300_000;
 const SHIP_SECONDS = 50 * 60;
+// Allow for an in-flight replay (~30 minutes), the next 15-minute tick,
+// another replay ahead of the client (~30 minutes), and up to 20 minutes
+// for the client itself. Keep the wait within the two-hour landing record age.
+const CLIENT_SHIP_SECONDS = 105 * 60;
 const merge = [];
 const landing = [];
 const children = [];
@@ -237,13 +242,14 @@ if (children.length) {
   // room to write that report (on the Lab, ship ran past its default hour and
   // the kill lost every child's outcome).
   // corpus-pr.mjs replays the heads ship waits on first, from these records.
+  const shipSeconds = children.some(({ pr }) => verdicts.get(pr).at?.at.candidate.slot === 'client') ? CLIENT_SHIP_SECONDS : SHIP_SECONDS;
   const records = recordLandings(runsRoot, children.map(({ pr, head }) => ({ repo: verdicts.get(pr).github, pr, head })));
   let shipped;
   try {
-    shipped = homeboy(['agent-task', 'ship', '--required-check', CORPUS_CONTEXT, '--timeout-seconds', String(SHIP_SECONDS),
+    shipped = homeboy(['agent-task', 'ship', '--required-check', CORPUS_CONTEXT, '--timeout-seconds', String(shipSeconds),
       ...children.flatMap(({ pr, cook_id }) => ['--child', `${cook_id}=${pr}`]),
       ...(transport && route ? ['--notification-transport', transport, '--notification-route', route] : []),
-    ], (SHIP_SECONDS + 15 * 60) * 1000);
+    ], (shipSeconds + 15 * 60) * 1000);
   } finally { clearLandings(records); }
   for (const outcome of children) {
     const child = shipped.data?.children?.find((c) => c.pr === outcome.pr && c.cook_id === outcome.cook_id);

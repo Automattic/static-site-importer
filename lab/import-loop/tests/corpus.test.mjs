@@ -63,6 +63,7 @@ test('a corpus replay posts failure for regressions, error when unmeasured, succ
   assert.deepEqual(corpusStatus({ failing: [{ corpus: [{ site: 'bizcasual', cells: ['/@390', '/@768'] }] }], reasons: [] }, sites), { state: 'failure', description: 'worse on bizcasual (2)' });
   assert.equal(corpusStatus({ failing: [], reasons: ['corpus replay could not measure: x'] }, sites).state, 'error');
   assert.deepEqual(corpusStatus({ failing: [], reasons: [] }, sites), { state: 'success', description: 'no regression on 2 corpus sites' });
+  assert.deepEqual(corpusStatus({ failing: [], reasons: [] }, []), { state: 'error', description: 'No corpus sites were measured.' });
 });
 
 test('an unmeasured corpus replay leaves the pull request pending, not failed', async () => {
@@ -115,6 +116,11 @@ async function fixtureCheck(replays) {
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 }
 const report = (regressions) => ({ sites: [{ site: 'agency', regressions: [] }, { site: 'sdnunca', regressions }] });
+
+test('a replay with no sites cannot pass on the strength of a recorded baseline', async () => {
+  const { status } = await fixtureCheck([{ sites: [] }]);
+  assert.deepEqual(status, { state: 'error', description: 'No corpus sites were measured.' });
+});
 
 test('a cell that regresses once and not on recheck is flaky, and the head passes', async () => {
   const { status, calls } = await fixtureCheck([report(['/@390']), { sites: [{ site: 'sdnunca', regressions: [] }] }, { sites: [{ site: 'sdnunca', regressions: [] }] }]);
