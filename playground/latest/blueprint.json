@@ -19,21 +19,21 @@
     },
     {
       "step": "writeFile",
-      "path": "/tmp/static-site-importer-4184e15482d1cb7d0a73c53aa3495112c682730e0a8a4508cf9c77c1210e0f10.zip",
+      "path": "/tmp/static-site-importer-c0e1ea63c0b59650821c3c26784f64d88f99a33000552cbe390bec066350e38a.zip",
       "data": {
         "resource": "url",
-        "url": "https://github.com/Automattic/static-site-importer/releases/download/v1.14.1/static-site-importer.zip"
+        "url": "https://github.com/Automattic/static-site-importer/releases/download/v1.65.35/static-site-importer.zip"
       }
     },
     {
       "step": "runPHP",
-      "code": "<?php if ( ! hash_equals( '4184e15482d1cb7d0a73c53aa3495112c682730e0a8a4508cf9c77c1210e0f10', hash_file( 'sha256', '/tmp/static-site-importer-4184e15482d1cb7d0a73c53aa3495112c682730e0a8a4508cf9c77c1210e0f10.zip' ) ) ) { throw new RuntimeException( 'Static Site Importer package integrity verification failed.' ); } ?>"
+      "code": "<?php if ( ! hash_equals( 'c0e1ea63c0b59650821c3c26784f64d88f99a33000552cbe390bec066350e38a', hash_file( 'sha256', '/tmp/static-site-importer-c0e1ea63c0b59650821c3c26784f64d88f99a33000552cbe390bec066350e38a.zip' ) ) ) { throw new RuntimeException( 'Static Site Importer package integrity verification failed.' ); } ?>"
     },
     {
       "step": "installPlugin",
       "pluginData": {
         "resource": "vfs",
-        "path": "/tmp/static-site-importer-4184e15482d1cb7d0a73c53aa3495112c682730e0a8a4508cf9c77c1210e0f10.zip"
+        "path": "/tmp/static-site-importer-c0e1ea63c0b59650821c3c26784f64d88f99a33000552cbe390bec066350e38a.zip"
       },
       "options": {
         "activate": true,
@@ -42,21 +42,21 @@
     },
     {
       "step": "writeFile",
-      "path": "/tmp/static-site-importer-playground-demo-5cd22154604fba1dba049cf5026d586bdd9389e9efd9ccde9929b0a963d6e880.zip",
+      "path": "/tmp/static-site-importer-playground-demo-db32b3e87ffbe0009422fd8835ec14031d6d699913e5e3a1ad7b52bcbd0c91f6.zip",
       "data": {
         "resource": "url",
-        "url": "https://automattic.github.io/static-site-importer/playground/v1.14.1/static-site-importer-playground-demo.zip"
+        "url": "https://automattic.github.io/static-site-importer/playground/v1.65.35/static-site-importer-playground-demo.zip"
       }
     },
     {
       "step": "runPHP",
-      "code": "<?php if ( ! hash_equals( '5cd22154604fba1dba049cf5026d586bdd9389e9efd9ccde9929b0a963d6e880', hash_file( 'sha256', '/tmp/static-site-importer-playground-demo-5cd22154604fba1dba049cf5026d586bdd9389e9efd9ccde9929b0a963d6e880.zip' ) ) ) { throw new RuntimeException( 'Static Site Importer Playground demo package integrity verification failed.' ); } ?>"
+      "code": "<?php if ( ! hash_equals( 'db32b3e87ffbe0009422fd8835ec14031d6d699913e5e3a1ad7b52bcbd0c91f6', hash_file( 'sha256', '/tmp/static-site-importer-playground-demo-db32b3e87ffbe0009422fd8835ec14031d6d699913e5e3a1ad7b52bcbd0c91f6.zip' ) ) ) { throw new RuntimeException( 'Static Site Importer Playground demo package integrity verification failed.' ); } ?>"
     },
     {
       "step": "installPlugin",
       "pluginData": {
         "resource": "vfs",
-        "path": "/tmp/static-site-importer-playground-demo-5cd22154604fba1dba049cf5026d586bdd9389e9efd9ccde9929b0a963d6e880.zip"
+        "path": "/tmp/static-site-importer-playground-demo-db32b3e87ffbe0009422fd8835ec14031d6d699913e5e3a1ad7b52bcbd0c91f6.zip"
       },
       "options": {
         "activate": true,
@@ -65,21 +65,21 @@
     },
     {
       "step": "writeFile",
-      "path": "/tmp/playground-to-wordpress-com-0a9c968124f26ef7e7b9ff1c0c2778cd3206cf5080bcebb3e83b0377e7d6345e.zip",
+      "path": "/tmp/playground-to-wordpress-com-4fdb91e710e1ab453188da9bde18efecfa5e410b1d5cc33faf34cc480ea8ad1a.zip",
       "data": {
         "resource": "url",
-        "url": "https://automattic.github.io/static-site-importer/playground/v1.14.1/playground-to-wordpress-com.zip"
+        "url": "https://automattic.github.io/static-site-importer/playground/v1.65.35/playground-to-wordpress-com.zip"
       }
     },
     {
       "step": "runPHP",
-      "code": "<?php if ( ! hash_equals( '0a9c968124f26ef7e7b9ff1c0c2778cd3206cf5080bcebb3e83b0377e7d6345e', hash_file( 'sha256', '/tmp/playground-to-wordpress-com-0a9c968124f26ef7e7b9ff1c0c2778cd3206cf5080bcebb3e83b0377e7d6345e.zip' ) ) ) { throw new RuntimeException( 'Playground to WordPress.com package integrity verification failed.' ); } ?>"
+      "code": "<?php if ( ! hash_equals( '4fdb91e710e1ab453188da9bde18efecfa5e410b1d5cc33faf34cc480ea8ad1a', hash_file( 'sha256', '/tmp/playground-to-wordpress-com-4fdb91e710e1ab453188da9bde18efecfa5e410b1d5cc33faf34cc480ea8ad1a.zip' ) ) ) { throw new RuntimeException( 'Playground to WordPress.com package integrity verification failed.' ); } ?>"
     },
     {
       "step": "installPlugin",
       "pluginData": {
         "resource": "vfs",
-        "path": "/tmp/playground-to-wordpress-com-0a9c968124f26ef7e7b9ff1c0c2778cd3206cf5080bcebb3e83b0377e7d6345e.zip"
+        "path": "/tmp/playground-to-wordpress-com-4fdb91e710e1ab453188da9bde18efecfa5e410b1d5cc33faf34cc480ea8ad1a.zip"
       },
       "options": {
         "activate": true,
