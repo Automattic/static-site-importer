@@ -235,6 +235,9 @@ function unlike(a, b, { x, y, w, h }, offsets, slack, ink = null) {
   return best;
 }
 
+// Whether two pictures show the same at one pixel, as compareLooks sees it.
+export const samePixel = (a, b, x, y) => !unlike(a, b, { x, y, w: 1, h: 1 }, [[0, 0]], LEVEL) && !unlike(b, a, { x, y, w: 1, h: 1 }, [[0, 0]], LEVEL);
+
 // Whether the import shows the live page's look where an entry of
 // compareLooks(reference, imported) lies. An empty place looks the same on a
 // page that has not finished loading, so it counts only when the words the

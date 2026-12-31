@@ -101,6 +101,27 @@ test('what the import lacks stays a difference while the live page has not shown
 });
 
 // Its place can still differ for another reason: here, the heading under it.
+test('a page that a phone scales is compared as it is drawn unscaled', async (t) => {
+  // The same page, with the button on another layer.
+  const page = (layer, color = '#08f') => `<!doctype html><html><head><meta name="viewport" content="width=320"><style>body{margin:0;background:#f6f0e5}main{height:2000px}
+.bar{position:fixed;right:15.4px;bottom:14.7px}button{display:block;width:50px;height:50px;border:0;border-radius:50%;background:${color};box-shadow:0 2px 8px rgba(0,0,0,.3);${layer}}</style></head><body><main></main><div class="bar"><button aria-label="Menu"></button></div></body></html>`;
+  const options = await site(t, { '/same/': page('will-change:transform'), '/recolored/': page('will-change:transform', '#07d') });
+  for (const route of options.routes) fs.writeFileSync(path.join(options.captureRoot, 'website', route, 'index.html'), page(''));
+  const { remaining, unmeasured } = await exactVisual({ ...options, widths: [390] });
+  assert.deepEqual(unmeasured, []);
+  assert.deepEqual([...new Set(remaining.map(({ route }) => route))], ['/recolored/']);
+});
+
+test('a masked edge that another layer draws differently is no difference, and another mask is', async (t) => {
+  // Thin rings, whose drawing depends most on the fraction of a pixel they start at.
+  const page = (layer, reach = 80) => `<!doctype html><html><head><style>body{margin:0;background:#f6f0e5}section{padding:71.42px 52px 900px;${layer}}.photo{width:212px;height:242px;background:#246;mask:url("data:image/svg+xml,${encodeURIComponent(`<svg xmlns='http://www.w3.org/2000/svg' viewBox='20 20 160 160' width='200' height='200' preserveAspectRatio='none'>${[0, 12, 24, 36].map((less) => `<circle cx='100' cy='100' r='${reach - less - 1}' fill='none' stroke='#000' stroke-width='.8'/>`).join('')}</svg>`)}") 0 0/100% 100% no-repeat}</style></head><body><section><div class="photo"></div></section></body></html>`;
+  const options = await site(t, { '/same/': page('will-change:transform'), '/other/': page('will-change:transform', 77) });
+  for (const route of options.routes) fs.writeFileSync(path.join(options.captureRoot, 'website', route, 'index.html'), page(''));
+  const { remaining, unmeasured } = await exactVisual({ ...options, widths: [390] });
+  assert.deepEqual(unmeasured, []);
+  assert.deepEqual([...new Set(remaining.map(({ route }) => route))], ['/other/']);
+});
+
 test('a control that is clipped away is not a difference', async (t) => {
   const over = (style) => `<div style="position:absolute;left:40px;top:40px;${style}">${icon(true)}</div>`;
   const options = await site(t, { '/clipped/': page({ color: '#aa2222', extra: over('clip-path:inset(100%)') }), '/shown/': page({ color: '#aa2222', extra: over('clip-path:inset(10%)') }) });
@@ -175,6 +196,25 @@ test('a control that holds its space inside its box is compared by what it draws
   assert.deepEqual(await openStateVisual({ ...options, widths: [1440] }), { remaining: [], unmeasured: [] });
 });
 
+test('what differed before the press and shows through what opened is no open state difference', async (t) => {
+  const page = (color, dot = '#246') => shell('.photo{width:300px;height:200px}.veil{position:fixed;inset:0;background:rgba(255,255,255,.8)}.veil i{position:absolute;left:150px;top:150px;width:40px;height:40px;background:var(--dot)}.veil[hidden]{display:none}', `<main><button id="open" aria-haspopup="dialog">Open</button><img class="photo" alt="" src="data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="300" height="200"><rect width="300" height="200" fill="${color}"/></svg>`)}"></main><div class="veil" style="--dot:${dot}" hidden><i></i></div>`, 'document.getElementById("open").onclick=()=>{document.querySelector(".veil").hidden=false};');
+  const options = await site(t, { '/behind/': page('#a63'), '/above/': page('#a63', '#642') }, trigger('#open'));
+  for (const route of options.routes) fs.writeFileSync(path.join(options.captureRoot, 'website', route, 'index.html'), page('#36a'));
+  const { remaining, unmeasured } = await openStateVisual({ ...options, widths: [1440] });
+  assert.deepEqual(unmeasured, []);
+  assert.deepEqual([...new Set(remaining.map(({ route }) => route))], ['/above/']);
+});
+
+test('what a page shows for a moment after it scrolled is no open state difference, and what stays is', async (t) => {
+  // What opens moves the control down, and the page is scrolled after it.
+  const page = (moment) => shell('main{padding-top:900px}#panel{height:400px;display:flex;align-items:end}#panel[hidden]{display:none}#up{position:fixed;right:20px;bottom:20px;width:44px;height:44px;background:#246;display:none}#up.on{display:block}', '<main><div id="panel" hidden>Every day until six.</div><button id="more" aria-haspopup="true">More</button></main><div id="up"></div>', `document.getElementById("more").onclick=()=>{document.getElementById("panel").hidden=false};addEventListener("scroll",()=>{const up=document.getElementById("up");if(${moment}&&!document.getElementById("panel").hidden&&!up.className){up.className="on";setTimeout(()=>{up.className=""},${moment})}});`);
+  const options = await site(t, { '/moment/': page(4_000), '/stays/': page(600_000) }, trigger('#more'));
+  for (const route of options.routes) fs.writeFileSync(path.join(options.captureRoot, 'website', route, 'index.html'), page(0));
+  const { remaining, unmeasured } = await openStateVisual({ ...options, widths: [1440] });
+  assert.deepEqual(unmeasured.filter(({ reason }) => reason !== 'difference_not_repeated'), []);
+  assert.deepEqual([...new Set(remaining.map(({ route }) => route))], ['/stays/']);
+});
+
 test('a native select stands for a sort menu when it offers the same choices', async (t) => {
   const choices = ['Newest', 'Price', 'Name'];
   const menu = shell('[role="listbox"][hidden]{display:none}', `<main><div><button id="sort" aria-haspopup="listbox"><span>Sort by: </span><span>Newest</span></button><div role="listbox" hidden>${choices.map((choice) => `<div role="option">${choice}</div>`).join('')}</div></div></main>`, 'document.getElementById("sort").onclick=()=>{document.querySelector("[role=listbox]").hidden=false};');
@@ -190,11 +230,51 @@ test('a photo that opens its own viewer stands for the magnifier on it', async (
   const file = (color) => `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="400" height="300"><rect width="400" height="300" fill="${color}"/><circle cx="120" cy="150" r="90" fill="#fff"/></svg>`)}`;
   const viewer = (color, background, control) => shell(`.photo{position:relative;width:400px}.photo img{display:block}#zoom{position:absolute;right:8px;bottom:8px;width:24px;height:24px}.viewer{position:fixed;inset:0;background:${background}}.viewer img{position:absolute;left:240px;top:50px;width:960px;height:720px}.viewer[hidden]{display:none}`, `<main><div class="photo">${control(`<img alt="Bed" src="${file(color)}">`)}</div></main><div class="viewer" hidden><img alt="" src="${file(color)}"></div>`, 'document.querySelector("#zoom,.photo a").onclick=(event)=>{event.preventDefault();document.querySelector(".viewer").hidden=false};');
   const linked = (image) => `<a href="#">${image}</a>`;
-  const options = await site(t, { '/same/': viewer('#3a7', '#000', linked), '/another/': viewer('#a37', '#000', linked) }, trigger('#zoom'));
+  // One viewer shows the whole photo and another fills the window with it.
+  const filling = viewer('#3a7', '#000', linked).replace('left:240px;top:50px;width:960px;height:720px', 'inset:0;width:100%;height:100%;object-fit:cover');
+  const options = await site(t, { '/same/': viewer('#3a7', '#000', linked), '/filling/': filling, '/another/': viewer('#a37', '#000', linked) }, trigger('#zoom'));
   for (const route of options.routes) fs.writeFileSync(path.join(options.captureRoot, 'website', route, 'index.html'), viewer('#3a7', '#fff', (image) => `${image}<div id="zoom" role="button" tabindex="0" aria-haspopup="dialog" aria-label="Enlarge"></div>`));
   const { remaining, unmeasured } = await openStateVisual({ ...options, widths: [1440] });
   assert.deepEqual(unmeasured, []);
   assert.deepEqual(remaining.map(({ route, evidence }) => [route, evidence.kind]), [['/another/', 'picture_differs']]);
+});
+
+const recordedAs = (kind, ...selectors) => selectors.map((selector) => ({ kind, status: 'unsupported', selector, states: [], transitions: [] }));
+// A live site that serves one page at every route.
+async function liveSite(t, body) {
+  const server = http.createServer((request, response) => { response.writeHead(200, { 'content-type': 'text/html' }).end(body); });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => server.close());
+  return `http://127.0.0.1:${server.address().port}`;
+}
+
+test('what has nothing to open by its nature is not unmeasured, and an unknown button is', async (t) => {
+  const shop = (cart) => shell('', `<main><ul id="plans"><li>Basic <a href="/buy/">Choose</a></li></ul><form><input id="name" type="text"><button id="send">Send</button></form><a id="more" href="/more/">Read more</a><button id="cart" type="button" class="${cart}">Add to cart</button><button id="odd" type="button">Compare</button></main>`);
+  const options = await site(t, { '/item/': shop('single_add_to_cart_button') }, [...recordedAs('unsupported', '#plans', '#send', '#more', '#cart', '#odd'), ...recordedAs('filter', '#name')]);
+  fs.writeFileSync(path.join(options.captureRoot, 'website/item/index.html'), shop(''));
+  const { remaining, unmeasured } = await openStateVisual({ ...options, widths: [1440] });
+  assert.deepEqual(remaining, []);
+  assert.deepEqual(unmeasured.map(({ subject, reason }) => [subject, reason]), [['Compare', 'not_known_to_open_anything']]);
+});
+
+test('a menu link that a tap follows on the live page has to be followed on the import', async (t) => {
+  const menu = (script = '') => shell('ul ul{display:none}ul ul.open{display:block}', '<nav><ul><li><a id="topic" href="/topic/" aria-haspopup="true">Topics</a><ul><li>Trees</li></ul></li></ul></nav>', script);
+  const options = await site(t, { '/same/': menu(), '/again/': menu(), '/opens/': menu('document.getElementById("topic").onclick=(event)=>{event.preventDefault();document.querySelector("ul ul").classList.add("open")};') }, recordedAs('unsupported', '#topic'));
+  for (const route of options.routes) fs.writeFileSync(path.join(options.captureRoot, 'website', route, 'index.html'), menu());
+  const { remaining, unmeasured } = await openStateVisual({ ...options, widths: [390], liveUrl: await liveSite(t, menu()) });
+  assert.deepEqual(unmeasured, []);
+  assert.deepEqual(remaining.map(({ route, subject, evidence }) => [route, subject, evidence.kind]), [['/opens/', 'Topics', 'does_not_lead_away']]);
+  assert.deepEqual([...new Set((await openStateVisual({ ...options, widths: [390] })).unmeasured.map(({ reason }) => reason))], ['leads_to_another_page'], 'the capture alone does not tell');
+});
+
+test('what a toggle only the keyboard reaches opens has to open with it on the import', async (t) => {
+  const menu = (css, script = '') => shell(`ul ul{visibility:hidden}li:hover>ul{visibility:visible}button{position:absolute;width:0;height:0;padding:0;border:0;overflow:hidden}${css}`, '<nav><ul><li><a href="/topic/">Topics</a><button id="toggle" aria-label="Toggle topics"></button><ul><li><a href="/trees/">Trees</a></li></ul></li></ul></nav><button style="display:none" id="never">Never</button>', script);
+  const options = await site(t, { '/focus/': menu('li:focus-within>ul{visibility:visible}'), '/hover/': menu('') }, recordedAs('unsupported', '#toggle', '#never'));
+  for (const route of options.routes) fs.writeFileSync(path.join(options.captureRoot, 'website', route, 'index.html'), menu(''));
+  const live = await liveSite(t, menu('', 'document.getElementById("toggle").onclick=()=>{document.querySelector("ul ul").style.visibility="visible"};'));
+  const { remaining, unmeasured } = await openStateVisual({ ...options, widths: [1440], liveUrl: live });
+  assert.deepEqual(unmeasured, []);
+  assert.deepEqual(remaining.map(({ route, subject, evidence }) => [route, subject, evidence.kind, evidence.texts]), [['/hover/', '#toggle', 'keyboard_does_not_open', ['Trees']]]);
 });
 
 test('the editor canvas is compared with the front end', async (t) => {
@@ -215,9 +295,11 @@ test('the editor canvas is compared with the front end', async (t) => {
   const wp = path.join(root, 'wp.mjs');
   fs.writeFileSync(wp, `const [, , , command, action] = process.argv;
 if (command === 'post') console.log(JSON.stringify(${JSON.stringify(options.routes)}.map((route, i) => ({ ID: i + 1, url: '${wpUrl}' + route }))));
+else if (command === 'eval' && action.includes('use_block_editor_for_post')) console.log(JSON.stringify(['/product/']));
 else if (command === 'eval') console.log(JSON.stringify({ user: 1, token: 'token', cookies: [{ name: 'session', value: 'value' }] }));`);
-  const { remaining, unmeasured } = await editorVisual({ ...options, wpUrl, site: root, wpCli: `node ${wp}` });
-  assert.deepEqual(unmeasured, []);
+  const { remaining, unmeasured } = await editorVisual({ ...options, routes: [...options.routes, '/product/', '/lost/'], wpUrl, site: root, wpCli: `node ${wp}` });
+  // A product is edited without blocks; a route with no post is not known to be.
+  assert.deepEqual(unmeasured.map(({ route, reason }) => [route, reason]), [['/lost/', 'not_a_page_with_a_block_editor']]);
   assert.deepEqual(remaining.map(({ check, route, width, subject, evidence }) => [check, route, width, subject, evidence.kind]), [
     ['editor_visual', '/wider/', 1440, 'Only in the editor.', 'text_extra'],
     ['editor_visual', '/shifted/', 1440, 'Prune in March.', 'position'],
