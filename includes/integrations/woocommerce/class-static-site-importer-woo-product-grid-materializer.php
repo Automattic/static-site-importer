@@ -503,6 +503,10 @@ final class Static_Site_Importer_Woo_Product_Grid_Materializer {
 					$replacement['attrs']['scale']       = 'contain';
 				}
 			}
+			$shape = 'woocommerce/product-image' === $replacement['blockName'] && 'cover' === ( $replacement['attrs']['scale'] ?? '' ) ? self::cut_photo_shape( array_keys( $items ) ) : '';
+			if ( '' !== $shape ) {
+				$replacement['attrs']['metadata']['staticSiteImporterFieldPresentation'] = array( 'photoShape' => $shape );
+			}
 			$node = $replacement;
 			return true;
 		}
@@ -616,6 +620,33 @@ final class Static_Site_Importer_Woo_Product_Grid_Materializer {
 			list( $divisor, $rest ) = array( $rest, $divisor % $rest );
 		}
 		return ( $width / $divisor ) . '/' . ( $height / $divisor );
+	}
+
+	/**
+	 * The one shape the source cut the photos of these products to for its
+	 * listings, or ''. Photos cut to several shapes do not tell which of them
+	 * this card's frame shows.
+	 *
+	 * @param list<int> $product_ids Products of the grid.
+	 * @return string CSS ratio such as `275/275`.
+	 */
+	private static function cut_photo_shape( array $product_ids ): string {
+		$shape = array();
+		foreach ( function_exists( 'wc_get_product' ) ? $product_ids : array() as $product_id ) {
+			$product  = wc_get_product( $product_id );
+			$image_id = $product instanceof WC_Product ? (int) $product->get_image_id() : 0;
+			$metadata = $image_id > 0 ? wp_get_attachment_metadata( $image_id ) : array();
+			foreach ( $metadata['sizes'] ?? array() as $name => $size ) {
+				if ( ! preg_match( Static_Site_Importer_Product_Grid_Runtime::CUT_PHOTO_SIZE, (string) $name ) ) {
+					continue;
+				}
+				$shape = $shape ? $shape : array( $size['width'], $size['height'] );
+				if ( abs( $size['width'] * $shape[1] / $shape[0] - $size['height'] ) > 1 ) {
+					return '';
+				}
+			}
+		}
+		return implode( '/', $shape );
 	}
 
 	/**

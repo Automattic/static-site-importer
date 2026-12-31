@@ -285,18 +285,6 @@ function wp_get_attachment_url( $id ) {
 			throw new RuntimeException( "Card photo files, $case: $actual" );
 		}
 	}
-	$shape = static fn( string $scale ): string => Static_Site_Importer_Product_Field_Blocks::field(
-		array(
-			'blockName' => 'core/image',
-			'attrs'     => array( 'scale' => $scale, 'metadata' => array( 'blocksEngineIntrinsicSize' => array( 'width' => 275, 'height' => 275 ) ) ),
-			'innerHTML' => '<figure><img src="card.jpg"></figure>',
-		),
-		'image',
-		true
-	)['attrs']['metadata']['staticSiteImporterFieldPresentation']['photoShape'] ?? '';
-	if ( array( '275/275', '' ) !== array( $shape( 'cover' ), $shape( 'contain' ) ) ) {
-		throw new RuntimeException( 'A card photo does not name the shape its source file has.' );
-	}
 } )();
 // SSI #4323: a copy of the purchase button that the source pins to the screen
 // on phones stays, as a second native button in the same WooCommerce form.

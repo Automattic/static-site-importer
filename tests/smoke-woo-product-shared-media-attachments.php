@@ -243,7 +243,18 @@ $listed['entities'][]['manifest'] = array(
 		),
 	),
 );
+// The product's data also spells the photo as a root path, and names a route no page has.
+foreach ( $listed['entities'] as $index => $entity ) {
+	if ( 'products' === ( $entity['adapter']['entity_collection'] ?? '' ) ) {
+		$listed['entities'][ $index ]['manifest']['products'][] = array(
+			'slug'         => 'clay-mug',
+			'image'        => '/media/share.jpg',
+			'source_route' => '/no-such-page',
+		);
+	}
+}
 $images = $resolver->invoke( null, $listed, $prepared );
+$assert( 'tablet.jpg' === basename( $images['/media/share.jpg']['target_path'] ), 'Card files do not stand in for the photo itself.', $images['/media/share.jpg']['target_path'] );
 $assert( array( 'phone.jpg', 'desktop.jpg', 'tablet.jpg', 'card.jpg', 'card-2x.jpg' ) === array_map( 'basename', array_keys( $images['media/share.jpg']['renditions'] ) ), 'The photo of a listed product also knows its cards\' files; another cut and another photo are none.', array_keys( $images['media/share.jpg']['renditions'] ) );
 $assert( ! array_filter( array_keys( $images['media/social.jpg']['renditions'] ?? array() ), static fn( string $path ): bool => str_contains( $path, 'card' ) ), 'A product the listing does not show has no card files.', array_keys( $images['media/social.jpg']['renditions'] ?? array() ) );
 // The page's own product data spells the same file from the site root and names a route no page has.

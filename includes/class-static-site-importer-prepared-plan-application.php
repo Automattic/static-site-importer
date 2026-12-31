@@ -661,20 +661,8 @@ final class Static_Site_Importer_Prepared_Plan_Application {
 				}
 			}
 			$candidates = array_values( array_filter( array_map( $resolve, array_keys( $targets ) ) ) );
-			$listed     = array();
-			foreach ( array_keys( $listings[ $set['product'] ] ?? array() ) as $page ) {
-				foreach ( $sources ? array_keys( $shown[ $page ] ?? array() ) : array() as $target_path ) {
-					if ( ! array_key_exists( $target_path, $looks ) ) {
-						$looks[ $target_path ] = Static_Site_Importer_Photo_Renditions::look( $resolve( $target_path )['bytes'] ?? '' );
-					}
-					$listed[ $target_path ] = $looks[ $target_path ];
-				}
-			}
 			foreach ( $sources as $source ) {
 				$photo = Static_Site_Importer_Photo_Renditions::largest( $images[ $source ], $candidates );
-				foreach ( Static_Site_Importer_Photo_Renditions::crops( $photo['bytes'], array_filter( $listed ) ) as $target_path ) {
-					$photo['renditions'][ $target_path ] = (string) ( $resolve( $target_path )['bytes'] ?? '' );
-				}
 				// Another product may name the same file without a page that shows it.
 				if ( $photo !== $images[ $source ] ) {
 					$photos[ $source ]                            = $photo;
@@ -688,6 +676,23 @@ final class Static_Site_Importer_Prepared_Plan_Application {
 		foreach ( $images as $source => $image ) {
 			if ( $photos[ $source ] === $image && isset( $by_file[ $image['target_path'] ] ) ) {
 				$photos[ $source ] = $by_file[ $image['target_path'] ];
+			}
+		}
+		foreach ( $sets as $set ) {
+			$listed = array();
+			foreach ( array_keys( $listings[ $set['product'] ] ?? array() ) as $page ) {
+				foreach ( array_keys( $shown[ $page ] ?? array() ) as $target_path ) {
+					if ( ! array_key_exists( $target_path, $looks ) ) {
+						$looks[ $target_path ] = Static_Site_Importer_Photo_Renditions::look( $resolve( $target_path )['bytes'] ?? '' );
+					}
+					$listed[ $target_path ] = $looks[ $target_path ];
+				}
+			}
+			$listed = array_filter( $listed );
+			foreach ( $listed ? array_intersect( $set['sources'], array_keys( $photos ) ) : array() as $source ) {
+				foreach ( Static_Site_Importer_Photo_Renditions::crops( $photos[ $source ]['bytes'], $listed ) as $target_path ) {
+					$photos[ $source ]['renditions'][ $target_path ] = (string) ( $resolve( $target_path )['bytes'] ?? '' );
+				}
 			}
 		}
 		return $photos;

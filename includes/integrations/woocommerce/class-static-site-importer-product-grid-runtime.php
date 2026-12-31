@@ -62,6 +62,9 @@ final class Static_Site_Importer_Product_Grid_Runtime {
 	/** Block attributes an owner's design edit changes; none of them holds product data. */
 	private const DESIGN_ATTRIBUTES = array( 'className', 'align', 'textAlign', 'textColor', 'backgroundColor', 'gradient', 'borderColor', 'fontSize', 'fontFamily', 'style', 'layout' );
 
+	/** Attachment size that holds a file the source cut the photo to, named by both its sides. */
+	public const CUT_PHOTO_SIZE = '/^ssi-source-\d+x\d+$/D';
+
 	/** Image block attributes that name the picture or its size. */
 	private const PICTURE_ATTRIBUTES = array( 'id', 'sizeSlug', 'width', 'height', 'aspectRatio', 'scale' );
 
@@ -454,7 +457,7 @@ final class Static_Site_Importer_Product_Grid_Runtime {
 		$files    = array();
 		foreach ( is_array( $metadata ) && is_string( $url ) ? $metadata['sizes'] ?? array() : array() as $name => $size ) {
 			// A pixel of rounding is no other shape.
-			if ( preg_match( '/^ssi-source-\d+x\d+$/D', (string) $name ) && abs( $size['width'] / $ratio - $size['height'] ) <= 1 ) {
+			if ( preg_match( self::CUT_PHOTO_SIZE, (string) $name ) && abs( $size['width'] / $ratio - $size['height'] ) <= 1 ) {
 				$files[ (int) $size['width'] ] = dirname( $url ) . '/' . $size['file'] . ' ' . (int) $size['width'] . 'w';
 			}
 		}

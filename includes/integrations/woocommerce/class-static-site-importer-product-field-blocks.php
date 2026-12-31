@@ -287,12 +287,6 @@ final class Static_Site_Importer_Product_Field_Blocks {
 				$attrs['scale'] = strtolower( $match[1] );
 			}
 		}
-		// The shape the source cut its photo to for this frame, for the choice
-		// among the files its listings show of one photo.
-		$size = $source['metadata']['blocksEngineIntrinsicSize'] ?? array();
-		if ( 'cover' === ( $attrs['scale'] ?? '' ) && is_int( $size['width'] ?? null ) && is_int( $size['height'] ?? null ) && $size['width'] > 0 && $size['height'] > 0 ) {
-			$attrs['metadata']['staticSiteImporterFieldPresentation'] = array( 'photoShape' => $size['width'] . '/' . $size['height'] );
-		}
 		return $attrs;
 	}
 
