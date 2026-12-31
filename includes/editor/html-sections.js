@@ -220,7 +220,9 @@
 			listeners.abort();
 			mutations.push(...watch.takeRecords());
 			watch.disconnect();
-			const invalid = mutations.some((record) => record.type !== 'characterData' || !data.has(record.target));
+			// Attributes are restored below and never read back into the source.
+			const invalid = mutations.some((record) => record.type === 'childList' ||
+				(record.type === 'characterData' && !data.has(record.target)));
 			const changes = apply && !invalid ? runs.filter(({ text, value }) => text.data !== value).map((run) => textChange(run, run.text.data)) : [];
 			// Restore the preview before core renders the new source (or on cancel).
 			for (const record of mutations.reverse()) {
@@ -243,15 +245,7 @@
 		// character. Do not let the browser replace an empty run with a <br>.
 		const replace = (range, value) => {
 			if (!range || range.startContainer !== range.endContainer) {return;}
-			let { startContainer: text, startOffset: start, endOffset: end } = range;
-			// A collapsed boundary can be reported as a child index (e.g. just
-			// before a <br>), rather than an offset inside the adjoining text.
-			if (text === node && start === end) {
-				const left = node.childNodes[start - 1], right = node.childNodes[start];
-				if (data.has(left) === data.has(right)) {return;}
-				text = data.has(left) ? left : right;
-				start = end = text === left ? left.length : 0;
-			}
+			const { startContainer: text, startOffset: start, endOffset: end } = range;
 			if (!data.has(text)) {return;}
 			text.replaceData(start, end - start, value);
 			selection.collapse(text, start + value.length);
@@ -278,12 +272,11 @@
 		for (const type of ['keydown', 'keyup', 'keypress', 'input', 'cut', 'drop']) {on(type, (event) => {
 			event.stopPropagation();
 			if (type === 'drop' || type === 'cut') {event.preventDefault();}
-			// Home/End can land inside an inline child outside this editing host's
-			// mapped runs. Keep that navigation at the edge of the current run.
-			if (!event.isComposing && !event.shiftKey && !event.ctrlKey && !event.metaKey && !event.altKey && ['Home', 'End'].includes(event.key)) {
+			// Chromium's End can land in an inline child outside the mapped runs.
+			if (!event.isComposing && !event.shiftKey && !event.ctrlKey && !event.metaKey && !event.altKey && event.key === 'End') {
 				if (type === 'keydown' && !event.repeat) {lineRun = selection.isCollapsed && data.has(selection.anchorNode) && selection.anchorNode;}
 				if (type === 'keyup' && lineRun && selection.isCollapsed && selection.anchorNode !== node && !data.has(selection.anchorNode)) {
-					selection.collapse(lineRun, event.key === 'End' ? lineRun.length : 0);
+					selection.collapse(lineRun, lineRun.length);
 				}
 			}
 			// Buttons can consume Space before beforeinput (or activate on keyup).

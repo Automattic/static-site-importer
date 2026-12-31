@@ -164,12 +164,19 @@ try {
 	}
 	await choose('Loose © text');
 	await typeRun(loose, 0, 'Loose © copy');
+	// Browser helpers and screenshot tools can mark a live editing host.
+	await loose.evaluate((node) => {
+		node.style.outline = '1px solid red';
+		node.setAttribute('data-gramm', 'false');
+	});
+	await page.keyboard.type(' here');
 	await page.evaluate(() => wp.data.dispatch('core/block-editor').updateSettings({ ssiFixtureRerender: true }));
-	assert.equal(await loose.textContent(), 'Loose © copy');
+	assert.equal(await loose.textContent(), 'Loose © copy here');
 	assert.equal(await edited(), expected);
 	await page.keyboard.press('Enter');
-	expected = expected.replace('Loose &copy; text', 'Loose &copy; copy');
+	expected = expected.replace('Loose &copy; text', 'Loose &copy; copy here');
 	assert.equal(await edited(), expected);
+	assert.deepEqual(await loose.evaluate((node) => [node.getAttribute('style'), node.getAttribute('data-gramm')]), [null, null]);
 	await page.evaluate(() => wp.data.dispatch('core/editor').undo());
 	assert.equal(await edited(), markup);
 	await page.evaluate(() => wp.data.dispatch('core/editor').redo());
