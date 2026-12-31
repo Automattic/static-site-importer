@@ -1135,6 +1135,12 @@ final class Static_Site_Importer_Product_Presentation {
 							$patches[ $query ] = array_merge( $patches[ $query ] ?? array(), $patch );
 						}
 					}
+					// The space another captured device gives a control the source shares between them.
+					foreach ( $fact['devices'][ $member ] ?? array() as $device => $patch ) {
+						if ( is_array( $patch ) && self::is_device( 'device:' . $device ) ) {
+							$patches[ 'device:' . $device ] = $patch;
+						}
+					}
 					foreach ( $patches as $query => $patch ) {
 						$margins = array_filter(
 							array(
@@ -1214,19 +1220,24 @@ final class Static_Site_Importer_Product_Presentation {
 			if ( ! is_array( $row ) || ! is_int( $row['index'] ?? null ) || ! is_array( $row['styles'] ?? null ) || str_starts_with( (string) ( $row['styles']['flex_direction'] ?? '' ), 'column' ) ) {
 				continue;
 			}
-			$items = array();
+			$items   = array();
+			$devices = array();
 			foreach ( $row['members'] ?? array() as $member ) {
 				if ( is_int( $member['index'] ?? null ) && is_array( $member['styles'] ?? null ) ) {
 					$items[ $member['index'] ] = $member['styles'];
+					if ( is_array( $member['devices'] ?? null ) ) {
+						$devices[ $member['index'] ] = $member['devices'];
+					}
 				}
 			}
 			if ( isset( $items[ $indexes['quantity'] ], $items[ $indexes['submit'] ] ) && ( ! $nearest || count( $items ) < count( $nearest['items'] ) ) ) {
 				$nearest = array(
-					'index'  => $row['index'],
-					'styles' => $row['styles'],
-					'items'  => $items,
-					'order'  => array( $indexes['quantity'], $indexes['submit'] ),
-					'flow'   => $row['flow'] ?? null,
+					'index'   => $row['index'],
+					'styles'  => $row['styles'],
+					'items'   => $items,
+					'devices' => $devices,
+					'order'   => array( $indexes['quantity'], $indexes['submit'] ),
+					'flow'    => $row['flow'] ?? null,
 				);
 			}
 		}
@@ -1712,7 +1723,7 @@ final class Static_Site_Importer_Product_Presentation {
 			list( $base_slot, $media ) = array_pad( explode( '@', $slot, 2 ), 2, '' );
 			$is_conditional            = 'pinned' === $base_slot || ( '' !== $media && 1 === preg_match( '/^(?:variation:\d+|quantity|quantity-frame|quantity-caption|submit|submit-layer)$/D', $base_slot ) );
 			$is_gallery                = in_array( $base_slot, array( 'gallery', 'viewport', 'image', 'thumbs', 'thumb', 'thumbimg' ), true );
-			$is_device                 = self::is_device( $media ) && in_array( $base_slot, array( 'viewport', 'image' ), true );
+			$is_device                 = self::is_device( $media ) && in_array( $base_slot, array( 'viewport', 'image', 'layout:quantity-row', 'layout:quantity-box', 'layout:purchase-button' ), true );
 			if ( '' !== $media && ! $is_device && ( ! ( $is_gallery || $is_conditional || in_array( $base_slot, array( 'layout:purchase-row', 'layout:simple-row', 'layout:quantity-row', 'layout:quantity-box', 'layout:purchase-button' ), true ) ) || '' === self::media_query(
 				array(
 					'kind'  => 'media',

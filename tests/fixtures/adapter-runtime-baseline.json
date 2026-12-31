@@ -42,6 +42,8 @@
     ["wp_enqueue_scripts", ["Static_Site_Importer_Product_Grid_Runtime", "enqueue_layout"], 20, 1],
     ["page_template_hierarchy", ["Static_Site_Importer_Product_Grid_Runtime", "imported_store_page_templates"], 20, 1],
     ["enqueue_block_assets", ["Static_Site_Importer_Product_Grid_Runtime", "enqueue_editor_layout"], 10, 1],
+    ["enqueue_block_editor_assets", ["Static_Site_Importer_Product_Grid_Runtime", "enqueue_editor_script"], 10, 1],
+    ["rest_api_init", ["Static_Site_Importer_Product_Grid_Runtime", "register_slot_route"], 10, 1],
     ["loop_shop_per_page", ["Static_Site_Importer_Woo_Product_Listing_Materializer", "archive_per_page"], 20, 1],
     ["query_loop_block_query_vars", ["Static_Site_Importer_Woo_Product_Listing_Materializer", "page_ordering"], 100, 2],
     ["posts_clauses", ["Static_Site_Importer_Woo_Product_Listing_Materializer", "order_clauses"], 20, 2],

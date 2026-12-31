@@ -113,23 +113,41 @@ final class Static_Site_Importer_Jetpack_Form_Presentation {
 	 *
 	 * @param array<string,mixed> $graph   Source presentation graph.
 	 * @param int                 $trigger Source trigger control index.
-	 * @return array{width:string,height:string,color:string,image:string,arrow:string,gap:string}|null
+	 * @return array{width:string,height:string,color:string,image:string,arrow:string,gap:string,arrow_icon:array{width:string,height:string,color:string,image:string}|null}|null
 	 */
 	public static function phone_country_icon( array $graph, int $trigger ): ?array {
 		$parts = array_values( array_filter( is_array( $graph['visual_parts'] ?? null ) ? $graph['visual_parts'] : array(), static fn( $part ): bool => is_array( $part ) && ( $part['index'] ?? null ) === $trigger && 'inline_svg' === ( $part['kind'] ?? null ) && is_string( $part['markup'] ?? null ) ) );
 		if ( 2 !== count( $parts ) ) {
 			return null;
 		}
-		preg_match_all( '/\b(?:fill|stroke|stop-color|flood-color)\s*=\s*["\']\s*([^"\']+)/i', $parts[0]['markup'], $paints );
+		$icon = self::part_drawing( $graph, $trigger, $parts[0] );
+		if ( null === $icon ) {
+			return null;
+		}
+		$group = self::visual_group_styles( $graph, $parts[0] );
+		$gap   = in_array( $group['display'] ?? '', array( 'flex', 'inline-flex', 'grid', 'inline-grid' ), true ) ? (string) ( $group['column_gap'] ?? $group['gap'] ?? '' ) : '';
+		$arrow = self::part_drawing( $graph, $trigger, $parts[1] );
+		return $icon + array(
+			'arrow'      => self::visual_part_length( $parts[1], 'width' ),
+			'gap'        => preg_match( '/(?:^|\s)(' . Static_Site_Importer_Jetpack_Form_DOM::ICON_LENGTH . ')$/D', $gap, $length ) ? $length[1] : '0px',
+			'arrow_icon' => null === $arrow || '' === $arrow['width'] || '' === $arrow['height'] ? null : $arrow,
+		);
+	}
+
+	/**
+	 * The size, colour and mask image of a part drawn in one colour, or null
+	 * for one painted in several.
+	 *
+	 * @param array<string,mixed> $graph   Source presentation graph.
+	 * @param int                 $trigger Source trigger control index.
+	 * @param array<string,mixed> $part    Captured inline SVG part.
+	 * @return array{width:string,height:string,color:string,image:string}|null
+	 */
+	private static function part_drawing( array $graph, int $trigger, array $part ): ?array {
+		preg_match_all( '/\b(?:fill|stroke|stop-color|flood-color)\s*=\s*["\']\s*([^"\']+)/i', $part['markup'], $paints );
 		$paints = array_values( array_diff( array_unique( array_map( static fn( string $paint ): string => strtolower( trim( $paint ) ), $paints[1] ) ), array( 'none', 'transparent' ) ) );
 		if ( count( $paints ) > 1 ) {
 			return null;
-		}
-		$group = array();
-		foreach ( is_array( $graph['visual_groups'] ?? null ) ? $graph['visual_groups'] : array() as $candidate ) {
-			if ( is_array( $candidate ) && in_array( $parts[0]['id'] ?? '', $candidate['part_ids'] ?? array(), true ) ) {
-				$group = $candidate['source_css']['styles'] ?? array();
-			}
 		}
 		$color = $paints[0] ?? 'black';
 		if ( 'currentcolor' === $color ) {
@@ -140,20 +158,34 @@ final class Static_Site_Importer_Jetpack_Form_Presentation {
 				}
 			}
 			// A button without an authored colour paints the browser's button text.
-			$color = $parts[0]['source_css']['styles']['color'] ?? $group['color'] ?? $control['color'] ?? 'buttontext';
+			$color = $part['source_css']['styles']['color'] ?? self::visual_group_styles( $graph, $part )['color'] ?? $control['color'] ?? 'buttontext';
 			$color = is_string( $color ) && ! in_array( strtolower( $color ), array( 'inherit', 'unset' ), true ) ? $color : 'currentColor';
 		}
-		$markup = Static_Site_Importer_Provider_Form_Runtime_V1::sanitized_inline_svg( trim( $parts[0]['markup'] ) ) ?? '';
+		$markup = Static_Site_Importer_Provider_Form_Runtime_V1::sanitized_inline_svg( trim( $part['markup'] ) ) ?? '';
 		$markup = preg_replace( '/^<svg\b([^>]*?)\sxmlns=(["\'])[^"\']*\2/', '<svg$1', $markup ) ?? '';
-		$gap    = in_array( $group['display'] ?? '', array( 'flex', 'inline-flex', 'grid', 'inline-grid' ), true ) ? (string) ( $group['column_gap'] ?? $group['gap'] ?? '' ) : '';
 		return array(
-			'width'  => self::visual_part_length( $parts[0], 'width' ),
-			'height' => self::visual_part_length( $parts[0], 'height' ),
+			'width'  => self::visual_part_length( $part, 'width' ),
+			'height' => self::visual_part_length( $part, 'height' ),
 			'color'  => $color,
 			'image'  => Static_Site_Importer_Form_Presentation_Overlay::glyph_image( '<svg xmlns="http://www.w3.org/2000/svg"' . substr( $markup, 4 ) ),
-			'arrow'  => self::visual_part_length( $parts[1], 'width' ),
-			'gap'    => preg_match( '/(?:^|\s)(' . Static_Site_Importer_Jetpack_Form_DOM::ICON_LENGTH . ')$/D', $gap, $length ) ? $length[1] : '0px',
 		);
+	}
+
+	/**
+	 * The styles of the group that lays a captured part out.
+	 *
+	 * @param array<string,mixed> $graph Source presentation graph.
+	 * @param array<string,mixed> $part  Captured part.
+	 * @return array<string,mixed>
+	 */
+	private static function visual_group_styles( array $graph, array $part ): array {
+		$styles = array();
+		foreach ( is_array( $graph['visual_groups'] ?? null ) ? $graph['visual_groups'] : array() as $candidate ) {
+			if ( is_array( $candidate ) && in_array( $part['id'] ?? '', $candidate['part_ids'] ?? array(), true ) ) {
+				$styles = $candidate['source_css']['styles'] ?? array();
+			}
+		}
+		return $styles;
 	}
 
 	/** A captured part's authored length, else its intrinsic one, else ''. */
@@ -172,25 +204,33 @@ final class Static_Site_Importer_Jetpack_Form_Presentation {
 	 * Jetpack prints the selected country's flag before the arrow and its dial
 	 * code after it, and leaves the dial code empty without a selection. The
 	 * rules apply only while it is empty, so a chosen country's flag shows
-	 * alone. They also give the arrow the space the source arrow held.
+	 * alone. They also give the arrow the space the source arrow held, which
+	 * is drawn at its own size in place of the provider's, centred on it, in
+	 * either state.
 	 *
 	 * @param array<string,mixed>  $overlay Compiled provider overlay.
 	 * @param string               $scope   Provider form scope.
 	 * @param string               $hook    The field's generated prefix hook.
-	 * @param array<string,string> $icon    Icon from phone_country_icon().
+	 * @param array<string,mixed>  $icon    Icon from phone_country_icon().
 	 * @return array<string,mixed>|null Null when the overlay cannot admit the icon.
 	 */
 	public static function with_phone_country_icon( array $overlay, string $scope, string $hook, array $icon ): ?array {
-		$trigger = '.' . $scope . '.' . $scope . ' .' . $hook . ' .jetpack-combobox-trigger:has(> .jetpack-combobox-selected:last-child:empty)';
+		$button  = '.' . $scope . '.' . $scope . ' .' . $hook . ' .jetpack-combobox-trigger';
+		$trigger = $button . ':has(> .jetpack-combobox-selected:last-child:empty)';
 		$flag    = $trigger . ' > .jetpack-combobox-selected:not(:last-child)';
+		$drawing = static fn( array $part ): string => '{content:"";flex:none;width:' . $part['width'] . ';height:' . $part['height'] . ';background-color:' . $part['color'] . ';mask-image:' . $part['image'] . ';mask-position:center;mask-size:contain;mask-repeat:no-repeat}';
 		$rules   = array(
 			$flag . '{display:flex;align-items:center}',
-			$flag . '::before{content:"";flex:none;width:' . $icon['width'] . ';height:' . $icon['height'] . ';background-color:' . $icon['color'] . ';mask-image:' . $icon['image'] . ';mask-position:center;mask-size:contain;mask-repeat:no-repeat}',
+			$flag . '::before' . $drawing( $icon ),
 		);
 		if ( '' !== $icon['arrow'] ) {
 			$space   = '(' . $icon['arrow'] . ' - 0.6em) / 2';
 			$rules[] = $trigger . '{gap:0}';
 			$rules[] = $trigger . ' > .jetpack-combobox-trigger-arrow{margin:0 calc(' . $space . ') 0 calc(' . $icon['gap'] . ' + ' . $space . ')}';
+		}
+		if ( is_array( $icon['arrow_icon'] ?? null ) ) {
+			$rules[] = $button . ' > .jetpack-combobox-trigger-arrow > svg{display:none}';
+			$rules[] = $button . ' > .jetpack-combobox-trigger-arrow::before' . $drawing( $icon['arrow_icon'] );
 		}
 		$result = Static_Site_Importer_Form_Presentation_Overlay::with_rules( $overlay['overlay'], $rules );
 		if ( null === Static_Site_Importer_Form_Presentation_Overlay::validate_overlay( $result ) ) {
