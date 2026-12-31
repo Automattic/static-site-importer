@@ -199,6 +199,44 @@ test('a photo that opens its own viewer stands for the magnifier on it', async (
   assert.deepEqual(remaining.map(({ route, evidence }) => [route, evidence.kind]), [['/another/', 'picture_differs']]);
 });
 
+const recordedAs = (kind, ...selectors) => selectors.map((selector) => ({ kind, status: 'unsupported', selector, states: [], transitions: [] }));
+// A live site that serves one page at every route.
+async function liveSite(t, body) {
+  const server = http.createServer((request, response) => { response.writeHead(200, { 'content-type': 'text/html' }).end(body); });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => server.close());
+  return `http://127.0.0.1:${server.address().port}`;
+}
+
+test('what has nothing to open by its nature is not unmeasured, and an unknown button is', async (t) => {
+  const shop = (cart) => shell('', `<main><ul id="plans"><li>Basic <a href="/buy/">Choose</a></li></ul><form><input id="name" type="text"><button id="send">Send</button></form><a id="more" href="/more/">Read more</a><button id="cart" type="button" class="${cart}">Add to cart</button><button id="odd" type="button">Compare</button></main>`);
+  const options = await site(t, { '/item/': shop('single_add_to_cart_button') }, [...recordedAs('unsupported', '#plans', '#send', '#more', '#cart', '#odd'), ...recordedAs('filter', '#name')]);
+  fs.writeFileSync(path.join(options.captureRoot, 'website/item/index.html'), shop(''));
+  const { remaining, unmeasured } = await openStateVisual({ ...options, widths: [1440] });
+  assert.deepEqual(remaining, []);
+  assert.deepEqual(unmeasured.map(({ subject, reason }) => [subject, reason]), [['Compare', 'not_known_to_open_anything']]);
+});
+
+test('a menu link that a tap follows on the live page has to be followed on the import', async (t) => {
+  const menu = (script = '') => shell('ul ul{display:none}ul ul.open{display:block}', '<nav><ul><li><a id="topic" href="/topic/" aria-haspopup="true">Topics</a><ul><li>Trees</li></ul></li></ul></nav>', script);
+  const options = await site(t, { '/same/': menu(), '/again/': menu(), '/opens/': menu('document.getElementById("topic").onclick=(event)=>{event.preventDefault();document.querySelector("ul ul").classList.add("open")};') }, recordedAs('unsupported', '#topic'));
+  for (const route of options.routes) fs.writeFileSync(path.join(options.captureRoot, 'website', route, 'index.html'), menu());
+  const { remaining, unmeasured } = await openStateVisual({ ...options, widths: [390], liveUrl: await liveSite(t, menu()) });
+  assert.deepEqual(unmeasured, []);
+  assert.deepEqual(remaining.map(({ route, subject, evidence }) => [route, subject, evidence.kind]), [['/opens/', 'Topics', 'does_not_lead_away']]);
+  assert.deepEqual([...new Set((await openStateVisual({ ...options, widths: [390] })).unmeasured.map(({ reason }) => reason))], ['leads_to_another_page'], 'the capture alone does not tell');
+});
+
+test('what a toggle only the keyboard reaches opens has to open with it on the import', async (t) => {
+  const menu = (css, script = '') => shell(`ul ul{visibility:hidden}li:hover>ul{visibility:visible}button{position:absolute;width:0;height:0;padding:0;border:0;overflow:hidden}${css}`, '<nav><ul><li><a href="/topic/">Topics</a><button id="toggle" aria-label="Toggle topics"></button><ul><li><a href="/trees/">Trees</a></li></ul></li></ul></nav><button style="display:none" id="never">Never</button>', script);
+  const options = await site(t, { '/focus/': menu('li:focus-within>ul{visibility:visible}'), '/hover/': menu('') }, recordedAs('unsupported', '#toggle', '#never'));
+  for (const route of options.routes) fs.writeFileSync(path.join(options.captureRoot, 'website', route, 'index.html'), menu(''));
+  const live = await liveSite(t, menu('', 'document.getElementById("toggle").onclick=()=>{document.querySelector("ul ul").style.visibility="visible"};'));
+  const { remaining, unmeasured } = await openStateVisual({ ...options, widths: [1440], liveUrl: live });
+  assert.deepEqual(unmeasured, []);
+  assert.deepEqual(remaining.map(({ route, subject, evidence }) => [route, subject, evidence.kind, evidence.texts]), [['/hover/', '#toggle', 'keyboard_does_not_open', ['Trees']]]);
+});
+
 test('the editor canvas is compared with the front end', async (t) => {
   // A stand-in for the editor: a canvas frame that is narrower than the window,
   // under a header whose shadow falls on it.
@@ -217,9 +255,11 @@ test('the editor canvas is compared with the front end', async (t) => {
   const wp = path.join(root, 'wp.mjs');
   fs.writeFileSync(wp, `const [, , , command, action] = process.argv;
 if (command === 'post') console.log(JSON.stringify(${JSON.stringify(options.routes)}.map((route, i) => ({ ID: i + 1, url: '${wpUrl}' + route }))));
+else if (command === 'eval' && action.includes('use_block_editor_for_post')) console.log(JSON.stringify(['/product/']));
 else if (command === 'eval') console.log(JSON.stringify({ user: 1, token: 'token', cookies: [{ name: 'session', value: 'value' }] }));`);
-  const { remaining, unmeasured } = await editorVisual({ ...options, wpUrl, site: root, wpCli: `node ${wp}` });
-  assert.deepEqual(unmeasured, []);
+  const { remaining, unmeasured } = await editorVisual({ ...options, routes: [...options.routes, '/product/', '/lost/'], wpUrl, site: root, wpCli: `node ${wp}` });
+  // A product is edited without blocks; a route with no post is not known to be.
+  assert.deepEqual(unmeasured.map(({ route, reason }) => [route, reason]), [['/lost/', 'not_a_page_with_a_block_editor']]);
   assert.deepEqual(remaining.map(({ check, route, width, subject, evidence }) => [check, route, width, subject, evidence.kind]), [
     ['editor_visual', '/wider/', 1440, 'Only in the editor.', 'text_extra'],
     ['editor_visual', '/shifted/', 1440, 'Prune in March.', 'position'],

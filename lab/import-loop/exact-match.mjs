@@ -152,21 +152,29 @@ const inOrder = (result, routes) => Object.fromEntries(Object.entries(result).ma
 // In the source page: the controls of the recorded components, marked with
 // `data-loop-state="<index>"`, each with its names and whether it shows. The
 // controls the capture itself marked as opening something count as recorded.
+// `stateless` is what has nothing to open by its nature: a box around other
+// controls, a form's own field or its submit button, and a plain link.
 function markSourceControls({ components }) {
   const mark = 'data-loop-state', attribute = 'data-blocks-engine-capture-dialog-trigger', found = [];
   const query = (selector) => { try { return [...document.querySelectorAll(selector)]; } catch { return []; } };
   const squeeze = (text) => (text || '').replace(/\s+/g, ' ').trim();
+  const controls = 'a[href],button,input,select,textarea,summary,label,[tabindex],[onclick],[aria-haspopup],[aria-expanded],[role="button"],[role="link"],[role="tab"],[role="checkbox"],[role="radio"],[role="switch"],[role="combobox"],[role="option"],[role^="menuitem"]';
+  const boxed = (el) => !el.matches(controls) && !el.closest('a[href],button,summary,label,[role="button"]') && getComputedStyle(el).cursor !== 'pointer' && el.querySelector(controls) !== null;
+  const field = (el) => Boolean(el.form) && el.matches('input:not([type="button"],[type="image"],[type="reset"]),textarea,button[type="submit"],button:not([type])');
   const take = (el, component) => {
     const known = found.find((entry) => entry.el === el);
     if (known) { if (component != null) known.components.push(component); return; }
     const { x, y, width, height } = el.getBoundingClientRect();
     const names = [el.getAttribute('aria-label'), el.textContent, el.getAttribute('title'), el.getAttribute('data-blocks-engine-capture-disclosure-label'), ...[...el.querySelectorAll('img[alt]')].map((img) => img.alt)].map(squeeze).filter(Boolean);
+    // Something said to open is pressed whatever it is made of.
+    const says = component == null || components[component].opens || el.matches('[aria-haspopup],[aria-expanded],[role="tab"],summary');
     el.setAttribute(mark, found.length);
     found.push({
       el, components: component == null ? [] : [component], names, hover: el.matches('a[href][aria-haspopup]'),
       // Only what opens something is pressed: never a control that sends or buys.
       opens: component == null || el.matches('[aria-haspopup],[aria-expanded],[role="tab"],summary') || components[component].opens,
-      leaves: el.matches('a[href]') && new URL(el.href, location).pathname !== location.pathname,
+      html: el.outerHTML.slice(0, 2_000), rect: { x, y: y + scrollY, width, height },
+      stateless: !says && (boxed(el) || field(el) || (el.matches('a[href]') && /^https?:$/.test(el.protocol) && !el.hash)),
       submits: Boolean(el.form) && el.matches('[type="submit"],[type="image"],button:not([type])'),
       shown: el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }) && width > 0 && height > 0 && x + width > 0 && x < innerWidth,
       // A small control on a picture, such as a magnifier.
@@ -288,6 +296,8 @@ async function untilStill(page, pause) {
   }
 }
 const requestsOf = new WeakMap();
+// The pages a held page tried to leave for (holdPage).
+const leavingsOf = new WeakMap();
 
 // Show a control at a fixed height of the window, look, press it, wait until
 // the page is still, and look again. Both looks are of the window. `idle` does
@@ -327,6 +337,12 @@ async function press(page, selector, { hover, touch, idle = false, top = null },
     }
   }, { query: selector, tops: places });
   const { height: windowHeight } = page.viewportSize();
+  // A control that starts beside the window, in a row that scrolls sideways,
+  // is brought in as a visitor does.
+  await page.evaluate((query) => {
+    const el = document.querySelector(query), box = el?.getBoundingClientRect(), center = box && box.x + box.width / 2;
+    if (box && (center < 0 || center > innerWidth)) el.scrollIntoView({ block: 'nearest', inline: 'center', behavior: 'instant' });
+  }, selector);
   const shownAt = await show(top === null ? [120, Math.round(windowHeight / 2), 120] : [top]) ?? 120;
   await untilStill(page, 500);
   const target = await page.evaluate((query) => {
@@ -334,6 +350,7 @@ async function press(page, selector, { hover, touch, idle = false, top = null },
     return { x: x + width / 2, y: y + height / 2, expanded: el.getAttribute('aria-expanded') };
   }, selector);
   const closed = await look(), texts = [await page.evaluate(shownTexts), await page.evaluate(shownTexts, true)], here = page.url();
+  const leavings = leavingsOf.get(page) ?? [], stayed = leavings.length;
   page.on('framenavigated', (frame) => { if (frame === page.mainFrame() && new URL(frame.url()).pathname !== new URL(here).pathname) state.left = true; });
   if (idle) await page.waitForTimeout(100);
   else if (hover && !touch) await page.mouse.move(target.x, target.y);
@@ -341,7 +358,7 @@ async function press(page, selector, { hover, touch, idle = false, top = null },
   else { await page.mouse.click(target.x, target.y); await page.mouse.move(0, 0); }
   await page.waitForTimeout(600);
   // A link that is followed opens another page, not a state of this one.
-  if (state.left) return { left: true, opens: false };
+  if (state.left || leavings.length > stayed) return { left: true, opens: false };
   const expandedNow = () => page.evaluate((query) => document.querySelector(query)?.getAttribute('aria-expanded') ?? null, selector);
   const shows = (now) => compareLooks({ ...closed, png: null }, now).some(showsOpening);
   // What a page fetches when it is pressed can take a while to show.
@@ -359,7 +376,43 @@ async function press(page, selector, { hover, touch, idle = false, top = null },
 }
 
 // Reasons a control is not compared that hold on the live page too.
-const STRUCTURAL = new Set(['not_known_to_open_anything', 'leads_to_another_page']);
+const STRUCTURAL = new Set(['not_known_to_open_anything']);
+
+// In the imported page: whether the marked control puts a product in the shop's
+// cart. What it stands for buys, and opens nothing that could be looked at.
+const buys = (selector) => Boolean(document.querySelector(selector)?.closest('.single_add_to_cart_button,.add_to_cart_button,[name="add-to-cart"],.wc-block-components-product-button__button'));
+
+// In the source page: a control that shows at no width. `reached` tells whether
+// the keyboard still gets there, as it does to a menu's own hidden toggle, and
+// `like` is the same for the same control on another page.
+function hiddenControl(selector) {
+  let el = null;
+  try { el = document.querySelector(selector); } catch { /* No selector of this page. */ }
+  el?.focus({ preventScroll: true });
+  return { reached: el !== null && document.activeElement === el, like: el && `${el.outerHTML.slice(0, 2_000)} ${el.parentElement?.textContent.replace(/\s+/g, ' ').trim().slice(0, 500)}` };
+}
+
+// In the imported page: whether going through its controls with the keyboard
+// shows every one of `texts` that the page at rest does not. What says it is
+// closed is opened too.
+async function reachedByKeyboard({ texts, shown }) {
+  const norm = (text) => text.replace(/\s+/g, '').toLowerCase(), pause = (time) => new Promise((resolve) => setTimeout(resolve, time));
+  // eslint-disable-next-line no-new-func
+  const now = () => new Function(`return (${shown})(false)`)().map(norm), before = now();
+  const came = () => { const left = now(); for (const text of before) { const at = left.indexOf(text); if (at >= 0) left.splice(at, 1); } return texts.map(norm).every((text) => { const at = left.indexOf(text); if (at < 0) return false; left.splice(at, 1); return true; }); };
+  for (const el of document.querySelectorAll('a[href],button,summary,[tabindex]:not([tabindex="-1"])')) {
+    el.focus({ preventScroll: true });
+    if (document.activeElement !== el) continue;
+    await pause(60);
+    if (came()) return true;
+    if (!el.matches('button[aria-expanded="false"],summary,[role="button"][aria-expanded="false"]')) continue;
+    el.click();
+    await pause(400);
+    if (came()) return true;
+    el.click();
+  }
+  return false;
+}
 
 // Each recorded control pressed on the source and on the import, and what each
 // then shows compared. The source is the captured page, whose recorded states
@@ -393,7 +446,7 @@ export async function openStateVisual({ wpUrl, captureRoot, routes, routeForUrl,
       const page = await context.newPage();
       requestsOf.set(page, watchRequests(page));
       await open(page, url);
-      await holdPage(page);
+      leavingsOf.set(page, await holdPage(page));
       await page.evaluate(scrollThrough);
       await page.evaluate(settleLook);
       return await work(page, options);
@@ -425,6 +478,10 @@ export async function openStateVisual({ wpUrl, captureRoot, routes, routeForUrl,
     if (kind === 'choices') return { kind, opens: true, choices: await page.evaluate((query) => [...document.querySelector(query).options].filter((option) => !option.hidden).map((option) => option.text.replace(/\s+/g, ' ').trim()), selector) };
     return { kind, ...await pressAndLook(page, selector, { hover: control.hover, touch: options.hasTouch, top }) };
   });
+  const buysOnImport = (route, width, { names, picture, rect }) => visit(width, new URL(route, wpUrl).href, null, async (page) => await page.evaluate(markImportedControl, { names, rect, picture }) === 'press' && page.evaluate(buys, '[data-loop-state="chosen"]'));
+  // A control that led to another page on the live site does so on each page
+  // that has the same one, such as a menu they share. By width and markup.
+  const ledAway = new Set(), sharedKey = (width, control) => `${width} ${control.html}`;
   // What stands for the source's own menu or picture viewer is drawn by the
   // browser or by the shop software. What it offers has to be the same: the
   // choices in their order, or the picture.
@@ -446,15 +503,25 @@ export async function openStateVisual({ wpUrl, captureRoot, routes, routeForUrl,
     // By control: why it was not compared, and what differs from the captured
     // page. The live page is asked about those two, and about recorded controls
     // the captured page shows at no width.
-    const cells = jobs.flatMap((job) => widths.map((width) => ({ job, width, missed: new Map(), differing: new Map(), settled: new Set() })));
+    const cells = jobs.flatMap((job) => widths.map((width) => ({ job, width, missed: new Map(), differing: new Map(), settled: new Set(), leading: new Map() })));
     for (const source of sources) {
       const last = source === sources.at(-1);
       const absent = new Map(jobs.map((job) => [job, new Set(job.components.flatMap(({ opens }, i) => (opens && !job.seen.has(i) ? [i] : [])))]));
-      await pool(cells, concurrency, async ({ job, width, missed, differing, settled }) => {
+      await pool(cells, concurrency, async ({ job, width, missed, differing, settled, leading }) => {
         const route = importedRoutes.get(job.route) ?? job.route, where = { route, width };
         const asks = (key, control) => !settled.has(key) && (source.name === 'capture' || differing.has(key) || (missed.has(key) && !STRUCTURAL.has(missed.get(key).reason)) || Boolean(control?.components.some((i) => absent.get(job).has(i))));
+        // Neither a control that leads to another page nor one that does nothing
+        // has an open state. The import's has to do the same.
+        const opensNothing = async (key, subject, control, left) => {
+          const press = () => pressImport(route, width, { control, rect: control.rect, top: null });
+          const wrongIn = (imported) => (!imported ? 'control_missing' : left && !imported.left ? 'does_not_lead_away' : imported.opens ? 'opens_on_the_import_only' : null);
+          const wrong = wrongIn(await press()), again = wrong && wrongIn(await press());
+          missed.delete(key); differing.delete(key); settled.add(key);
+          if (wrong) (again ? remaining : unmeasured).push({ check, ...where, subject, ...(again ? {} : { reason: 'difference_not_repeated' }), evidence: { kind: again || wrong, control: subject, state_source: source.name } });
+        };
         try {
           if (!source.has(job.route)) return;
+          if (source.name === 'live') for (const [key, { subject, control }] of leading) if (missed.has(key) && ledAway.has(sharedKey(width, control))) await opensNothing(key, subject, control, true);
           if (source.name === 'live' && !absent.get(job).size && ![...missed.keys(), ...differing.keys()].some((key) => asks(key))) return;
           const controls = await source.visit((prepare) => visit(width, source.url(job.route), prepare, (page) => page.evaluate(markSourceControls, { components: job.components })));
           const named = {};
@@ -465,13 +532,26 @@ export async function openStateVisual({ wpUrl, captureRoot, routes, routeForUrl,
             if (!control.shown || !asks(key, control)) continue;
             const subject = control.names[0] || job.components[control.components[0]]?.selector || 'control';
             const skip = (reason) => differing.has(key) || missed.set(key, { check, ...where, subject, reason, evidence: { source: source.name, kind: job.components[control.components[0]]?.kind ?? 'dialog', selector: job.components[control.components[0]]?.selector ?? null } });
-            if (!control.opens || control.submits) { skip('not_known_to_open_anything'); continue; }
-            // Following a link opens another page, not a state of this one.
-            if (control.leaves && !(control.hover && !contextAt(width).hasTouch)) { skip('leads_to_another_page'); continue; }
+            const nothing = () => { missed.delete(key); settled.add(key); };
+            if (control.stateless) { nothing(); continue; }
             try {
-              const original = await openSource(source, job, width, index);
-              if (original.left) { skip('leads_to_another_page'); continue; }
-              if (!original.opens) { skip('opens_nothing_on_the_source'); continue; }
+              if (!control.opens || control.submits) {
+                if (await buysOnImport(route, width, control)) nothing(); else skip('not_known_to_open_anything');
+                continue;
+              }
+              const original = source.name === 'live' && ledAway.has(sharedKey(width, control)) ? { left: true } : await openSource(source, job, width, index);
+              if (original.left || !original.opens) {
+                // The capture kept no script that could answer the press, and a
+                // recorded state that does not open again is no proof of none.
+                if (source.name !== 'live' || (!original.left && control.components.some((i) => job.components[i].opens))) {
+                  skip(original.left ? 'leads_to_another_page' : 'opens_nothing_on_the_source');
+                  if (original.left) leading.set(key, { subject, control });
+                  continue;
+                }
+                if (original.left) ledAway.add(sharedKey(width, control));
+                await opensNothing(key, subject, control, Boolean(original.left));
+                continue;
+              }
               if (original.standIn) { skip('the_capture_opens_a_stand_in'); continue; }
               missed.delete(key); differing.delete(key);
               const found = [], trigger = { control: subject, state_source: source.name };
@@ -513,7 +593,42 @@ export async function openStateVisual({ wpUrl, captureRoot, routes, routeForUrl,
       for (const entry of [...differing.values()].flat()) (entry.reason || live?.refused ? unmeasured : remaining).push(live?.refused ? { ...entry, reason: 'live_source_refused' } : entry);
       unmeasured.push(...missed.values());
     }
-    for (const { route, components, seen } of jobs) components.forEach(({ kind, status, selector }, i) => { if (!seen.has(i)) unmeasured.push({ check, route: importedRoutes.get(route) ?? route, width: null, subject: selector, reason: 'control_not_shown_on_the_source', evidence: { kind, status } }); });
+    // A recorded control that shows at no width: nobody can press one that the
+    // keyboard does not reach either. What the keyboard opens on the live page
+    // has to open with it on the import.
+    const width = Math.max(...widths), opened = new Map();
+    const hidden = jobs.flatMap(({ route, components, seen }) => components.flatMap((component, i) => (seen.has(i) ? [] : [{ route, component }])));
+    await pool(hidden, concurrency, async ({ route, component: { kind, status, selector, opens } }) => {
+      const where = { route: importedRoutes.get(route) ?? route, width: null }, evidence = { kind, status };
+      const skip = (reason) => unmeasured.push({ check, ...where, subject: selector, reason, evidence });
+      if (opens || !documents.has(route)) { skip('control_not_shown_on_the_source'); return; }
+      try {
+        const [capture] = sources, find = (page) => page.evaluate(hiddenControl, selector);
+        const { reached, like } = await capture.visit((prepare) => visit(width, capture.url(route), prepare, find));
+        if (like === null) { skip('control_not_shown_on_the_source'); return; }
+        if (!reached) return;
+        if (!live) { skip('control_only_for_the_keyboard'); return; }
+        if (!opened.has(like)) {
+          opened.set(like, live.visit((watch) => visit(width, live.href(route), watch, async (page) => {
+            for (const patience of [5_000, 10_000]) {
+              await page.waitForTimeout(patience);
+              if (!(await find(page)).reached) continue;
+              await page.waitForTimeout(500);
+              const before = await page.evaluate(shownTexts);
+              await page.keyboard.press('Enter');
+              await page.waitForTimeout(1_000);
+              const came = newTexts(before, await page.evaluate(shownTexts));
+              if (came.length) return came;
+            }
+            return [];
+          })));
+        }
+        const texts = await opened.get(like);
+        if (!texts.length) { skip('opens_nothing_on_the_source'); return; }
+        const reaches = () => visit(width, new URL(where.route, wpUrl).href, null, (page) => page.evaluate(reachedByKeyboard, { texts, shown: String(shownTexts) }));
+        if (!await reaches() && !await reaches()) remaining.push({ check, ...where, subject: selector, evidence: { kind: 'keyboard_does_not_open', texts: texts.slice(0, 20), state_source: 'live' } });
+      } catch (error) { skip(reasonOf(error)); }
+    });
   } finally { await browser.close(); }
   return inOrder({ remaining, unmeasured }, routes.map((route) => importedRoutes.get(route) ?? route));
 }
@@ -553,6 +668,9 @@ export async function editorVisual({ wpUrl, site, wpCli, routes, importedRoutes 
   const check = 'editor_visual', remaining = [], unmeasured = [];
   const wp = wordpressRunner(site, wpCli), key = (route) => decodeURIComponent(route).replace(/(.)\/$/, '$1');
   const pages = new Map(JSON.parse(wp('post', 'list', '--post_type=page', '--post_status=publish', '--fields=ID,url', '--format=json')).map(({ ID, url }) => [key(new URL(url).pathname), ID]));
+  // A post type without a block editor, such as a shop's product, has none to compare.
+  const without = routes.map((route) => importedRoutes.get(route) ?? route).filter((route) => !pages.has(key(route)));
+  const noEditor = new Set(without.length ? JSON.parse(wp('eval', `require_once ABSPATH . 'wp-admin/includes/post.php'; echo wp_json_encode( array_values( array_filter( json_decode( '${JSON.stringify(without).replace(/['\\]/g, '\\$&')}' ), static function ( $route ) { $id = url_to_postid( home_url( $route ) ); return $id > 0 && ! use_block_editor_for_post( $id ); } ) ) );`)) : []);
   const session = editorSession(wp);
   const browser = await launch();
   const frontLook = async (route) => {
@@ -597,6 +715,7 @@ export async function editorVisual({ wpUrl, site, wpCli, routes, importedRoutes 
   try {
     await pool(routes, concurrency, async (sourceRoute) => {
       const route = importedRoutes.get(sourceRoute) ?? sourceRoute, where = { route, width }, id = pages.get(key(route));
+      if (!id && noEditor.has(route)) return;
       if (!id) { unmeasured.push({ check, ...where, subject: 'page', reason: 'not_a_page_with_a_block_editor' }); return; }
       try {
         const { entries, unstable, looks } = await lastingDifferences(() => frontLook(route), () => canvasLook(id));
