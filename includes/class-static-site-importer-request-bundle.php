@@ -25,6 +25,17 @@ final class Static_Site_Importer_Request_Bundle {
 	/** Largest capture receipt read from a zip, matching the directory form. */
 	private const CAPTURE_RECEIPT_MAX_BYTES = 32 * 1024 * 1024;
 
+	/** Files that supply import data or define the source layout, even if declared as reports. */
+	private const ESSENTIAL_REPORTS = array(
+		'capture-receipt.json',
+		'image-assets.json',
+		'commerce-catalog.json',
+		'content-index.json',
+		'consent-banner.json',
+		'_redirects',
+		'.static-site-importer-source.json',
+	);
+
 	/** Resolve a request-bundled path without trusting a caller-supplied filesystem path. */
 	public static function path( string $request_path, string $reference ) {
 		$prefix = 'request-bundle:';
@@ -191,6 +202,35 @@ final class Static_Site_Importer_Request_Bundle {
 		return $limits['max_file_bytes'];
 	}
 
+	/**
+	 * Reject an essential report or record why optional evidence was left out.
+	 *
+	 * @param string                            $path     Declared report path.
+	 * @param int                               $bytes    Actual size in bytes.
+	 * @param int                               $maximum  Report limit in bytes.
+	 * @param array<string,array<string,mixed>> $findings Warnings keyed by omitted path.
+	 */
+	private static function oversized_report( string $path, int $bytes, int $maximum, array &$findings ): ?WP_Error {
+		if ( in_array( basename( $path ), self::ESSENTIAL_REPORTS, true ) ) {
+			return new WP_Error(
+				'static_site_importer_cli_request_bundle_report_file_too_large',
+				sprintf( 'The declared capture report %1$s exceeds the %2$s report limit.', $path, self::mib( $maximum ) )
+			);
+		}
+		$findings[ $path ] = array(
+			'code'     => 'static_site_importer_capture_report_skipped',
+			'severity' => 'warning',
+			'stage'    => 'bundle_intake',
+			'path'     => $path,
+			'metrics'  => array(
+				'bytes'     => $bytes,
+				'max_bytes' => $maximum,
+			),
+			'message'  => sprintf( 'Skipped the declared capture report %1$s (%2$d bytes): it exceeds the %3$s report limit (%4$d bytes).', $path, $bytes, self::mib( $maximum ), $maximum ),
+		);
+		return null;
+	}
+
 	/** Report aggregate refusals with the full declared total, never a file remainder. */
 	public static function report_total_error( int $bytes, int $maximum ): WP_Error {
 		return new WP_Error(
@@ -345,6 +385,7 @@ final class Static_Site_Importer_Request_Bundle {
 		$files           = array();
 		$paths           = array();
 		$rewrites        = array();
+		$intake_findings = array();
 		$total_bytes     = 0;
 		$media_bytes     = 0;
 		$report_bytes    = 0;
@@ -405,10 +446,11 @@ final class Static_Site_Importer_Request_Bundle {
 				}
 				if ( $bytes > $file_byte_limit ) {
 					if ( $report ) {
-						return new WP_Error(
-							'static_site_importer_cli_request_bundle_report_file_too_large',
-							sprintf( 'The declared capture report %1$s exceeds the %2$s report limit.', $relative, self::mib( $file_byte_limit ) )
-						);
+						$error = self::oversized_report( $relative, $bytes, $file_byte_limit, $intake_findings );
+						if ( null !== $error ) {
+							return $error;
+						}
+						continue;
 					}
 					// ssi-error-class: operational
 					return new WP_Error(
@@ -483,6 +525,7 @@ final class Static_Site_Importer_Request_Bundle {
 		usort( $files, static fn( array $left, array $right ): int => strcmp( $left['path'], $right['path'] ) );
 		$bundle = array(
 			'files'           => $files,
+			'intake_findings' => $intake_findings,
 			'compiler_limits' => array(
 				'max_files'              => count( $files ) - $media_files + count( $generated_files ),
 				'max_media_files'        => max( 1, $media_files ),
@@ -588,11 +631,13 @@ final class Static_Site_Importer_Request_Bundle {
 	 * intake skips it, and the total fails closed. The directory is removed
 	 * when the process ends: the import retains every payload it reads.
 	 *
-	 * @param string              $archive Zip path.
-	 * @param array<string,mixed> $receipt Its capture receipt.
+	 * @param string                            $archive         Zip path.
+	 * @param array<string,mixed>               $receipt         Its capture receipt.
+	 * @param array<string,true>|null           $explicit_reports Override paths relative to the website tree.
+	 * @param array<string,array<string,mixed>> $intake_findings Reports skipped before extraction.
 	 * @return string|WP_Error The staged capture directory.
 	 */
-	private static function stage_capture_archive( string $archive, array $receipt ) {
+	private static function stage_capture_archive( string $archive, array $receipt, ?array $explicit_reports, array &$intake_findings ) {
 		if ( ! function_exists( 'static_site_importer_staged_archive_limits' ) ) {
 			return new WP_Error( 'static_site_importer_zip_unavailable', 'ZIP archive extraction is unavailable on this server.' );
 		}
@@ -615,7 +660,8 @@ final class Static_Site_Importer_Request_Bundle {
 		}
 		$base = (string) realpath( $base );
 		register_shutdown_function( array( self::class, 'remove_tree' ), $base );
-		$total = 0;
+		$total        = 0;
+		$report_limit = self::limits()['max_report_file_bytes'];
 		for ( $i = 0; $i < $entries; $i++ ) {
 			$stat = $zip->statIndex( $i );
 			if ( ! is_array( $stat ) ) {
@@ -625,9 +671,20 @@ final class Static_Site_Importer_Request_Bundle {
 			if ( '' === $entry || str_ends_with( $entry, '/' ) || str_contains( $entry, '\\' ) || str_starts_with( $entry, '/' ) || array_intersect( explode( '/', $entry ), array( '', '.', '..' ) ) ) {
 				continue;
 			}
-			$selected = 'capture-receipt.json' === $entry || isset( $reports[ $entry ] ) || ( '' !== $root && str_starts_with( $entry, $root . '/' ) );
-			$size     = (int) $stat['size'];
-			$packed   = (int) $stat['comp_size'];
+			$in_website = '' !== $root && str_starts_with( $entry, $root . '/' );
+			$selected   = 'capture-receipt.json' === $entry || isset( $reports[ $entry ] ) || $in_website;
+			$size       = (int) $stat['size'];
+			$packed     = (int) $stat['comp_size'];
+			// Caller declarations are relative to the website tree, unlike the receipt's.
+			$report = null === $explicit_reports ? $entry : ( $in_website ? substr( $entry, strlen( $root ) + 1 ) : '' );
+			if ( $selected && $size > $report_limit && self::is_declared_report( $report, $explicit_reports ?? $reports ) && self::is_read_source( $report ) ) {
+				$error = self::oversized_report( $report, $size, $report_limit, $intake_findings );
+				if ( null !== $error ) {
+					$zip->close();
+					return $error;
+				}
+				continue;
+			}
 			if ( ! $selected || $size > $limits['max_entry_uncompressed_bytes'] || ( 0 === $packed ? $size > 0 : $size / $packed > $limits['max_compression_ratio'] ) ) {
 				continue;
 			}
@@ -710,8 +767,10 @@ final class Static_Site_Importer_Request_Bundle {
 		// A source that declares its capture receipt as a report is already the
 		// staged artifact: the receipt sits beside the website tree, so its
 		// `websiteRoot` describes the original capture, not this directory.
-		$receipt_declared = isset( self::declared_reports( isset( $metadata['reports'] ) && is_array( $metadata['reports'] ) ? $metadata['reports'] : array() )['capture-receipt.json'] );
+		$explicit_reports = isset( $metadata['reports'] ) ? self::declared_reports( is_array( $metadata['reports'] ) ? $metadata['reports'] : array() ) : null;
+		$receipt_declared = isset( $explicit_reports['capture-receipt.json'] );
 		$report_root      = '';
+		$intake_findings  = array();
 		// A zipped capture root imports exactly like the capture directory: it
 		// is staged as one and resolved through the same capture path below.
 		// A plain website zip stays a staged archive. The prepared request
@@ -719,7 +778,7 @@ final class Static_Site_Importer_Request_Bundle {
 		// step that prepares it again in a fresh runtime stages its own copy.
 		$capture_receipt = in_array( $type, array( 'zip', 'files' ), true ) && ! $receipt_declared && is_file( $resolved_path ) ? self::capture_archive_receipt( $resolved_path ) : null;
 		if ( null !== $capture_receipt ) {
-			$resolved_path = self::stage_capture_archive( $resolved_path, $capture_receipt );
+			$resolved_path = self::stage_capture_archive( $resolved_path, $capture_receipt, $explicit_reports, $intake_findings );
 			if ( is_wp_error( $resolved_path ) ) {
 				return $resolved_path;
 			}
@@ -760,12 +819,18 @@ final class Static_Site_Importer_Request_Bundle {
 			$input['source_metadata']['deferred_media'] = array( 'root' => $queue_root );
 		}
 		$bundle = 'files' === $type ? self::files( $resolved_path, isset( $metadata['reports'] ) && is_array( $metadata['reports'] ) ? $metadata['reports'] : array(), $report_root ) : null;
-		if ( '' !== $report_root && is_array( $bundle ) ) {
-			// Declare only the reports the capture actually holds.
-			$metadata['reports'] = array_values( array_intersect( $metadata['reports'], array_column( $bundle['files'], 'path' ) ) );
-		}
 		if ( is_wp_error( $bundle ) ) {
 			return $bundle;
+		}
+		if ( is_array( $bundle ) ) {
+			$intake_findings += $bundle['intake_findings'];
+			if ( '' !== $report_root ) {
+				// Declare only the reports the capture actually holds.
+				$metadata['reports'] = array_values( array_intersect( $metadata['reports'], array_column( $bundle['files'], 'path' ) ) );
+			} elseif ( $intake_findings ) {
+				// Preserve caller declarations except for the reports we skipped.
+				$metadata['reports'] = array_values( array_filter( $metadata['reports'], static fn( $report ): bool => ! array_intersect_key( self::declared_reports( array( $report ) ), $intake_findings ) ) );
+			}
 		}
 		if ( in_array( $type, array( 'zip', 'figma' ), true ) && ! is_file( $resolved_path ) ) {
 			return new WP_Error( 'static_site_importer_cli_request_bundle_invalid', 'A zip or figma request-bundle reference must resolve to a regular file.' );
@@ -773,7 +838,7 @@ final class Static_Site_Importer_Request_Bundle {
 		if ( function_exists( 'add_filter' ) ) {
 			add_filter(
 				'static_site_importer_resolve_source_reference',
-				static function ( $resolved, string $candidate, string $candidate_type ) use ( $reference, $resolved_path, $type, $bundle, $metadata ) {
+				static function ( $resolved, string $candidate, string $candidate_type ) use ( $reference, $resolved_path, $type, $bundle, $metadata, $intake_findings ) {
 					if ( null !== $resolved || $reference !== $candidate || $type !== $candidate_type ) {
 						return $resolved;
 					}
@@ -787,7 +852,7 @@ final class Static_Site_Importer_Request_Bundle {
 							),
 							'payload_reader' => $bundle['payload_reader'],
 							'provenance'     => array( 'transport' => 'cli-request-bundle' ),
-						);
+						) + ( $intake_findings ? array( 'intake_findings' => array_values( $intake_findings ) ) : array() );
 					}
 					if ( 'figma' === $type ) {
 						return array(

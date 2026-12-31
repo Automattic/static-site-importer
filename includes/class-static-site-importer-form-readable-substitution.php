@@ -3064,6 +3064,7 @@ class Static_Site_Importer_Form_Readable_Substitution {
 	 * @param array<string,mixed> $attrs Readable legend presentation, when carried separately.
 	 */
 	private static function with_legend_caption( array $field, string $html, array $attrs = array() ): array {
+		$field = self::with_label_markup( $field, $html );
 		$title = self::text_frame_classes( $html );
 		if ( '' === $title && array() === $attrs ) {
 			return $field;

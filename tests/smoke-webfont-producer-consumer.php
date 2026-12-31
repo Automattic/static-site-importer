@@ -186,8 +186,8 @@ $legacy_svg = (string) ( array_values( array_filter( $legacy_overlay['writes'] ?
 $assert( ! is_wp_error( $legacy_overlay ) && str_contains( $legacy_svg, 'data:font/woff2;base64,' ), 'legacy producers retain self-contained SVG font embedding when typed consumers are unavailable' );
 $diagnostic_plan = $producer_plan;
 $diagnostic_plan['webfont_contract']['diagnostics'] = array( array( 'code' => 'webfont_import_unresolved' ) );
-$diagnostic_failure = Static_Site_Importer_Font_Materializer::prepare_overlay( $diagnostic_plan, array( 'writes' => array( array( 'target_path' => 'functions.php', 'payload' => array( 'encoding' => 'utf8', 'data' => '<?php' ) ) ) ) );
-$assert( is_wp_error( $diagnostic_failure ) && 'static_site_importer_font_materialization_producer_diagnostic' === $diagnostic_failure->get_error_code(), 'required producer diagnostics gate materialization before writes' );
+$diagnostic_overlay = Static_Site_Importer_Font_Materializer::prepare_overlay( $diagnostic_plan, array( 'writes' => array( array( 'target_path' => 'functions.php', 'payload' => array( 'encoding' => 'utf8', 'data' => '<?php' ) ) ) ) );
+$assert( ! is_wp_error( $diagnostic_overlay ) && 'webfont_import_unresolved' === ( $diagnostic_overlay['diagnostics'][0]['reason_code'] ?? '' ) && count( $producer_plan['webfont_contract']['faces'] ) === count( $diagnostic_overlay['required_faces'] ), 'producer warnings are reported without removing required faces' );
 
 $local_plan = $producer_plan;
 $local_plan['webfont_contract'] = array(
@@ -202,7 +202,7 @@ $request_count = count( $GLOBALS['ssi_webfont_requests'] );
 $local_overlay = Static_Site_Importer_Font_Materializer::prepare_overlay( $local_plan, array( 'writes' => array( array( 'target_path' => 'functions.php', 'payload' => array( 'encoding' => 'utf8', 'data' => '<?php' ) ) ) ) );
 $local_write_paths = array_column( $local_overlay['writes'] ?? array(), 'target_path' );
 $assert( ! is_wp_error( $local_overlay ) && in_array( 'functions.php', $local_write_paths, true ) && in_array( 'assets/js/font-readiness.js', $local_write_paths, true ) && ! in_array( 'assets/css/embedded-fonts.css', $local_write_paths, true ) && $request_count === count( $GLOBALS['ssi_webfont_requests'] ), 'an authoritative local-font contract emits readiness without falling back to synthesized Google requests' );
-$assert( 'producer_webfont_import_unsupported_provider' === ( $local_overlay['diagnostics'][0]['reason'] ?? '' ), 'non-required local-font producer diagnostics survive the handoff without blocking import' );
+$assert( 'webfont_import_unsupported_provider' === ( $local_overlay['diagnostics'][0]['reason_code'] ?? '' ), 'non-required local-font producer diagnostics survive the handoff without blocking import' );
 $local_plan['webfont_contract']['diagnostics'] = array();
 $local_overlay_without_diagnostics = Static_Site_Importer_Font_Materializer::prepare_overlay( $local_plan, array( 'writes' => array( array( 'target_path' => 'functions.php', 'payload' => array( 'encoding' => 'utf8', 'data' => '<?php' ) ) ) ) );
 $local_write_paths_without_diagnostics = array_column( $local_overlay_without_diagnostics['writes'] ?? array(), 'target_path' );

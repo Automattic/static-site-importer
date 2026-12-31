@@ -175,6 +175,34 @@ final class Static_Site_Importer_Provider_Form_Runtime_V1 {
 		add_filter( 'render_block_core/button', array( __CLASS__, 'project_submit_presentation' ), 10, 2 );
 		add_filter( 'render_block_core/button', array( __CLASS__, 'project_button_accessible_name' ), 10, 2 );
 		add_filter( 'shortcode_atts_contact-field', array( __CLASS__, 'project_help_text_attribute' ), 10, 3 );
+		add_action( 'enqueue_block_editor_assets', array( __CLASS__, 'mark_editable_field_text' ) );
+	}
+
+	/**
+	 * Keep a field's label and placeholder editable inside a `contentOnly` lock.
+	 *
+	 * The editor disables every block in such a section that declares no
+	 * content attribute. Jetpack declares its choice text as content, but not
+	 * its label or placeholder text, so neither could be selected. A role
+	 * Jetpack declares itself is kept. This only describes the attribute to
+	 * the editor: saved markup and the front end do not change.
+	 */
+	public static function mark_editable_field_text(): void {
+		wp_add_inline_script(
+			'wp-blocks',
+			<<<'JS'
+wp.hooks.addFilter( 'blocks.registerBlockType', 'static-site-importer/form-field-text', function ( settings, name ) {
+	var key = { 'jetpack/label': 'label', 'jetpack/input': 'placeholder', 'jetpack/phone-input': 'placeholder' }[ name ];
+	var attribute = key && settings.attributes && settings.attributes[ key ];
+	if ( ! attribute || attribute.role ) {
+		return settings;
+	}
+	var attributes = Object.assign( {}, settings.attributes );
+	attributes[ key ] = Object.assign( {}, attribute, { role: 'content' } );
+	return Object.assign( {}, settings, { attributes: attributes } );
+} );
+JS
+		);
 	}
 
 	/**
@@ -340,6 +368,14 @@ final class Static_Site_Importer_Provider_Form_Runtime_V1 {
 			foreach ( $tags->class_list() as $class ) {
 				if ( preg_match( '/^' . self::SCOPE_PATTERN . '$/D', $class ) && $tags->seek( 'container' ) ) {
 					$tags->add_class( $class );
+					// WordPress ignores a watch directive with a `--` suffix, so
+					// Jetpack never brings a sent form's confirmation into view.
+					// `---` is the name WordPress reads.
+					$scroll = $tags->get_attribute( 'data-wp-watch--scroll-to-wrapper' );
+					if ( is_string( $scroll ) ) {
+						$tags->remove_attribute( 'data-wp-watch--scroll-to-wrapper' );
+						$tags->set_attribute( 'data-wp-watch---scroll-to-wrapper', $scroll );
+					}
 					return $tags->get_updated_html();
 				}
 			}

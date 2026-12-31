@@ -247,6 +247,13 @@ class Static_Site_Importer_Diagnostic_Loss_Classes {
 			'unit'         => 'file',
 			'owning_layer' => self::OWNING_LAYER_STATIC_SITE_IMPORTER,
 		),
+		// Optional capture evidence was skipped before the bundle was read.
+		'static_site_importer_capture_report_skipped'     => array(
+			'loss_class'   => self::OMITTED_UNIT,
+			'unit'         => 'report',
+			'owning_layer' => self::OWNING_LAYER_STATIC_SITE_IMPORTER,
+			'affects_page' => false,
+		),
 		// A non-entry URL route that could not be collected.
 		'static_site_importer_url_route_omitted'          => array(
 			'loss_class'   => self::OMITTED_UNIT,
@@ -256,6 +263,12 @@ class Static_Site_Importer_Diagnostic_Loss_Classes {
 		// A web font face that could not be fetched or resolved is dropped, or
 		// its remote stylesheet import is kept instead of a local copy.
 		'font_face_unavailable'                           => array(
+			'loss_class'   => self::OMITTED_UNIT,
+			'unit'         => 'asset',
+			'owning_layer' => self::OWNING_LAYER_STATIC_SITE_IMPORTER,
+		),
+		// The font producer could not declare a face for this source.
+		'font_producer_source_unavailable'                => array(
 			'loss_class'   => self::OMITTED_UNIT,
 			'unit'         => 'asset',
 			'owning_layer' => self::OWNING_LAYER_STATIC_SITE_IMPORTER,

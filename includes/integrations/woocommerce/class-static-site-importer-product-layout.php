@@ -170,10 +170,8 @@ final class Static_Site_Importer_Product_Layout {
 				if ( ! self::count_field( array( $block ), 'woocommerce/product-image-gallery' ) ) {
 					$block = self::place_gallery( $block, $gallery );
 				}
-				foreach ( self::FRAME_FIELDS as $field ) {
-					if ( ! self::count_field( array( $block ), $field ) ) {
-						return null;
-					}
+				if ( ! self::has_frame_fields( $block ) ) {
+					return null;
 				}
 				$inside = true;
 			}
@@ -188,7 +186,12 @@ final class Static_Site_Importer_Product_Layout {
 				}
 				continue;
 			}
-			if ( ! in_array( $name, self::FRAME_WRAPPERS, true ) || isset( $block['attrs']['metadata']['blocksEngineDialog'] ) ) {
+			$dialog = isset( $block['attrs']['metadata']['blocksEngineDialog'] );
+			if ( $dialog || ! self::is_frame_wrapper( $name ) ) {
+				// Without the block around its purchase form, a drawing would go missing.
+				if ( ! $dialog && ! $drawing && self::count_field( array( $block ), 'woocommerce/add-to-cart-form' ) ) {
+					return null;
+				}
 				continue;
 			}
 			$children = self::frame_blocks( $block['innerBlocks'], $gallery, $neutral, $inside );
@@ -205,9 +208,26 @@ final class Static_Site_Importer_Product_Layout {
 			}
 			$block['innerContent'] = array_merge( array( $block['innerContent'][0] ?? '' ), array_fill( 0, count( $children ), null ), $block['innerBlocks'] ? array( end( $block['innerContent'] ) ) : array() );
 			$block['innerBlocks']  = $children;
-			$kept[]                = $block;
+			if ( $inside && ! $drawing && ! self::has_frame_fields( $block ) ) {
+				return null;
+			}
+			$kept[] = $block;
 		}
 		return $kept;
+	}
+
+	/** Blocks Engine folds a run of plain wrappers into one `layout-shell` block, named per site. */
+	private static function is_frame_wrapper( ?string $name ): bool {
+		return in_array( $name, self::FRAME_WRAPPERS, true ) || str_ends_with( (string) $name, '/layout-shell' );
+	}
+
+	private static function has_frame_fields( array $block ): bool {
+		foreach ( self::FRAME_FIELDS as $field ) {
+			if ( ! self::count_field( array( $block ), $field ) ) {
+				return false;
+			}
+		}
+		return true;
 	}
 
 	/** A saved menu is shared unless it names a captured product, as a product trail does. */

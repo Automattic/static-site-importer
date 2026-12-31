@@ -1369,6 +1369,10 @@ class Static_Site_Importer_Form_Presentation_Overlay {
 		if ( isset( $grammar['phone_country_icon'] ) && preg_match( $grammar['phone_country_icon'], $rule, $icon ) ) {
 			return ! isset( $icon['image'] ) || ( self::safe_presentation_value( $icon['color'] ) && self::safe_glyph_image( $icon['image'] ) );
 		}
+		if ( isset( $grammar['confirmation'] ) && preg_match( $grammar['confirmation'], $rule, $sent ) ) {
+			$values = array_filter( array_intersect_key( $sent, array_flip( array( 'color', 'family', 'size', 'phone' ) ) ) );
+			return ! array_filter( $values, static fn( string $value ): bool => ! self::safe_presentation_value( $value ) );
+		}
 		$body = self::unwrap_condition( $rule );
 		if ( null !== $body ) {
 			return self::safe_compiled_rule( $body );
@@ -1756,6 +1760,8 @@ class Static_Site_Importer_Form_Presentation_Overlay {
 		// A choice option list takes the grid its source option group declares
 		// (Static_Site_Importer_Form_Readable_Substitution::choice_row_presentation()).
 		$keys = array_merge( $keys, array( 'grid_template_columns', 'grid_template_rows', 'row_gap' ) );
+		// Whether a text area shows its resize handle, and how glyph edges are smoothed.
+		$keys = array_merge( $keys, array( 'resize', '_webkit_font_smoothing', '_moz_osx_font_smoothing' ) );
 		return array_combine( $keys, array_map( static fn( string $key ): string => str_replace( '_', '-', $key ), $keys ) );
 	}
 

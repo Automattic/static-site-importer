@@ -107,6 +107,40 @@ test('template economy counts shareable markup and interchangeable custom templa
   assert.deepEqual(identical.evidence.measure, { value: wholeQueryBytes + 1, limit: 0 });
 });
 
+test('template economy keeps inherited Query Loops and their enclosing layout in the template', (t) => {
+  const site = fs.mkdtempSync(path.join(os.tmpdir(), 'template-economy-'));
+  t.after(() => fs.rmSync(site, { recursive: true, force: true }));
+  const dir = path.join(site, 'wp-content/themes/orchard/templates');
+  fs.mkdirSync(dir, { recursive: true });
+  const paragraph = (text) => `<!-- wp:paragraph --><p>${text}</p><!-- /wp:paragraph -->`;
+  const group = (inner) => `<!-- wp:group --><div class="wp-block-group">${inner}</div><!-- /wp:group -->`;
+  const shared = paragraph('Visit the farm stand on weekends.');
+  for (const inherit of [true, false]) {
+    const query = `<!-- wp:query {"query":{"inherit":${inherit},"postType":"post"}} -->`
+      + '<!-- wp:post-template --><!-- wp:post-title /--><!-- /wp:post-template -->'
+      + '<!-- wp:query-pagination --><!-- wp:query-pagination-next /--><!-- /wp:query-pagination -->'
+      + '<!-- /wp:query -->';
+    const listing = group(group(query) + shared);
+    for (const season of ['spring', 'autumn']) {
+      fs.writeFileSync(path.join(dir, `category-${season}.html`), paragraph(`What's growing this ${season}`) + listing);
+    }
+    const [finding] = scorecardFindings({
+      source_of_truth: { generated_theme: { slug: 'orchard' } },
+      finding_packets: { packets: [{
+        type: 'block_theme_scorecard_check', owner: 'blocks-engine/php-transformer',
+        observed: { reason_code: 'block_theme_scorecard_template_economy', measured: {
+          custom_template_count: 2, distinct_template_structures: 1,
+          distinct_custom_template_structures: 1, repeated_block_markup_bytes: Buffer.byteLength(listing),
+        } },
+        expected: { pass_threshold: { custom_templates_max: 1, repeated_block_markup_bytes_max: 0 } },
+      }] },
+    }, site);
+    const expected = Buffer.byteLength(inherit ? shared : listing);
+    assert.equal(finding.evidence.measured.repeated_block_markup_bytes, expected);
+    assert.deepEqual(finding.evidence.measure, { value: expected, limit: 0 });
+  }
+});
+
 test('a report without scorecard findings reports none', () => {
   assert.deepEqual(scorecardFindings({ finding_packets: { packets: [{ type: 'core_html_block' }] } }), []);
   assert.deepEqual(scorecardFindings({}), []);
