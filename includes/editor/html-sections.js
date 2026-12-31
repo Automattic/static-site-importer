@@ -2,7 +2,7 @@
 	'use strict';
 	const { createElement: el, Fragment, useEffect, useRef, useState } = wp.element;
 	const { BlockControls, LinkControl, MediaUpload, MediaUploadCheck } = wp.blockEditor;
-	const { Button, MenuItem, Popover, TextControl, ToolbarDropdownMenu, ToolbarGroup } = wp.components;
+	const { Button, MenuItem, Popover, TextControl, ToolbarDropdownMenu, ToolbarGroup, __experimentalHStack: HStack, __experimentalVStack: VStack } = wp.components;
 	const { useRegistry, useSelect } = wp.data;
 	const { __ } = wp.i18n;
 	const store = 'core/block-editor';
@@ -242,10 +242,19 @@
 		// Plain replacements inside one mapped run, including deleting its last
 		// character. Do not let the browser replace an empty run with a <br>.
 		const replace = (range, value) => {
-			if (!range || range.startContainer !== range.endContainer || !data.has(range.startContainer)) {return;}
-			const text = range.startContainer;
-			text.replaceData(range.startOffset, range.endOffset - range.startOffset, value);
-			selection.collapse(text, range.startOffset + value.length);
+			if (!range || range.startContainer !== range.endContainer) {return;}
+			let { startContainer: text, startOffset: start, endOffset: end } = range;
+			// A collapsed boundary can be reported as a child index (e.g. just
+			// before a <br>), rather than an offset inside the adjoining text.
+			if (text === node && start === end) {
+				const left = node.childNodes[start - 1], right = node.childNodes[start];
+				if (data.has(left) === data.has(right)) {return;}
+				text = data.has(left) ? left : right;
+				start = end = text === left ? left.length : 0;
+			}
+			if (!data.has(text)) {return;}
+			text.replaceData(start, end - start, value);
+			selection.collapse(text, start + value.length);
 		};
 		on('beforeinput', (event) => {
 			event.stopPropagation();
@@ -265,9 +274,18 @@
 			replace(selection.rangeCount && selection.getRangeAt(0), event.clipboardData.getData('text/plain').replace(/\r\n?|\n/g, ' '));
 		});
 		const button = node.closest('button');
+		let lineRun;
 		for (const type of ['keydown', 'keyup', 'keypress', 'input', 'cut', 'drop']) {on(type, (event) => {
 			event.stopPropagation();
 			if (type === 'drop' || type === 'cut') {event.preventDefault();}
+			// Home/End can land inside an inline child outside this editing host's
+			// mapped runs. Keep that navigation at the edge of the current run.
+			if (!event.isComposing && !event.shiftKey && !event.ctrlKey && !event.metaKey && !event.altKey && ['Home', 'End'].includes(event.key)) {
+				if (type === 'keydown' && !event.repeat) {lineRun = selection.isCollapsed && data.has(selection.anchorNode) && selection.anchorNode;}
+				if (type === 'keyup' && lineRun && selection.isCollapsed && selection.anchorNode !== node && !data.has(selection.anchorNode)) {
+					selection.collapse(lineRun, event.key === 'End' ? lineRun.length : 0);
+				}
+			}
 			// Buttons can consume Space before beforeinput (or activate on keyup).
 			if (button && event.key === ' ' && !event.isComposing) {
 				event.preventDefault();
@@ -310,16 +328,17 @@
 			commit(changes);
 		};
 		return el(Popover, { anchor: target.node, onClose: close, onFocusOutside: () => {}, placement: 'bottom-start' },
-			el('div', { className: 'ssi-html-element-popover', 'aria-label': target.label, role: 'group' },
+			el('div', { className: 'ssi-html-element-popover', 'aria-label': target.label, role: 'group', style: { width: 'min(350px, 90vw)' } },
 				target.kind === 'link' ? el(Fragment, null,
-					editLabel && el(Button, { onClick: editLabel }, __('Edit text', 'static-site-importer')),
-					el(LinkControl, { key: error, value: { url: target.value }, forceIsEditingLink: true, settings: [], onChange: applyLink })) :
-					el('form', { onSubmit: applyImage },
-						el(TextControl, { label: __('Alternative text', 'static-site-importer'), value, onChange: setValue }),
-						el(MediaUploadCheck, null, el(MediaUpload, { allowedTypes: ['image'], onSelect: (image) => { setMedia(image); setValue(image.alt || ''); },
-							render: ({ open }) => el(Button, { variant: 'secondary', onClick: open }, media?.filename || __('Replace', 'static-site-importer')) })),
-						el(Button, { type: 'submit', variant: 'primary' }, __('Apply', 'static-site-importer'))),
-				!!error && el('p', { role: 'alert' }, __('This link address is not allowed.', 'static-site-importer')), el(Button, { onClick: close }, __('Cancel', 'static-site-importer'))));
+					editLabel && el(HStack, { style: { padding: '12px 16px 0' } }, el(Button, { variant: 'secondary', onClick: editLabel }, __('Edit text', 'static-site-importer'))),
+					el(LinkControl, { key: error, value: { url: target.value }, forceIsEditingLink: true, settings: [], onChange: applyLink, onCancel: close }),
+					!target.value.trim() && el(HStack, { style: { padding: '0 16px 16px' }, justify: 'flex-end' }, el(Button, { variant: 'tertiary', onClick: close }, __('Cancel', 'static-site-importer'))),
+					!!error && el('p', { role: 'alert', style: { margin: '0 16px 16px' } }, __('This link address is not allowed.', 'static-site-importer'))) :
+					el('form', { onSubmit: applyImage }, el(VStack, { spacing: 3, style: { padding: 16 } },
+						el(TextControl, { label: __('Alternative text', 'static-site-importer'), value, onChange: setValue, __nextHasNoMarginBottom: true }),
+						el(HStack, { justify: 'flex-start' }, el(MediaUploadCheck, null, el(MediaUpload, { allowedTypes: ['image'], onSelect: (image) => { setMedia(image); setValue(image.alt || ''); },
+							render: ({ open }) => el(Button, { variant: 'secondary', onClick: open }, media?.filename || __('Replace', 'static-site-importer')) }))),
+						el(HStack, { justify: 'flex-end' }, el(Button, { variant: 'tertiary', onClick: close }, __('Cancel', 'static-site-importer')), el(Button, { type: 'submit', variant: 'primary' }, __('Apply', 'static-site-importer')))))));
 	}
 
 	function getCanvas(clientId) {

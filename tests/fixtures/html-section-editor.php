@@ -16,6 +16,8 @@ $markup = <<<'HTML'
 <!-- wp:html -->
 <section class="ssi-edit-fixture">
 <h2>First <i class="star"></i> second &amp; third</h2>
+<h1>Made to be<br><em>carried.</em></h1>
+<h3>Before<em>inline</em></h3>
 <div class="loose">Loose &copy; text</div>
 <a class="cta" href="/original">Read more</a>
 <img class="hero" src='/old.svg' srcset="/old.svg 1x" sizes="100px" width="100" height="50" alt="Old">
@@ -87,7 +89,7 @@ body { margin: 0; font: 16px/1.4 sans-serif; }
 .ssi-edit-fixture > *, .ssi-edit-fixture .wp-block-heading { margin: 0; }
 .ssi-edit-fixture .cta { display: inline-block; padding: 8px; background: #254; color: #fff; transform: skew(-7deg); }
 .ssi-edit-fixture svg { fill: #254; }
-@media(max-width: 600px) { .ssi-edit-fixture { grid-template-columns: 1fr; padding: 12px; } }
+@media(max-width: 600px) { .ssi-edit-fixture { grid-template-columns: 1fr; padding: 12px; } .ssi-edit-fixture h1 br { display: none; } }
 CSS;
 $files = Static_Site_Importer_Stylesheet_Materializer::stylesheet_writes( $theme, 'SSI HTML Fixture', $css, array(), array() );
 $files[ $theme . '/assets/css/editor-style.css' ] .= "\n" . ThemeBootstrap::EDITOR_LINK_INTERACTION_CSS . "\n.wp-block-html{max-width:640px;margin:1em auto}";

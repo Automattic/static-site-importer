@@ -129,6 +129,39 @@ try {
 	assert.equal(await loose.locator('b').count(), 0);
 	await page.keyboard.press('Escape');
 	let expected = markup;
+	for (const [selector, key, text, before, after, confirm, width] of [
+		['h1', 'End', ' loved and', 'Made to be<br>', 'Made to be loved and<br>', true],
+		['h1', 'Home', 'Originally ', 'Made to be', 'Originally Made to be', true],
+		['h3', 'End', ' now', 'Before<em>', 'Before now<em>', true],
+		['.loose', 'End', ' here', 'Loose &copy; text</div>', 'Loose &copy; text here</div>', true],
+		// At this breakpoint the <br> is hidden, as in the imported design.
+		['h1', 'End', ' loved and', 'Made to be<br>', 'Made to be loved and<br>', false, 550],
+	]) {
+		const sizing = width && await page.addStyleTag({ content: `iframe[name="editor-canvas"]{width:${width}px!important;min-width:${width}px!important;max-width:${width}px!important;flex:none!important}` });
+		const target = section.locator(selector);
+		if (sizing) await target.locator('br').waitFor({ state: 'hidden' });
+		// Click partway through the first text run, not the adjacent inline element.
+		const position = await target.evaluate((node) => {
+			const range = node.ownerDocument.createRange();
+			range.setStart(node.firstChild, 2);
+			range.collapse(true);
+			const caret = range.getBoundingClientRect(), box = node.getBoundingClientRect();
+			return { x: caret.x - box.x, y: caret.y - box.y + caret.height / 2 };
+		});
+		await target.click({ position });
+		await page.keyboard.press(key);
+		const firstRun = () => target.evaluate((node) => node.firstChild.data);
+		const original = await firstRun();
+		await page.keyboard.type(text, { delay: 5 });
+		assert.equal(await firstRun(), key === 'Home' ? text + original : original + text);
+		assert.equal(await edited(), markup);
+		if (confirm) await page.keyboard.press('Enter');
+		else await frame.getByText('Another block', { exact: true }).click();
+		assert.equal(await edited(), markup.replace(before, after), `${selector} ${key} saves by ${confirm ? 'Enter' : 'click'}`);
+		await page.evaluate(() => wp.data.dispatch('core/editor').undo());
+		assert.equal(await edited(), markup);
+		if (sizing) await sizing.evaluate((style) => style.remove());
+	}
 	await choose('Loose © text');
 	await typeRun(loose, 0, 'Loose © copy');
 	await page.evaluate(() => wp.data.dispatch('core/block-editor').updateSettings({ ssiFixtureRerender: true }));
@@ -163,6 +196,10 @@ try {
 	expected = expected.replace('After closed leaves', 'Still editable');
 	assert.equal(await edited(), expected);
 	const cta = section.locator('.cta');
+	await cta.click();
+	await popover.getByRole('button', { name: 'Cancel', exact: true }).click();
+	await popover.waitFor({ state: 'hidden' });
+	assert.equal(await edited(), expected);
 	await cta.click();
 	await popover.getByRole('button', { name: 'Edit text' }).click();
 	await typeRun(cta, 0, 'Learn more');
