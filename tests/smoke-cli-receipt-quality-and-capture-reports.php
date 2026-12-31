@@ -282,6 +282,49 @@ $linked = Static_Site_Importer_Import_Command::prepare_request(
 );
 $assert( is_wp_error( $linked ) && 'static_site_importer_cli_request_bundle_invalid' === $linked->get_error_code(), 'capture-receipt-symlinked-report-is-refused' );
 
+// At the report ceiling, the interaction evidence is still carried. One
+// byte over, the site is identical to a capture without that report.
+foreach ( array( 'within-limit' => 33554432, 'over-limit' => 33554433 ) as $name => $size ) {
+	$request = $stage( $name, array( 'reports' => array( 'interaction-states.json' ) ) );
+	$handle  = fopen( $bundle_dir . '/' . $name . '/interaction-states.json', 'w' );
+	ftruncate( $handle, $size );
+	fclose( $handle );
+	$resolved = $resolve( $name, $request );
+	$findings = is_array( $resolved ) ? ( $resolved['intake_findings'] ?? array() ) : array();
+	if ( 'within-limit' === $name ) {
+		$assert( array( 'interaction-states.json', 'website/index.html', 'website/other.json' ) === $runtime_paths( $resolved ) && array() === $findings, 'report-at-limit-is-kept-without-a-warning' );
+		continue;
+	}
+	$assert( is_array( $resolved ) && $runtime_paths( $plain ) === $runtime_paths( $resolved ) && array() === ( $resolved['source']['metadata']['reports'] ?? null ), 'oversized-optional-report-is-absent-from-files-and-declarations' );
+	$assert(
+		1 === count( $findings )
+		&& 'static_site_importer_capture_report_skipped' === ( $findings[0]['code'] ?? '' )
+		&& 'warning' === ( $findings[0]['severity'] ?? '' )
+		&& 'interaction-states.json' === ( $findings[0]['path'] ?? '' )
+		&& array( 'bytes' => 33554433, 'max_bytes' => 33554432 ) === ( $findings[0]['metrics'] ?? null )
+		&& 'Skipped the declared capture report interaction-states.json (33554433 bytes): it exceeds the 32 MiB report limit (33554432 bytes).' === ( $findings[0]['message'] ?? '' ),
+		'oversized-optional-report-warns-with-name-size-and-limit'
+	);
+}
+
+// An explicit declaration is pruned too, without rewriting unrelated entries.
+$request = $stage( 'explicit-over-limit', array(), array( 'reports' => array( './evidence.json', 'other.json' ) ) );
+$handle  = fopen( $bundle_dir . '/explicit-over-limit/website/evidence.json', 'w' );
+ftruncate( $handle, 33554433 );
+fclose( $handle );
+$resolved = $resolve( 'explicit-over-limit', $request );
+$assert( is_array( $resolved ) && array( 'other.json' ) === ( $resolved['source']['metadata']['reports'] ?? null ) && $runtime_paths( $explicit ) === $runtime_paths( $resolved ), 'oversized-explicit-report-is-removed-without-changing-other-declarations' );
+
+// An oversized report that supplies import data retains the old refusal.
+foreach ( array( 'capture-receipt.json', 'image-assets.json', 'commerce-catalog.json' ) as $report ) {
+	$request = $stage( 'essential-' . $report, array( 'reports' => array( $report ) ), array( 'reports' => array( $report ) ) );
+	$handle  = fopen( $bundle_dir . '/essential-' . $report . '/' . ( 'capture-receipt.json' === $report ? '' : 'website/' ) . $report, 'w' );
+	ftruncate( $handle, 33554433 );
+	fclose( $handle );
+	$refused = $resolve( 'essential-' . $report, $request );
+	$assert( is_wp_error( $refused ) && 'static_site_importer_cli_request_bundle_report_file_too_large' === $refused->get_error_code() && "The declared capture report $report exceeds the 32 MiB report limit." === $refused->get_error_message(), 'oversized-essential-report-retains-refusal-' . $report );
+}
+
 $remove_tree( $bundle_dir );
 
 // --- Part 3: a zip of a capture root imports like the capture directory. ---
@@ -386,6 +429,14 @@ $assert( array() === array_filter( $paths, static fn( string $path ): bool => st
 $assert( 'https://shop.example/' === ( $runtime['artifact']['provenance']['source_url'] ?? null ), 'capture-zip-source-url-becomes-artifact-source-origin' );
 $intake = is_array( $runtime ) ? Static_Site_Importer_Commerce_Catalog::intake( array( 'artifact' => $runtime['artifact'] ), $capture['payload_reader'] ) : array();
 $assert( is_array( $intake['catalog'] ?? null ) && empty( $intake['catalog']['invalid'] ) && 1 === count( $intake['catalog']['products'] ?? array() ), 'capture-zip-commerce-catalog-is-read: ' . wp_json_encode( $intake['catalog'] ?? null ) );
+
+// ZIP staging can skip the sidecar from its entry metadata without reading it.
+$oversized_zip = $zip_of( 'oversized-report', array( 'diagnostics.json' => str_repeat( ' ', 33554433 ) ) + $capture_entries );
+list( $oversized_input, $oversized_capture ) = $resolve( $oversized_zip );
+$oversized_paths = array_column( $runtime_of( $oversized_capture )['artifact']['files'] ?? array(), 'path' );
+sort( $oversized_paths );
+$assert( ! is_wp_error( $oversized_input ) && array_values( array_diff( $paths, array( 'diagnostics.json' ) ) ) === $oversized_paths, 'capture-zip-still-imports-the-site-with-an-oversized-optional-report' );
+$assert( array( 'diagnostics.json' ) === array_column( $oversized_capture['intake_findings'] ?? array(), 'path' ), 'capture-zip-warns-about-the-oversized-report' );
 
 // The host loop hands the prepared request to a fresh runtime
 // (`--single-step --request`), which prepares it again from the zip.

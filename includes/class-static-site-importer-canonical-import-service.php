@@ -131,7 +131,7 @@ class Static_Site_Importer_Canonical_Import_Service {
 			$input      = array_merge( $input, $prepared['input'] );
 			$provenance = array_merge( $provenance, isset( $artifact['provenance'] ) && is_array( $artifact['provenance'] ) ? $artifact['provenance'] : array() );
 		} else {
-			$intake_findings = array();
+			$intake_findings = is_array( $resolved['intake_findings'] ?? null ) ? $resolved['intake_findings'] : array();
 			$runtime_source  = array(
 				'entrypoint' => (string) ( $source['entrypoint'] ?? '' ),
 				'metadata'   => isset( $source['metadata'] ) && is_array( $source['metadata'] ) ? $source['metadata'] : array(),
@@ -176,7 +176,7 @@ class Static_Site_Importer_Canonical_Import_Service {
 			$runtime_artifact = $runtime['artifact'];
 			$intake_findings  = array_merge( $intake_findings, is_array( $runtime['source_metadata']['intake_findings'] ?? null ) ? $runtime['source_metadata']['intake_findings'] : array() );
 			if ( array() !== $intake_findings ) {
-				// Skipped non-static assets surface as report diagnostics through the import args.
+				// Intake warnings surface as report diagnostics through the import args.
 				$input['source_metadata']                    = is_array( $input['source_metadata'] ?? null ) ? $input['source_metadata'] : array();
 				$input['source_metadata']['intake_findings'] = $intake_findings;
 			}
