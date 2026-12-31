@@ -120,6 +120,24 @@ jobs:
           curl -fsSL https://appscdn.wordpress.com/downloads/wordpress-com-studio-cli/linux-x64/nightly/full-install | tar xz -C .studio-cli/nightly
           IMPORT_LOOP_STUDIO="$PWD/.studio-cli/nightly/bin/studio" node --test lab/import-loop/tests/*.test.mjs lab/reduce-finding/*.test.mjs
 
+  wordpress-runtime:
+    name: WordPress Runtime
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          extensions: zip, gd, sqlite3, pdo_sqlite
+          coverage: none
+      - run: composer install --no-interaction --no-progress
+      # One disposable WordPress for each test the manifest marks as such.
+      - run: npm run test:wordpress-runtime
+
   homeboy-lint:
     name: Homeboy Lint
     runs-on: ubuntu-latest

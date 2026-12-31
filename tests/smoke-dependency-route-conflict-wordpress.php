@@ -23,7 +23,7 @@
  *             existed before the run. The import must still fail with
  *             post_conflict and leave the pre-existing page untouched.
  *
- * Environment: STATIC_SITE_IMPORTER_WP_CLI (WordPress runtime), registered
+ * Environment: wordpress-runtime, registered
  * in test-manifest.json. The fixture plugin and adapter mu-plugin are
  * written into the disposable site by this test itself.
  *

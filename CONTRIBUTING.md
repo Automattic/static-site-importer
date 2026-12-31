@@ -47,14 +47,15 @@ The command resolves the requested ref once, archives `php-transformer/` and `fi
 |---|---|
 | `standalone-php` | `php <test>` against the core fixture; no WordPress site. |
 | `node` | `node --test <test>`. |
-| `wordpress-runtime` | `$STATIC_SITE_IMPORTER_WP_CLI eval-file <test>` in a real WordPress. |
+| `wordpress-runtime` | `node tools/run-wordpress-runtime-test.mjs <test>` in a disposable WordPress of its own. |
 | `browser-wp-codebox` | A browser against an imported theme (`STATIC_SITE_IMPORTER_THEME_DIR`). |
 | `operator-only` | A disposable runtime; listed with its command but never run by `npm test`. |
 
 | Command | What it does |
 |---|---|
 | `npm test` | Runs the fast `standalone-php` and `node` lanes; reports the others as skipped. |
-| `npm run test:all` | Runs every configured lane; `wordpress-runtime` and `browser-wp-codebox` run only when their environment variable is set, and `operator-only` commands are listed. |
+| `npm run test:all` | Runs every configured lane; `browser-wp-codebox` runs only when its environment variable is set, and `operator-only` commands are listed. |
+| `npm run test:wordpress-runtime` | Runs the `wordpress-runtime` lane, as CI does. A test with a `known_failure` (the issue that tracks it) is skipped. |
 | `npm run test:inventory` | Verifies every executable test is declared exactly once (or excluded with a reason) and that `standalone_php_test_paths` in `homeboy.json` is exactly the `standalone-php` projection of the manifest. |
 | `node tools/run-wordpress-runtime-test.mjs <test>` | Runs one `wordpress-runtime` test. |
 | `php tests/<smoke>.php` | Runs one PHP smoke directly. |
