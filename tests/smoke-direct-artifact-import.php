@@ -1554,6 +1554,7 @@ $assert( str_contains( static_site_importer_cli_invalid_step_message( (object) a
 $mib = 1024 * 1024;
 foreach ( array(
 	'plenty of memory'  => array( 4096 * $mib, 3, 3, array() ),
+	'exactly for two'   => array( ( 2 * ( 384 + 32 ) + 256 ) * $mib, 2, 2, array() ), // Two worker budgets plus the system margin, with no extra RSS charge.
 	'memory for one'    => array( 512 * $mib, 3, 1, array() ),
 	'falling memory'    => array( 4096 * $mib, 3, 3, array( 'gamma', 'beta' ) ),
 	'last worker'      => array( 0, 1, 1, array() ),
@@ -1562,9 +1563,10 @@ foreach ( array(
 	$memory_events = $test_root . '/worker-memory-' . str_replace( ' ', '-', $scenario ) . '.log';
 	$markers       = array_slice( array( 'alpha', 'beta', 'gamma' ), 0, $workers );
 	$shards        = array_map( static fn ( string $marker ): array => array( $memory_events, $marker, empty( $killed ) ? '200000' : '1800000' ), $markers );
-	$memory_probe  = static function () use ( $available, $killed, $memory_events ): ?int {
+	$memory_probe  = static function () use ( $available, $killed, $memory_events, $mib ): ?int {
 		$events = file_exists( $memory_events ) ? file( $memory_events, FILE_IGNORE_NEW_LINES ) : array();
-		return ! empty( $killed ) && in_array( 'start:gamma', $events, true ) ? 0 : $available;
+		// Stay just below the system margin, well above the old guard floor.
+		return ! empty( $killed ) && in_array( 'start:gamma', $events, true ) ? 255 * $mib : $available;
 	};
 	WP_CLI::$warnings = array();
 	$bounds           = array( 'memory_probe' => $memory_probe );

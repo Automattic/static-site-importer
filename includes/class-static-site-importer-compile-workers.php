@@ -20,11 +20,8 @@ final class Static_Site_Importer_Compile_Workers {
 	/** Round up the native overhead from #4769: 1047 MiB RSS at a 1024 MiB PHP limit. */
 	private const WORKER_MARGIN_BYTES = 32 * 1024 * 1024;
 
-	/** Leave room for the OS and other host activity beyond the importer's observed RSS. */
+	/** Admission reserve and guard floor: headroom for the OS and memory growth between samples. */
 	private const SYSTEM_MARGIN_BYTES = 256 * 1024 * 1024;
-
-	/** Emergency headroom to shed a worker before the host runs out of memory. */
-	private const LOW_MEMORY_BYTES = 64 * 1024 * 1024;
 
 	/** Check for pressure twice a second, independent of the pipe poll. */
 	private const MEMORY_POLL_SECONDS = 0.5;
@@ -39,7 +36,7 @@ final class Static_Site_Importer_Compile_Workers {
 		$memory = array(
 			'available_bytes' => self::available_bytes(),
 			'budget_bytes'    => self::worker_budget(),
-			'reserve_bytes'   => self::reserve_bytes(),
+			'reserve_bytes'   => self::SYSTEM_MARGIN_BYTES,
 		);
 		$cpus   = self::available_cpus();
 		return array(
@@ -114,20 +111,6 @@ final class Static_Site_Importer_Compile_Workers {
 	private static function worker_budget(): int {
 		$limit = ini_parse_quantity( (string) ini_get( 'memory_limit' ) );
 		return ( 0 < $limit ? $limit : self::UNLIMITED_WORKER_BYTES ) + self::WORKER_MARGIN_BYTES;
-	}
-
-	/** Protect the coordinator and its waiting PHP launcher, not just the PHP heap. */
-	private static function reserve_bytes(): int {
-		$status = self::probe( '/proc/self/status' );
-		$held   = self::status_bytes( $status, 'VmRSS' ) ?? memory_get_usage( true );
-		if ( preg_match( '/^PPid:\s+(\d+)$/m', $status, $match ) ) {
-			$parent = '/proc/' . $match[1];
-			$php    = realpath( '/proc/self/exe' );
-			if ( false !== $php && realpath( $parent . '/exe' ) === $php ) {
-				$held += self::status_bytes( self::probe( $parent . '/status' ), 'VmRSS' ) ?? 0;
-			}
-		}
-		return $held + self::SYSTEM_MARGIN_BYTES;
 	}
 
 	/**
@@ -422,9 +405,10 @@ final class Static_Site_Importer_Compile_Workers {
 					if ( microtime( true ) < $retry_admission || ! empty( $processes[ array_key_last( $processes ) ]['memory_guard'] ) ) {
 						break;
 					}
-					$needed    = $budget + self::remaining_worker_bytes( $processes, $budget );
+					// Available memory already excludes what the importer and workers hold.
+					$needed    = $budget + self::remaining_worker_bytes( $processes, $budget ) + self::SYSTEM_MARGIN_BYTES;
 					$available = $memory_probe();
-					if ( null !== $available && $available < $needed + self::reserve_bytes() ) {
+					if ( null !== $available && $available < $needed ) {
 						$retry_admission = microtime( true ) + self::MEMORY_POLL_SECONDS;
 						break;
 					}
@@ -509,7 +493,7 @@ final class Static_Site_Importer_Compile_Workers {
 				$next_guard = microtime( true ) + self::MEMORY_POLL_SECONDS;
 				$newest     = array_key_last( $processes );
 				$available  = $memory_probe();
-				if ( null !== $available && $available < self::LOW_MEMORY_BYTES && empty( $processes[ $newest ]['memory_guard'] ) ) {
+				if ( null !== $available && $available < self::SYSTEM_MARGIN_BYTES && empty( $processes[ $newest ]['memory_guard'] ) ) {
 					$processes[ $newest ]['memory_guard'] = proc_terminate( $processes[ $newest ]['process'], 9 );
 				}
 			}
