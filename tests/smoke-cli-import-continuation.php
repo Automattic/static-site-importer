@@ -712,17 +712,15 @@ if ( class_exists( $artifact_path_class ) ) {
 // which sources the compiler reads. Every extension Blocks Engine hydrates
 // behind a payload reference must be a read source here, or SSI would wave
 // through a file Blocks Engine then refuses on its own source-read budget.
-$blocks_engine_parsed_extensions = array( 'css', 'html', 'htm', 'js', 'mjs', 'json', 'md', 'markdown', 'mdx', 'svg' );
-foreach ( $blocks_engine_parsed_extensions as $extension ) {
+// The list is the engine's own, so a type it adds is checked here at once.
+$normalizer_class = 'Automattic\\BlocksEngine\\PhpTransformer\\ArtifactCompiler\\ArtifactNormalizer';
+$assert( class_exists( $normalizer_class ) && ( new ReflectionClass( $normalizer_class ) )->hasConstant( 'REFERENCE_TEXT_EXTENSIONS' ), 'blocks-engine-declares-the-sources-it-reads' );
+foreach ( constant( $normalizer_class . '::REFERENCE_TEXT_EXTENSIONS' ) as $extension ) {
 	if ( ! Static_Site_Importer_Content_Policy::is_static_path( 'source.' . $extension ) ) {
 		// Never reaches a budget: a non-static source is refused outright.
 		continue;
 	}
 	$assert( Static_Site_Importer_Request_Bundle::is_read_source( 'source.' . $extension ), 'request-bundle-budgets-' . $extension . '-as-a-read-source' );
-}
-$normalizer_class = 'Automattic\\BlocksEngine\\PhpTransformer\\ArtifactCompiler\\ArtifactNormalizer';
-if ( class_exists( $normalizer_class ) && ( new ReflectionClass( $normalizer_class ) )->hasConstant( 'REFERENCE_TEXT_EXTENSIONS' ) ) {
-	$assert( constant( $normalizer_class . '::REFERENCE_TEXT_EXTENSIONS' ) === $blocks_engine_parsed_extensions, 'request-bundle-tracks-the-blocks-engine-read-source-rule' );
 }
 foreach ( array( 'jpg', 'jpeg', 'png', 'gif', 'webp', 'avif', 'mp4', 'webm', 'mp3', 'wav', 'ogg', 'pdf', 'woff', 'woff2', 'ttf', 'otf', 'eot', 'ico', 'cur', 'bmp' ) as $extension ) {
 	$assert( ! Static_Site_Importer_Request_Bundle::is_read_source( 'media.' . $extension ), 'request-bundle-budgets-' . $extension . '-as-media' );
