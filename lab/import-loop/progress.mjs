@@ -62,6 +62,8 @@ export const parityFailureClass = (failure) => {
     [/^page height/, 'page_height', 'blocks-engine'],
     [/^images /, 'image_decoding', 'blocks-engine'],
     [/^pixel region /, 'pixel_region', 'blocks-engine'],
+    [/^(?:captured )?embed missing/, 'embed_missing', 'blocks-engine'],
+    [/^embed size/, 'embed_size', 'blocks-engine'],
   ].find(([pattern]) => pattern.test(text));
   // A pixel region names what the copy draws there (`... in core/cover`): one
   // class per block, so each gets its own finding, owner and Cook history.
@@ -144,8 +146,10 @@ const contains = ([x, y, w, h], [left, top, width, height]) => left >= x && top 
 // Compare draws pixel regions against the frozen reference, so a region can
 // repeat a difference the export already has. It measures everything else (text,
 // images, page height, motion) against the export itself: the import made that
-// difference, whatever the export's own failures name.
+// difference, whatever the export's own failures name. The exception says so
+// itself: a frame the live page shows and the export does not.
 const fromCapture = (failure, exported) => {
+  if (/^captured /.test(failure)) return true;
   const rect = rectangle(failure);
   return Boolean(rect) && exported.some((f) => {
     if (/^(text position|page height)\b/.test(f)) return true;
