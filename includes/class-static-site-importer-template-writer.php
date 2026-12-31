@@ -27,19 +27,35 @@ final class Static_Site_Importer_Template_Writer {
 			'title'     => $title,
 			'postTypes' => array( $post_type ),
 		);
-		return self::rewrite_custom_templates( $state, static fn( array $templates ): array => array_merge( $templates, array( $entry ) ) )
+		return self::rewrite_theme_list( $state, 'customTemplates', static fn( array $templates ): array => array_merge( $templates, array( $entry ) ) )
 			? true
 			: new WP_Error( 'whole_page_shared_template_registration_failed' );
 	}
 
 	/**
-	 * Rewrite `customTemplates` in the pending theme.json write.
+	 * Name a template part in the pending theme.json.
+	 *
+	 * @param array<mixed> $state Materialization state.
+	 * @return bool Whether a pending theme.json now names the part.
+	 */
+	public static function register_template_part( array &$state, string $slug, string $title ): bool {
+		$entry = (object) array(
+			'name'  => $slug,
+			'title' => $title,
+			'area'  => 'uncategorized',
+		);
+		return self::rewrite_theme_list( $state, 'templateParts', static fn( array $parts ): array => array_merge( $parts, array( $entry ) ) );
+	}
+
+	/**
+	 * Rewrite one list, such as `customTemplates`, in the pending theme.json write.
 	 *
 	 * @param array<mixed>                         $state  Materialization state.
+	 * @param string                               $list   Top-level theme.json key.
 	 * @param callable(array<mixed>): array<mixed> $change Returns the new list.
 	 * @return bool Whether a pending theme.json now carries the list.
 	 */
-	private static function rewrite_custom_templates( array &$state, callable $change ): bool {
+	private static function rewrite_theme_list( array &$state, string $list, callable $change ): bool {
 		foreach ( $state['resolved']['writes'] ?? array() as $key => $write ) {
 			if ( 'theme.json' !== ( $write['target_path'] ?? '' ) || 'utf8' !== ( $write['payload']['encoding'] ?? '' ) ) {
 				continue;
@@ -50,12 +66,12 @@ final class Static_Site_Importer_Template_Writer {
 			if ( ! $theme instanceof stdClass ) {
 				break;
 			}
-			$templates = is_array( $theme->customTemplates ?? null ) ? $theme->customTemplates : array(); // phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- theme.json schema key.
-			$changed   = $change( $templates );
-			if ( $changed === $templates ) {
+			$entries = is_array( $theme->$list ?? null ) ? $theme->$list : array();
+			$changed = $change( $entries );
+			if ( $changed === $entries ) {
 				return true;
 			}
-			$theme->customTemplates = $changed; // phpcs:ignore WordPress.NamingConventions.ValidVariableName.UsedPropertyNotSnakeCase -- theme.json schema key.
+			$theme->$list = $changed;
 
 			$data = wp_json_encode( $theme, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE );
 			if ( ! is_string( $data ) ) {
@@ -218,7 +234,7 @@ final class Static_Site_Importer_Template_Writer {
 			}
 		}
 		// A plan without a theme.json write lists no template to drop.
-		self::rewrite_custom_templates( $state, static fn( array $templates ): array => array_values( array_filter( $templates, static fn( $template ): bool => ( $template->name ?? '' ) !== $slug ) ) );
+		self::rewrite_theme_list( $state, 'customTemplates', static fn( array $templates ): array => array_values( array_filter( $templates, static fn( $template ): bool => ( $template->name ?? '' ) !== $slug ) ) );
 		return true;
 	}
 
