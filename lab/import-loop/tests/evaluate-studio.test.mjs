@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { execFile, spawnSync } from 'node:child_process';
+import http from 'node:http';
+import { promisify } from 'node:util';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -16,7 +18,10 @@ function fakeStudio() {
   const log = path.join(dir, 'calls.log');
   fs.writeFileSync(bin, `#!/usr/bin/env bash
 echo "\${STUDIO_TAG:-plain} $*" >> ${JSON.stringify(log)}
-if [ "$1 $2" = "site start" ] && [ -n "\${STUDIO_FAIL_START:-}" ]; then echo "site start refused" >&2; exit 3; fi
+if [ "$1 $2" = "site start" ]; then
+  if [ -n "\${STUDIO_START_ERROR:-}" ]; then printf '%s\\n' "$STUDIO_START_ERROR"; exit 1; fi
+  if [ -n "\${STUDIO_FAIL_START:-}" ]; then echo "site start refused" >&2; exit 3; fi
+fi
 `, { mode: 0o755 });
   const site = path.join(dir, 'site');
   fs.mkdirSync(site);
@@ -66,6 +71,29 @@ test('evaluate starts and stops the site with the Studio its --wp-cli names', as
     assert.ok(result.stderr.includes(site), result.stderr);
     assert.match(result.stderr, /site start refused/);
   });
+});
+
+test('evaluate stops without opening a URL when Studio reports a port collision', async (t) => {
+  const { dir, bin, site, calls } = fakeStudio();
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  let requests = 0;
+  const server = http.createServer((req, res) => { requests += 1; res.end('another site'); });
+  await new Promise((resolve, reject) => server.once('error', reject).listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise((resolve) => server.close(resolve)));
+  const { port } = server.address();
+  const diagnostic = `python3 (http.server) is using port ${port}, which this site needs. Quit it and try again: listen EADDRINUSE: address already in use 127.0.0.1:${port}`;
+  await assert.rejects(promisify(execFile)(process.execPath, [evaluate, '--site', site, '--out', path.join(dir, 'eval'),
+    '--wp-url', `http://127.0.0.1:${port}`], {
+    timeout: 10_000,
+    env: { ...process.env, IMPORT_LOOP_STUDIO: bin, IMPORT_LOOP_STUDIO_HOME: path.join(dir, 'home'), STUDIO_START_ERROR: diagnostic },
+  }), (error) => {
+    assert.equal(error.code, 1);
+    assert.equal(error.stdout, '');
+    assert.ok(error.stderr.split('\n').includes(`Error: gate transport failed: Studio could not start ${site}: ${diagnostic}`), error.stderr);
+    return true;
+  });
+  assert.ok(calls().some((call) => call.startsWith('plain site start ')));
+  assert.equal(requests, 0);
 });
 
 test('evaluate retries a throwing browser check after the other checks finish', async (t) => {
