@@ -123,7 +123,7 @@ machine. The wrapper passes
 `lab/fixture-matrix/score-sites.mjs` imports each site in a folder once, compares it
 at every width, and keeps one row per site and width in `<out>/<importer>+<engine>.jsonl`:
 the share of pixels that differ from the source, the invalid blocks and the native block
-rate. It imports without the source's scripts, as an import by a user does, and both
+rate, and whether the editor shows the page as published. It imports without the source's scripts, as an import by a user does, and both
 pages see the same fixed date. A run that stops continues with the missing rows.
 
 The [Generated Site Scores](../../.github/workflows/generated-site-scores.yml) workflow

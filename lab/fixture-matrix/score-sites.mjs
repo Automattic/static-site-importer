@@ -10,15 +10,15 @@ import { fileURLToPath } from 'node:url';
 const matrix = path.join(path.dirname(fileURLToPath(import.meta.url)), 'run-fixture-matrix.mjs');
 
 /** One row per width from the operator summary the matrix prints for a single site. */
-export const scoreRows = (site, widths, summary, editor) => widths.map((width, index) => {
+export const scoreRows = (site, widths, summary, editor, rendering) => widths.map((width, index) => {
   const extra = (reason) => reason.surface_id?.match(/-w(\d+)$/)?.[1];
   const gate_failure_reasons = (summary?.gate_failure_reasons ?? []).filter((reason) => reason.category !== 'visual_mismatch' || (extra(reason) ? Number(extra(reason)) === width : index === 0));
   // The other width can fail alone, so this one passes when it has no reason left.
   const alone = summary?.gate_failure_reasons?.length > 0 && !gate_failure_reasons.length;
-  return scoreRow(site, width, summary && { ...summary, gate_failure_reasons, ...(alone ? { passed_fixture_count: 1 } : {}) }, editor);
+  return scoreRow(site, width, summary && { ...summary, gate_failure_reasons, ...(alone ? { passed_fixture_count: 1 } : {}) }, editor, rendering);
 });
 
-export function scoreRow(site, width, summary, editor = {}) {
+export function scoreRow(site, width, summary, editor = {}, rendering = null) {
   const reasons = summary?.gate_failure_reasons ?? [];
   const visual = reasons.find((reason) => reason.category === 'visual_mismatch');
   const pixels = visual?.reason.match(/(\d+)\/(\d+) pixels/);
@@ -32,6 +32,8 @@ export function scoreRow(site, width, summary, editor = {}) {
     mismatch: !ran ? null : pixels ? Number(pixels[1]) / Number(pixels[2]) : visual ? null : 0,
     invalid_blocks: editor.editor_invalid_count ?? null,
     native_rate: editor.native_conversion_rate ?? null,
+    // The editor's canvas next to the published page, once per site.
+    editor: rendering && { status: rendering.status, mismatch: rendering.mismatch_ratio ?? null, problems: rendering.problems ?? [] },
     reasons: reasons.map((reason) => `${reason.category}: ${reason.reason}`.slice(0, 300)),
   };
 }
@@ -55,8 +57,9 @@ export function compareScores(before, after, tolerance = 0.001) {
   return { compared, worse, better };
 }
 
-const rank = (row) => (row.status === 'error' ? 1 : 0);
-const describe = (row) => row.status === 'error' ? 'did not run' : `${((row.mismatch ?? 0) * 100).toFixed(2)}%${row.invalid_blocks ? `, ${row.invalid_blocks} invalid blocks` : ''}`;
+const rank = (row) => (row.status === 'error' ? 2 : row.editor?.status === 'failed' ? 1 : 0);
+const describeEditor = (row) => !row?.editor ? '?' : row.editor.status === 'passed' ? 'ok' : `**${row.editor.problems.join(', ') || 'failed'}**`;
+const describe = (row) => row.status === 'error' ? 'did not run' : `${((row.mismatch ?? 0) * 100).toFixed(2)}%${row.invalid_blocks ? `, ${row.invalid_blocks} invalid blocks` : ''}${row.editor?.status === 'failed' ? `, editor: ${row.editor.problems.join(', ')}` : ''}`;
 /** The rows of a score file; a repeated site counts with its newest row. */
 export const latestRows = (text) => [...new Map(text.split('\n').filter(Boolean).map((line) => JSON.parse(line)).map((row) => [`${row.site}@${row.width}`, row])).values()];
 const readScores = (file) => latestRows(readFileSync(file, 'utf8'));
@@ -66,15 +69,22 @@ export function table(rows) {
   const widths = [...new Set(rows.map((row) => row.width))].sort((a, b) => a - b);
   const sites = Map.groupBy(rows, (row) => row.site);
   const worst = ([, of]) => Math.max(...of.map((row) => row.status === 'error' ? 2 : row.mismatch ?? 0));
-  const ran = rows.filter((row) => row.status !== 'error');
+  const percent = (row) => !row ? '' : row.status === 'error' ? 'did not run' : `${(row.mismatch * 100).toFixed(2)}%${row.invalid_blocks ? `, ${row.invalid_blocks} invalid blocks` : ''}`;
+  const all = [...sites.values()];
+  const count = (test) => all.filter(test).length;
   return [
-    `${sites.size} sites, importer ${rows[0]?.importer}, engine ${rows[0]?.engine}. Exact matches: ${ran.filter((row) => row.mismatch === 0).length} of ${rows.length}. Did not run: ${rows.length - ran.length}.`,
+    `${sites.size} sites, importer ${rows[0]?.importer}, engine ${rows[0]?.engine}.`,
     '',
-    'The page is compared at rest. A menu, slideshow or button that does nothing does not show here.',
+    `- Front page exact at every width, and the editor shows it right: **${count((of) => of.every((row) => row.mismatch === 0 && row.editor?.status === 'passed'))}**`,
+    `- Front page exact at every width: ${count((of) => of.every((row) => row.mismatch === 0))}`,
+    `- Editor shows the page right: ${count((of) => of[0].editor?.status === 'passed')}`,
+    `- Did not run: ${count((of) => of.some((row) => row.status === 'error'))}`,
     '',
-    `| Site | ${widths.map((width) => `${width} px`).join(' | ')} |`,
-    `| --- |${' ---: |'.repeat(widths.length)}`,
-    ...[...sites].sort((a, b) => worst(b) - worst(a)).map(([site, of]) => `| ${site} | ${widths.map((width) => { const row = of.find((entry) => entry.width === width); return row ? describe(row) : ''; }).join(' | ')} |`),
+    'Both compare the page at rest. A menu, slideshow or button that does nothing does not show here. The editor check only finds large differences from the published page.',
+    '',
+    `| Site | ${widths.map((width) => `${width} px`).join(' | ')} | Editor |`,
+    `| --- |${' ---: |'.repeat(widths.length)} --- |`,
+    ...[...sites].sort((a, b) => worst(b) - worst(a)).map(([site, of]) => `| ${site} | ${widths.map((width) => percent(of.find((row) => row.width === width))).join(' | ')} | ${describeEditor(of[0])} |`),
   ].join('\n');
 }
 
@@ -118,7 +128,7 @@ function main(argv) {
       const output = path.join(work, 'workload.json');
       const run = spawnSync(process.execPath, [matrix, '--local', '--static-site-importer', options.importer, '--blocks-engine', options.engine, '--fixture-root', path.join(work, 'sites'), '--wp-codebox-bin', options['wp-codebox-bin'], '--batch-size', '1', '--concurrency', '1', '--visual-parity-viewport-width', String(widths[0]), ...(widths.length > 1 ? ['--visual-parity-extra-widths', widths.slice(1).join(',')] : []), '--visual-parity-frozen-time', options.date, '--client-script-policy', 'inert', '--allow-stale-override', '--output', output, '--run-id', `score-${site}-${Date.now()}`], { encoding: 'utf8', maxBuffer: Infinity, timeout: 1_200_000 });
       const result = existsSync(output) ? JSON.parse(readFileSync(output, 'utf8')).data?.result?.payload?.scenarios?.[0]?.metadata?.result_summary : undefined;
-      for (const scored of scoreRows(site, widths, lastJson(run.stdout), result?.editor_quality)) {
+      for (const scored of scoreRows(site, widths, lastJson(run.stdout), result?.editor_quality, result?.editor_rendering?.[0])) {
         const row = { ...scored, ...versions, at: new Date().toISOString() };
         if (row.status === 'error' && !row.reasons.length) row.reasons = [run.stderr.trim().split('\n').slice(-3).join(' ').slice(0, 300)];
         appendFileSync(file, `${JSON.stringify(row)}\n`);
