@@ -766,7 +766,7 @@ function editorRendering(results) {
       fixture_id,
       status: match.status,
       mismatch_ratio: match.mismatch_ratio,
-      problems: [
+      problems: match.status === 'unavailable' ? [`not compared: ${match.diagnostic || 'no reason given'}`] : [
         match.equivalent_canvas_widths === false && 'other width',
         match.major_geometry_drift && 'other height',
         match.major_visual_divergence && 'looks different',

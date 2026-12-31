@@ -52,6 +52,7 @@ foreach ( $created as $id ) {
 	wp_delete_post( $id, true );
 }
 wp_delete_post( $page, true );
+delete_option( Static_Site_Importer_Product_Grid_Runtime::STORE_DOCUMENTS_OPTION ); // Deleting a captured product records it.
 if ( $failures ) {
 	throw new RuntimeException( 'FAIL: ' . implode( ', ', $failures ) );
 }

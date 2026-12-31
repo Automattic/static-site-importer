@@ -256,7 +256,13 @@ function get_post_meta( int $id, string $key = '', bool $single = true ): mixed 
 	if ( '' === $key ) {
 		return array_map( static fn( $value ) => array( $value ), $GLOBALS['ssi_plan_meta'][ $id ] ?? array() );
 	}
-	return $GLOBALS['ssi_plan_meta'][ $id ][ $key ] ?? ( $single ? '' : array() ); }
+	$filtered = apply_filters( 'get_post_metadata', null, $id, $key, $single, 'post' );
+	if ( null !== $filtered ) {
+		return $single ? $filtered[0] : $filtered;
+	}
+	$stored = $GLOBALS['ssi_plan_meta'][ $id ][ $key ] ?? ( $single ? '' : array() );
+	// Source routes are written with add_post_meta(), one row per route.
+	return $single && '_static_site_importer_source_route' === $key && is_array( $stored ) ? (string) ( $stored[0] ?? '' ) : $stored; }
 function get_post_stati(): array {
 	return array( 'publish', 'draft', 'private', 'trash' );
 }
@@ -524,6 +530,9 @@ function add_action( string $hook, $callback, int $priority = 10 ): void {
 }
 function add_filter( string $hook, $callback, int $priority = 10, int $accepted_args = 1 ): void {
 	$GLOBALS['ssi_plan_filters'][ $hook ][ $priority ][] = array( 'callback' => $callback, 'accepted_args' => $accepted_args ); }
+function doing_filter( string $hook ): bool {
+	unset( $hook );
+	return false; }
 function remove_filter( string $hook, $callback, int $priority = 10 ): bool {
 	$registered = $GLOBALS['ssi_plan_filters'][ $hook ][ $priority ] ?? array();
 	foreach ( $registered as $index => $entry ) {

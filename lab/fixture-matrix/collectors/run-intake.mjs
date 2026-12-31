@@ -249,6 +249,7 @@ export function collectEditorPresentation(payload, matrixEvidence = null) {
       status: matchedRendering.status || '',
       equivalent_canvas_widths: matchedRendering.equivalentCanvasWidths === true || matchedRendering.equivalent_canvas_widths === true,
       major_geometry_drift: booleanValue(matchedRendering.majorGeometryDrift ?? matchedRendering.major_geometry_drift),
+      ...(matchedRendering.diagnostic ? { diagnostic: String(matchedRendering.diagnostic).split('\n')[0].slice(0, 200) } : {}),
       ...(matchedRendering.comparison ? {
         major_visual_divergence: matchedRendering.majorVisualDivergence === true,
         mismatch_ratio: matchedRendering.comparison.overlapMismatchRatio,
