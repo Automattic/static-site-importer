@@ -64,6 +64,8 @@ final class Static_Site_Importer_Product_Grid_Runtime {
 
 	/** Attachment size that holds a file the source cut the photo to, named by both its sides. */
 	public const CUT_PHOTO_SIZE = '/^ssi-source-\d+x\d+$/D';
+	/** On an attachment size: the plan path of the source file it is. */
+	public const PHOTO_SOURCE_KEY = 'ssi-source';
 
 	/** Image block attributes that name the picture or its size. */
 	private const PICTURE_ATTRIBUTES = array( 'id', 'sizeSlug', 'width', 'height', 'aspectRatio', 'scale' );
@@ -431,8 +433,9 @@ final class Static_Site_Importer_Product_Grid_Runtime {
 	 *
 	 * WordPress lists only files of the photo's own shape. A card that fills a
 	 * frame of another shape cuts the photo itself, so the source's cut files
-	 * show the same picture there. A photo without such files, or a frame the
-	 * owner gave another shape, stays as WooCommerce prints it.
+	 * show the same picture there. Where the source chose the file by device, a
+	 * `<picture>` repeats that choice at any density. A photo without such files,
+	 * or a frame the owner gave another shape, stays as WooCommerce prints it.
 	 *
 	 * @param string $content Rendered block.
 	 * @param array  $block   Parsed block.
@@ -456,10 +459,12 @@ final class Static_Site_Importer_Product_Grid_Runtime {
 		$url      = $id > 0 ? wp_get_attachment_url( $id ) : false;
 		$folder   = is_string( $url ) ? dirname( $url ) . '/' : '';
 		$files    = array();
+		$cut      = array();
 		foreach ( ! empty( $metadata['sizes'] ) && '' !== $folder ? $metadata['sizes'] : array() as $name => $size ) {
 			// A pixel of rounding is no other shape.
 			if ( preg_match( self::CUT_PHOTO_SIZE, (string) $name ) && abs( $size['width'] / $ratio - $size['height'] ) <= 1 ) {
 				$files[ (int) $size['width'] ] = $folder . $size['file'] . ' ' . (int) $size['width'] . 'w';
+				$cut[ (string) $name ]         = $folder . $size['file'];
 			}
 		}
 		if ( ! $files ) {
@@ -475,7 +480,20 @@ final class Static_Site_Importer_Product_Grid_Runtime {
 		if ( ! is_string( $tags->get_attribute( 'sizes' ) ) ) {
 			$tags->set_attribute( 'sizes', ( 'lazy' === $tags->get_attribute( 'loading' ) ? 'auto, ' : '' ) . sprintf( '(max-width: %1$dpx) 100vw, %1$dpx', $width ) );
 		}
-		return $tags->get_updated_html();
+		$sources = '';
+		foreach ( $attrs['metadata']['staticSiteImporterFieldPresentation']['photoDevices'] ?? array() as $device ) {
+			$file = $cut[ 'ssi-source-' . ( $device['size'] ?? '' ) ] ?? '';
+			if ( '' !== $file && ! empty( $device['media'] ) ) {
+				$sources .= '<source media="' . esc_attr( $device['media'] ) . '" srcset="' . esc_url( $file ) . '">';
+			}
+		}
+		$html = $tags->get_updated_html();
+		return '' === $sources ? $html : (string) preg_replace_callback(
+			'/<img\b(?:[^>"\']|"[^"]*"|\'[^\']*\')*>/i',
+			static fn( array $image ): string => '<picture style="display:contents">' . $sources . $image[0] . '</picture>',
+			$html,
+			1
+		);
 	}
 
 	/**

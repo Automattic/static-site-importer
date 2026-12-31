@@ -401,6 +401,37 @@ foreach ( array(
 	$cut_card = parse_blocks( Static_Site_Importer_Woo_Product_Grid_Materializer::binding_block_markup( $grid, array( 'status' => 'mapped' ) ) )[0]['innerBlocks'][0]['innerBlocks'][0]['innerBlocks'][0]['innerBlocks'][0]['attrs'] ?? array();
 	$assert( 'cover' === ( $cut_card['scale'] ?? '' ) && ( $cut_card['metadata']['staticSiteImporterFieldPresentation']['photoShape'] ?? null ) === $expected_shape, 'cut card photo, ' . $case . ' ' . json_encode( $cut_card ) );
 }
+// The card repeats which file the source shows by device: its size, for every product.
+$GLOBALS['card_photo_sizes'] = array();
+foreach ( array(
+	275 => 'card',
+	560 => 'phone',
+) as $side => $name ) {
+	$GLOBALS['card_photo_sizes'][ "ssi-source-{$side}x{$side}" ] = array(
+		'file'       => $name . '-1.jpg',
+		'width'      => $side,
+		'height'     => $side,
+		'ssi-source' => 'assets/' . $name . '.jpg',
+	);
+}
+$phone_choice = array(
+	array(
+		'media' => '(max-width:320px)',
+		'size'  => '560x560',
+	),
+);
+foreach ( array(
+	'its phone file' => array( 'https://shop.test/theme/assets/phone.jpg', $phone_choice ),
+	'another photo'  => array( 'https://shop.test/theme/assets/telephone.jpg', null ),
+	'several files'  => array( 'https://shop.test/theme/assets/phone.jpg 1x, https://shop.test/theme/assets/card.jpg 2x', null ),
+) as $case => list( $srcset, $expected ) ) {
+	$selection   = '{"metadata":{"blocksEngineImageSelection":{"sources":[{"media":"(max-width:320px)","srcset":"' . $srcset . '"}]}}}';
+	$device_grid = $grid;
+	$device_grid['items'][1]['slots']['image']['markup'] = '<!-- wp:image ' . $selection . ' --><figure class="wp-block-image"><img src="/card.jpg"/></figure><!-- /wp:image -->';
+
+	$device_card = parse_blocks( Static_Site_Importer_Woo_Product_Grid_Materializer::binding_block_markup( $device_grid, array( 'status' => 'mapped' ) ) )[0]['innerBlocks'][0]['innerBlocks'][0]['innerBlocks'][0]['innerBlocks'][0]['attrs']['metadata']['staticSiteImporterFieldPresentation'] ?? array();
+	$assert( '275/275' === ( $device_card['photoShape'] ?? '' ) && ( $device_card['photoDevices'] ?? null ) === $expected, 'card photo by device, ' . $case . ' ' . json_encode( $device_card ) );
+}
 unset( $GLOBALS['card_photo'] );
 // Card images padded to one canvas keep that shape when WooCommerce draws the
 // product's own, differently shaped image. Images of different shapes, a single
