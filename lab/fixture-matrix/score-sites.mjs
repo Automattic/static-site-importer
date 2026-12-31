@@ -85,7 +85,7 @@ function main(argv) {
         // The matrix only takes real directories, so the site is copied.
         cpSync(path.join(options.sites, site), path.join(work, 'sites', site), { recursive: true });
         const output = path.join(work, 'workload.json');
-        const run = spawnSync(process.execPath, [matrix, '--local', '--static-site-importer', options.importer, '--blocks-engine', options.engine, '--fixture-root', path.join(work, 'sites'), '--wp-codebox-bin', options['wp-codebox-bin'], '--batch-size', '1', '--concurrency', '1', '--visual-parity-viewport-width', String(width), '--allow-stale-override', '--output', output, '--run-id', `score-${site}-${width}-${Date.now()}`], { encoding: 'utf8', maxBuffer: Infinity, timeout: 1_200_000 });
+        const run = spawnSync(process.execPath, [matrix, '--local', '--static-site-importer', options.importer, '--blocks-engine', options.engine, '--fixture-root', path.join(work, 'sites'), '--wp-codebox-bin', options['wp-codebox-bin'], '--batch-size', '1', '--concurrency', '1', '--visual-parity-viewport-width', String(width), '--client-script-policy', 'inert', '--allow-stale-override', '--output', output, '--run-id', `score-${site}-${width}-${Date.now()}`], { encoding: 'utf8', maxBuffer: Infinity, timeout: 1_200_000 });
         const result = existsSync(output) ? JSON.parse(readFileSync(output, 'utf8')).data?.result?.payload?.scenarios?.[0]?.metadata?.result_summary : undefined;
         const row = { ...scoreRow(site, width, lastJson(run.stdout), result?.editor_quality), ...versions, at: new Date().toISOString() };
         if (row.status === 'error' && !row.reasons.length) row.reasons = [run.stderr.trim().split('\n').slice(-3).join(' ').slice(0, 300)];

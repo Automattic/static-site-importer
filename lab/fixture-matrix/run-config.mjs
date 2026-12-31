@@ -19,6 +19,7 @@ export const FIXTURE_MATRIX_RUN_FIELDS = Object.freeze({
   wpCodeboxBin: { env: 'SSI_FIXTURE_MATRIX_WP_CODEBOX_BIN', string: true, projections: {} },
   surfaceCoverage: { env: 'SSI_FIXTURE_MATRIX_SURFACE_COVERAGE', integer: { min: 0 }, projections: { recipe: 'surfaceCoverage' } },
   maxExtraSurfaces: { env: 'SSI_FIXTURE_MATRIX_MAX_EXTRA_SURFACES', integer: { min: 0 }, projections: { recipe: 'maxExtraSurfaces' } },
+  clientScriptPolicy: { env: 'SSI_FIXTURE_MATRIX_CLIENT_SCRIPT_POLICY', enum: ['isolated_preview', 'inert'], default: 'isolated_preview', projections: { recipe: 'clientScriptPolicy' } },
   themeMaterialization: { env: 'SSI_FIXTURE_MATRIX_THEME_MATERIALIZATION', enum: ['block', 'classic'], default: 'block', projections: { recipe: 'themeMaterialization' } },
   editorValidation: { env: 'SSI_FIXTURE_MATRIX_EDITOR_VALIDATION', boolean: true, default: true, always: true, projections: { recipe: 'editorValidation' } },
   visualParity: { env: 'SSI_FIXTURE_MATRIX_VISUAL_PARITY', boolean: true, default: true, always: true, projections: { recipe: 'visualParity' } },
