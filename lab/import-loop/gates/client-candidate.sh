@@ -11,8 +11,21 @@
 # Usage: client-candidate.sh <client source or package> <url> <base capture> <capture> <php-transformer dir> <site dir>
 # Env: SSI_ZIP, IMPORT_LOOP_STUDIO (as gates/reimport.sh)
 set -euo pipefail
-package=$1; url=$2; base=$3; capture=$4; transformer=$5; site=$6
 here=$(cd "$(dirname "$0")" && pwd)
+build_package() {
+  local source=$1 output=$2
+  # Keep the exported merge intact: acceptance keys it by source contents.
+  (cp -R "$source" "$output/client" && cd "$output/client" && npm ci --ignore-scripts --no-audit --no-fund && npm run build && npm pack --ignore-scripts --pack-destination "$output") >&2 \
+    || { echo "import_failed: the candidate client does not build" >&2; return 1; }
+  local packages=("$output"/*.tgz)
+  printf '%s\n' "${packages[0]}"
+}
+# The fresh corpus builds once, then uses the package on every local site.
+if [ "${1:-}" = build ]; then
+  build_package "$2" "$3"
+  exit
+fi
+package=$1; url=$2; base=$3; capture=$4; transformer=$5; site=$6
 origin=${7:-}
 upload=
 if [ -f "$base/.loop-upload-input" ]; then
@@ -28,10 +41,7 @@ client="$here/../compare-client.json"
 work=$(mktemp -d); trap 'chmod -R u+w "$work" 2>/dev/null; rm -rf "$work"' EXIT
 built=
 if [ -d "$package" ]; then
-  # Keep the exported merge intact: acceptance keys it by source contents.
-  (cp -R "$package" "$work/client" && cd "$work/client" && npm ci --ignore-scripts --no-audit --no-fund && npm run build && npm pack --ignore-scripts --pack-destination "$work") >&2 \
-    || { echo "import_failed: the candidate client does not build" >&2; exit 1; }
-  packages=("$work"/*.tgz); package=${packages[0]}; built=1
+  package=$(build_package "$package" "$work"); built=1
 fi
 capture_args=(); while IFS= read -r arg; do capture_args+=("$arg"); done < <(jq -r '.capture_args[]' "$client")
 # The client resumes the site directory it names for <url> under --output.

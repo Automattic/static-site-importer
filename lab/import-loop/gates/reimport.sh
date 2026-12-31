@@ -9,7 +9,7 @@
 # The served site has WordPress development mode off (development-mode-off.sh);
 # one that cannot be switched is refused as `development_mode_not_switched`.
 #
-# Usage: reimport.sh <php-transformer dir> <capture root> <site dir>
+# Usage: reimport.sh <php-transformer dir (empty uses the release)> <capture root> <site dir>
 # Env: SSI_ZIP (Static Site Importer release zip),
 #      SSI_SOURCE (optional: a candidate importer's sources, laid over the release's),
 #      IMPORT_LOOP_BASE_PLUGINS (optional: a base import's plugins.json, below),
@@ -30,15 +30,21 @@
 # The site runs the loop's pinned WordPress version (studio.sh passes it to
 # `site create --wp`), recorded in <site>/.studio-import/wordpress-version.
 set -euo pipefail
-transformer=$(cd "$1" && pwd); capture=$(cd "$2" && pwd -P); site=$3
+transformer=
+if [ -n "$1" ]; then transformer=$(cd "$1" && pwd); fi
+capture=$(cd "$2" && pwd -P); site=$3
 here=$(cd "$(dirname "$0")" && pwd)
 # Run as `bash`: a gate input need not keep the executable bit.
 studio() { bash "$here/../studio.sh" "$@"; }
 mkdir -p "$(dirname "$site")"; site="$(cd "$(dirname "$site")" && pwd)/$(basename "$site")"
 work=$(mktemp -d); trap 'chmod -R u+w "$work" 2>/dev/null; rm -rf "$work"' EXIT
 
-bash "$here/stage-importer.sh" "$transformer" "$work/zip"
-(cd "$work/zip" && zip -qr "$work/static-site-importer.zip" static-site-importer)
+if [ -n "$transformer" ]; then
+  bash "$here/stage-importer.sh" "$transformer" "$work/zip"
+  (cd "$work/zip" && zip -qr "$work/static-site-importer.zip" static-site-importer)
+else
+  cp "${SSI_ZIP:?}" "$work/static-site-importer.zip"
+fi
 
 # A gate input is a read-only snapshot: Studio imports a writable copy.
 input=$capture; name=
