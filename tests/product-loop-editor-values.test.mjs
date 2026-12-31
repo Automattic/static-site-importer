@@ -40,9 +40,9 @@ const script = execFileSync( 'php', [ '-r', 'define( "ABSPATH", __DIR__ . "/" );
 const [ slotKey, runtime ] = JSON.parse( script );
 const bundle = ( await build( { stdin: { contents: entry, resolveDir: process.cwd() }, bundle: true, write: false, format: 'iife', loader: { '.css': 'empty' }, define: { 'process.env.NODE_ENV': '"production"', 'globalThis.IS_GUTENBERG_PLUGIN': 'false', 'globalThis.IS_WORDPRESS_CORE': 'false', 'globalThis.SCRIPT_DEBUG': 'false' }, logLevel: 'error' } ) ).outputFiles[ 0 ].text;
 
-const open = async ( browser, products, markup, prices = {} ) => {
+const open = async ( browser, products, markup, prices = {}, style = '' ) => {
 	const page = await browser.newPage();
-	await page.setContent( '<!doctype html><div id="root"></div>' );
+	await page.setContent( `<!doctype html><style>${ style }</style><div id="root"></div>` );
 	await page.addScriptTag( { content: bundle } );
 	await page.addScriptTag( { content: runtime } );
 	await page.evaluate( ( [ ids, saved, values ] ) => { window.prices = values; window.start( ids, saved ); }, [ products, markup, prices ] );
@@ -68,12 +68,16 @@ test( 'an imported card picture takes the size and files the page prints for its
 	const image = `<!-- wp:woocommerce/product-image ${ JSON.stringify( { className: 'ssi-item-template-card', url: picture( 'whole', 90 ), metadata: { staticSiteImporterFieldPresentation: { photoShape: '1/1' } } } ) } /-->`;
 	const browser = await chromium.launch( { headless: true } );
 	try {
-		const page = await open( browser, [ 13, 12 ], `<!-- wp:test/loop -->${ image }<!-- /wp:test/loop -->`, { 13: `<img src="${ picture( 'whole', 90 ) }" width="937" height="931" loading="lazy" sizes="auto, 90px" srcset="${ picture( 'cut', 27 ) } 27w">` } );
+		const page = await open( browser, [ 13, 12 ], `<!-- wp:test/loop -->${ image }<!-- /wp:test/loop -->`, { 13: `<img src="${ picture( 'whole', 90 ) }" width="937" height="931" loading="lazy" sizes="auto, 90px" srcset="${ picture( 'cut', 27 ) } 27w, ${ picture( 'cut twice', 54 ) } 54w, ${ picture( 'whole', 90 ) } 90w">` }, 'img{width:27px;height:27px}' );
 		await page.waitForFunction( () => document.querySelectorAll( 'img' ).length === 2 && document.querySelector( 'img[srcset]' ) );
 		await page.waitForTimeout( 300 );
 		assert.deepEqual( await page.evaluate( () => window.requests.flatMap( ( { items } ) => items.map( ( { product } ) => product ) ) ), [ 13, 12 ] );
 		const first = page.locator( 'img' ).first();
-		assert.deepEqual( await first.evaluate( ( one ) => [ one.getAttribute( 'width' ), one.getAttribute( 'height' ), one.currentSrc.includes( 'cut' ) ] ), [ '937', '931', true ] );
+		const shown = () => first.evaluate( ( one ) => [ one.getAttribute( 'width' ), one.getAttribute( 'height' ), decodeURIComponent( one.currentSrc ).match( /<desc>(.*)<\/desc>/ )[ 1 ] ] );
+		assert.deepEqual( await shown(), [ '937', '931', 'cut' ], 'although the editor holds the whole photo already' );
+		await page.addStyleTag( { content: 'img{width:50px!important}' } );
+		await page.waitForTimeout( 300 );
+		assert.deepEqual( await shown(), [ '937', '931', 'cut twice' ], 'a wider card' );
 	} finally {
 		await browser.close();
 	}

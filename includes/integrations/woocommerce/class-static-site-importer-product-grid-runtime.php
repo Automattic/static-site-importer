@@ -1250,14 +1250,38 @@ final class Static_Site_Importer_Product_Grid_Runtime {
 	function photo( url ) {
 		return url.replace( /(-\d+x\d+)+(?=\.\w+$)/, '' );
 	}
+	// WooCommerce has loaded the whole photo by now, and a browser prefers a
+	// larger file it already holds: offer none larger than the page would use.
+	function filesUpTo( width, srcset ) {
+		var density = window.devicePixelRatio || 1, files = srcset.split( ', ' ).map( function ( one ) {
+			return { text: one, width: parseInt( one.slice( one.lastIndexOf( ' ' ) + 1 ), 10 ) };
+		} ).sort( function ( a, b ) { return a.width - b.width; } );
+		var at = files.findIndex( function ( one ) { return one.width >= width * density; } );
+		if ( ! width || at < 0 ) {
+			return srcset;
+		}
+		if ( density > 1 && at > 0 && width * density < Math.sqrt( files[ at - 1 ].width * files[ at ].width ) ) {
+			at--;
+		}
+		return files.slice( 0, at + 1 ).map( function ( one ) { return one.text; } ).join( ', ' );
+	}
+	var watched = new WeakSet();
 	function asPrinted( image, id ) {
 		var printed = pictures[ id + ' ' + photo( image.src ) ];
+		if ( ! printed ) {
+			return false;
+		}
+		if ( ! watched.has( image ) ) {
+			watched.add( image );
+			new ResizeObserver( function () { asPrinted( image, id ); } ).observe( image );
+		}
 		printedOn.forEach( function ( one ) {
-			if ( printed && null !== printed[ one ] && printed[ one ] !== image.getAttribute( one ) ) {
-				image.setAttribute( one, printed[ one ] );
+			var value = 'srcset' === one && printed[ one ] ? filesUpTo( image.clientWidth, printed[ one ] ) : printed[ one ];
+			if ( null !== value && value !== image.getAttribute( one ) ) {
+				image.setAttribute( one, value );
 			}
 		} );
-		return Boolean( printed );
+		return true;
 	}
 	function CardPhoto( props ) {
 		var id = props.edit.clientId, product = props.edit.context.postId;
