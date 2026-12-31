@@ -142,7 +142,8 @@ nothing does not show in the score. The scores never block a pull request.
 
 Run it by hand with `--sites`, `--importer`, `--engine`, `--wp-codebox-bin` and `--out`;
 `--only` takes a list of sites. It needs WP Codebox 0.65.1 or newer; older versions
-cannot add a plugin to a running site, so designs with a form do not run.
+cannot add a plugin to a running site, so designs with a form do not run. Before
+0.65.3 the editor pictures miss every web font, so the editor column is wrong.
 
 ### Default / auto routing
 
