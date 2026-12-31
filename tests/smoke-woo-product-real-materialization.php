@@ -269,6 +269,17 @@ Static_Site_Importer_Product_Grid_Runtime::register();
 $GLOBALS['ssi_plan_options']['template'] = 'real-gallery';
 $store_identity = get_post_meta( $id, '_blocks_engine_reconciliation_identity', true );
 $assert( 1 === preg_match( '/^[a-f0-9]{64}$/', $store_identity ), 'The captured product carries its document identity.' );
+// A re-import keeps the recorded document while it still captures it, and otherwise records its first one.
+$store_option   = Static_Site_Importer_Product_Grid_Runtime::STORE_DOCUMENTS_OPTION;
+$store_records  = get_option( $store_option );
+$other_identity = get_post_meta( $other_id, '_blocks_engine_reconciliation_identity', true );
+foreach ( array( $other_identity => $other_id, str_repeat( '0', 64 ) => $id ) as $recorded => $kept ) {
+	update_option( $store_option, array( 'real-gallery' => array( 'id' => 9999, 'identity' => (string) $recorded, 'route' => '/item' ), 'another-theme' => array( 'id' => 3, 'identity' => 'x', 'route' => '/x' ) ) );
+	$reimport = array( 'theme_dir' => $GLOBALS['ssi_plan_root'] . '/real-gallery', 'page_ids' => array( $store_identity => $id, $other_identity => $other_id ) );
+	$assert( Static_Site_Importer_Woo_Plan::record_store_document( $reimport ), 'A re-import records the store document.' );
+	$assert( $kept === get_option( $store_option )['real-gallery']['id'] && 3 === get_option( $store_option )['another-theme']['id'], 'A re-import keeps the document it still captures, and the records of other themes.' );
+}
+update_option( $store_option, $store_records );
 wp_delete_post( $id, true );
 wp_delete_post( $other_id, true );
 $GLOBALS['ssi_store_view'] = wp_insert_post( array( 'post_type' => 'product', 'post_name' => 'added', 'post_title' => 'Added product', 'post_status' => 'publish', 'post_content' => '' ), true );
