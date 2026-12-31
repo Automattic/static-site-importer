@@ -190,7 +190,9 @@ test('a photo that opens its own viewer stands for the magnifier on it', async (
   const file = (color) => `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="400" height="300"><rect width="400" height="300" fill="${color}"/><circle cx="120" cy="150" r="90" fill="#fff"/></svg>`)}`;
   const viewer = (color, background, control) => shell(`.photo{position:relative;width:400px}.photo img{display:block}#zoom{position:absolute;right:8px;bottom:8px;width:24px;height:24px}.viewer{position:fixed;inset:0;background:${background}}.viewer img{position:absolute;left:240px;top:50px;width:960px;height:720px}.viewer[hidden]{display:none}`, `<main><div class="photo">${control(`<img alt="Bed" src="${file(color)}">`)}</div></main><div class="viewer" hidden><img alt="" src="${file(color)}"></div>`, 'document.querySelector("#zoom,.photo a").onclick=(event)=>{event.preventDefault();document.querySelector(".viewer").hidden=false};');
   const linked = (image) => `<a href="#">${image}</a>`;
-  const options = await site(t, { '/same/': viewer('#3a7', '#000', linked), '/another/': viewer('#a37', '#000', linked) }, trigger('#zoom'));
+  // One viewer shows the whole photo and another fills the window with it.
+  const filling = viewer('#3a7', '#000', linked).replace('left:240px;top:50px;width:960px;height:720px', 'inset:0;width:100%;height:100%;object-fit:cover');
+  const options = await site(t, { '/same/': viewer('#3a7', '#000', linked), '/filling/': filling, '/another/': viewer('#a37', '#000', linked) }, trigger('#zoom'));
   for (const route of options.routes) fs.writeFileSync(path.join(options.captureRoot, 'website', route, 'index.html'), viewer('#3a7', '#fff', (image) => `${image}<div id="zoom" role="button" tabindex="0" aria-haspopup="dialog" aria-label="Enlarge"></div>`));
   const { remaining, unmeasured } = await openStateVisual({ ...options, widths: [1440] });
   assert.deepEqual(unmeasured, []);

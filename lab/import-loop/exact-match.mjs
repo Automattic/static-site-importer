@@ -218,28 +218,43 @@ function markImportedControl({ names, rect, picture }) {
 // those of the choices it offers.
 const shownTexts = (choices) => [...document.querySelectorAll(choices ? '[role="option"],[role^="menuitem"],[role="radio"]' : 'body *')].filter((el) => !el.matches('option,script,style') && (choices || [...el.childNodes].some((node) => node.nodeType === Node.TEXT_NODE && node.data.trim())) && el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }) && el.getBoundingClientRect().width > 1).map((el) => el.textContent.replace(/\s+/g, ' ').trim());
 
-// The largest picture in the window, as 8 by 8 mean colors with its shape. What
-// lies over a part of it (a close button) changes few of them.
+// The largest picture in the window, as 8 by 8 mean colors with its shape. The
+// whole picture is drawn over the page for it: one viewer fits a photo in the
+// window and another fills the window with it.
 async function largestPicture(page) {
-  const box = await page.evaluate(() => {
+  const shown = await page.evaluate(async () => {
     const seen = [...document.images].flatMap((img) => {
       const { x, y, right, bottom } = img.getBoundingClientRect(), [left, top] = [Math.max(x, 0), Math.max(y, 0)], width = Math.min(right, innerWidth) - left, height = Math.min(bottom, innerHeight) - top;
       const over = width > 0 && height > 0 && document.elementsFromPoint(left + width / 2, top + height / 2);
-      return over && over.includes(img) && img.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }) ? [{ x: left, y: top, width, height }] : [];
+      return over && over.includes(img) && img.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }) ? [{ img, width, height }] : [];
     });
-    return seen.sort((a, b) => b.width * b.height - a.width * a.height)[0] ?? null;
+    const { img, width, height } = seen.sort((a, b) => b.width * b.height - a.width * a.height)[0] ?? {};
+    if (!img || width < 16 || height < 16 || !img.naturalWidth || !img.naturalHeight) return null;
+    const whole = new Image(), shape = img.naturalWidth / img.naturalHeight, [w, h] = shape > 1 ? [256, 256 / shape] : [256 * shape, 256];
+    whole.src = img.currentSrc;
+    if (!await whole.decode().then(() => true, () => false)) return null;
+    whole.popover = 'manual';
+    whole.style.cssText = `all:initial;position:fixed;left:0;top:0;width:${w}px;height:${h}px;background:#fff;z-index:2147483647`;
+    whole.dataset.loopPicture = '';
+    // Above an open dialog too.
+    document.documentElement.append(whole);
+    whole.showPopover();
+    whole.style.setProperty('display', 'block');
+    return { shape, box: { x: 0, y: 0, width: Math.max(8, Math.floor(w)), height: Math.max(8, Math.floor(h)) } };
   });
-  if (!box || box.width < 16 || box.height < 16) return null;
+  if (!shown) return null;
+  const { shape, box } = shown;
   const png = readPng(await page.screenshot({ clip: box, animations: 'disabled' })), cells = Array.from({ length: 64 }, () => [0, 0, 0, 0]);
   for (let y = 0; y < png.height; y++) for (let x = 0; x < png.width; x++) {
     const cell = cells[Math.floor((y * 8) / png.height) * 8 + Math.floor((x * 8) / png.width)], at = (y * png.width + x) * 4;
     for (let c = 0; c < 3; c++) cell[c] += png.data[at + c];
     cell[3]++;
   }
-  return { shape: box.width / box.height, colors: cells.map(([r, g, b, n]) => [r / n, g / n, b / n]) };
+  await page.evaluate(() => document.querySelector('[data-loop-picture]').remove());
+  return { shape, colors: cells.map(([r, g, b, n]) => [r / n, g / n, b / n]) };
 }
 const samePicture = (one, two) => Boolean(one && two) && Math.abs(Math.log(one.shape / two.shape)) < 0.1
-  && one.colors.filter((color, i) => Math.max(...color.map((value, c) => Math.abs(value - two.colors[i][c]))) > 24).length <= 12;
+  && one.colors.every((color, i) => color.every((value, c) => Math.abs(value - two.colors[i][c]) <= 24));
 
 const boxOf = (page, selector) => page.evaluate((query) => { const { x, y, width, height } = document.querySelector(query).getBoundingClientRect(); return { x, y: y + scrollY, width, height }; }, selector);
 
