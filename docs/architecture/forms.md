@@ -16,6 +16,10 @@ Submitted choice forms can stay editable while still needing a working way to sa
 
 Run `php tests/smoke-form-mapping-plan.php` for the phase-ordering, waiver, and loss-overflow contract, and the form-materializer smoke/topology and rendered-layout suites for output and presentation coverage. Form test runtime requirements are in [CONTRIBUTING.md](../../CONTRIBUTING.md#form-tests).
 
+## Editing form text in a locked section
+
+Blocks Engine locks an imported page section with `templateLock: contentOnly`, where the editor disables every block that declares no content attribute. Jetpack declares its choice text as content but not its label or placeholder text, so the form runtime packaged with the import gives `jetpack/label`, `jetpack/input` and `jetpack/phone-input` that role in the editor. A role Jetpack declares itself is kept, and saved markup and the front end do not change. Form settings and field structure stay locked until the owner edits the section's layout.
+
 ## Form style ownership
 
 The validated form presentation graph is the source of authored control and
