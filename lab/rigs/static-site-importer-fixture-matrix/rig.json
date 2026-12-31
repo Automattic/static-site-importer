@@ -57,7 +57,7 @@
   "bench_workloads": {
     "nodejs": [
       {
-        "path": "${package.root}/bench/static-site-fixture-matrix.bench.mjs",
+        "path": "${components.static-site-importer.path}/lab/bench/static-site-fixture-matrix.bench.mjs",
         "env_provider_extensions": ["wordpress"]
       }
     ]
