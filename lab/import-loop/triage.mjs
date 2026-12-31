@@ -17,7 +17,7 @@ import { decide, destination, pendingFix, recordedError, toolsFinding, headPlan,
 import { cookOutcomes, passToolsCommit, stoppedCook, previousRefutations, readJson, scoreboards, unimprovedMerges } from './triage-history.mjs';
 import { blockerMeasures, improvedSignatures, newlyMeasuredOnly, verticalShifts } from './progress.mjs';
 import { cookGateEffects, exportEngine } from './triage-gate.mjs';
-import { agentGateText, agentSessionText, gateMinutes } from './agent-gate.mjs';
+import { agentGateText, agentSessionText, agentTestRule, gateMinutes } from './agent-gate.mjs';
 import { replayTarget } from './performance-replay.mjs';
 import { issueEffects, evidenceText, cookChoices, designChoices, toolsChoices } from './triage-issues.mjs';
 import { toolsHead, toolsGateCommand } from './gates/tools.mjs';
@@ -379,7 +379,7 @@ function queueCook({ item, finding, pr, comments, shared = [], health = { failed
     ] : repo?.predicate_root ? ['- The issue\'s predicate exits non-zero on the reduced page with your change.'] : [
       `- The acceptance gate rebuilds only the materializer, so it cannot run this repository's code: the acceptance gate records that and exits zero. The next pass imports the site through the released importer and measures this fix there. Done is the focused regression test below and the tests nearest your change; declare the task complete when they pass. CI runs the repository's suite on the pull request.`,
     ]),
-    '- One focused regression test that fails before the fix and passes after, through the public interface.',
+    agentTestRule,
     ...namingRule(),
     ...contentRule(),
     `- ${agentSessionText}`,
