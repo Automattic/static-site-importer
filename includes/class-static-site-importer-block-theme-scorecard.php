@@ -1389,7 +1389,7 @@ final class Static_Site_Importer_Block_Theme_Scorecard {
 		}
 		$current_item_copies = self::drop_default_copies( $chunks );
 		$repeated            = 0;
-		$covered  = array();
+		$covered             = array();
 		// Largest repeated subtrees first; their descendants are already accounted for.
 		uksort( $chunks, static fn( string $a, string $b ): int => strlen( $b ) !== strlen( $a ) ? strlen( $b ) <=> strlen( $a ) : strcmp( $a, $b ) );
 		foreach ( $chunks as $chunk => $owners ) {
@@ -1465,7 +1465,7 @@ final class Static_Site_Importer_Block_Theme_Scorecard {
 				continue;
 			}
 			foreach ( $current as $specific ) {
-				$specific                = (string) $specific;
+				$specific                 = (string) $specific;
 				$fallbacks[ $specific ] ??= array_diff( get_template_hierarchy( $specific ), array( $specific ) );
 				foreach ( array_intersect( $fallbacks[ $specific ], array_map( 'strval', $current ) ) as $default ) {
 					if ( isset( $chunks[ $chunk ][ $default ] ) ) {
@@ -1484,9 +1484,8 @@ final class Static_Site_Importer_Block_Theme_Scorecard {
 	 * The block registry says so: a server-rendered block that saves no markup
 	 * and asks for the current post, term or comment. A layout container, or a
 	 * container that itself renders the current item, qualifies when all it
-	 * shows is such blocks. Its classes are design, not content: a field and
-	 * its box are one thing to the owner, and only the content of a box makes
-	 * its copy a repeat that a shared part could hold.
+	 * shows is such blocks: repeats are counted at the outermost repeated
+	 * block, so counting the box would count the fields in it again.
 	 */
 	private static function shows_only_current_item( array $block ): bool {
 		$name  = $block['blockName'] ?? null;
@@ -1495,7 +1494,7 @@ final class Static_Site_Importer_Block_Theme_Scorecard {
 		if ( ! $name || self::holds_content( $attrs, $type ) || self::selects_item( $attrs ) ) {
 			return false;
 		}
-		$renders  = $type && $type->is_dynamic() && array_intersect( array( 'postId', 'termId', 'commentId' ), (array) $type->uses_context );
+		$renders  = $type && $type->is_dynamic() && array_intersect( array( 'postId', 'termId', 'commentId' ), $type->get_uses_context() );
 		$children = $block['innerBlocks'] ?? array();
 		$saved    = implode( '', array_filter( $block['innerContent'] ?? array(), 'is_string' ) );
 		if ( ! $children && '' === trim( $saved ) ) {
@@ -1522,7 +1521,7 @@ final class Static_Site_Importer_Block_Theme_Scorecard {
 		}
 		$type = self::block_type( $block['blockName'] );
 		return $type && ! array_intersect( array( 'query', 'termQuery', 'postId', 'termId' ), array_keys( (array) $type->provides_context ) )
-			&& ! array_intersect( array( 'query', 'termQuery' ), (array) $type->uses_context );
+			&& ! array_intersect( array( 'query', 'termQuery' ), $type->get_uses_context() );
 	}
 
 	/** Whether settings name a fixed item (`productId`, `userId`) instead of the current one. */
