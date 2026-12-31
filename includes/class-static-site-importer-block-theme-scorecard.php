@@ -26,6 +26,15 @@ final class Static_Site_Importer_Block_Theme_Scorecard {
 	/** Diagnostic type of a failing scorecard check. */
 	public const FINDING_TYPE = 'block_theme_scorecard_check';
 
+	/** Layout containers: they show only what is inside them. */
+	private const LAYOUT_CONTAINERS = array( 'core/group', 'core/columns', 'core/column' );
+
+	/**
+	 * Text settings that choose how a block looks or which field it shows. Any
+	 * other text setting may hold words a visitor reads (a prefix, a link text).
+	 */
+	private const PRESENTATION_SETTINGS = array( 'align', 'anchor', 'aspectRatio', 'backgroundColor', 'borderColor', 'className', 'fontFamily', 'fontSize', 'format', 'gradient', 'height', 'imageSizing', 'linkTarget', 'rel', 'saleBadgeAlign', 'scale', 'sizeSlug', 'tagName', 'term', 'textAlign', 'textColor', 'verticalAlignment', 'width' );
+
 	/** Build scorecard evidence from a finalized import report. */
 	public static function from_import( array $report ): array {
 		$receipt                     = $report['materialization_receipt'] ?? array();
@@ -179,7 +188,7 @@ final class Static_Site_Importer_Block_Theme_Scorecard {
 		$rows = "\n\n## Block theme scorecard (signals only)\n\n| Check | Status | Measured | Pass threshold |\n| --- | --- | --- | --- |\n";
 		foreach ( $scorecard['checks'] as $name => $check ) {
 			// phpcs:ignore WordPress.WP.AlternativeFunctions.json_encode_json_encode -- Preserve the report card's existing JSON encoding.
-			$rows .= '| ' . $name . ' | ' . $check['status'] . ' | ' . str_replace( '|', '\\|', (string) json_encode( $check['measured'] ) ) . ' | ' . str_replace( '|', '\\|', (string) json_encode( $check['pass_threshold'] ) ) . " |\n";
+			$rows .= '| ' . $name . ' | ' . $check['status'] . ' | ' . str_replace( '|', '\\|', (string) json_encode( array_diff_key( $check['measured'], array( 'current_item_copies' => true ) ) ) ) . ' | ' . str_replace( '|', '\\|', (string) json_encode( $check['pass_threshold'] ) ) . " |\n";
 		}
 		return $rows;
 	}
@@ -856,7 +865,11 @@ final class Static_Site_Importer_Block_Theme_Scorecard {
 				return true;
 			}
 		}
-		$html = self::block_html( $blocks );
+		return self::shows_html( self::block_html( $blocks ) );
+	}
+
+	/** Whether saved HTML shows text, media, a control or an image. */
+	private static function shows_html( string $html ): bool {
 		if ( preg_match( '/<(?:img|svg|picture|video|audio|canvas|iframe|embed|object|input|select|textarea|button|hr)\b|url\(/i', $html ) ) {
 			return true;
 		}
@@ -1372,15 +1385,10 @@ final class Static_Site_Importer_Block_Theme_Scorecard {
 				$custom_fingerprints[ $fingerprint ] = true;
 			}
 			// Collect subtrees; the reduction below excludes nested double counting and unshareable markup.
-			foreach ( self::flatten( $blocks ) as $block ) {
-				if ( ! self::shareable( $block ) ) {
-					continue;
-				}
-				$chunk                     = serialize_block( $block );
-				$chunks[ $chunk ][ $slug ] = true;
-			}
+			self::collect_chunks( $blocks, (string) $slug, true, $chunks );
 		}
-		$repeated = 0;
+		$current_item_copies = self::drop_default_copies( $chunks );
+		$repeated            = 0;
 		$covered  = array();
 		// Largest repeated subtrees first; their descendants are already accounted for.
 		uksort( $chunks, static fn( string $a, string $b ): int => strlen( $b ) !== strlen( $a ) ? strlen( $b ) <=> strlen( $a ) : strcmp( $a, $b ) );
@@ -1397,19 +1405,154 @@ final class Static_Site_Importer_Block_Theme_Scorecard {
 				}
 			}
 		}
+		$measured = array(
+			'custom_template_count'               => $custom,
+			'distinct_template_structures'        => count( $fingerprints ),
+			'distinct_custom_template_structures' => count( $custom_fingerprints ),
+			'repeated_block_markup_bytes'         => $repeated,
+		);
+		if ( $current_item_copies ) {
+			// The import loop recounts from the theme's files, where it has no
+			// block registry or template hierarchy: it leaves out these copies.
+			$measured['current_item_copies'] = $current_item_copies;
+		}
 		return self::check(
-			array(
-				'custom_template_count'               => $custom,
-				'distinct_template_structures'        => count( $fingerprints ),
-				'distinct_custom_template_structures' => count( $custom_fingerprints ),
-				'repeated_block_markup_bytes'         => $repeated,
-			),
+			$measured,
 			array(
 				'custom_templates_max'            => count( $custom_fingerprints ),
 				'repeated_block_markup_bytes_max' => 0,
 			),
 			$custom <= count( $custom_fingerprints ) && 0 === $repeated
 		);
+	}
+
+	/**
+	 * Collect the shareable subtrees of a template: serialized block => template
+	 * slug => whether every copy there shows only the current item.
+	 *
+	 * @param array<int,array<string,mixed>>    $blocks  Parsed blocks.
+	 * @param string                            $slug    Template slug.
+	 * @param bool                              $current Whether the blocks render in the template's own item context.
+	 * @param array<string,array<string,bool>>  $chunks  Collected subtrees.
+	 */
+	private static function collect_chunks( array $blocks, string $slug, bool $current, array &$chunks ): void {
+		foreach ( $blocks as $block ) {
+			if ( empty( $block['blockName'] ) ) {
+				continue;
+			}
+			if ( self::shareable( $block ) ) {
+				$chunk                     = serialize_block( $block );
+				$chunks[ $chunk ][ $slug ] = ( $chunks[ $chunk ][ $slug ] ?? true ) && $current && self::shows_only_current_item( $block );
+			}
+			self::collect_chunks( $block['innerBlocks'] ?? array(), $slug, $current && self::keeps_current_item( $block ), $chunks );
+		}
+	}
+
+	/**
+	 * Drop a default template's copy of a block that shows only the current
+	 * item, when a more specific template that falls back to it holds the same
+	 * block. Each must show the item, so the copy is no repeated design work.
+	 *
+	 * @param array<string,array<string,bool>> $chunks Subtrees from collect_chunks().
+	 * @return array<string,array<int,string>> MD5 of each dropped block by default template slug.
+	 */
+	private static function drop_default_copies( array &$chunks ): array {
+		$dropped   = array();
+		$fallbacks = array();
+		foreach ( $chunks as $chunk => $owners ) {
+			$current = array_keys( array_filter( $owners ) );
+			if ( count( $current ) < 2 ) {
+				continue;
+			}
+			foreach ( $current as $specific ) {
+				$specific                = (string) $specific;
+				$fallbacks[ $specific ] ??= array_diff( get_template_hierarchy( $specific ), array( $specific ) );
+				foreach ( array_intersect( $fallbacks[ $specific ], array_map( 'strval', $current ) ) as $default ) {
+					if ( isset( $chunks[ $chunk ][ $default ] ) ) {
+						unset( $chunks[ $chunk ][ $default ] );
+						$dropped[ $default ][] = md5( $chunk );
+					}
+				}
+			}
+		}
+		return $dropped;
+	}
+
+	/**
+	 * Whether a block shows only what WordPress renders for the current item.
+	 *
+	 * The block registry says so: a server-rendered block that saves no markup
+	 * and asks for the current post, term or comment. A layout container, or a
+	 * container that itself renders the current item, qualifies when all it
+	 * shows is such blocks. Its classes are design, not content: a field and
+	 * its box are one thing to the owner, and only the content of a box makes
+	 * its copy a repeat that a shared part could hold.
+	 */
+	private static function shows_only_current_item( array $block ): bool {
+		$name  = $block['blockName'] ?? null;
+		$attrs = $block['attrs'] ?? array();
+		if ( ! $name || self::holds_content( $attrs ) || self::selects_item( $attrs ) ) {
+			return false;
+		}
+		$type     = self::block_type( $name );
+		$renders  = $type && $type->is_dynamic() && array_intersect( array( 'postId', 'termId', 'commentId' ), (array) $type->uses_context );
+		$children = $block['innerBlocks'] ?? array();
+		$saved    = implode( '', array_filter( $block['innerContent'] ?? array(), 'is_string' ) );
+		if ( ! $children && '' === trim( $saved ) ) {
+			return (bool) $renders;
+		}
+		if ( ( ! $renders && ! in_array( $name, self::LAYOUT_CONTAINERS, true ) ) || ! self::keeps_current_item( $block ) || self::shows_html( $saved ) ) {
+			return false;
+		}
+		foreach ( $children as $child ) {
+			if ( self::shows_content( array( $child ) ) && ! self::shows_only_current_item( $child ) ) {
+				return false;
+			}
+		}
+		return true;
+	}
+
+	/** Whether the blocks inside a block still render the template's own item, not a listed or chosen one. */
+	private static function keeps_current_item( array $block ): bool {
+		if ( self::selects_item( $block['attrs'] ?? array() ) ) {
+			return false;
+		}
+		if ( in_array( $block['blockName'], self::LAYOUT_CONTAINERS, true ) ) {
+			return true;
+		}
+		$type = self::block_type( $block['blockName'] );
+		return $type && ! array_intersect( array( 'query', 'termQuery', 'postId', 'termId' ), array_keys( (array) $type->provides_context ) )
+			&& ! array_intersect( array( 'query', 'termQuery' ), (array) $type->uses_context );
+	}
+
+	/** Whether settings name a fixed item (`productId`, `userId`) instead of the current one. */
+	private static function selects_item( array $attrs ): bool {
+		foreach ( $attrs as $setting => $value ) {
+			if ( $value && preg_match( '/[a-z]Ids?$/', (string) $setting ) ) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/** Whether settings hold text, an image or a link the owner saved. */
+	private static function holds_content( array $attrs ): bool {
+		foreach ( $attrs as $setting => $value ) {
+			if ( in_array( $setting, array( 'layout', 'lock', 'metadata', 'style' ), true ) ) {
+				// phpcs:ignore WordPress.WP.AlternativeFunctions.json_encode_json_encode -- Search nested settings; the string is never output.
+				if ( preg_match( '/"(?:url|src|href|svg)":|url\(/', (string) json_encode( $value ) ) ) {
+					return true;
+				}
+			} elseif ( is_array( $value ) || ( is_string( $value ) && '' !== trim( $value ) && ! in_array( $setting, self::PRESENTATION_SETTINGS, true ) ) ) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/** The registered type of a block, or null when nothing registers it. */
+	private static function block_type( string $name ): ?WP_Block_Type {
+		return class_exists( 'WP_Block_Type_Registry' ) ? WP_Block_Type_Registry::get_instance()->get_registered( $name ) : null;
 	}
 
 	/**
@@ -1433,7 +1576,7 @@ final class Static_Site_Importer_Block_Theme_Scorecard {
 		if ( ! self::shows_content( array( $block ) ) ) {
 			return false;
 		}
-		return ! in_array( $block['blockName'], array( 'core/group', 'core/columns', 'core/column' ), true )
+		return ! in_array( $block['blockName'], self::LAYOUT_CONTAINERS, true )
 			|| ! in_array( 'core/post-content', array_column( self::flatten( $block['innerBlocks'] ?? array() ), 'blockName' ), true );
 	}
 
