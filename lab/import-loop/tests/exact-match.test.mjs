@@ -205,6 +205,16 @@ test('what differed before the press and shows through what opened is no open st
   assert.deepEqual([...new Set(remaining.map(({ route }) => route))], ['/above/']);
 });
 
+test('what a page shows for a moment after it scrolled is no open state difference, and what stays is', async (t) => {
+  // What opens moves the control down, and the page is scrolled after it.
+  const page = (moment) => shell('main{padding-top:900px}#panel{height:400px;display:flex;align-items:end}#panel[hidden]{display:none}#up{position:fixed;right:20px;bottom:20px;width:44px;height:44px;background:#246;display:none}#up.on{display:block}', '<main><div id="panel" hidden>Every day until six.</div><button id="more" aria-haspopup="true">More</button></main><div id="up"></div>', `document.getElementById("more").onclick=()=>{document.getElementById("panel").hidden=false};addEventListener("scroll",()=>{const up=document.getElementById("up");if(${moment}&&!document.getElementById("panel").hidden&&!up.className){up.className="on";setTimeout(()=>{up.className=""},${moment})}});`);
+  const options = await site(t, { '/moment/': page(4_000), '/stays/': page(600_000) }, trigger('#more'));
+  for (const route of options.routes) fs.writeFileSync(path.join(options.captureRoot, 'website', route, 'index.html'), page(0));
+  const { remaining, unmeasured } = await openStateVisual({ ...options, widths: [1440] });
+  assert.deepEqual(unmeasured.filter(({ reason }) => reason !== 'difference_not_repeated'), []);
+  assert.deepEqual([...new Set(remaining.map(({ route }) => route))], ['/stays/']);
+});
+
 test('a native select stands for a sort menu when it offers the same choices', async (t) => {
   const choices = ['Newest', 'Price', 'Name'];
   const menu = shell('[role="listbox"][hidden]{display:none}', `<main><div><button id="sort" aria-haspopup="listbox"><span>Sort by: </span><span>Newest</span></button><div role="listbox" hidden>${choices.map((choice) => `<div role="option">${choice}</div>`).join('')}</div></div></main>`, 'document.getElementById("sort").onclick=()=>{document.querySelector("[role=listbox]").hidden=false};');
