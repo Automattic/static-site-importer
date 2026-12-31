@@ -4,8 +4,10 @@
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
-const importer = process.env.SSI_FIXTURE_MATRIX_STATIC_SITE_IMPORTER_PATH;
-if (!importer) throw new Error('SSI_FIXTURE_MATRIX_STATIC_SITE_IMPORTER_PATH must name the importer checkout to test.');
+const NAME = 'SSI_FIXTURE_MATRIX_STATIC_SITE_IMPORTER_PATH';
+const settings = JSON.parse(process.env.HOMEBOY_SETTINGS_JSON || '{}');
+const importer = settings.bench_env?.[NAME] || process.env[NAME];
+if (!importer) throw new Error(`${NAME} must name the importer checkout to test.`);
 const matrix = await import(pathToFileURL(path.join(importer, 'lab/bench/static-site-fixture-matrix.bench.mjs')).href);
 
 export default matrix.default;
