@@ -161,6 +161,7 @@ export function normalizeFixtureMatrixResult(input = {}) {
       classes: classRollups,
       quality_budgets: qualityBudgetSummaries(classRollups),
       editor_quality: aggregateEditorQuality([...editorQualityByFixture.values()], nativeRateGate),
+      editor_rendering: editorRendering(gatedFixtureResults),
       slow_fixtures: slowFixtures,
       matrix_evidence_readiness: evidenceReadiness,
       solved_candidate_gate: solvedCandidateGateSummary(gatedFixtureResults, requireSolvedCandidate),
@@ -754,6 +755,27 @@ function nowMs() {
 
 function elapsedMs(startedAt) {
   return Number((process.hrtime.bigint() - startedAt) / 1000000n);
+}
+
+/** How the editor draws each fixture's front page next to the published page. */
+function editorRendering(results) {
+  return results.flatMap(({ fixture_id, editor_presentation }) => {
+    const match = editor_presentation?.matched_rendering;
+    if (!match?.status) return [];
+    return [compactObject({
+      fixture_id,
+      status: match.status,
+      mismatch_ratio: match.mismatch_ratio,
+      problems: [
+        match.equivalent_canvas_widths === false && 'other width',
+        match.major_geometry_drift && 'other height',
+        match.major_visual_divergence && 'looks different',
+        match.unreadable_content && 'unreadable content',
+        match.hidden_content && 'hidden content',
+        match.unresolved_asset_count > 0 && 'missing files',
+      ].filter(Boolean),
+    })];
+  });
 }
 
 function topPatternFamilies(findings, limit = 10) {

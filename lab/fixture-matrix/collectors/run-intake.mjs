@@ -249,6 +249,11 @@ export function collectEditorPresentation(payload, matrixEvidence = null) {
       status: matchedRendering.status || '',
       equivalent_canvas_widths: matchedRendering.equivalentCanvasWidths === true || matchedRendering.equivalent_canvas_widths === true,
       major_geometry_drift: booleanValue(matchedRendering.majorGeometryDrift ?? matchedRendering.major_geometry_drift),
+      ...(matchedRendering.comparison ? {
+        major_visual_divergence: matchedRendering.majorVisualDivergence === true,
+        mismatch_ratio: matchedRendering.comparison.overlapMismatchRatio,
+        dimension_delta_ratio: matchedRendering.comparison.dimensionDeltaRatio,
+      } : {}),
       unreadable_content: booleanValue(matchedRendering.unreadableContent ?? matchedRendering.unreadable_content),
       hidden_content: booleanValue(matchedRendering.hiddenContent ?? matchedRendering.hidden_content),
       unresolved_asset_count: Number(matchedRendering.unresolvedAssetCount ?? matchedRendering.unresolved_asset_count ?? -1),
