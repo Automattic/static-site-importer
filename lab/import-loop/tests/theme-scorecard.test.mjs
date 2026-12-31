@@ -1,8 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { scorecardFindings, severityOf } from '../checks.mjs';
 import { compareImports } from '../progress.mjs';
 
@@ -170,6 +172,24 @@ test('template economy ignores repeats that cannot pay for extraction, but still
   const [finding] = scorecardFindings(report, site);
   assert.equal(finding.evidence.measured.repeated_block_markup_bytes, Buffer.byteLength(notice));
   assert.deepEqual(finding.evidence.measure, { value: Buffer.byteLength(notice), limit: 0 });
+});
+
+test('template economy counts the same copies of current-item fields as the scorecard', (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'template-economy-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const cases = JSON.parse(execFileSync('php', [fileURLToPath(new URL('../../../tests/fixtures/template-economy-cases.php', import.meta.url)), root], { encoding: 'utf8' }));
+  assert.ok(Object.keys(cases).length > 10);
+  for (const [name, { expected, check }] of Object.entries(cases)) {
+    const packet = {
+      type: 'block_theme_scorecard_check', owner: 'blocks-engine/php-transformer',
+      observed: { reason_code: 'block_theme_scorecard_template_economy', measured: check.measured }, expected: { pass_threshold: check.pass_threshold },
+    };
+    const findings = scorecardFindings({ source_of_truth: { generated_theme: { slug: 'orchard' } }, finding_packets: { packets: [packet] } }, path.join(root, name));
+    // No finding, or one for interchangeable templates only, reports no repeat.
+    assert.equal(findings[0]?.evidence.measured.repeated_block_markup_bytes ?? 0, expected, name);
+    // A recounted finding carries only the counts, not the list of copies.
+    for (const finding of findings) assert.ok(!('current_item_copies' in finding.evidence.measured), name);
+  }
 });
 
 test('a report without scorecard findings reports none', () => {
