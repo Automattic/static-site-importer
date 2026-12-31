@@ -23,7 +23,7 @@ import { execFileSync } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { wrapperWeight, styleTokens, QUALITY } from './quality.mjs';
 import { captureRoutes } from './checks.mjs';
-import { captureBody, fetchBody, measurePage, pageWeight, resourceProducer, siteImportTime } from './performance.mjs';
+import { captureBody, fetchBody, measurePage, pageWeight, resourceProducer, siteImportTime, withBrowser } from './performance.mjs';
 const { parse } = createRequire(import.meta.url)('@wordpress/block-serialization-default-parser');
 
 const flat = (markup) => {
@@ -78,11 +78,11 @@ function summarize(label, markups, theme) {
 const performance = { page_weight_ratio: [], import_wall_ms: [], page_compile_ms: [], peak_memory_bytes: [] };
 async function corpusSite(capture, site, url) {
   const producer = resourceProducer(site);
-  for (const route of captureRoutes(capture)) {
-    const [imported, source] = [await measurePage(new URL(route, url).href, fetchBody), await measurePage(new URL(route, 'https://capture.invalid').href, captureBody(capture))];
+  await withBrowser(async (browser) => { for (const route of captureRoutes(capture)) {
+    const [imported, source] = [await measurePage(new URL(route, url).href, fetchBody, browser), await measurePage(new URL(route, 'https://capture.invalid').href, captureBody(capture), browser)];
     if (imported && source) performance.page_weight_ratio.push(pageWeight(imported, source, producer).measure.value);
     console.log(`${site} ${route}: imported ${imported ? `${imported.bytes} B / ${imported.requests} requests` : 'unmeasured'}, source ${source ? `${source.bytes} B / ${source.requests} requests` : 'unmeasured'}`);
-  }
+  } });
   const time = siteImportTime(site);
   if (time) performance.import_wall_ms.push(time.wall_ms);
   if (time?.page_compile) performance.page_compile_ms.push(time.page_compile.heaviest.value);

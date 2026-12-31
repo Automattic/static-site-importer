@@ -7,6 +7,10 @@
 // scripts, images and fonts take, read the same static way on both sides: the
 // served import over HTTP, the source from the frozen capture, never the live
 // source site. Bytes are response bodies as served, before transfer encoding.
+// Fonts are the exception to reading markup: a stylesheet may declare many
+// faces a page never uses (WordPress prints every face of the theme on every
+// page), so headless Chromium lays out the same bodies, with scripts off, and
+// the faces it asks for are the page's fonts.
 import fs from 'node:fs';
 import path from 'node:path';
 import { routeDocument } from './lib.mjs';
@@ -14,6 +18,8 @@ import { readCaptureHtml } from './capture-includes.mjs';
 import { QUALITY } from './quality.mjs';
 import { themeCssProvenance } from './source-css.mjs';
 import { receiptRoute } from './site-metadata.mjs';
+import { launchChromium } from './playwright.mjs';
+import { WIDTHS } from './visual.mjs';
 
 export const TYPES = ['document', 'css', 'js', 'image', 'font'];
 const CAPTURE = 'https://capture.invalid';
@@ -27,8 +33,6 @@ export const resolve = (href, base) => {
   if (!href || /^(data|blob|javascript):/i.test(href.trim())) return null;
   try { const url = new URL(href.trim(), base); url.hash = ''; return url.href; } catch { return null; }
 };
-// The first url() of each @font-face src: the face a browser fetches.
-const cssFonts = (css, base) => [...css.matchAll(/@font-face\s*\{[^}]*?\bsrc\s*:[^;}]*?url\(\s*(['"]?)([^'")]+)\1\s*\)/gi)].map((m) => resolve(m[2], base)).filter(Boolean);
 // The images a stylesheet or style attribute names outside @font-face and
 // @import: backgrounds, masks, list markers. A CSS background on one side is
 // often an <img> on the other (a hero background becomes a cover block's
@@ -38,8 +42,8 @@ const cssImages = (css, base) => [...css.replace(/\/\*[\s\S]*?\*\//g, '').replac
 
 // The subresources a page loads at rest, as `{ type, url }`: linked
 // stylesheets, executable scripts (an inert script a browser never runs is not
-// a request), image sources, preloaded fonts, the fonts inline styles declare
-// and the images inline styles and style attributes name.
+// a request), image sources, preloaded fonts (fetched whether used or not) and
+// the images inline styles and style attributes name.
 export function pageResources(html, base) {
   const found = [];
   const add = (type, url) => url && found.push({ type, url });
@@ -50,19 +54,66 @@ export function pageResources(html, base) {
   }
   for (const [tag] of html.matchAll(/<script\b[^>]*>/gi)) if (JS_TYPES.test((attr(tag, 'type') || '').trim())) add('js', resolve(attr(tag, 'src'), base));
   for (const [tag] of html.matchAll(/<img\b[^>]*>/gi)) add('image', resolve(attr(tag, 'src'), base));
-  for (const [, css] of html.matchAll(/<style\b[^>]*>([\s\S]*?)<\/style>/gi)) {
-    for (const url of cssFonts(css, base)) add('font', url);
-    for (const url of cssImages(css, base)) add('image', url);
-  }
+  for (const [, css] of html.matchAll(/<style\b[^>]*>([\s\S]*?)<\/style>/gi)) for (const url of cssImages(css, base)) add('image', url);
   for (const [tag] of html.matchAll(/<[a-z][^>]*\sstyle\s*=[^>]*>/gi)) for (const url of cssImages((attr(tag, 'style') || '').replace(/&quot;|&#0?34;/g, '"').replace(/&#0?39;/g, "'"), base)) add('image', url);
   return found;
+}
+
+// Runs `task` with a function that launches one shared Chromium when first
+// called: a page that declares no font face needs none.
+export async function withBrowser(task) {
+  let launched;
+  try { return await task(() => (launched ??= launchChromium())); }
+  finally { await (await launched?.catch(() => null))?.close(); }
+}
+
+// The font files a page's text makes a browser fetch, at any width the loop
+// compares. Every response comes from `get`, so nothing else is requested;
+// images are a blank pixel, since a broken one would draw its alt text. The
+// page stays hidden until all its CSS is in: a face declared late replaces an
+// earlier one, which a half-loaded page may or may not have fetched already.
+const HIDDEN = '<style>html{display:none!important}</style>';
+const hidden = (html) => { const doctype = html.match(/^(?:\s|\uFEFF|<!--[\s\S]*?-->|<\?[^>]*>)*<!doctype[^>]*>/i)?.[0] ?? ''; return doctype + HIDDEN + html.slice(doctype.length); };
+const PIXEL = Buffer.from('R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7', 'base64');
+async function usedFonts(browser, url, get) {
+  const fonts = new Set();
+  const context = await browser.newContext({ javaScriptEnabled: false, bypassCSP: true, viewport: { width: WIDTHS[0], height: 900 } });
+  try {
+    const page = await context.newPage();
+    let opened = false;
+    await page.route('**/*', async (route) => {
+      const request = route.request(), type = request.resourceType();
+      if (type === 'image') return route.fulfill({ contentType: 'image/gif', body: PIXEL });
+      if (type === 'document' ? opened : !['stylesheet', 'font'].includes(type)) return route.abort();
+      if (type === 'document') opened = true;
+      const at = resolve(request.url(), url);
+      if (!at) return route.continue();
+      if (type === 'font') fonts.add(at);
+      // measurePage reads the same body, and throws what reading it throws.
+      const body = await get(at).catch(() => null);
+      if (body == null) return route.abort();
+      const contentType = { document: 'text/html; charset=utf-8', stylesheet: 'text/css; charset=utf-8', font: 'application/octet-stream' }[type];
+      return route.fulfill({ contentType, headers: { 'access-control-allow-origin': '*' }, body: type === 'document' ? hidden(body.toString('utf8')) : body });
+    });
+    await page.goto(url, { waitUntil: 'load', timeout: 60_000 });
+    await page.evaluate(() => document.querySelector('style').remove());
+    for (const width of WIDTHS) {
+      await page.setViewportSize({ width, height: 900 });
+      // Layout is what asks for a face; `ready` then waits for its files.
+      await page.evaluate(async () => { document.documentElement.getBoundingClientRect(); await document.fonts.ready; });
+    }
+  } finally { await context.close(); }
+  return fonts;
 }
 
 // One page's weight: bytes and requests by type. `get(url)` resolves to the
 // response body (a Buffer) or null; the document itself is null when the page
 // is not served, and the page is then unmeasured. Each URL counts once; one a
 // page names but nobody serves is listed in `missing`, and weighs nothing.
-export async function measurePage(url, get) {
+// `browser` is withBrowser's.
+export async function measurePage(url, fetched, browser) {
+  const bodies = new Map();
+  const get = (at) => { if (!bodies.has(at)) bodies.set(at, fetched(at)); return bodies.get(at); };
   const document = await get(url);
   if (document == null) return null;
   const bytes = Object.fromEntries(TYPES.map((t) => [t, 0])), requests = { ...bytes };
@@ -74,18 +125,28 @@ export async function measurePage(url, get) {
     resources.push({ type, url, bytes: body.length });
   };
   count('document', url, document);
-  const queue = pageResources(document.toString('utf8'), url);
-  while (queue.length) {
-    const { type, url: at } = queue.shift();
-    if (seen.has(at)) continue;
-    seen.add(at);
-    const body = await get(at);
-    count(type, at, body);
-    if (type === 'css' && body) {
-      const css = body.toString('utf8');
-      queue.push(...cssFonts(css, at).map((font) => ({ type: 'font', url: font })), ...cssImages(css, at).map((image) => ({ type: 'image', url: image })));
+  // An @import may bring faces the reader does not see.
+  const declaresFaces = (css) => /@font-face|@import/i.test(css);
+  const html = document.toString('utf8');
+  const queue = pageResources(html, url);
+  let faces = declaresFaces(html);
+  const drain = async () => {
+    while (queue.length) {
+      const { type, url: at } = queue.shift();
+      if (seen.has(at)) continue;
+      seen.add(at);
+      const body = await get(at);
+      count(type, at, body);
+      if (type === 'css' && body) {
+        const css = body.toString('utf8');
+        faces ||= declaresFaces(css);
+        queue.push(...cssImages(css, at).map((image) => ({ type: 'image', url: image })));
+      }
     }
-  }
+  };
+  await drain();
+  if (faces) queue.push(...[...await usedFonts(await browser(), url, get)].map((font) => ({ type: 'font', url: font })));
+  await drain();
   const sum = (o) => Object.values(o).reduce((n, v) => n + v, 0);
   return { bytes: sum(bytes), requests: sum(requests), by_type: Object.fromEntries(TYPES.map((t) => [t, { bytes: bytes[t], requests: requests[t] }])), resources, missing };
 }
@@ -169,7 +230,8 @@ export function pageWeight(imported, source, producer = resourceProducer()) {
 
 // page_weight per route, as findings checkImport reports. A route either side
 // cannot serve is unmeasured, never passed.
-export async function pageWeightFindings({ wpUrl, captureRoot, site, routes, importedRoutes = new Map(), get = fetchBody }) {
+export const pageWeightFindings = (options) => withBrowser((browser) => weighRoutes(options, browser));
+async function weighRoutes({ wpUrl, captureRoot, site, routes, importedRoutes = new Map(), get = fetchBody }, browser) {
   const findings = [], measured = {};
   const source = captureBody(captureRoot), producer = resourceProducer(site), failures = new Map();
   const served = (url) => get(url, failures);
@@ -177,7 +239,7 @@ export async function pageWeightFindings({ wpUrl, captureRoot, site, routes, imp
     const route = importedRoutes.get(sourceRoute) ?? sourceRoute;
     const cell = { route, ...(route === sourceRoute ? {} : { source_route: sourceRoute }) };
     const page = new URL(route, wpUrl).href;
-    const [imported, captured] = [await measurePage(page, served), await measurePage(new URL(sourceRoute, CAPTURE).href, source)];
+    const [imported, captured] = [await measurePage(page, served, browser), await measurePage(new URL(sourceRoute, CAPTURE).href, source, browser)];
     if (!imported || !captured) {
       const why = !imported && failures.get(page);
       findings.push({ stage: 'performance', check: 'page_weight', measured: false, subject: 'page_weight', ...cell, evidence: { route, imported: imported ? 'measured' : 'not served', ...(why ? { imported_error: why } : {}), source: captured ? 'measured' : 'not captured' } });
@@ -193,7 +255,8 @@ export async function pageWeightFindings({ wpUrl, captureRoot, site, routes, imp
 // The imported page weight per route of a served site, for the corpus: the
 // heaviest route by bytes and by requests.
 export async function routeWeight(url, routes, get = fetchBody) {
-  const pages = Object.fromEntries(await Promise.all(routes.map(async (route) => [route, await measurePage(new URL(route, url).href, get)])));
+  const pages = {};
+  await withBrowser(async (browser) => { for (const route of routes) pages[route] = await measurePage(new URL(route, url).href, get, browser); });
   const measured = Object.values(pages).filter(Boolean);
   if (!measured.length) return null;
   return { max_route_bytes: Math.max(...measured.map((p) => p.bytes)), max_route_requests: Math.max(...measured.map((p) => p.requests)), routes: Object.fromEntries(Object.entries(pages).map(([r, p]) => [r, p && { bytes: p.bytes, requests: p.requests }])) };

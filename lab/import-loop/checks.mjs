@@ -1032,7 +1032,7 @@ async function measureImport(args, getClient, freezeReference, measureSolved) {
     performance.routes = weight.routes;
     for (const finding of weight.findings) report(finding);
     if (!weight.findings.some((f) => f.measured === false)) cover({ check: 'page_weight', status: 'measured' });
-  });
+  }, { browser: true });
   const time = importTimeFindings(args.site);
   performance.import = time.time;
   for (const finding of time.findings) report(finding);
