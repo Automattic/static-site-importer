@@ -67,10 +67,10 @@ $assert( str_contains( $markup, 'woocommerce/product-collection' ), 'Archive con
 // The archive is published from page markup, so the theme's template-asset
 // resolver maps its tokens at render time. Every token a theme file carries
 // must map to an asset the build wrote.
-$functions = (string) file_get_contents( $root . '/functions.php' );
+$functions = Static_Site_Importer_Theme_Bootstrap_Files::source( $root );
 $assert( 1 === preg_match( '~<img src="(\{\{wordpress-site-plan:asset:[^}]+\}\})"~', $markup, $star ), 'Archive carries the review star as a template-asset token.' );
 foreach ( new RecursiveIteratorIterator( new RecursiveDirectoryIterator( $root, FilesystemIterator::SKIP_DOTS ) ) as $file ) {
-	if ( $file->getPathname() === $root . '/functions.php' ) {
+	if ( 'php' === $file->getExtension() ) {
 		continue;
 	}
 	preg_match_all( '~\{\{wordpress-site-plan:[^}]+\}\}~', (string) file_get_contents( $file->getPathname() ), $tokens );

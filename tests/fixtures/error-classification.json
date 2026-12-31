@@ -615,6 +615,7 @@
     "theme_directory_create_failed": { "class": "operational", "owning_layer": "static-site-importer" },
     "theme_write_failed": { "class": "operational", "owning_layer": "static-site-importer" },
     "theme_ownership_conflict": { "class": "integrity", "owning_layer": "static-site-importer" },
+    "unsafe_destination_path": { "class": "integrity", "owning_layer": "static-site-importer" },
     "unsafe_theme_destination": { "class": "integrity", "owning_layer": "static-site-importer" },
     "whole_page_claim_unproven": { "class": "integrity", "owning_layer": "blocks-engine" },
     "whole_page_destination_content_unavailable": { "class": "operational", "owning_layer": "static-site-importer" },
