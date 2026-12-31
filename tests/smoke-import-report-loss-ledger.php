@@ -328,6 +328,15 @@ $font_row = array(
 	'url'         => 'https://fonts.example.test/inter.woff2',
 	'message'     => 'The font face for Inter was unavailable (producer_font_fetch_failed) and was dropped; the theme uses its fallback font.',
 );
+$font_source_row = array(
+	'code'        => 'font_producer_source_unavailable',
+	'type'        => 'font_producer_source_unavailable',
+	'severity'    => 'warning',
+	'stage'       => 'font_materialization',
+	'reason_code' => 'webfont_import_unsupported_provider',
+	'source_path' => 'website/assets/style.css',
+	'message'     => 'A web font source could not be materialized (webfont_import_unsupported_provider).',
+);
 // An image the Media Library refused, as the receipt records it.
 $media_row = array(
 	'code'        => 'media_library_asset_unavailable',
@@ -410,6 +419,7 @@ $expected = array(
 	'static_site_importer_archive_entry_skipped'     => array( 'omitted_unit', 'file', 'static-site-importer', 'website/assets/clip.mp4' ),
 	'static_site_importer_url_route_omitted'         => array( 'omitted_unit', 'route', 'static-site-importer', 'https://example.com/gone/' ),
 	'font_face_unavailable'                          => array( 'omitted_unit', 'asset', 'static-site-importer', 'https://fonts.example.test/inter.woff2' ),
+	'font_producer_source_unavailable'               => array( 'omitted_unit', 'asset', 'static-site-importer', 'website/assets/style.css' ),
 	'media_library_asset_unavailable'                => array( 'degraded_unit', 'asset', 'static-site-importer', 'website/images/banner.webp' ),
 	'provider_purchase_action_omitted'               => array( 'omitted_unit', 'control', 'static-site-importer', 'website/product/lamp.html' ),
 	'overlapping_provider_binding'                   => array( 'omitted_unit', 'control', 'static-site-importer', 'website/product/lamp.html' ),
@@ -422,7 +432,7 @@ $registry = Static_Site_Importer_Diagnostic_Loss_Classes::reported_loss_codes();
 $assert( array_keys( $expected ) == array_keys( $registry ), 'registry-covers-ledger-codes', implode( ',', array_diff( array_keys( $expected ), array_keys( $registry ) ) ) ); // phpcs:ignore Universal.Operators.StrictComparisons.LooseEqual -- Order-insensitive key set comparison.
 
 // Classification by code beats the contract lane and the heuristic.
-foreach ( array_merge( $plan_rows, array( $intake_row ), $more_intake_rows, array( $font_row, $media_row ), array_map( array( Static_Site_Importer_Diagnostic_Loss_Classes::class, 'reown_compiler_file_drop' ), $compiler_drop_rows ) ) as $row ) {
+foreach ( array_merge( $plan_rows, array( $intake_row ), $more_intake_rows, array( $font_row, $font_source_row, $media_row ), array_map( array( Static_Site_Importer_Diagnostic_Loss_Classes::class, 'reown_compiler_file_drop' ), $compiler_drop_rows ) ) as $row ) {
 	$provenance = Static_Site_Importer_Diagnostic_Loss_Classes::classify_with_provenance( $row );
 	$assert(
 		$expected[ $row['code'] ][0] === $provenance['class'] && Static_Site_Importer_Diagnostic_Loss_Classes::SOURCE_CODE === $provenance['source'],
@@ -467,7 +477,7 @@ $receipt = array(
 		'files'                => array(),
 		'font_materialization' => array(
 			'files'       => array(),
-			'diagnostics' => array( $font_row ),
+			'diagnostics' => array( $font_row, $font_source_row ),
 		),
 		'media_library_findings' => array( $media_row ),
 		// A completed provider binding reports the source control its native
@@ -619,13 +629,13 @@ foreach ( $expected as $code => list( $loss_class, $unit, $owning_layer, $locati
 $assert( array( 'bytes' => 70000, 'limit_bytes' => 65536 ) === ( $compact['runtime_entity_dropped']['metrics'] ?? null ), 'compact-row-keeps-metrics' );
 $assert( '/manifest.json' === ( $compact['wordpress_site_plan_omitted_link_declaration']['value'] ?? '' ), 'compact-row-keeps-value' );
 $assert( 1 === ( $summary['omitted_page_count'] ?? null ), 'compact-omitted-page-count' );
-$assert( 1 === ( $summary['affected_page_count'] ?? null ) && 36 === ( $summary['unattributed_loss_count'] ?? null ), 'composed-report-counts-omitted-page-and-unattributed-losses' );
-$assert( 38 === ( $summary['loss_count'] ?? null ), 'compact-loss-count', wp_json_encode_fallback( $summary['loss_counts'] ?? null ) );
+$assert( 1 === ( $summary['affected_page_count'] ?? null ) && 37 === ( $summary['unattributed_loss_count'] ?? null ), 'composed-report-counts-omitted-page-and-unattributed-losses' );
+$assert( 39 === ( $summary['loss_count'] ?? null ), 'compact-loss-count', wp_json_encode_fallback( $summary['loss_counts'] ?? null ) );
 $assert(
 	array(
 		'page_compile_omitted'         => 1,
 		'degraded_unit'                => 15,
-		'omitted_unit'                 => 22,
+		'omitted_unit'                 => 23,
 		'unsupported_loss'             => 0,
 		'importer_materialization_bug' => 0,
 	) === ( $summary['loss_counts'] ?? null ),

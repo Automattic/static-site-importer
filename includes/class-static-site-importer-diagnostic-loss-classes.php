@@ -260,6 +260,12 @@ class Static_Site_Importer_Diagnostic_Loss_Classes {
 			'unit'         => 'asset',
 			'owning_layer' => self::OWNING_LAYER_STATIC_SITE_IMPORTER,
 		),
+		// The font producer could not declare a face for this source.
+		'font_producer_source_unavailable'                => array(
+			'loss_class'   => self::OMITTED_UNIT,
+			'unit'         => 'asset',
+			'owning_layer' => self::OWNING_LAYER_STATIC_SITE_IMPORTER,
+		),
 		// An image the Media Library would not hold is served from its theme
 		// destination instead.
 		'media_library_asset_unavailable'                 => array(
