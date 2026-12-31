@@ -3,7 +3,7 @@
 // up, releases it, and hands back WP Codebox's own result.
 //
 //   node press-controls.mjs <wp-codebox> <original folder> <result.json> recipe-run …
-import { spawn, spawnSync } from 'node:child_process';
+import { spawn } from 'node:child_process';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -33,7 +33,12 @@ const { stdout } = await run([...args, '--preview-lease', '--preview-hold-second
 const lease = json(stdout);
 const url = lease?.preview?.localUrl ?? lease?.preview?.url;
 if (lease?.status === 'available' && url) {
-  spawnSync(process.execPath, [path.join(here, '../../import-loop/upload.mjs'), 'serve', folder, process.execPath, path.join(here, '../score-controls.mjs'), '--source', '{origin}', '--import', url, '--out', out], { stdio: ['ignore', 'inherit', 'inherit'], timeout: (HOLD_SECONDS - 60) * 1000 });
+  // Not spawnSync: it would stop the heartbeat, and a page with many buttons takes minutes.
+  await new Promise((resolve) => {
+    const press = spawn(process.execPath, [path.join(here, '../../import-loop/upload.mjs'), 'serve', folder, process.execPath, path.join(here, '../score-controls.mjs'), '--source', '{origin}', '--import', url, '--out', out], { stdio: ['ignore', 'inherit', 'inherit'] });
+    const late = setTimeout(() => press.kill(), (HOLD_SECONDS - 60) * 1000);
+    press.on('close', () => { clearTimeout(late); resolve(); });
+  });
 }
 if (lease?.leaseFile) {
   if (lease.status === 'available') await run(['preview-lease', 'release', '--lease-file', lease.leaseFile, '--json']);
