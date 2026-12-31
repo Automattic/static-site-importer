@@ -168,7 +168,8 @@ jobs:
           path: parts
           merge-multiple: false
       - run: |
-          cat parts/*/*.jsonl > scores.jsonl
+          # A single artifact is unpacked into the folder itself.
+          find parts -name '*.jsonl' -exec cat {} + > scores.jsonl
           node lab/fixture-matrix/score-sites.mjs --table scores.jsonl >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v7
         with:
