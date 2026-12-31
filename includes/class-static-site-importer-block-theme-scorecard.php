@@ -1554,7 +1554,8 @@ final class Static_Site_Importer_Block_Theme_Scorecard {
 
 	/** The registered type of a block, or null when nothing registers it. */
 	private static function block_type( string $name ): ?WP_Block_Type {
-		return class_exists( 'WP_Block_Type_Registry' ) ? WP_Block_Type_Registry::get_instance()->get_registered( $name ) : null;
+		$type = class_exists( 'WP_Block_Type_Registry' ) ? WP_Block_Type_Registry::get_instance()->get_registered( $name ) : null;
+		return $type instanceof WP_Block_Type ? $type : null;
 	}
 
 	/**
