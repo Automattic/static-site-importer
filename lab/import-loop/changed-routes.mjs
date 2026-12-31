@@ -4,6 +4,7 @@ import { createHash } from 'node:crypto';
 import { parse } from 'parse5';
 import { scoredParity } from './lib.mjs';
 import { holdsRoute } from './progress.mjs';
+import { inheritSolved } from './solved.mjs';
 export const SERVED_DIGESTS_SCHEMA = 'import-loop/served-digests/v3';
 const sha = (text) => createHash('sha256').update(text).digest('hex');
 
@@ -221,5 +222,7 @@ export function inheritRoutes(base, result, routes, measuredCell, measuredVisual
   const drifted = new Set(list.filter((f) => f.check === 'capture_reference_drift').flatMap((f) => f.occurrences.map((o) => `${o.route}@${o.width}`)));
   const coverage = (result.coverage || []).filter(({ check }) => check !== 'visual_parity');
   if (visual.length && visual.every((cell) => cell.verified && !drifted.has(`${cell.route}@${cell.width}`))) coverage.push({ check: 'visual_parity', status: 'measured' });
-  return { ...result, routes, findings: list, visual, coverage, verdict: list.some((f) => f.severity === 'blocker') ? 'findings' : 'accepted' };
+  const merged = { ...result, routes, findings: list, visual, coverage, verdict: list.some((f) => f.severity === 'blocker') ? 'findings' : 'accepted' };
+  // `solved` measurements are read per route, whatever widths the scope names.
+  return result.solved ? { ...merged, solved: inheritSolved(base, result, merged, routes, (route, check) => Boolean(measuredCell(route, route, null, { check }))) } : merged;
 }
