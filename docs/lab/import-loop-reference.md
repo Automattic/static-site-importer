@@ -448,7 +448,8 @@ The destination's issue record decides what triage does to the issue itself:
 A signature names a kind of finding, not one bug, so only the loop's own
 closed record is reopened: an issue whose body has the `LOOP_DISCLOSURE` line
 or a reroute-scope marker (`ownIssue` in `lib.mjs`). Measured first-divergence
-findings additionally require [shared failure evidence](#shared-import-checks).
+findings and findings whose subject is just their check and whose evidence lists
+failures additionally require [shared failure evidence](#shared-import-checks).
 
 The measured base is `bases[repo]`: the commit of the importer release the
 pass imported through, the commit of the capture client release it captured
@@ -1980,17 +1981,20 @@ and copy diverge (the region's tag, or `text_position` / `page_height`).
 Evidence keeps every failure (`count`, `failures`), the `first_divergence`
 (`y`, `subject`, `failure`) and each class's failures under `regions`.
 
-For measured first-divergence findings, the signature alone does not identify
-an issue. Triage matches only loop-filed issues for the same site and signature
+For measured first-divergence findings and check-only subjects with a failure
+list (such as `editor_block_controls`), the signature alone does not identify
+an issue. Triage matches loop-filed issues for the same site and signature
 that share a failure on the same source route and width. It prefers an open
-record, then the most shared failures, then the newest issue. Reuse keeps the
-issue's Cook history and replaces its recorded failures with the current set,
-so a finding can shrink or move over successive passes. The issue body stores
-only truncated keyed digests, not the routes, widths, or failure strings in
-that set. Older single-digest markers still require an exact match and are not
-rewritten. Triage closes matching open duplicates with a link to the surviving
-issue, except when a duplicate has an open pull request or an open reroute.
-Hand-written issues are never selected or closed by this matching rule.
+record, then the most shared failures, then the newest issue. Editor controls
+match by block type, class stems without generated numeric suffixes, and missing
+styles. Nonmatching issues are related only and lend no Cook history. If none
+matches, triage files a record with the finding's owner. Reuse keeps the Cook
+history and refreshes the recorded failures. A named reroute still tracks its
+target. The marker stores only truncated keyed digests, not routes, widths, or
+failure strings. Older single-digest markers still require an exact match and
+are not rewritten. Triage closes matching open duplicates unless they have an
+open pull request or reroute. Findings without a failure list keep signature
+matching.
 
 After compare, the installed client checks the exported page against the
 frozen reference at `stage: 'capture'`, only for route × width cells with
