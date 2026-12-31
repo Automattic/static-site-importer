@@ -420,7 +420,7 @@
     { "path": "tests/smoke-import-source-of-truth-manifest.php", "environment": "wordpress-runtime", "known_failure": "#4623" },
     { "path": "tests/smoke-rest-import-normalization.php", "environment": "wordpress-runtime" },
     { "path": "tests/smoke-rest-url-import-private-ip.php", "environment": "wordpress-runtime" },
-    { "path": "tests/smoke-existing-theme-global-styles.php", "environment": "wordpress-runtime", "known_failure": "#4623" },
+    { "path": "tests/smoke-existing-theme-global-styles.php", "environment": "wordpress-runtime" },
     { "path": "tests/smoke-existing-theme-runtime.php", "environment": "wordpress-runtime" },
     { "path": "tests/smoke-static-interactive-artifact.php", "environment": "wordpress-runtime", "known_failure": "#4623" },
     { "path": "tests/smoke-rewrite-base-page-collision.php", "environment": "wordpress-runtime" },
