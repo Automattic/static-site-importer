@@ -292,7 +292,7 @@ foreach ( array(
 
 		$GLOBALS['ssi_document_posts'] = $identified( $posts + array( $new => $post( 'product' ), $cart => $post( 'page' ) ) );
 		$identity                      = $GLOBALS['ssi_document_posts'][ $first ]['_blocks_engine_reconciliation_identity'];
-		$GLOBALS['ssi_store_option']   = 'recorded at import' === $import ? array( get_template() => array( 'identity' => $identity, 'route' => '/shop/widget' ) ) : array();
+		$GLOBALS['ssi_store_option']   = 'recorded at import' === $import ? array( get_template() => array( 'id' => $first, 'identity' => $identity, 'route' => '/shop/widget' ) ) : array();
 		foreach ( $steps as $step ) {
 			$step( $first );
 		}
@@ -301,7 +301,19 @@ foreach ( array(
 			$assert( $identity === $served_identity( $queried, 'cart' === $view ), $label . ' keeps the design' );
 			$assert( '/shop/widget' === apply_filters( 'blocks_engine_served_route', null, apply_filters( 'blocks_engine_document_id', $queried ) ), $label . ' keeps the current menu section' );
 		}
-		$assert( '' === get_post_meta( $new, '_static_site_importer_source_route', true ), $case . ': other post data is untouched' );
+		$assert( '' === get_post_meta( $new, '_blocks_engine_reconciliation_identity', true ), "captured product $case ($import): the added product is not taken for a captured document" );
+		// The theme marks a link current when its address is the document's; a deleted post has none.
+		$linked = null;
+		$ask    = static function ( string $content ) use ( &$linked, $new ): string {
+			$GLOBALS['ssi_queried_id'] = $new;
+			$linked                    = apply_filters( 'blocks_engine_document_id', $new );
+			return $content;
+		};
+		add_filter( 'render_block_core/navigation-link', $ask );
+		apply_filters( 'render_block_core/navigation-link', '' );
+		remove_filter( 'render_block_core/navigation-link', $ask );
+		$assert( isset( $GLOBALS['ssi_document_posts'][ $first ] ) ? $first === $linked : 0 === $linked, "captured product $case ($import): menu links never compare with a missing post" );
+		$assert( '/shop/widget' === apply_filters( 'blocks_engine_served_route', null, $linked ), "captured product $case ($import): menu links keep the current section" );
 	}
 }
 // The design may come from a page that a product's route names.

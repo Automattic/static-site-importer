@@ -530,6 +530,9 @@ function add_action( string $hook, $callback, int $priority = 10 ): void {
 }
 function add_filter( string $hook, $callback, int $priority = 10, int $accepted_args = 1 ): void {
 	$GLOBALS['ssi_plan_filters'][ $hook ][ $priority ][] = array( 'callback' => $callback, 'accepted_args' => $accepted_args ); }
+function doing_filter( string $hook ): bool {
+	unset( $hook );
+	return false; }
 function remove_filter( string $hook, $callback, int $priority = 10 ): bool {
 	$registered = $GLOBALS['ssi_plan_filters'][ $hook ][ $priority ] ?? array();
 	foreach ( $registered as $index => $entry ) {

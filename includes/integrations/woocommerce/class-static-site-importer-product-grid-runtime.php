@@ -44,7 +44,7 @@ final class Static_Site_Importer_Product_Grid_Runtime {
 	/** Persistent source badge templates for AJAX requests. */
 	public const CART_BADGES_OPTION = 'static_site_importer_cart_badges';
 
-	/** The imported document that styles store views, per theme: its reconciliation identity and public route. */
+	/** The imported document that styles store views, per theme: its post ID, reconciliation identity and public route. */
 	public const STORE_DOCUMENTS_OPTION = 'static_site_importer_store_documents';
 
 	/** Product meta holding the captured label of a product published without a price (written by the product seeder). */
@@ -72,11 +72,11 @@ final class Static_Site_Importer_Product_Grid_Runtime {
 	private const PICTURE_ATTRIBUTES = array( 'id', 'sizeSlug', 'width', 'height', 'aspectRatio', 'scale' );
 
 	/**
-	 * Store views served with the recorded document, by post ID.
+	 * The recorded store document, once its post is deleted and this request still serves it.
 	 *
-	 * @var array<int,array{identity:string,route:string}>
+	 * @var array{id:int,identity:string,route:string}|null
 	 */
-	private static array $styled_views = array();
+	private static ?array $deleted_document = null;
 
 	/** Register the shared runtime hooks once. */
 	public static function register(): void {
@@ -231,13 +231,13 @@ final class Static_Site_Importer_Product_Grid_Runtime {
 		return $fragments;
 	}
 
-	/** Supply source identity for store views with a recorded document, and for imported products without an existing route. */
+	/** Supply source identity only for imported products without an existing route. */
 	public static function served_route( mixed $route, mixed $document ): mixed {
-		$styled = is_int( $document ) && '/' !== $route ? self::$styled_views[ $document ] ?? null : null;
-		if ( null === $styled && ( null !== $route || ! is_int( $document ) || $document <= 0 || 'product' !== get_post_type( $document ) ) ) {
+		$deleted = null !== self::$deleted_document && in_array( $document, array( 0, self::$deleted_document['id'] ), true );
+		if ( null !== $route || ( ! $deleted && ( ! is_int( $document ) || $document <= 0 || 'product' !== get_post_type( $document ) ) ) ) {
 			return $route;
 		}
-		$source = $styled['route'] ?? get_post_meta( $document, '_static_site_importer_source_route', true );
+		$source = $deleted ? self::$deleted_document['route'] : get_post_meta( $document, '_static_site_importer_source_route', true );
 		if ( ! is_string( $source ) || '' === trim( $source, '/' ) || preg_match( '/%(?![a-f0-9]{2})/i', $source ) ) {
 			return $route;
 		}
@@ -530,9 +530,8 @@ final class Static_Site_Importer_Product_Grid_Runtime {
 	 * root classes, stylesheets and scripts. The theme scopes the source
 	 * design, chrome included, to captured documents; store views share the
 	 * product design. A product uses the imported page its source route names.
-	 * Any other view uses the store document, which does not depend on the
-	 * captured product still being there: the view keeps its own ID and answers
-	 * with that document's identity, by which the theme picks its styles.
+	 * Any other view uses the store document the import recorded, whether or
+	 * not the owner has since unpublished or deleted its product.
 	 *
 	 * @param mixed $id Default document ID.
 	 */
@@ -548,28 +547,35 @@ final class Static_Site_Importer_Product_Grid_Runtime {
 		// The theme asks once per document-scoped hook; resolve each view once per request.
 		static $resolved = array();
 		if ( ! isset( $resolved[ $id ] ) ) {
-			$page            = $is_product ? self::source_page_id( array( $id ) ) : 0;
-			$resolved[ $id ] = 0 === $page ? $id : $page;
-			$document        = 0 === $page ? self::recorded_store_document() ?? self::describe_document( self::first_store_document_id() ) : null;
-			if ( null !== $document ) {
-				if ( array() === self::$styled_views ) {
-					add_filter( 'get_post_metadata', array( self::class, 'styled_view_identity' ), 10, 3 );
+			$document = $is_product ? self::source_page_id( array( $id ) ) : 0;
+			if ( 0 === $document ) {
+				$record   = self::recorded_store_document();
+				$document = $record['id'] ?? self::first_store_document_id();
+				if ( null !== $record && get_post_meta( $document, '_blocks_engine_reconciliation_identity', true ) !== $record['identity'] ) {
+					self::$deleted_document = $record;
+					add_filter( 'get_post_metadata', array( self::class, 'deleted_document_identity' ), 10, 3 );
 				}
-				self::$styled_views[ $id ] = $document;
 			}
+			$resolved[ $id ] = 0 === $document ? $id : $document;
+		}
+		// A menu link compares its address with the document's. A deleted post has
+		// no address, which reads as the homepage's; no document matches no link.
+		if ( null !== self::$deleted_document && self::$deleted_document['id'] === $resolved[ $id ] && ( doing_filter( 'render_block_core/navigation-link' ) || doing_filter( 'render_block_core/navigation-submenu' ) ) ) {
+			return 0;
 		}
 		return $resolved[ $id ];
 	}
 
 	/**
-	 * Answer with the store document's identity for the view it styles.
+	 * Answer for the deleted store document with its identity, by which the
+	 * theme picks the document's styles.
 	 *
-	 * @param mixed $value  Value another filter supplies, or null.
-	 * @param mixed $id     Post ID.
-	 * @param mixed $key    Metadata key.
+	 * @param mixed $value Value another filter supplies, or null.
+	 * @param mixed $id    Post ID.
+	 * @param mixed $key   Metadata key.
 	 */
-	public static function styled_view_identity( mixed $value, mixed $id, mixed $key ): mixed {
-		return '_blocks_engine_reconciliation_identity' === $key && isset( self::$styled_views[ (int) $id ] ) ? array( self::$styled_views[ (int) $id ]['identity'] ) : $value;
+	public static function deleted_document_identity( mixed $value, mixed $id, mixed $key ): mixed {
+		return '_blocks_engine_reconciliation_identity' === $key && null !== self::$deleted_document && self::$deleted_document['id'] === (int) $id ? array( self::$deleted_document['identity'] ) : $value;
 	}
 
 	/**
@@ -587,16 +593,16 @@ final class Static_Site_Importer_Product_Grid_Runtime {
 		}
 	}
 
-	/** @return array{identity:string,route:string}|null The active theme's recorded store document. */
+	/** @return array{id:int,identity:string,route:string}|null The active theme's recorded store document. */
 	private static function recorded_store_document(): ?array {
 		$document = ( (array) get_option( self::STORE_DOCUMENTS_OPTION, array() ) )[ get_template() ] ?? null;
-		return is_array( $document ) && is_string( $document['identity'] ?? null ) && is_string( $document['route'] ?? null ) ? $document : null;
+		return is_array( $document ) && is_int( $document['id'] ?? null ) && is_string( $document['identity'] ?? null ) && is_string( $document['route'] ?? null ) ? $document : null;
 	}
 
 	/**
-	 * What styling a store view needs of an imported document's post.
+	 * What styling a store view needs of an imported document, with or without its post.
 	 *
-	 * @return array{identity:string,route:string}|null
+	 * @return array{id:int,identity:string,route:string}|null
 	 */
 	public static function describe_document( int $id ): ?array {
 		$identity = $id > 0 ? (string) get_post_meta( $id, '_blocks_engine_reconciliation_identity', true ) : '';
@@ -605,6 +611,7 @@ final class Static_Site_Importer_Product_Grid_Runtime {
 		}
 		$route = 'page' === get_post_type( $id ) ? get_page_uri( $id ) : get_post_meta( $id, '_static_site_importer_source_route', true );
 		return array(
+			'id'       => $id,
 			'identity' => $identity,
 			'route'    => '/' . trim( (string) $route, '/' ),
 		);

@@ -533,7 +533,7 @@ Static_Site_Importer_Product_Grid_Runtime::register();
 // WooCommerce's gallery block does this when it renders.
 add_filter( 'woocommerce_single_product_zoom_enabled', '__return_true' );
 // The setting outlives the imported products themselves.
-$store_record = array( 'static_site_importer_store_documents' => array( 'imported-theme' => array( 'identity' => str_repeat( 'a', 64 ), 'route' => '/products/alpha' ) ) );
+$store_record = array( 'static_site_importer_store_documents' => array( 'imported-theme' => array( 'id' => 11, 'identity' => str_repeat( 'a', 64 ), 'route' => '/products/alpha' ) ) );
 foreach ( array( array( array( 7 ), array(), false ), array( array(), $store_record, false ), array( array(), array(), true ) ) as list( $imported, $options, $zoom ) ) {
 	$GLOBALS['ssi_test_imported_products'] = $imported;
 	$GLOBALS['ssi_test_options']           = $options;
