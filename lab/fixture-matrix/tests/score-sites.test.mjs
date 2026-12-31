@@ -1,0 +1,26 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { compareScores, scoreRow } from '../score-sites.mjs';
+
+const summary = (...gate_failure_reasons) => ({ gate_failure_reasons, passed_fixture_count: gate_failure_reasons.length ? 0 : 1, not_run_fixture_count: 0 });
+const visual = { category: 'visual_mismatch', reason: 'Aligned visual parity mismatch: 250/1000 pixels (25.00%) exceed the 0.00% threshold.' };
+
+test('a run that broke has no score, and an exact match scores zero', () => {
+  assert.equal(scoreRow('a', 390, summary(visual)).mismatch, 0.25);
+  assert.deepEqual([scoreRow('a', 390, summary())].map(({ status, mismatch }) => [status, mismatch]), [['passed', 0]]);
+  for (const broken of [undefined, summary({ category: 'runtime_execution_failed', reason: 'exit 1' })]) {
+    const row = scoreRow('a', 390, broken);
+    assert.deepEqual([row.status, row.mismatch], ['error', null]);
+  }
+});
+
+test('two versions are compared per site and width', () => {
+  const row = (site, mismatch, status = 'failed', invalid_blocks = 0) => ({ site, width: 390, status, mismatch, invalid_blocks });
+  const { compared, worse, better } = compareScores(
+    [row('same', 0.2), row('worse', 0.1), row('better', 0.3), row('breaks', 0.1), row('invalid', 0.1), row('gone', 0.1)],
+    [row('same', 0.2005), row('worse', 0.2), row('better', 0), row('breaks', null, 'error'), row('invalid', 0.1, 'failed', 2), row('new', 0.9)],
+  );
+  assert.equal(compared, 5);
+  assert.deepEqual(worse.map((line) => line.split('@')[0]), ['worse', 'breaks', 'invalid']);
+  assert.deepEqual(better, ['better@390: 30.00% -> 0.00%']);
+});

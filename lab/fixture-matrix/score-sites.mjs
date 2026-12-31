@@ -1,0 +1,98 @@
+// Scores a folder of sites, one import per site and width, and keeps one row
+// for each in <out>/<importer>+<engine>.jsonl. A run that stops continues with
+// the missing rows. `--compare <old.jsonl> <new.jsonl>` lists what changed.
+import { execFileSync, spawnSync } from 'node:child_process';
+import { appendFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const matrix = path.join(path.dirname(fileURLToPath(import.meta.url)), 'run-fixture-matrix.mjs');
+
+/** One row from the operator summary the matrix prints for a single site. */
+export function scoreRow(site, width, summary, editor = {}) {
+  const reasons = summary?.gate_failure_reasons ?? [];
+  const visual = reasons.find((reason) => reason.category === 'visual_mismatch');
+  const pixels = visual?.reason.match(/(\d+)\/(\d+) pixels/);
+  const ran = Boolean(summary) && !reasons.some((reason) => reason.category === 'runtime_execution_failed') && !summary.not_run_fixture_count;
+  return {
+    site,
+    width,
+    status: !ran ? 'error' : summary.passed_fixture_count ? 'passed' : 'failed',
+    // An exact match reports no visual reason; a run that broke has no score.
+    mismatch: !ran ? null : pixels ? Number(pixels[1]) / Number(pixels[2]) : visual ? null : 0,
+    invalid_blocks: editor.editor_invalid_count ?? null,
+    native_rate: editor.native_conversion_rate ?? null,
+    reasons: reasons.map((reason) => `${reason.category}: ${reason.reason}`.slice(0, 300)),
+  };
+}
+
+/** What got worse and better between two score files, ignoring drawing noise. */
+export function compareScores(before, after, tolerance = 0.001) {
+  const key = (row) => `${row.site}@${row.width}`;
+  const old = new Map(before.map((row) => [key(row), row]));
+  const worse = [], better = [];
+  let compared = 0;
+  for (const row of after) {
+    const was = old.get(key(row));
+    if (!was) continue;
+    compared++;
+    const change = `${key(row)}: ${describe(was)} -> ${describe(row)}`;
+    if (rank(row) > rank(was)) worse.push(change);
+    else if (rank(row) < rank(was)) better.push(change);
+    else if ((row.invalid_blocks ?? 0) !== (was.invalid_blocks ?? 0)) (row.invalid_blocks > (was.invalid_blocks ?? 0) ? worse : better).push(change);
+    else if (row.mismatch !== null && was.mismatch !== null && Math.abs(row.mismatch - was.mismatch) > tolerance) (row.mismatch > was.mismatch ? worse : better).push(change);
+  }
+  return { compared, worse, better };
+}
+
+const rank = (row) => (row.status === 'error' ? 1 : 0);
+const describe = (row) => row.status === 'error' ? 'did not run' : `${((row.mismatch ?? 0) * 100).toFixed(2)}%${row.invalid_blocks ? `, ${row.invalid_blocks} invalid blocks` : ''}`;
+export const readScores = (file) => readFileSync(file, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line));
+
+function lastJson(text) {
+  const start = text.lastIndexOf('\n{\n');
+  try { return JSON.parse(text.slice(start, text.lastIndexOf('}') + 1)); } catch { return undefined; }
+}
+
+function main(argv) {
+  if (argv[0] === '--compare') {
+    console.log(JSON.stringify(compareScores(readScores(argv[1]), readScores(argv[2])), null, 2));
+    return;
+  }
+  const options = { widths: '390,1280', hours: '8' };
+  for (let i = 0; i < argv.length; i += 2) options[argv[i].replace(/^--/, '')] = argv[i + 1];
+  for (const name of ['sites', 'importer', 'engine', 'wp-codebox-bin', 'out']) if (!options[name]) throw new Error(`--${name} is required`);
+  const head = (dir) => execFileSync('git', ['-C', dir, 'rev-parse', '--short=12', 'HEAD'], { encoding: 'utf8' }).trim();
+  const versions = { importer: head(options.importer), engine: head(options.engine) };
+  mkdirSync(options.out, { recursive: true });
+  const file = path.join(options.out, `${versions.importer}+${versions.engine}.jsonl`);
+  const done = new Set(existsSync(file) ? readScores(file).filter((row) => row.status !== 'error').map((row) => `${row.site}@${row.width}`) : []);
+  const deadline = Date.now() + Number(options.hours) * 3_600_000;
+  const busy = () => options['pause-while'] && spawnSync('pgrep', ['-f', options['pause-while']]).status === 0;
+  const sites = readdirSync(options.sites, { withFileTypes: true }).filter((entry) => entry.isDirectory() && existsSync(path.join(options.sites, entry.name, 'index.html'))).map((entry) => entry.name).sort();
+  console.log(`scores: ${file}`);
+  for (const site of sites) {
+    for (const width of options.widths.split(',').map(Number)) {
+      if (done.has(`${site}@${width}`)) continue;
+      while (busy() && Date.now() < deadline) spawnSync('sleep', ['60']);
+      if (Date.now() >= deadline) { console.log('out of time; the next run continues here'); return; }
+      const work = mkdtempSync(path.join(tmpdir(), 'ssi-score-'));
+      try {
+        // The matrix only takes real directories, so the site is copied.
+        cpSync(path.join(options.sites, site), path.join(work, 'sites', site), { recursive: true });
+        const output = path.join(work, 'workload.json');
+        const run = spawnSync(process.execPath, [matrix, '--local', '--static-site-importer', options.importer, '--blocks-engine', options.engine, '--fixture-root', path.join(work, 'sites'), '--wp-codebox-bin', options['wp-codebox-bin'], '--batch-size', '1', '--concurrency', '1', '--visual-parity-viewport-width', String(width), '--allow-stale-override', '--output', output, '--run-id', `score-${site}-${width}-${Date.now()}`], { encoding: 'utf8', maxBuffer: Infinity, timeout: 1_200_000 });
+        const result = existsSync(output) ? JSON.parse(readFileSync(output, 'utf8')).data?.result?.payload?.scenarios?.[0]?.metadata?.result_summary : undefined;
+        const row = { ...scoreRow(site, width, lastJson(run.stdout), result?.editor_quality), ...versions, at: new Date().toISOString() };
+        if (row.status === 'error' && !row.reasons.length) row.reasons = [run.stderr.trim().split('\n').slice(-3).join(' ').slice(0, 300)];
+        appendFileSync(file, `${JSON.stringify(row)}\n`);
+        console.log(`${site}@${width} ${describe(row)}`);
+      } finally {
+        rmSync(work, { recursive: true, force: true });
+      }
+    }
+  }
+}
+
+if (process.argv[1] === fileURLToPath(import.meta.url)) main(process.argv.slice(2));
