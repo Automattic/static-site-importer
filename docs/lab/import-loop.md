@@ -106,6 +106,33 @@ Performance is measured the same way, by `lab/import-loop/performance.mjs`, with
 - `source_fixed_viewport` covers a source that declares a fixed-width viewport (`width=1100`), which a phone lays out at that width and scales down. The import keeps core's `width=device-width` viewport and its receipt names the loss (`viewport_metadata_not_core_default`). On those routes, phone cells narrower than the declared width are compared with the source's viewport applied to the import, so `visual_parity` still reports every other difference. The advisory records `served_layout_width` and `served_scroll_width`, measured with the viewport visitors really get: a scroll width above the layout width means the page scrolls sideways on a phone. A page whose loss the receipt does not name, or that does not serve core's viewport, is compared as served.
 - `stage`, `check`, `owner_repo`, `subject`, `evidence` and `occurrences[]` (route, width and evidence for each cell where it was seen). Route-bearing cells include `source_route`, the capture route, even when `route` is a different WordPress permalink. Triage uses `source_route` to find capture documents (falling back to `route` for older results). If a document is missing, triage marks that finding untracked with an unresolved-route reason and continues.
 
+### Accepted and solved
+
+`findings.json` answers two questions.
+
+- **Accepted** (`verdict: "accepted"`): no finding is a blocker. This decides whether a fix may land. An accepted site can still have advisories, small visual differences and faults no check looks for.
+- **Solved** (`solved.pass: true`): the import is an exact, cleanly editable copy of the source, and no fault is known.
+
+`solved` lists what stands between the two:
+
+- `remaining`: every known fault, with one entry per place it was seen. Every finding counts, advisories included.
+- `unmeasured`: what was not measured, or could not be. This includes failed checks and controls a check skipped. `solved` passes only when both this list and `remaining` are empty.
+- `owner_setup`: work only the site's owner can do, such as connecting a payment provider or setting up shipping. It does not count.
+
+An entry is `{ check, route, width, subject, evidence }`. `route` and `width` are null when the entry is not about one page or width.
+
+Only `evaluate.mjs` takes the measurements that count for `solved` alone, and only when no finding is a blocker, because `solved` cannot pass before that. `--measure-solved always` takes them anyway. Acceptance and tools gates never do. A measurement that was not taken is listed in `unmeasured` with the reason.
+
+The live source is asked only about what differs from the capture, one page at a time (`lab/import-loop/live-source.mjs`). After a 429 from any host, or a 503 from the source itself, it is left alone for the rest of the evaluation, and what it could not settle is unmeasured (`live_source_refused`). What the capture and the import both lost is therefore not found.
+
+Some measurements count for `solved` only. They never appear in `findings`, so they change neither the verdict nor a comparison between imports. `SOLVED_CHECKS` in `lab/import-loop/solved.mjs` names them. `exact_visual`, `open_state_visual` and `editor_visual` come from [`exact-match.mjs`](#exact-match-exact-matchmjs).
+
+`content_stored_per_device` (`lab/import-loop/per-device-content.mjs`) finds text and images a page stores more than once where each device shows only one of the copies. Someone who edits the copy they see leaves the others as they were. It reads the post, its template and the template's parts, and opens the page as a phone (390 px), a tablet (768 px) and a desktop (1440 px). Each duplicated region is one entry, with every copy's block path, the widths that show it and a sample of its text. Repetition shown together at one width is not reported. A copy that shows at no width, such as one in a closed menu, is not reported either.
+
+When only changed routes are evaluated, the other routes keep their `solved` entries from the earlier evaluation. A check of the whole site that was not run again is listed as unmeasured.
+
+The `solved_candidate` status of a [test fixture](fixture-matrix.md#solved-fixture-corpus-and-promotion) is a separate result: a fixture has no source site to compare with. The `solved` field in the loop's own pass records (`score.mjs`) is older and only means that a pass has no blockers, which is what `accepted` says here.
+
 ## 4. Find the owning repository
 
 `owner_repo` names the repository that must change. `lab/import-loop/repos.json` maps it to GitHub, branch and stage:
@@ -2146,6 +2173,54 @@ A merged fix is confirmed live by the next pass: `evaluate` compares against
 the previous pass (blockers removed, regressed, unchanged, newly measured), and triage reopens a
 closed issue the loop filed whose finding still reproduces once the measured inputs contain
 its merged fix (until then it is `awaiting_release`).
+
+### Exact match: `exact-match.mjs`
+
+The checks above accept an import that a visitor can use. `exact-match.mjs`
+measures how far it still is from a 1:1 clone, for `solved`. It changes neither
+`findings` nor `accepted`. Each function returns `{ remaining, unmeasured }`, with entries
+`{ check, route, width, subject, evidence }` and a `reason` on the unmeasured:
+
+- `exactVisual({ wpUrl, captureRoot, routes, importedRoutes, widths, liveUrl })`
+  (`exact_visual`): the served capture against the import at 390, 768 and 1440.
+  With `liveUrl`, a difference is checked on the live page before it counts.
+- `openStateVisual({ …, routeForUrl, liveUrl })` (`open_state_visual`): each
+  recorded control pressed on both sides, and the opened looks compared. With
+  `liveUrl` the live page decides what differs from the capture. It never
+  presses a submit button, or a control not known to open something.
+  A look waits until the page stops fetching, since a popup can arrive in parts.
+  A native `<select>` stands for a sort menu, and a photo that can be pressed for
+  the magnifier on it. The browser and the shop software draw what those open,
+  so only the choices, or the photo shown, are compared, not the looks.
+- `editorVisual({ …, site, wpCli, width })` (`editor_visual`): the editor canvas
+  against the imported front end at one width. It saves no content, but sets the
+  first administrator's editor preferences.
+
+`exact-look.mjs` reads words, media, fields and painted boxes with position and
+style, and compares them. Pixels are the cross-check: a difference that paints
+the same is dropped, and pixels no entry accounts for are reported. A move is
+reported where it starts.
+
+The source is loaded twice, and so is every comparison that finds something.
+What does not repeat is unmeasured. Some differences of Chromium's own drawing
+are allowed: one pixel of position, one level of a color channel, an eighth of
+the local contrast (picture scaling), and a hundredth of the area of a picture
+with the same bytes, size and fit.
+
+A capture holds no state that a script gives the page: how far a row is scrolled,
+or a control that shows only while there is more to scroll. So `exactVisual`
+loads the live page wherever the import differs from the capture. A difference
+whose place paints the same on the import and the live page is the capture's loss.
+It is listed in `captureLosses` (`capture_losses` in `findings.json`), not in
+`remaining` or `unmeasured`. The difference stays when the live page does not
+load or when the import lacks something the capture shows: a page that is still
+loading looks like that too. For the same reason an empty place counts only when
+the words the capture has there stand elsewhere, at one place on both.
+
+Limits: Chromium only; animations are compared at rest; an icon or picture that
+is hidden behind something else in an open state is not compared; a large box of
+another color hides pixel differences on top of it, but not differences in text,
+media and position.
 
 ### Open limits
 

@@ -25,5 +25,5 @@ if (args.site && fs.existsSync(path.join(args.site, 'wp-config.php'))) {
   if (args['wp-url']) await restartBrokenSite(args['wp-url'], args.site, args['wp-cli']);
 }
 // The site was started above (and stops on exit): checkImport does not serve it again.
-const { output } = await checkImport(args, { serve: false, freezeReference: true });
+const { output } = await checkImport(args, { serve: false, freezeReference: true, measureSolved: true });
 fs.writeFileSync(process.env.HOMEBOY_STEP_OUTPUT || '/dev/stdout', JSON.stringify(output));
