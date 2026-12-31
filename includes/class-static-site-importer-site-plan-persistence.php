@@ -28,6 +28,9 @@ if ( ! class_exists( 'Static_Site_Importer_Editorial_Entity_Materializer' ) ) {
 if ( ! class_exists( 'Static_Site_Importer_Template_Writer' ) ) {
 	require_once __DIR__ . '/class-static-site-importer-template-writer.php';
 }
+if ( ! class_exists( 'Static_Site_Importer_Theme_Bootstrap_Files' ) ) {
+	require_once __DIR__ . '/class-static-site-importer-theme-bootstrap-files.php';
+}
 if ( ! class_exists( 'Static_Site_Importer_Asset_Publication' ) ) {
 	require_once __DIR__ . '/class-static-site-importer-asset-publication.php';
 }
@@ -592,6 +595,10 @@ final class Static_Site_Importer_Site_Plan_Persistence {
 			$prune( $state );
 		}
 		Static_Site_Importer_Template_Writer::append_handoff_template_aliases( $state );
+		$joined = self::join_theme_bootstrap( $state );
+		if ( is_wp_error( $joined ) ) {
+			return self::failed_receipt_from_error( $state, $joined );
+		}
 		$short_write_attempt = 0;
 		// A prepared state from before this boundary existed described a
 		// generated theme, which owns its directory and may activate.
@@ -701,6 +708,10 @@ final class Static_Site_Importer_Site_Plan_Persistence {
 				return self::failed_receipt( $state, $publications->get_error_code() );
 			}
 		}
+		$split = self::split_theme_bootstrap( $state );
+		if ( is_wp_error( $split ) ) {
+			return self::failed_receipt_from_error( $state, $split );
+		}
 		// Theme PHP loads on every request, so a file that does not parse takes
 		// the whole site down. Checked last: overlays append to functions.php.
 		require_once __DIR__ . '/class-static-site-importer-inert-asset-policy.php';
@@ -712,6 +723,94 @@ final class Static_Site_Importer_Site_Plan_Persistence {
 			}
 		}
 		return null;
+	}
+
+	/**
+	 * Put the parts of an earlier run's functions.php back together, when they
+	 * are what this import composes. Each writer then finds the file it knows
+	 * and reports an unchanged one as such; split_theme_bootstrap() ends the run.
+	 *
+	 * @param array<array-key,mixed> $state Journaled materialization state.
+	 * @return true|WP_Error
+	 */
+	private static function join_theme_bootstrap( array &$state ) {
+		$path     = $state['theme_dir'] . '/functions.php';
+		$composed = $state['composed_theme_writes'][ $path ] ?? null;
+		if ( ! is_string( $composed ) || ! Static_Site_Importer_Theme_Bootstrap_Files::holds_source( $state['theme_dir'], $composed ) ) {
+			return true;
+		}
+		Static_Site_Importer_Persistence_Journal::journal_file( $state, $path );
+		$result = self::write_file(
+			$state['theme_dir'],
+			array(
+				'target_path' => 'functions.php',
+				'source_path' => 'functions.php',
+				'payload'     => array(
+					'encoding' => 'utf8',
+					'data'     => $composed,
+				),
+			),
+			null,
+			null,
+			$state['runtime_asset_tokens'] ?? array()
+		);
+		return is_wp_error( $result ) ? $result : true;
+	}
+
+	/**
+	 * Keep functions.php short once nothing appends to it anymore: its parts
+	 * move to files of their own, journaled and reported like every theme file.
+	 *
+	 * @param array<array-key,mixed> $state Journaled materialization state.
+	 * @return true|WP_Error
+	 */
+	private static function split_theme_bootstrap( array &$state ) {
+		$applied = array_search( 'functions.php', array_column( $state['applied']['files'], 'target_path' ), true );
+		// A later batch adds its own bootstrap beside the one already in the theme.
+		if ( false === $applied || ! empty( $state['args']['preserve_existing_theme_bootstrap'] ) ) {
+			return true;
+		}
+		$applied = array_keys( $state['applied']['files'] )[ $applied ];
+		$source  = file_get_contents( $state['theme_dir'] . '/functions.php' ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Reads the bootstrap this import just wrote.
+		$written = array_fill_keys( array_column( $state['applied']['files'], 'target_path' ), true );
+		$files   = Static_Site_Importer_Theme_Bootstrap_Files::split( (string) $source );
+		foreach ( $files as $target => $content ) {
+			$path = $state['theme_dir'] . '/' . $target;
+			// A file of the same name that is not this import's stays, and so does functions.php.
+			if ( 'functions.php' !== $target && ( isset( $written[ $target ] ) || ( file_exists( $path ) && empty( $state['args']['overwrite'] ) && self::file_hash( $path ) !== hash( 'sha256', $content ) ) ) ) {
+				return true;
+			}
+		}
+		// The parts come first: functions.php loads them.
+		foreach ( array_reverse( $files, true ) as $target => $content ) {
+			if ( ! self::safe_destination( $state['theme_dir'], $target ) ) {
+				return new WP_Error( 'unsafe_destination_path' );
+			}
+			Static_Site_Importer_Persistence_Journal::journal_file( $state, $state['theme_dir'] . '/' . $target );
+			$result = self::write_file(
+				$state['theme_dir'],
+				array(
+					'target_path' => $target,
+					'source_path' => 'static-site-importer/' . $target,
+					'payload'     => array(
+						'encoding' => 'utf8',
+						'data'     => $content,
+					),
+				),
+				null,
+				null,
+				$state['runtime_asset_tokens'] ?? array()
+			);
+			if ( is_wp_error( $result ) ) {
+				return $result;
+			}
+			if ( 'functions.php' === $target ) {
+				$state['applied']['files'][ $applied ] = array_intersect_key( $result, array_flip( array( 'hash', 'payload_hash' ) ) ) + $state['applied']['files'][ $applied ];
+				continue;
+			}
+			$state['applied']['files'][] = $result + array( 'producer' => 'static-site-importer' ) + array_intersect_key( $state['applied']['files'][ $applied ], array( 'publication' => true ) );
+		}
+		return true;
 	}
 
 	/** Name the materialize timing step one theme write belongs to. */

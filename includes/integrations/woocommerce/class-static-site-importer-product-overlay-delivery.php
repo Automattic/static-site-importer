@@ -19,6 +19,7 @@ final class Static_Site_Importer_Product_Overlay_Delivery {
 		$file = var_export( $target, true ); // phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_var_export -- Encode the generated path as a PHP literal.
 		return <<<PHP
 
+/* Static Site Importer product styles. */
 \$ssi_product_rendered = false;
 add_filter( 'render_block', static function ( string \$html ) use ( &\$ssi_product_rendered ): string {
 	\$ssi_product_rendered = \$ssi_product_rendered || 1 === preg_match( '/\\bssi-product-[a-f0-9]{12}\\b/', \$html );
