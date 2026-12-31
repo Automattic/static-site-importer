@@ -689,10 +689,15 @@ final class Static_Site_Importer_Prepared_Plan_Application {
 				}
 			}
 			$listed = array_filter( $listed );
-			foreach ( $listed ? array_intersect( $set['sources'], array_keys( $photos ) ) : array() as $source ) {
-				foreach ( Static_Site_Importer_Photo_Renditions::crops( $photos[ $source ]['bytes'], $listed ) as $target_path ) {
-					$photos[ $source ]['renditions'][ $target_path ] = (string) ( $resolve( $target_path )['bytes'] ?? '' );
+			foreach ( $listed ? $set['sources'] : array() as $source ) {
+				$photo = $photos[ $source ] ?? null;
+				if ( null === $photo ) {
+					continue;
 				}
+				foreach ( Static_Site_Importer_Photo_Renditions::crops( $photo['bytes'], $listed ) as $target_path ) {
+					$photo['renditions'][ $target_path ] = (string) ( $resolve( $target_path )['bytes'] ?? '' );
+				}
+				$photos[ $source ] = $photo;
 			}
 		}
 		return $photos;

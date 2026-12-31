@@ -454,11 +454,12 @@ final class Static_Site_Importer_Product_Grid_Runtime {
 		$id       = (int) $tags->get_attribute( 'data-image-id' );
 		$metadata = $id > 0 ? wp_get_attachment_metadata( $id ) : false;
 		$url      = $id > 0 ? wp_get_attachment_url( $id ) : false;
+		$folder   = is_string( $url ) ? dirname( $url ) . '/' : '';
 		$files    = array();
-		foreach ( ! empty( $metadata['sizes'] ) && is_string( $url ) ? $metadata['sizes'] : array() as $name => $size ) {
+		foreach ( ! empty( $metadata['sizes'] ) && '' !== $folder ? $metadata['sizes'] : array() as $name => $size ) {
 			// A pixel of rounding is no other shape.
 			if ( preg_match( self::CUT_PHOTO_SIZE, (string) $name ) && abs( $size['width'] / $ratio - $size['height'] ) <= 1 ) {
-				$files[ (int) $size['width'] ] = dirname( $url ) . '/' . $size['file'] . ' ' . (int) $size['width'] . 'w';
+				$files[ (int) $size['width'] ] = $folder . $size['file'] . ' ' . (int) $size['width'] . 'w';
 			}
 		}
 		if ( ! $files ) {
