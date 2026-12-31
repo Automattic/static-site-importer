@@ -230,8 +230,8 @@ final class Static_Site_Importer_Compile_Workers {
 	/**
 	 * Run bounded receipt workers concurrently; return null when process spawning is unavailable.
 	 *
-	 * Success is true, or an array with the worker memory peak, any stalled_workers
-	 * whose unpublished pages must be omitted after adopting receipts, and any
+	 * Success is true, or an array with the worker memory peak, stalled_workers
+	 * (including not_started shards left pending by the worker deadline), and
 	 * deferred_pages left for the next invocation. Bounds carry the absolute run
 	 * deadline and the entrypoint page id; the deadline applies only to shards
 	 * that do not contain the entrypoint. They may also carry yield_at, the
