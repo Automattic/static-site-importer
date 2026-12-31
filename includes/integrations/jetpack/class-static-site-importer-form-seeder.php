@@ -1280,7 +1280,7 @@ class Static_Site_Importer_Form_Seeder {
 				if ( ! empty( $state->controls[ $members[ $position ] ]['disabled'] ) ) {
 					$option['attrs']['className'] .= ' ' . Static_Site_Importer_Provider_Form_Runtime_V1::DISABLED_CLASS;
 				}
-				$option['attrs'] = self::with_native_caption_color( $state, $members[ $position ], $state->form['controls'][ $members[ $position ] ] ?? array(), $option['attrs'] );
+				$option['attrs'] = self::with_picture_text_color( $state, $members[ $position ], self::with_native_caption_color( $state, $members[ $position ], $state->form['controls'][ $members[ $position ] ] ?? array(), $option['attrs'] ) );
 			}
 			unset( $option );
 			$fieldset                     = self::radio_group_fieldset( $state->form, $members );
@@ -1878,6 +1878,28 @@ class Static_Site_Importer_Form_Seeder {
 	}
 
 	/**
+	 * Save the colour of a choice's picture on an option whose source shows the
+	 * picture alone. That text has no colour of its own to read in the editor,
+	 * which shows it on the box the picture is drawn on.
+	 *
+	 * @param array<string,mixed> $attrs Provider option attributes.
+	 * @return array<string,mixed>
+	 */
+	private static function with_picture_text_color( Static_Site_Importer_Form_Plan_State $state, int $control_index, array $attrs ): array {
+		if ( false !== ( $state->form['controls'][ $control_index ]['choice_text_visible'] ?? null ) || isset( $attrs['textColor'] ) || isset( $attrs['style']['color']['text'] ) ) {
+			return $attrs;
+		}
+		$rows   = array_column( $state->form['presentation_graph']['controls'] ?? array(), null, 'index' );
+		$markup = $rows[ $control_index ]['control_proxy']['glyph']['markup'] ?? null;
+		preg_match_all( '/\s(?:fill|stroke)="(?!none")([^"]*)"/i', is_string( $markup ) ? $markup : '', $paints );
+		$colors = array_unique( array_map( 'strtolower', $paints[1] ) );
+		// A picture in several colours names none for the text.
+		return 1 === count( $colors ) && preg_match( '/^#(?:[0-9a-f]{3}|[0-9a-f]{6})$/D', $colors[0] )
+			? Static_Site_Importer_Form_Presentation::with_text_color( $state->palette, $attrs, $colors[0] )
+			: $attrs;
+	}
+
+	/**
 	 * Save a country-selector phone field's unconditional text colour on its
 	 * `jetpack/phone-input` block, and record that the overlay no longer states
 	 * it (Form_Presentation::native_text_color()).
@@ -1974,7 +1996,14 @@ class Static_Site_Importer_Form_Seeder {
 			self::hook_radio_options( $state, $field_block, array_values( $control['radio_members'] ) );
 		}
 
-		$source_class                      = isset( $control['class'] ) && is_scalar( $control['class'] ) ? trim( (string) $control['class'] ) : '';
+		$source_class = isset( $control['class'] ) && is_scalar( $control['class'] ) ? trim( (string) $control['class'] ) : '';
+		$opacity      = $state->control_presentations[ $control_index ]['control']['styles']['opacity'] ?? null;
+		if ( isset( $control['radio_members'] ) && is_numeric( $opacity ) && 0.0 === (float) $opacity ) {
+			// A transparent radio sits behind its drawn choice. The option styles
+			// already state that; on the field, the class would hide the whole
+			// question in the editor.
+			$source_class = '';
+		}
 		$has_provider_input                = (bool) array_filter( $field_block['innerBlocks'] ?? array(), static fn ( array $block ): bool => in_array( $block['name'] ?? '', array( 'jetpack/input', 'jetpack/phone-input' ), true ) );
 		$field_source_class                = $has_provider_input ? '' : $source_class;
 		$layout_hook                       = Static_Site_Importer_Form_Presentation::layout_node_class( $state->scope, 'control-' . $control_index );

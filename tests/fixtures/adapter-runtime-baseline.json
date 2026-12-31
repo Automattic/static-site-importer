@@ -16,6 +16,7 @@
     ["render_block_core/button", ["Static_Site_Importer_Provider_Form_Runtime_V1", "project_submit_presentation"], 10, 2],
     ["render_block_core/button", ["Static_Site_Importer_Provider_Form_Runtime_V1", "project_button_accessible_name"], 10, 2],
     ["shortcode_atts_contact-field", ["Static_Site_Importer_Provider_Form_Runtime_V1", "project_help_text_attribute"], 10, 3],
+    ["enqueue_block_editor_assets", ["Static_Site_Importer_Provider_Form_Runtime_V1", "mark_editable_field_text"], 10, 1],
     ["enqueue_block_assets", ["Static_Site_Importer_Layout_Release", "enqueue_assets"], 10, 1],
     ["init", ["Static_Site_Importer_Layout_Marker_Filter", "maybe_register_capture"], 10, 1],
     ["woocommerce_dropdown_variation_attribute_options_args", ["Static_Site_Importer_Product_Grid_Runtime", "variation_placeholder"], 10, 1],

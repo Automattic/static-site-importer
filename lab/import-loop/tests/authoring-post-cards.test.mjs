@@ -34,3 +34,18 @@ test('the text of a listed post is not the column of the page that lists it', as
     assert.equal(compare(listing, text), false, "a new page outside the page's own column still fails");
   } finally { await browser.close(); }
 });
+
+test('an archive that fills a row of cards has the column of an archive with one', async () => {
+  const browser = await chromium.launch();
+  try {
+    const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+    const measure = async (entries, width = 380) => {
+      await page.setContent(`<!doctype html><meta charset="utf-8"><body class="archive" style="margin:0"><main><div class="wp-block-query"><ul class="wp-block-post-template" style="display:contents">${`<li class="wp-block-post" style="display:contents"><article style="float:left;width:${width}px;margin-left:20px"><h3>Post</h3></article></li>`.repeat(entries)}</ul></div></main>`);
+      return page.evaluate(`(${authoringLandmarks})('Term')`);
+    };
+    const row = await measure(3), one = await measure(1);
+    assert.deepEqual([row.contentLeft, row.contentWidth], [20, 380]);
+    assert.equal(compareAuthoringCluster([{ landmarks: row }], one, { presence: ['date'] }).pass, true);
+    assert.equal(compareAuthoringCluster([{ landmarks: row }], await measure(1, 700), { presence: ['date'] }).pass, false, 'another card design still fails');
+  } finally { await browser.close(); }
+});

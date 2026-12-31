@@ -34,6 +34,10 @@ import { assertClientBrowser, clientCommand, installChromium, installClient, ret
 import { fixedViewports, servedCandidates, withCandidateRoutes } from './candidate-routes.mjs';
 import { loginFormRoutes } from './login-form.mjs';
 import { whileServed } from './studio.mjs';
+import { editorVisual, exactVisual, openStateVisual } from './exact-match.mjs';
+import { contentStoredPerDevice } from './per-device-content.mjs';
+import { solvedResult, solvedSummary } from './solved.mjs';
+import { liveSource } from './live-source.mjs';
 import { inheritRoutes, routeOf, servedDigests as routeDigests } from './changed-routes.mjs';
 import { renderedDigests as renderRoutes } from './rendered-digests.mjs';
 import { fileDigest } from './evaluation-cache.mjs';
@@ -685,7 +689,9 @@ function readPrevious(file) {
 }
 
 // `serve`: how the site is kept served (whileServed); false leaves that to the caller.
-export async function checkImport(args, { serve = true, clientEntry, freezeReference = false } = {}) {
+// `measureSolved`: also measure what only `solved` needs, which visits the live
+// source. For evaluate.mjs alone: a gate decides on findings.
+export async function checkImport(args, { serve = true, clientEntry, freezeReference = false, measureSolved = false } = {}) {
   for (const key of ['url', 'wp-url', 'site', 'source', 'out', 'wp-cli']) if (!args[key]) throw new Error(`evaluate_argument_missing: --${key}`);
   const url = canonicalSiteUrl(args.url);
   if (!url) throw new Error('evaluate_argument_invalid: --url');
@@ -696,11 +702,11 @@ export async function checkImport(args, { serve = true, clientEntry, freezeRefer
     }
     return clientEntry;
   };
-  const measure = () => measureImport({ ...args, url }, getClient, freezeReference);
+  const measure = () => measureImport({ ...args, url }, getClient, freezeReference, measureSolved);
   return serve ? whileServed(args, measure, serve) : measure();
 }
 
-async function measureImport(args, getClient, freezeReference) {
+async function measureImport(args, getClient, freezeReference, measureSolved) {
   // Read the previous pass before measuring: a missing or unreadable --before
   // must stop evaluation now, not discard hours of measurement at the end.
   const previous = args.before ? readPrevious(args.before) : { findings: [], visual: [] };
@@ -1181,6 +1187,35 @@ async function measureImport(args, getClient, freezeReference) {
   });
   timings.source_platform = Date.now() - mark;
   for (const retry of retries) await retry();
+  mark = Date.now();
+  // Measured for `solved` only (solved.mjs): never a finding. A failure is
+  // tried once more, as the checks above are, and then listed as unmeasured.
+  // While a finding blocks, `solved` cannot pass and nothing is measured for
+  // it, unless `--measure-solved always` asks for it.
+  const forSolved = { remaining: [], unmeasured: [], measured: [] }, captureLosses = [];
+  const blocked = args['measure-solved'] !== 'always' && [...findings.values()].some(({ severity }) => severity === 'blocker');
+  const notMeasured = !measureSolved ? 'measured by evaluate.mjs only' : blocked ? 'not measured while blockers remain' : null;
+  const served = { wpUrl: args['wp-url'], captureRoot, importedRoutes }, live = liveSource(args.url);
+  const wordpress = { site: args.site, wpCli: args['wp-cli'] };
+  for (const [check, measure] of [
+    ['content_stored_per_device', (selected) => contentStoredPerDevice({ ...served, ...wordpress, routes: selected })],
+    ['exact_visual', (selected) => exactVisual({ ...served, routes: selected, live })],
+    ['open_state_visual', (selected) => openStateVisual({ ...served, routes: selected, routeForUrl, live })],
+    ['editor_visual', (selected) => editorVisual({ ...served, ...wordpress, routes: selected })],
+  ]) {
+    const selected = routes.filter((route) => scopedCell(route, route, null, { check }));
+    if (!selected.length) continue;
+    if (notMeasured) { forSolved.unmeasured.push({ check, reason: notMeasured }); continue; }
+    mark = Date.now();
+    try {
+      const { remaining, unmeasured, captureLosses: lost = [] } = await measure(selected).catch(() => measure(selected));
+      captureLosses.push(...lost);
+      forSolved.remaining.push(...remaining);
+      forSolved.unmeasured.push(...unmeasured);
+      forSolved.measured.push(check);
+    } catch (error) { forSolved.unmeasured.push({ check, reason: String(error.message || error).split('\n')[0] }); }
+    timings[check] = Date.now() - mark;
+  }
 
   // The derived pages the import holds, each with the checks that measured it
   // (progress.mjs derivedPage). The receipt check reads every captured page.
@@ -1193,7 +1228,10 @@ async function measureImport(args, getClient, freezeReference) {
 
   // `host`: pixel scores are comparable only between evaluations on one host;
   // an acceptance gate elsewhere re-measures its base beside the candidate.
-  let result = { timings_ms: timings, ...(retries.length ? { check_attempts: checkAttempts } : {}), authoring_parity_evidence: authoring, editor_not_applicable: editorNotApplicable, purchase_flow_evidence: purchase, schema: 'import-loop/findings/v2', capture_digest: captureDigest, rendered_digests: renderedDigests, host: os.hostname(), url: args.url, site: args.site, wp_url: args['wp-url'], routes: [...new Set([...routes, ...visualRoutes])], derived_routes: derivedPages, widths: WIDTHS, import_report: reportFile, performance, verdict: measuredList.some((f) => f.severity === 'blocker') ? 'findings' : 'accepted', findings: measuredList, coverage, visual, parity_command: compareCommand, compare_routes: compareRoutes, served_digests: servedDigests };
+  let result = { timings_ms: timings, ...(retries.length ? { check_attempts: checkAttempts } : {}), authoring_parity_evidence: authoring, editor_not_applicable: editorNotApplicable, purchase_flow_evidence: purchase, schema: 'import-loop/findings/v2', capture_digest: captureDigest, rendered_digests: renderedDigests, host: os.hostname(), url: args.url, site: args.site, wp_url: args['wp-url'], routes: [...new Set([...routes, ...visualRoutes])], derived_routes: derivedPages, widths: WIDTHS, import_report: reportFile, performance, verdict: measuredList.some((f) => f.severity === 'blocker') ? 'findings' : 'accepted', solved: null, capture_losses: captureLosses, findings: measuredList, coverage, visual, parity_command: compareCommand, compare_routes: compareRoutes, served_digests: servedDigests };
+  // A scoped evaluation knows nothing of the pages and checks it left out.
+  if (scope && !args.inherit) forSolved.unmeasured.push({ check: 'evaluation', evidence: 'only the selected routes and checks were measured' });
+  result.solved = solvedResult(measuredList, { ...forSolved, coverage });
   const measuredResult = result;
   if (args.inherit && scope) result = inheritRoutes(args.inherit, result, allRoutes, scopedCell, scopedVisual);
   result.wordpress_login_forms = result.visual.flatMap((cell) => cell.wordpress_login_form ?? []);
@@ -1201,6 +1239,6 @@ async function measureImport(args, getClient, freezeReference) {
   result.progress = compareImports(previous, result).blockers;
   const findingsPath = path.join(args.out, 'findings.json');
   fs.writeFileSync(findingsPath, JSON.stringify(result, null, 2));
-  const output = { verdict: result.verdict, finding_count: list.length, blocker_count: list.filter((f) => f.severity === 'blocker').length, blocker_signatures: list.filter((f) => f.severity === 'blocker').map((f) => `${f.signature}:${f.occurrences.reduce((n, o) => n + (o.evidence?.count ?? 1), 0)}${excess(f) ? `:${excess(f)}` : ''}`), findings_path: findingsPath, progress: result.progress, progress_summary: progressSummary(result.progress) };
+  const output = { verdict: result.verdict, solved: { pass: result.solved.pass, remaining: result.solved.remaining.length, unmeasured: result.solved.unmeasured.length }, solved_summary: solvedSummary(result.solved), finding_count: list.length, blocker_count: list.filter((f) => f.severity === 'blocker').length, blocker_signatures: list.filter((f) => f.severity === 'blocker').map((f) => `${f.signature}:${f.occurrences.reduce((n, o) => n + (o.evidence?.count ?? 1), 0)}${excess(f) ? `:${excess(f)}` : ''}`), findings_path: findingsPath, progress: result.progress, progress_summary: progressSummary(result.progress) };
   return { result, output, measuredResult };
 }

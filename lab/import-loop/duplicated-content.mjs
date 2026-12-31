@@ -77,12 +77,14 @@ export function repeatedKeys(occurrences) {
 // Runs in the frontend page: for each key, whether each rendered copy inside
 // the post content shows, in document order. Text matches the deepest element
 // whose normalized text is the key; an image matches by upload source.
-export function sampleVisibility({ keys }) {
-  const root = document.querySelector('.wp-block-post-content, .entry-content') || document.querySelector('main') || document.body;
+// `wholePage` reads the template around the post content too, and counts a copy
+// a scroll animation has yet to fade in as shown.
+export function sampleVisibility({ keys, wholePage = false }) {
+  const root = wholePage ? document.body : document.querySelector('.wp-block-post-content, .entry-content') || document.querySelector('main') || document.body;
   const norm = (s) => String(s || '').replace(/\s+/g, '').toLowerCase();
   const source = (src) => { try { return new URL(src, location.href).pathname.replace(/-(?:\d+x\d+|scaled)(\.[a-z0-9]+)$/i, '$1'); } catch { return null; } };
   const shows = (el) => {
-    if (typeof el.checkVisibility === 'function' && !el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })) return false;
+    if (typeof el.checkVisibility === 'function' && !el.checkVisibility({ checkOpacity: !wholePage, checkVisibilityCSS: true })) return false;
     const rect = el.getBoundingClientRect();
     return rect.width > 0 && rect.height > 0;
   };
