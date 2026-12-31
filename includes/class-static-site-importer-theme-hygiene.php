@@ -50,6 +50,7 @@ final class Static_Site_Importer_Theme_Hygiene {
 		'button_variations',
 		'choice_groups',
 		'comment_reply_title',
+		'device_disclosures',
 		'device_stylesheet_fallback',
 		'dialogs',
 		'document_attributes',
