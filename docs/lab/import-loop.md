@@ -1772,8 +1772,10 @@ without a replay. The request stays pending if interrupted or deferred for lack
 of time; `--dry-run` does not post statuses.
 
 By default the cadence measures both. To let releases run without waiting for a
-PR batch, register the same workflow twice with distinct `--instance` names and
-`--input measure=releases` or `--input measure=pull-requests`. Each registration
+PR batch, register the workflow twice: once as it is with
+`--input measure=pull-requests`, and once from a copy of `corpus-pr.json` with
+its own `id` (for example `import-corpus-releases`) and `--input measure=releases`.
+The daemon keeps one registration per `id`. Each registration
 needs its own `IMPORT_LOOP_STUDIO_HOME` so its Studio registry is independent;
 both can use the same `runs_dir` and corpus and should use the same `wp_version`.
 A release-only poll with no request exits before preparing the importer or a
@@ -1831,6 +1833,10 @@ probe acts once, on the active item's copy: the others are inert previews. The
 replacement must then add copies of the picture on the front end, so a loop
 that ignores the saved template is reported even when another image already
 shows that picture.
+`editor_opens_unsaved` fails a page that has unsaved changes as soon as it opens,
+before any probe touches it. Its evidence counts the blocks that differ from the
+saved content, per `block.attribute`. When only provider blocks (`jetpack/*`,
+`woocommerce/*`) differ, the finding belongs to Static Site Importer.
 A List View failure reports the group count, total block count, max depth, and
 the deepest root-to-leaf chain with each level's className/anchor
 (`list-view.mjs`), so the finding names the DOM chain to inspect in the capture.
