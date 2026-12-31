@@ -584,7 +584,7 @@ final class Static_Site_Importer_Jetpack_Form_Descriptor {
 		$label_box   = array(
 			'split'      => array(
 				'prefixes'   => array( 'margin', 'padding' ),
-				'properties' => array( 'width', 'max_width', 'min_width', 'box_sizing' ),
+				'properties' => array( 'display', 'width', 'max_width', 'min_width', 'box_sizing' ),
 				'resets'     => array( 'display' => 'block' ),
 			),
 			'retarget'   => array( '', ' > label' ),

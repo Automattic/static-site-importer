@@ -21,8 +21,8 @@ test( 'an imported form label is as tall in the editor as on the front end', asy
 			await page.setViewportSize( { width, height: 900 } );
 			const front = await heights( frontDocument( form, { layoutCss: IMPORTED_THEME_LAYOUT_CSS } ), 'label.grunion-field-label' );
 			const editor = await heights( editorDocument( form, { layoutCss: IMPORTED_THEME_LAYOUT_CSS } ), '[data-type="jetpack/label"]' );
-			assert.equal( front.length, 5 );
-			assert.equal( editor.length, 5 );
+			assert.equal( front.length, 6 );
+			assert.equal( editor.length, 6 );
 			// The marker's own font moves its line by a fraction of a pixel.
 			assert.ok( front.every( ( height, index ) => Math.abs( height - editor[ index ] ) <= 1 ), `${ width }px: front ${ front }, editor ${ editor }` );
 		}

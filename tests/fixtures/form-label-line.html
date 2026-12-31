@@ -3,6 +3,7 @@
 <style>
 body { margin: 0; font-family: sans-serif; }
 .caption { display: block; font-size: 16px; line-height: 24px; padding-bottom: 8px; }
+.row { display: flex; gap: 4px; }
 .joined::after { content: "\200c"; }
 .starred::after { content: " *"; }
 .led::before { content: "- "; }
@@ -14,5 +15,6 @@ input { box-sizing: border-box; width: 100%; padding: 8px; }
   <div><label class="caption starred" for="f-starred">Starred</label><input id="f-starred" type="text"></div>
   <div><label class="caption led" for="f-led">Led</label><input id="f-led" type="text"></div>
   <div><label class="caption" for="f-required">Required</label><input id="f-required" type="text" required></div>
+  <div><label class="caption row starred" for="f-row">Row</label><input id="f-row" type="text"></div>
   <div><button type="submit">Send</button></div>
 </form></main></body></html>
