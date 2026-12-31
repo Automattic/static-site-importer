@@ -225,7 +225,7 @@ function markSourceControls({ components }) {
 // control on a picture, the picture there that can itself be pressed. Returns
 // how it answers a press: 'press', 'picture' or 'choices' (a native select,
 // whose list the browser draws outside the page), or null.
-function markImportedControl({ names, rect, picture }) {
+export function markImportedControl({ names, rect, picture }) {
   const mark = 'data-loop-state', norm = (text) => (text || '').replace(/\s+/g, '').toLowerCase();
   const wanted = names.map(norm);
   const shows = (el, checkOpacity = true) => Boolean(el?.checkVisibility({ checkOpacity, checkVisibilityCSS: true }));
