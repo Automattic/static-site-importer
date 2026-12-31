@@ -1398,7 +1398,7 @@ class Static_Site_Importer_Form_Presentation_Overlay {
 			return false;
 		}
 		$layout_allowed       = array( 'display', 'float', 'width', 'height', 'grid-template-columns', 'grid-template-rows', 'gap', 'row-gap', 'column-gap', 'flex-direction', 'flex-wrap', 'align-items', 'align-content', 'justify-content', 'align-self', 'justify-self', 'order', 'flex', 'flex-grow', 'flex-shrink', 'flex-basis', 'grid-column', 'grid-row', 'grid-area', 'margin-block-start', 'margin-block-end', 'margin-inline-start', 'margin-inline-end', 'position', 'z-index', 'pointer-events', ...array_values( self::box_property_map() ) );
-		$presentation_allowed = array_merge( array_values( self::presentation_property_map() ), array( 'color', 'flex', 'font', 'box-shadow', 'outline', 'outline-offset' ) );
+		$presentation_allowed = array_merge( array_values( self::presentation_property_map() ), array( 'color', 'flex', 'font', 'box-shadow', 'outline', 'outline-offset', 'overflow' ) );
 		foreach ( explode( ';', $matches[2] ) as $declaration ) {
 			$declaration = preg_replace( '/!important$/D', '', $declaration ) ?? $declaration;
 			if ( 'transform:none' === $declaration || 'word-break:normal' === $declaration ) {
@@ -1461,8 +1461,8 @@ class Static_Site_Importer_Form_Presentation_Overlay {
 		if ( str_ends_with( $selector, ' select' ) ) {
 			return self::safe_selector( substr( $selector, 0, -strlen( ' select' ) ), $scope );
 		}
-		// A choice option while its own input is checked or focused, that checked input, or the mark drawn on it.
-		if ( preg_match( '/^' . preg_quote( $scope, '/' ) . ' \.' . self::NODE . '(?::has\(> input:(?:checked|focus-visible)\)| > input:(?:checked|:before))$/D', $selector ) ) {
+		// A choice option while its own input is checked or focused, that checked input, the mark drawn on it, or the option's text.
+		if ( preg_match( '/^' . preg_quote( $scope, '/' ) . ' \.' . self::NODE . '(?::has\(> input:(?:checked|focus-visible)\)| > input:(?:checked|:before)| > span)$/D', $selector ) ) {
 			return true;
 		}
 		// A checkbox input drawn as its source's visual proxy, while checked.
@@ -2145,6 +2145,7 @@ class Static_Site_Importer_Form_Presentation_Overlay {
 		'inset'         => 'auto',
 		'box-sizing'    => 'content-box',
 		'border-radius' => '0',
+		'overflow'      => 'hidden',
 	);
 
 	private static function safe_presentation_resets( mixed $resets ): bool {

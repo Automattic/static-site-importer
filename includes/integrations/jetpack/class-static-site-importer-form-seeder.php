@@ -1656,6 +1656,10 @@ class Static_Site_Importer_Form_Seeder {
 					// The source shows the picture alone. The text stays the option's name.
 					$states[ $option ] = array( 'font-size' => '0' );
 				}
+				if ( ! empty( $state->form['controls'][ $index ]['choice_text_clipped'] ) && in_array( $row['label']['styles']['display'] ?? null, array( 'flex', 'inline-flex', 'grid', 'inline-grid' ), true ) ) {
+					// The provider prints the text in one element, which is a box of its own here.
+					$states[ $option . ' > span' ] = array( 'overflow' => 'hidden' );
+				}
 				foreach ( $states as $selector => $resets ) {
 					$out['descriptors'][ $index ]['destinations'][] = array(
 						'part'       => 'choice_option_state',
