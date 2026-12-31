@@ -306,6 +306,22 @@ jobs:
       action-ref: 20e804a3e8d4baf0df39ed38506a023662e5869e # v2.33.1
     secrets: inherit
 
+  # Homeboy reports what it released; the public Playground link follows. While
+  # one publication runs, GitHub keeps only the newest of the waiting ones.
+  publish-playground:
+    name: Publish the release to Playground
+    needs: release
+    if: ${{ !cancelled() && needs.release.outputs.released == 'true' && !inputs.dry-run }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ needs.release.outputs.release-tag }}
+        run: gh workflow run release-php-wasm-zstd.yml --repo "$GITHUB_REPOSITORY" --ref main -f release_tag="$RELEASE_TAG"
+
   resolve-refresh-pr:
     name: Retire resolved Blocks Engine refresh PR
     needs: [refresh, release]
