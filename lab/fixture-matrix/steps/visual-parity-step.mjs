@@ -90,6 +90,7 @@ export function visualParityCompareStep(input = {}) {
         // collector, and must never be sent here (Refs #1404).
         threshold: options.pixelmatchThreshold,
         ...(options.animatedMedia ? { animatedMedia: options.animatedMedia } : {}),
+        ...(options.frozenTime ? { frozenTime: options.frozenTime } : {}),
         ...(options.maxExplanationElements ? { maxExplanationElements: options.maxExplanationElements } : {}),
         ...(options.maxExplanationCandidates ? { maxExplanationCandidates: options.maxExplanationCandidates } : {}),
         ...(options.explainSelectors.length ? { explainSelectors: options.explainSelectors } : {}),
@@ -129,6 +130,8 @@ export function normalizeVisualParityRecipeOptions(input = {}) {
     duration: normalizeDuration(input.visualParityDurationMs ?? input.visual_parity_duration_ms ?? input.durationMs ?? input.duration_ms ?? input.duration, DEFAULT_VISUAL_PARITY_SETTLE_DURATION_MS),
     blockExternalRequests: !isFalseySignal(input.visualParityBlockExternalRequests ?? input.visual_parity_block_external_requests ?? input.blockExternalRequests ?? input.block_external_requests),
     animatedMedia: normalizeAnimatedMediaPolicy(input.animatedMedia ?? input.animated_media),
+    // The date both pages see, so a page that shows today's date compares the same tomorrow.
+    frozenTime: input.visualParityFrozenTime || input.frozenTime || undefined,
     ...normalizeVisualAttributionOptions(input),
   };
 }

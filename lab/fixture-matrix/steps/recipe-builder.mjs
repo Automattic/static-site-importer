@@ -419,6 +419,7 @@ function fixtureWorkflowSteps(options) {
     dependencyPlanPath,
   } = options;
   const surfaces = selectFixtureSurfaces(fixture, input);
+  const extraWidths = (input.visualParityExtraWidths ?? []).map(Number);
 
   return [
     ...(runtimePresentationEvidence ? (() => {
@@ -466,7 +467,11 @@ function fixtureWorkflowSteps(options) {
         ? [editorBlockValidationStep({ fixture, surface: editorSurface(surface), ...editorValidationOptions })]
         : []),
       ...(visualParityEnabled && index === 0 ? [visualParityDeterministicCssStep(fixture)] : []),
-      ...(visualParityEnabled ? [visualParityCompareStep({ fixture, surface, ...visualParityRecipeOptions })] : []),
+      ...(visualParityEnabled ? [
+        visualParityCompareStep({ fixture, surface, ...visualParityRecipeOptions }),
+        // Other widths of the same page, compared on the same import.
+        ...extraWidths.map((width) => visualParityCompareStep({ fixture, surface: { ...surface, id: `${surface.id}-w${width}` }, ...visualParityRecipeOptions, viewport: { ...visualParityRecipeOptions.viewport, width } })),
+      ] : []),
     ]),
     ...(editorPersistenceRequired ? editorPersistenceSteps(fixture) : []),
     ...(liveWpParityCaptureEnabled ? [liveWpParityCaptureStep({ fixture, ...input })] : []),

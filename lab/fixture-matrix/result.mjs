@@ -366,6 +366,7 @@ function gateFailureReasons(findings) {
       loss_class: finding.loss_class || 'unsupported_loss',
       repair_bucket: finding.repair_bucket || finding.group_key,
       candidate_repo: finding.candidate_repo,
+      surface_id: finding.surface_id === 'front-page' ? undefined : finding.surface_id,
       reason: finding.reason,
     });
   });
