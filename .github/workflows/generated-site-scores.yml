@@ -143,13 +143,8 @@ jobs:
           node static-site-importer/lab/fixture-matrix/score-sites.mjs \
             --sites "$GITHUB_WORKSPACE/sites/fixtures/generated-sites" --only "$SITES" \
             --importer "$GITHUB_WORKSPACE/static-site-importer" --engine "$GITHUB_WORKSPACE/blocks-engine" \
-<<<<<<< HEAD
             --wp-codebox-bin "$HOMEBOY_WP_CODEBOX_BIN" --out "$GITHUB_WORKSPACE/scores" --images "$GITHUB_WORKSPACE/images"
       - uses: actions/upload-artifact@v7
-=======
-            --wp-codebox-bin "$HOMEBOY_WP_CODEBOX_BIN" --out "$GITHUB_WORKSPACE/scores"
-      - uses: actions/upload-artifact@v7
->>>>>>> origin/main
         if: always()
         with:
           name: ${{ env.ARTIFACT }}
