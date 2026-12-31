@@ -44,6 +44,9 @@ $checks = array(
 	'both groups are radio fields'            => 2 === substr_count( $markup, '<!-- wp:jetpack/field-radio ' ) && 4 === substr_count( $markup, '<!-- wp:jetpack/option ' ),
 	'the group is not inside its first box'   => ! preg_match( '/"className":"option[ "]/', $markup ),
 	'a chosen option whose radio is hidden is marked' => 1 === preg_match( '/__option-0:has\(> input:checked\)[^{}]*\{box-shadow:inset/', (string) $overlay['css'] ) && 1 === preg_match( '/__option-0:has\(> input:focus-visible\)[^{}]*\{outline:/', (string) $overlay['css'] ),
+	// The editor draws a field's class on the whole field, where `opacity:0` hides every choice.
+	'a hidden radio does not hide its field in the editor' => ! preg_match( '/<!-- wp:jetpack\/field-radio [^>]*"className":"[^"]*\bhidden-radio\b/', $markup ),
+	'a shown radio keeps its class'           => 1 === preg_match( '/<!-- wp:jetpack\/field-radio [^>]*"className":"[^"]*\bshown-radio\b/', $markup ),
 	'a radio the source shows marks itself'   => ! str_contains( (string) $overlay['css'], '__option-2:has(' ),
 	'the overlay is admitted'                 => null !== Static_Site_Importer_Form_Presentation_Overlay::validate_overlay( $overlay ),
 );
