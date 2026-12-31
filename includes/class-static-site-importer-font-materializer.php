@@ -704,7 +704,7 @@ final class Static_Site_Importer_Font_Materializer {
 	private static function download_font_asset( string $url, int &$total, array &$diagnostics, float $deadline, string $expected_sha256 = '' ) {
 		$parts = wp_parse_url( $url );
 		$path  = is_array( $parts ) ? strtolower( (string) ( $parts['path'] ?? '' ) ) : '';
-		if ( ! is_array( $parts ) || 'https' !== strtolower( (string) ( $parts['scheme'] ?? '' ) ) || empty( $parts['host'] ) || ( isset( $parts['port'] ) && 443 !== (int) $parts['port'] ) || isset( $parts['user'] ) || isset( $parts['pass'] ) || ! preg_match( '/\.woff2?$/', $path ) ) {
+		if ( ! is_array( $parts ) || 'https' !== strtolower( (string) ( $parts['scheme'] ?? '' ) ) || empty( $parts['host'] ) || ( isset( $parts['port'] ) && 443 !== (int) $parts['port'] ) || isset( $parts['user'] ) || isset( $parts['pass'] ) || ! self::names_web_font( $parts ) ) {
 			return 'producer_font_url_invalid';
 		}
 		$response = self::request( $url, self::FONT_LIMIT, $deadline );
@@ -712,13 +712,16 @@ final class Static_Site_Importer_Font_Materializer {
 		if ( is_wp_error( $response ) || 200 !== $response['metadata']['status_code'] || '' === $payload || strlen( $payload ) > self::FONT_LIMIT || self::TOTAL_FONT_LIMIT < $total + strlen( $payload ) ) {
 			return 'producer_font_fetch_failed';
 		}
+		$format = self::font_format( $path, $payload );
+		if ( '' === $format ) {
+			return 'producer_font_url_invalid';
+		}
 		$total += strlen( $payload );
 		$hash   = hash( 'sha256', $payload );
 		if ( '' !== $expected_sha256 && ! hash_equals( strtolower( $expected_sha256 ), $hash ) ) {
 			$diagnostics[] = self::diagnostic( 'producer_font_digest_mismatch' );
 			return new WP_Error( 'static_site_importer_font_materialization_producer_font_digest_mismatch', 'The downloaded web font does not match its declared hash.', $diagnostics );
 		}
-		$format = str_ends_with( $path, '.woff2' ) ? 'woff2' : 'woff';
 		return array(
 			'target_path'     => 'assets/fonts/' . $hash . '.' . $format,
 			'payload'         => $payload,
@@ -726,6 +729,30 @@ final class Static_Site_Importer_Font_Materializer {
 			'expected_sha256' => $expected_sha256,
 			'observed_sha256' => $hash,
 		);
+	}
+
+	/**
+	 * Whether a URL names a WOFF or WOFF2 file.
+	 *
+	 * Google Fonts answers some requests for the same stylesheet with
+	 * `/l/font?kit=...` sources, which carry no file extension.
+	 *
+	 * @param array<string,mixed> $parts Parsed URL.
+	 */
+	private static function names_web_font( array $parts ): bool {
+		$path = strtolower( (string) ( $parts['path'] ?? '' ) );
+		return 1 === preg_match( '/\.woff2?$/', $path ) || ( '/l/font' === $path && 'fonts.gstatic.com' === strtolower( (string) ( $parts['host'] ?? '' ) ) );
+	}
+
+	/** The format a font path names, or its file signature when the path names none. */
+	private static function font_format( string $path, string $payload ): string {
+		if ( preg_match( '/\.(woff2?)$/', $path, $match ) ) {
+			return $match[1];
+		}
+		return array(
+			'wOF2' => 'woff2',
+			'wOFF' => 'woff',
+		)[ substr( $payload, 0, 4 ) ] ?? '';
 	}
 
 	/** Return public receipt evidence without carrying the downloaded binary payload. */
@@ -1012,7 +1039,7 @@ final class Static_Site_Importer_Font_Materializer {
 				$current_source_url = $url;
 				$parts              = wp_parse_url( $url );
 				$path               = is_array( $parts ) ? strtolower( (string) ( $parts['path'] ?? '' ) ) : '';
-				if ( ! is_array( $parts ) || 'https' !== strtolower( (string) ( $parts['scheme'] ?? '' ) ) || 'fonts.gstatic.com' !== strtolower( (string) ( $parts['host'] ?? '' ) ) || ( isset( $parts['port'] ) && 443 !== (int) $parts['port'] ) || isset( $parts['user'] ) || isset( $parts['pass'] ) || ! preg_match( '/\.woff2?$/', $path ) ) {
+				if ( ! is_array( $parts ) || 'https' !== strtolower( (string) ( $parts['scheme'] ?? '' ) ) || 'fonts.gstatic.com' !== strtolower( (string) ( $parts['host'] ?? '' ) ) || ( isset( $parts['port'] ) && 443 !== (int) $parts['port'] ) || isset( $parts['user'] ) || isset( $parts['pass'] ) || ! self::names_web_font( $parts ) ) {
 					$diagnostics[] = self::diagnostic( 'untrusted_font_url' );
 					return array(
 						'state'          => 'preserved',
@@ -1081,8 +1108,17 @@ final class Static_Site_Importer_Font_Materializer {
 					$payloads[ $url ] = $payload;
 					$payload_bytes   += $observed;
 				}
-				$mime      = str_ends_with( $path, '.woff2' ) ? 'font/woff2' : 'font/woff';
-				$rewritten = str_replace( $url, 'data:' . $mime . ';base64,' . base64_encode( $payloads[ $url ] ), $rewritten ); // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_encode -- Encodes a fetched font asset for a CSS data URL.
+				$format = self::font_format( $path, $payloads[ $url ] );
+				if ( '' === $format ) {
+					$diagnostics[] = self::diagnostic( 'untrusted_font_url' );
+					return array(
+						'state'          => 'preserved',
+						'reason'         => 'untrusted_font_url',
+						'observed_bytes' => strlen( $payloads[ $url ] ),
+						'url'            => $url,
+					);
+				}
+				$rewritten = str_replace( $url, 'data:font/' . $format . ';base64,' . base64_encode( $payloads[ $url ] ), $rewritten ); // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_encode -- Encodes a fetched font asset for a CSS data URL.
 			}
 			$embedded[] = $rewritten;
 		}

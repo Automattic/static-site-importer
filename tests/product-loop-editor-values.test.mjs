@@ -17,7 +17,7 @@ const el = element.createElement;
 window.requests = [];
 window.wp = { element, data, hooks, blocks, blockEditor, apiFetch: ( { path, data } ) => {
 	window.requests.push( { path, items: data.items } );
-	return Promise.resolve( data.items.map( ( { product } ) => window.prices[ product ] === undefined ? null : '<p class="price wide" style="letter-spacing:2px" data-price>' + window.prices[ product ] + '</p>' ) );
+	return Promise.resolve( data.items.map( ( { product } ) => window.prices[ product ] === undefined ? null : String( window.prices[ product ] ).startsWith( '<' ) ? window.prices[ product ] : '<p class="price wide" style="letter-spacing:2px" data-price>' + window.prices[ product ] + '</p>' ) );
 } };
 window.start = ( products, markup ) => {
 	const { useBlockProps, useInnerBlocksProps, BlockContextProvider, BlockEditorProvider, BlockList, __experimentalUseBlockPreview: usePreview, store } = blockEditor;
@@ -29,7 +29,7 @@ window.start = ( products, markup ) => {
 	} } );
 	blocks.registerBlockType( paragraph.metadata, paragraph.settings );
 	// WooCommerce's picture block, which leaves the picture's size out in the editor.
-	blocks.registerBlockType( 'woocommerce/product-image', { apiVersion: 3, title: 'Image', category: 'text', attributes: { url: { type: 'string' } }, save: () => null, edit: ( { attributes } ) => el( 'div', useBlockProps(), el( 'a', null, el( 'img', { src: attributes.url, alt: '' } ) ) ) } );
+	blocks.registerBlockType( 'woocommerce/product-image', { apiVersion: 3, title: 'Image', category: 'text', attributes: { url: { type: 'string' } }, usesContext: [ 'postId' ], save: () => null, edit: ( { attributes } ) => el( 'div', useBlockProps(), el( 'a', null, el( 'img', { src: attributes.url, alt: '' } ) ) ) } );
 	// WooCommerce's product list: the card being edited stands beside its hidden preview.
 	blocks.registerBlockType( 'woocommerce/product-collection', { apiVersion: 3, title: 'Collection', category: 'text', attributes: { query: { type: 'object' } }, providesContext: { query: 'query' }, save: () => el( blockEditor.InnerBlocks.Content ), edit: () => el( 'div', useInnerBlocksProps( useBlockProps() ) ) } );
 	blocks.registerBlockType( 'woocommerce/product-template', { apiVersion: 3, title: 'Template', category: 'text', attributes: {}, save: () => null, edit: () => el( 'ul', useBlockProps(), products.flatMap( ( id, i ) => [ ...( i ? [] : [ el( 'li', { key: 'active', className: 'wc-block-product' }, 'Active' ) ] ), el( 'li', { key: id, className: 'wc-block-product', style: i ? {} : { display: 'none' } }, 'Card' ) ] ) ) } );
@@ -40,9 +40,9 @@ const script = execFileSync( 'php', [ '-r', 'define( "ABSPATH", __DIR__ . "/" );
 const [ slotKey, runtime ] = JSON.parse( script );
 const bundle = ( await build( { stdin: { contents: entry, resolveDir: process.cwd() }, bundle: true, write: false, format: 'iife', loader: { '.css': 'empty' }, define: { 'process.env.NODE_ENV': '"production"', 'globalThis.IS_GUTENBERG_PLUGIN': 'false', 'globalThis.IS_WORDPRESS_CORE': 'false', 'globalThis.SCRIPT_DEBUG': 'false' }, logLevel: 'error' } ) ).outputFiles[ 0 ].text;
 
-const open = async ( browser, products, markup, prices = {} ) => {
+const open = async ( browser, products, markup, prices = {}, style = '' ) => {
 	const page = await browser.newPage();
-	await page.setContent( '<!doctype html><div id="root"></div>' );
+	await page.setContent( `<!doctype html><style>${ style }</style><div id="root"></div>` );
 	await page.addScriptTag( { content: bundle } );
 	await page.addScriptTag( { content: runtime } );
 	await page.evaluate( ( [ ids, saved, values ] ) => { window.prices = values; window.start( ids, saved ); }, [ products, markup, prices ] );
@@ -58,6 +58,26 @@ test( 'an imported card picture has its size in the editor, as on the page', asy
 		await page.waitForFunction( () => document.querySelectorAll( 'img' ).length === 4 && [ ...document.images ].every( ( one ) => one.complete ) );
 		await page.waitForTimeout( 200 );
 		assert.deepEqual( await page.locator( 'img' ).evaluateAll( ( all ) => all.map( ( one ) => [ one.getAttribute( 'width' ), one.getAttribute( 'height' ) ] ) ), [ [ '88', '79' ], [ null, null ], [ '88', '79' ], [ null, null ] ], 'only the imported card pictures' );
+	} finally {
+		await browser.close();
+	}
+} );
+
+test( 'an imported card picture takes the size and files the page prints for its product', async () => {
+	const picture = ( name, side ) => `data:image/svg+xml,${ encodeURIComponent( `<svg xmlns="http://www.w3.org/2000/svg" width="${ side }" height="${ side }"><desc>${ name }</desc></svg>` ) }`;
+	const image = `<!-- wp:woocommerce/product-image ${ JSON.stringify( { className: 'ssi-item-template-card', url: picture( 'whole', 90 ), metadata: { staticSiteImporterFieldPresentation: { photoShape: '1/1' } } } ) } /-->`;
+	const browser = await chromium.launch( { headless: true } );
+	try {
+		const page = await open( browser, [ 13, 12 ], `<!-- wp:test/loop -->${ image }<!-- /wp:test/loop -->`, { 13: `<img src="${ picture( 'whole', 90 ) }" width="937" height="931" loading="lazy" sizes="auto, 90px" srcset="${ picture( 'cut', 27 ) } 27w, ${ picture( 'cut twice', 54 ) } 54w, ${ picture( 'whole', 90 ) } 90w">` }, 'img{width:27px;height:27px}' );
+		await page.waitForFunction( () => document.querySelectorAll( 'img' ).length === 2 && document.querySelector( 'img[srcset]' ) );
+		await page.waitForTimeout( 300 );
+		assert.deepEqual( await page.evaluate( () => window.requests.flatMap( ( { items } ) => items.map( ( { product } ) => product ) ) ), [ 13, 12 ] );
+		const first = page.locator( 'img' ).first();
+		const shown = () => first.evaluate( ( one ) => [ one.getAttribute( 'width' ), one.getAttribute( 'height' ), decodeURIComponent( one.currentSrc ).match( /<desc>(.*)<\/desc>/ )[ 1 ] ] );
+		assert.deepEqual( await shown(), [ '937', '931', 'cut' ], 'although the editor holds the whole photo already' );
+		await page.addStyleTag( { content: 'img{width:50px!important}' } );
+		await page.waitForTimeout( 300 );
+		assert.deepEqual( await shown(), [ '937', '931', 'cut twice' ], 'a wider card' );
 	} finally {
 		await browser.close();
 	}

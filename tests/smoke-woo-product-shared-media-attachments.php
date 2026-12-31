@@ -67,7 +67,18 @@ $photo   = static function ( int $width, int $height, int $quality, bool $other 
 	imagejpeg( $file, null, $quality );
 	return (string) ob_get_clean();
 };
+// The same scene cut to a square, around its center or from its left edge.
+$cut     = static function ( int $side, bool $centered = true ) use ( $photo ): string {
+	$square = imagecreatetruecolor( $side, $side );
+	imagecopyresampled( $square, imagecreatefromstring( $photo( 800, 600, 95 ) ), 0, 0, $centered ? 100 : 0, 0, $side, $side, 600, 600 );
+	ob_start();
+	imagejpeg( $square, null, 85 );
+	return (string) ob_get_clean();
+};
 $photos  = array(
+	'card.jpg'    => $cut( 275 ),
+	'card-2x.jpg' => $cut( 550 ),
+	'edge.jpg'    => $cut( 300, false ),
 	'share.jpg'   => $photo( 400, 300, 60 ),
 	'social.jpg'  => $photo( 420, 315, 60 ),
 	'phone.jpg'   => $photo( 480, 360, 80 ),
@@ -129,6 +140,10 @@ $artifact  = array(
 		array(
 			'path'    => 'mug/index.html',
 			'content' => '<main><h1>Clay mug</h1><img src="../media/phone.jpg" alt="Clay mug"><img src="../media/tablet.jpg" alt="Clay mug"><img src="../media/desktop.jpg" alt="Clay mug"><img src="../media/back.jpg" alt="Back"></main>',
+		),
+		array(
+			'path'    => 'shop/index.html',
+			'content' => '<main><h1>Shop</h1><img src="../media/card-2x.jpg" alt="Clay mug"><img src="../media/card.jpg" alt="Clay mug"><img src="../media/edge.jpg" alt="Detail"><img src="../media/back.jpg" alt="Back"></main>',
 		),
 		array(
 			'path'      => 'media/tier.svg',
@@ -216,6 +231,32 @@ $assert( $page_ids['tablet.jpg'] === $mug->data['set_image_id'], 'The product ph
 $assert( $page_ids['tablet.jpg'] === $set->data['set_image_id'], 'A product that names only a file no page shows takes the photo of its own page.', array( $page_ids, $set->data ) );
 $assert( array( $page_ids['back.jpg'] ) === $mug->data['set_gallery_image_ids'], 'Other sizes of the photo are not gallery slides; another photo is.', array( $page_ids, $mug->data ) );
 $assert( array( 'phone.jpg', 'desktop.jpg', 'tablet.jpg' ) === array_map( 'basename', array_keys( $images['media/share.jpg']['renditions'] ) ), 'The photo knows every size its page shows.', array_keys( $images['media/share.jpg']['renditions'] ?? array() ) );
+
+// A listing shows the photo cut to its cards' square, in files the product's own page does not show.
+$listed = $lifecycle;
+
+$listed['entities'][]['manifest'] = array(
+	'product_grids' => array(
+		array(
+			'source_path' => 'shop/index.html',
+			'items'       => array( array( 'product' => 'clay-mug' ) ),
+		),
+	),
+);
+// The product's data also spells the photo as a root path, and names a route no page has.
+foreach ( $listed['entities'] as $index => $entity ) {
+	if ( 'products' === ( $entity['adapter']['entity_collection'] ?? '' ) ) {
+		$listed['entities'][ $index ]['manifest']['products'][] = array(
+			'slug'         => 'clay-mug',
+			'image'        => '/media/share.jpg',
+			'source_route' => '/no-such-page',
+		);
+	}
+}
+$images = $resolver->invoke( null, $listed, $prepared );
+$assert( 'tablet.jpg' === basename( $images['/media/share.jpg']['target_path'] ), 'Card files do not stand in for the photo itself.', $images['/media/share.jpg']['target_path'] );
+$assert( array( 'phone.jpg', 'desktop.jpg', 'tablet.jpg', 'card.jpg', 'card-2x.jpg' ) === array_map( 'basename', array_keys( $images['media/share.jpg']['renditions'] ) ), 'The photo of a listed product also knows its cards\' files; another cut and another photo are none.', array_keys( $images['media/share.jpg']['renditions'] ) );
+$assert( ! array_filter( array_keys( $images['media/social.jpg']['renditions'] ?? array() ), static fn( string $path ): bool => str_contains( $path, 'card' ) ), 'A product the listing does not show has no card files.', array_keys( $images['media/social.jpg']['renditions'] ?? array() ) );
 // The page's own product data spells the same file from the site root and names a route no page has.
 $twice = $lifecycle;
 foreach ( $twice['entities'] as $index => $entity ) {

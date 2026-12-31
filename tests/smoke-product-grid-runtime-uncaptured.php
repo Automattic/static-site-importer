@@ -67,7 +67,7 @@ class WC_Product {
 	}
 	/** Featured image, or no image. */
 	public function get_image_id(): int {
-		return in_array( $this->id, array( 13, 14 ), true ) ? 0 : $this->id * 10;
+		return $GLOBALS['card_photo'] ?? ( in_array( $this->id, array( 13, 14 ), true ) ? 0 : $this->id * 10 );
 	}
 	/** Gallery ordered after the featured image. */
 	public function get_gallery_image_ids(): array {
@@ -386,6 +386,22 @@ foreach ( array( 'wrapper', 'image', 'native' ) as $crop_source ) {
 	$single = Static_Site_Importer_Product_Field_Blocks::field( parse_blocks( $image )[0], 'image' );
 	$assert( 'woocommerce/product-image-gallery' === $single['blockName'], 'single-product gallery mapping unchanged' );
 }
+// A card that fills its frame names the one shape the source cut its photos to.
+/** Attachment sizes fixture. */
+function wp_get_attachment_metadata( int $id ): array {
+	return array( 'sizes' => $GLOBALS['card_photo_sizes'] ?? array() ); }
+$GLOBALS['card_photo'] = 31;
+foreach ( array(
+	'one shape'    => array( array( 'ssi-source-275x275' => array( 275, 275 ), 'ssi-source-560x561' => array( 560, 561 ), 'medium' => array( 300, 200 ), 'ssi-source-498' => array( 498, 495 ) ), '275/275' ),
+	'two shapes'   => array( array( 'ssi-source-275x275' => array( 275, 275 ), 'ssi-source-400x200' => array( 400, 200 ) ), null ),
+	'no cut files' => array( array( 'medium' => array( 300, 200 ) ), null ),
+) as $case => list( $photo_files, $expected_shape ) ) {
+	$GLOBALS['card_photo_sizes'] = array_map( static fn( array $sides ): array => array( 'width' => $sides[0], 'height' => $sides[1] ), $photo_files );
+
+	$cut_card = parse_blocks( Static_Site_Importer_Woo_Product_Grid_Materializer::binding_block_markup( $grid, array( 'status' => 'mapped' ) ) )[0]['innerBlocks'][0]['innerBlocks'][0]['innerBlocks'][0]['innerBlocks'][0]['attrs'] ?? array();
+	$assert( 'cover' === ( $cut_card['scale'] ?? '' ) && ( $cut_card['metadata']['staticSiteImporterFieldPresentation']['photoShape'] ?? null ) === $expected_shape, 'cut card photo, ' . $case . ' ' . json_encode( $cut_card ) );
+}
+unset( $GLOBALS['card_photo'] );
 // Card images padded to one canvas keep that shape when WooCommerce draws the
 // product's own, differently shaped image. Images of different shapes, a single
 // card, and an image with its own height state no shared shape.

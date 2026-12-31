@@ -244,6 +244,48 @@ if ( ! str_contains( $photo_sizes, '"a.jpg" sizes="(max-width: 498px) 100vw, 498
 if ( $photo_html !== Static_Site_Importer_Product_Grid_Runtime::photo_sizes( $photo_html, array( 'attrs' => array() ) ) ) {
 	throw new RuntimeException( 'A gallery without a captured width changed.' );
 }
+/** Standalone attachment stand-ins. */
+function wp_get_attachment_metadata( $id ) {
+	return $GLOBALS['photo_metadata'][ $id ] ?? false;
+}
+function wp_get_attachment_url( $id ) {
+	return 'https://shop.test/u/p.jpg';
+}
+// A card that fills a square frame gets the source's own square files of the
+// photo beside WordPress's. A product without them, and a frame the owner gave
+// another shape, keep what WooCommerce prints.
+( static function (): void {
+	$GLOBALS['photo_metadata'] = array(
+		7 => array(
+			'sizes' => array(
+				'medium'             => array( 'file' => 'p-300x298.jpg', 'width' => 300, 'height' => 298 ),
+				'ssi-source-498'     => array( 'file' => 'page.jpg', 'width' => 498, 'height' => 495 ),
+				'ssi-source-275x275' => array( 'file' => 'card.jpg', 'width' => 275, 'height' => 275 ),
+				'ssi-source-300x300' => array( 'file' => 'card-300.jpg', 'width' => 300, 'height' => 300 ),
+				'ssi-source-400x200' => array( 'file' => 'banner.jpg', 'width' => 400, 'height' => 200 ),
+			),
+		),
+		8 => array( 'sizes' => array( 'medium' => array( 'file' => 'q-300x298.jpg', 'width' => 300, 'height' => 298 ) ) ),
+	);
+	$html  = static fn( int $id ): string => '<div><a href="/p"><img width="937" height="931" src="https://shop.test/u/p.jpg" data-image-id="' . $id . '" loading="lazy" srcset="https://shop.test/u/p.jpg 937w, https://shop.test/u/p-300x298.jpg 300w" sizes="auto, (max-width: 937px) 100vw, 937px" /></a></div>';
+	$files = static function ( int $id, array $attrs = array() ) use ( $html ): string {
+		$printed = Static_Site_Importer_Product_Grid_Runtime::card_photo_files( $html( $id ), array( 'attrs' => $attrs + array( 'scale' => 'cover', 'width' => '100%', 'height' => '100%', 'metadata' => array( 'staticSiteImporterFieldPresentation' => array( 'photoShape' => '275/275' ) ) ) ) );
+		return $printed === $html( $id ) ? 'as printed' : ( preg_match( '/ srcset="([^"]*)"/', $printed, $match ) ? str_replace( 'https://shop.test/u/', '', $match[1] ) : '' );
+	};
+	foreach ( array(
+		'its square files'  => array( 'card.jpg 275w, card-300.jpg 300w, p.jpg 937w', $files( 7 ) ),
+		'a square of 4 / 4' => array( 'card.jpg 275w, card-300.jpg 300w, p.jpg 937w', $files( 7, array( 'aspectRatio' => '4 / 4' ) ) ),
+		'a later product'   => array( 'as printed', $files( 8 ) ),
+		'an edited shape'   => array( 'as printed', $files( 7, array( 'aspectRatio' => '3/4' ) ) ),
+		'edited sides'      => array( 'as printed', $files( 7, array( 'width' => '300px', 'height' => '200px' ) ) ),
+		'a whole picture'   => array( 'as printed', $files( 7, array( 'scale' => 'contain' ) ) ),
+		'no imported card'  => array( 'as printed', $files( 7, array( 'metadata' => array() ) ) ),
+	) as $case => list( $expected, $actual ) ) {
+		if ( $expected !== $actual ) {
+			throw new RuntimeException( "Card photo files, $case: $actual" );
+		}
+	}
+} )();
 // SSI #4323: a copy of the purchase button that the source pins to the screen
 // on phones stays, as a second native button in the same WooCommerce form.
 ( static function (): void {
