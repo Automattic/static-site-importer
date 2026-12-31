@@ -1,0 +1,17 @@
+<!doctype html>
+<html><head><title>Order</title><style>
+body { margin: 0; color: #000000; font-family: serif; }
+.panel { height: 420px; overflow: hidden; background: #7a4a1e; }
+.card { display: flex; position: relative; min-height: 100%; }
+.backdrop { position: absolute; inset: 0; background: #7a4a1e; }
+.fields { display: flex; flex-direction: column; flex-grow: 1; gap: 20px; width: 100%; position: relative; }
+.row { display: flex; flex-direction: column; }
+.row label { color: #ffffff; font-family: Verdana, sans-serif; font-size: 13px; }
+.row input, .row textarea { color: #ffffff; font-family: Verdana, sans-serif; font-size: 15px; background: transparent; }
+</style></head><body><main><div class="panel">
+<form class="card" method="post"><div class="backdrop"></div>
+<div class="fields">
+<div class="row"><label for="name">Name</label><input id="name" name="name" type="text"></div>
+<div class="row"><label for="note">Note</label><textarea id="note" name="note"></textarea></div>
+<button>Send</button></div></form>
+</div></main></body></html>

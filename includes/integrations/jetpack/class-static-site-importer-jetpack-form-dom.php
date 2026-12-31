@@ -14,6 +14,23 @@ final class Static_Site_Importer_Jetpack_Form_DOM {
 	/** A captured icon length: one dimension, or one math function of plain numbers and lengths. */
 	public const ICON_LENGTH = '(?:[0-9]*\.?[0-9]+(?:px|r?em)|(?:calc|min|max|clamp)\((?:[0-9.]++(?:px|r?em)?+|calc|min|max|clamp|[()*\/+, -])+\))';
 
+	/** The confirmation Jetpack shows in place of a sent form. */
+	public const CONFIRMATION = '.jetpack-contact-form-container .contact-form-submission';
+
+	/** The confirmation's parts, sized from its own text rather than the root font size. */
+	public const CONFIRMATION_PARTS = array(
+		' h4{margin:.5em 0 .75em;font-size:1.5em}',
+		' :is(.link,.field-name,.field-value,.field-url,.field-file__name){font-size:1em}',
+		' .jetpack_forms_contact-form-success-summary{padding:.75em 0}',
+		' .field-name-wrapper{margin-bottom:.25em}',
+	);
+
+	/** The confirmation's text takes the form's look over the theme's headings and links, and stays legible. */
+	public const CONFIRMATION_TEXT = array(
+		' :is(h4,.field-url){color:inherit;font-family:inherit}',
+		' :is(.field-type-icon,.field-name){opacity:.9}',
+	);
+
 	/** DOM names used when substituting native blocks into a readable form. */
 	public static function markup( array $markup ): array {
 		return $markup + array(
@@ -40,7 +57,10 @@ final class Static_Site_Importer_Jetpack_Form_DOM {
 		$empty   = ':has\(> \.jetpack-combobox-selected:last-child:empty\)';
 		$flag    = $empty . ' > \.jetpack-combobox-selected:not\(:last-child\)';
 		$arrow   = ' > \.jetpack-combobox-trigger-arrow';
+		$sent    = array_map( static fn( string $rule ): string => preg_quote( $rule, '/' ), array_merge( self::CONFIRMATION_PARTS, self::CONFIRMATION_TEXT ) );
 		return $grammar + array(
+			// The confirmation of a sent form, in the form's own text.
+			'confirmation'       => '/^\.' . self::SCOPE . preg_quote( self::CONFIRMATION, '/' ) . '(?:\{position:relative(?:;color:(?<color>[^;{}]+))?(?:;font-family:(?<family>[^;{}]+))?(?:;margin-bottom:0;font-size:(?<size>[^;{}]+))?\}|\{font-size:max\((?<phone>[^;{}]+),16px\)\}|' . implode( '|', $sent ) . ')$/D',
 			// A phone field's source trigger icon, drawn while no country is selected, and its arrow.
 			'phone_country_icon' => '/^' . $button . '(?:' . $empty . '\{gap:0\}|' . $empty . $arrow . '\{margin:0 calc\(\((?<length>' . self::ICON_LENGTH . ') - 0\.6em\) \/ 2\) 0 calc\((?&length) \+ \((?&length) - 0\.6em\) \/ 2\)\}|' . $flag . '\{display:flex;align-items:center\}|' . $arrow . ' > svg\{display:none\}|(?:' . $flag . '|' . $arrow . ')::before\{content:"";flex:none;width:(?&length);height:(?&length);background-color:(?<color>[^;{}]+);mask-image:(?<image>[^;{}]+);mask-position:center;mask-size:contain;mask-repeat:no-repeat\})$/D',
 			'label_reset'        => '/^\.' . self::SCOPE . ' label:where\(\[class\*="grunion-"\],\[class\*="jetpack-field"\],:not\(\[class\]\)\)\{font-weight:inherit;margin-bottom:0\}$/D',

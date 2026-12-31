@@ -43,6 +43,81 @@ final class Static_Site_Importer_Jetpack_Form_Presentation {
 	}
 
 	/**
+	 * Show the provider's confirmation as part of the form it replaces.
+	 *
+	 * The confirmation takes the place of the sent form inside the container,
+	 * but the form's text styles sit on its labels, and the provider sizes the
+	 * confirmation from the root font size. It takes the look of the form's
+	 * first field label instead. It is positioned because a source form can
+	 * paint its background with a positioned box, which covers any later
+	 * content that is not.
+	 *
+	 * @param array<string,mixed> $overlay Compiled provider overlay.
+	 * @param string              $scope   Provider form scope.
+	 * @param array<string,mixed> $form    Source form, with its own presentation graph.
+	 * @return array<string,mixed>
+	 */
+	public static function with_confirmation( array $overlay, string $scope, array $form ): array {
+		if ( ! isset( $overlay['overlay'] ) || ! is_array( $overlay['overlay'] ) || ! is_string( $overlay['css'] ?? null ) || ! preg_match( '/^' . Static_Site_Importer_Form_Fallback_Contract::SCOPE_PATTERN . '$/D', $scope ) ) {
+			return $overlay;
+		}
+		$sent  = '.' . $scope . Static_Site_Importer_Jetpack_Form_DOM::CONFIRMATION;
+		$text  = self::form_text( $form );
+		$size  = $text['size'];
+		$rules = array( $sent . '{position:relative' . ( '' === $text['color'] ? '' : ';color:' . $text['color'] ) . ( '' === $text['family'] ? '' : ';font-family:' . $text['family'] ) . ( '' === $size ? '' : ';margin-bottom:0;font-size:' . $size ) . '}' );
+		$parts = array_merge( '' === $size ? array() : Static_Site_Importer_Jetpack_Form_DOM::CONFIRMATION_PARTS, '' === $text['color'] ? array() : Static_Site_Importer_Jetpack_Form_DOM::CONFIRMATION_TEXT );
+		foreach ( $parts as $part ) {
+			$rules[] = $sent . $part;
+		}
+		if ( '' !== $size ) {
+			$rules[] = '@media (max-width:600px){' . $sent . '{font-size:max(' . $size . ',16px)}}';
+		}
+		$overlay['overlay'] = Static_Site_Importer_Form_Presentation_Overlay::with_rules( $overlay['overlay'], $rules );
+		$overlay['css']     = $overlay['overlay']['css'];
+		return $overlay;
+	}
+
+	/**
+	 * The colour, font and size of the form's text: its first field label, or
+	 * the caption of its first choice group. A choice's own label is left out,
+	 * since it can be painted for the box it sits in. Labels are often set
+	 * smaller than what the visitor types, so the larger of both sizes counts.
+	 *
+	 * @param array<string,mixed> $form Source form.
+	 * @return array{color:string,family:string,size:string}
+	 */
+	private static function form_text( array $form ): array {
+		$graph = is_array( $form['presentation_graph'] ?? null ) ? $form['presentation_graph'] : array();
+		$rows  = array();
+		foreach ( is_array( $graph['controls'] ?? null ) ? $graph['controls'] : array() as $row ) {
+			$type = Static_Site_Importer_Form_Presentation::control_type( $form['controls'][ $row['index'] ?? -1 ] ?? array() );
+			if ( ! in_array( $type, array( 'radio', 'checkbox', 'submit', 'button', 'hidden' ), true ) ) {
+				$rows[] = array( $row['label']['styles'] ?? array(), $row['control']['styles'] ?? array() );
+			}
+		}
+		foreach ( is_array( $graph['group_captions'] ?? null ) ? $graph['group_captions'] : array() as $row ) {
+			$rows[] = array( $row['styles'] ?? array(), array() );
+		}
+		foreach ( $rows as list( $label, $control ) ) {
+			if ( empty( $label['color'] ) && empty( $label['font_size'] ) ) {
+				continue;
+			}
+			$safe  = static fn( mixed $value ): string => Static_Site_Importer_Form_Presentation_Overlay::safe_presentation_value( $value ) ? (string) $value : '';
+			$sizes = array_values( array_unique( array_filter( array( $label['font_size'] ?? '', $control['font_size'] ?? '' ), static fn( mixed $size ): bool => '' !== $safe( $size ) && preg_match( '/^(?:(?!0+(?:\.0+)?[a-z])[0-9.]+(?:px|rem)|(?:calc|clamp|min|max)\((?:(?![0-9.](?:em|%)).)+\))$/D', $size ) ) ) );
+			return array(
+				'color'  => $safe( $label['color'] ?? '' ),
+				'family' => $safe( $label['font_family'] ?? '' ),
+				'size'   => count( $sizes ) > 1 ? 'max(' . implode( ',', $sizes ) . ')' : ( $sizes[0] ?? '' ),
+			);
+		}
+		return array(
+			'color'  => '',
+			'family' => '',
+			'size'   => '',
+		);
+	}
+
+	/**
 	 * Hand the provider container's height down to the source form's own box.
 	 *
 	 * The container takes the source form's place, so its parent stretches it as
