@@ -73,6 +73,7 @@ add_filter(
 			'bound_document_projection'  => array( Static_Site_Importer_Woo_Plan::class, 'project_archive' ),
 			'product_overlay_delivery'   => array( Static_Site_Importer_Product_Overlay_Delivery::class, 'delivery' ),
 			'prune_replaced_assets'      => array( Static_Site_Importer_Woo_Plan::class, 'prune_replaced_product_photos' ),
+			'record_store_document'      => array( Static_Site_Importer_Woo_Plan::class, 'record_store_document' ),
 			'share_page_templates'       => array( Static_Site_Importer_Woo_Plan::class, 'share_product_templates' ),
 			'whole_page_markup'          => array( Static_Site_Importer_Woo_Plan::class, 'bind_document' ),
 			'persisted_binding_fragment' => array( Static_Site_Importer_Woo_Plan::class, 'match_fragment' ),

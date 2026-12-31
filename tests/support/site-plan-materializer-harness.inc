@@ -260,7 +260,9 @@ function get_post_meta( int $id, string $key = '', bool $single = true ): mixed 
 	if ( null !== $filtered ) {
 		return $single ? $filtered[0] : $filtered;
 	}
-	return $GLOBALS['ssi_plan_meta'][ $id ][ $key ] ?? ( $single ? '' : array() ); }
+	$stored = $GLOBALS['ssi_plan_meta'][ $id ][ $key ] ?? ( $single ? '' : array() );
+	// Source routes are written with add_post_meta(), one row per route.
+	return $single && '_static_site_importer_source_route' === $key && is_array( $stored ) ? (string) ( $stored[0] ?? '' ) : $stored; }
 function get_post_stati(): array {
 	return array( 'publish', 'draft', 'private', 'trash' );
 }

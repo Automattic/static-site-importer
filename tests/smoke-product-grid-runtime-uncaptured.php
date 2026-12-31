@@ -33,6 +33,14 @@ function __return_true(): bool {
 function get_posts( array $args ): array {
 	return '_static_site_importer_source_route' === $args['meta_key'] ? $GLOBALS['ssi_test_imported_products'] : array();
 }
+/** Stored options. */
+function get_option( string $name, mixed $fallback = false ): mixed {
+	return $GLOBALS['ssi_test_options'][ $name ] ?? $fallback;
+}
+/** The active theme. */
+function get_template(): string {
+	return 'imported-theme';
+}
 /** Core charset stub. */
 function is_utf8_charset(): bool {
 	return true;
@@ -524,8 +532,11 @@ if ( $failures ) {
 Static_Site_Importer_Product_Grid_Runtime::register();
 // WooCommerce's gallery block does this when it renders.
 add_filter( 'woocommerce_single_product_zoom_enabled', '__return_true' );
-foreach ( array( array( array( 7 ), false ), array( array(), true ) ) as list( $imported, $zoom ) ) {
+// The setting outlives the imported products themselves.
+$store_record = array( 'static_site_importer_store_documents' => array( 'imported-theme' => array( 'identity' => str_repeat( 'a', 64 ), 'route' => '/products/alpha' ) ) );
+foreach ( array( array( array( 7 ), array(), false ), array( array(), $store_record, false ), array( array(), array(), true ) ) as list( $imported, $options, $zoom ) ) {
 	$GLOBALS['ssi_test_imported_products'] = $imported;
+	$GLOBALS['ssi_test_options']           = $options;
 	if ( apply_filters( 'woocommerce_single_product_zoom_enabled', true ) !== $zoom ) {
 		fwrite( STDERR, 'FAIL: hover zoom with imported products ' . wp_json_encode( $imported ) . ".\n" );
 		exit( 1 );

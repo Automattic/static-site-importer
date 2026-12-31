@@ -256,7 +256,7 @@ foreach ( array(
 // Deleting or unpublishing the captured product leaves the design with the
 // other products and store pages (#4809).
 $GLOBALS['ssi_store_option'] = array();
-add_filter( 'pre_option_static_site_importer_store_documents', static fn(): array => $GLOBALS['ssi_store_option'], 20 );
+add_filter( 'pre_option', static fn( mixed $value, string $name ): mixed => 'static_site_importer_store_documents' === $name ? $GLOBALS['ssi_store_option'] : $value, 20, 2 );
 add_filter(
 	'pre_update_option_static_site_importer_store_documents',
 	static function ( mixed $value, mixed $previous ): mixed {

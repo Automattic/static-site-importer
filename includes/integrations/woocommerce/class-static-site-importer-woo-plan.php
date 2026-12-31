@@ -257,6 +257,28 @@ final class Static_Site_Importer_Woo_Plan {
 
 
 	/**
+	 * Record the document that styles store views, so that the views keep their
+	 * design when the owner deletes or unpublishes its product. A re-import keeps
+	 * the recorded document for as long as it still captures it.
+	 *
+	 * @param array<mixed> $state Materialization state with all imported posts.
+	 */
+	public static function record_store_document( array &$state ): bool {
+		$option   = Static_Site_Importer_Product_Grid_Runtime::STORE_DOCUMENTS_OPTION;
+		$theme    = basename( $state['theme_dir'] );
+		$previous = get_option( $option, array() );
+		$previous = is_array( $previous ) ? $previous : array();
+		$captured = array_filter( $state['page_ids'], static fn( $id ): bool => 'product' === get_post_type( (int) $id ) );
+		$id       = $captured[ $previous[ $theme ]['identity'] ?? '' ] ?? ( $captured ? min( $captured ) : Static_Site_Importer_Product_Grid_Runtime::first_store_document_id() );
+		$records  = array_filter( array( $theme => Static_Site_Importer_Product_Grid_Runtime::describe_document( (int) $id ) ) + $previous );
+		if ( $records === $previous ) {
+			return true;
+		}
+		Static_Site_Importer_Persistence_Journal::journal_option( $state, $option );
+		return Static_Site_Importer_Site_Plan_Persistence::write_option( $option, $records );
+	}
+
+	/**
 	 * Consolidate identical bound documents. The most common layout becomes
 	 * `single-product`, even when no layout repeats, so every product the
 	 * capture never visited renders in the site's own chrome. That default
