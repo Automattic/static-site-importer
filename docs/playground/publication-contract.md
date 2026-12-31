@@ -7,8 +7,8 @@ supports a CORS proxy fallback for that download; direct browser CORS access is
 not a requirement for Blueprint URL resources. The optional extension loader has
 a separate direct-CORS requirement and retains its Pages origin.
 
-For every Homeboy-owned plugin release tag `<tag>`, the release workflow builds
-from that tag and publishes these immutable files:
+After each Homeboy-owned plugin release `<tag>`, `release.yml` starts the publication
+workflow, which builds from that tag and publishes these immutable files:
 
 - `https://automattic.github.io/static-site-importer/playground/extensions/<tag>/static-site-importer-zstd-php8.5-jspi.manifest.json`
 - `https://automattic.github.io/static-site-importer/playground/extensions/<tag>/static-site-importer-zstd-php8.5-jspi.so`
@@ -38,8 +38,9 @@ retains previous tagged directories, and validates successful HTTP responses
 before treating Pages as ready. It advances and browser-verifies the safe
 blueprint alias independently. The optional extension is then verified in a real
 browser before `playground/extensions/latest/` advances. A failed extension
-verification therefore cannot take down the README demo. Publication can be
-resumed for an existing tag through `workflow_dispatch`; publication commits are
+verification therefore cannot take down the README demo. The aliases
+only move to a newer release. A failed run opens or updates an issue. Publication
+can be started for an existing tag through `workflow_dispatch`; publication commits are
 idempotent. The workflow never creates or edits a release. Homeboy remains the sole
 release owner.
 
