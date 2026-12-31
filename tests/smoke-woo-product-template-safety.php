@@ -261,9 +261,14 @@ $fields = static fn( string $photo, string $extra = '' ): string => '<!-- wp:gro
 $live    = '<!-- wp:group {"className":"photo"} --><div class="wp-block-group photo">' . $gallery . '</div><!-- /wp:group -->';
 $fixed   = '<!-- wp:image --><figure class="wp-block-image"><img src="/scarf.jpg" alt=""/></figure><!-- /wp:image -->';
 $shell   = static fn( string $copies ): string => '<!-- wp:template-part {"slug":"header"} /--><!-- wp:group {"tagName":"main"} --><main class="wp-block-group"><!-- wp:paragraph --><p>Top of page</p><!-- /wp:paragraph -->' . $copies . '</main><!-- /wp:group --><!-- wp:template-part {"slug":"footer"} /-->';
+// Wrappers folded into one generated block still frame the page.
+$folded  = static fn( string $markup ): string => '<!-- wp:ssi-shop/layout-shell {"wrappers":[{"tagName":"div","attributes":{"class":"wp-block-group outer"}},{"tagName":"div","attributes":{"class":"wp-block-group inner"}}]} --><div class="wp-block-group outer"><div class="wp-block-group inner">' . $markup . '</div></div><!-- /wp:ssi-shop/layout-shell -->';
+$cover   = '<!-- wp:cover --><div class="wp-block-cover"><div class="wp-block-cover__inner-container">' . $live . '</div></div><!-- /wp:cover -->';
 $singles = array(
 	'one copy'             => array( $shell( $fields( $live ) ), 1 ),
 	'one copy per screen'  => array( $shell( $fields( $live ) . $fields( $fixed ) ), 2 ),
+	'folded wrappers'      => array( $shell( $folded( $fields( $folded( $live ) ) ) . $fields( $folded( $fixed ) ) ), 2 ),
+	'an unknown wrapper'   => array( $shell( $fields( $cover ) ), 0 ),
 	'no purchase form'     => array( $shell( str_replace( $cart, '', $fields( $live ) ) ), 0 ),
 	'no photo'             => array( $shell( $fields( $fixed ) ), 0 ),
 	'a pinned product'     => array( $shell( $fields( $live, '<!-- wp:woocommerce/product-price {"productId":5} /-->' ) ), 0 ),
