@@ -206,6 +206,12 @@ if ( ! function_exists( 'wp_enqueue_script' ) ) {
 	}
 }
 
+if ( ! function_exists( 'wp_add_inline_script' ) ) {
+	function wp_add_inline_script( string $handle, string $data, string $position = 'after' ): bool {
+		return true;
+	}
+}
+
 if ( ! function_exists( 'remove_filter' ) ) {
 	function remove_filter( string $hook, callable|string $callback ): void {}
 }
