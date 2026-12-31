@@ -112,6 +112,17 @@ test('a page that a phone scales is compared as it is drawn unscaled', async (t)
   assert.deepEqual([...new Set(remaining.map(({ route }) => route))], ['/recolored/']);
 });
 
+test('a masked edge that another layer draws differently is no difference, and another mask is', async (t) => {
+  const mask = (path) => `url("data:image/svg+xml,${encodeURIComponent(`<svg xmlns='http://www.w3.org/2000/svg' viewBox='20 20 160 160' width='200' height='200' preserveAspectRatio='none'><path d='${path}'/></svg>`)}") 0 0/100% 100% no-repeat`;
+  const circle = 'M180 100c0 44.183-35.817 80-80 80s-80-35.817-80-80 35.817-80 80-80 80 35.817 80 80z';
+  const page = (layer, path = circle) => `<!doctype html><html><head><style>body{margin:0;background:#f6f0e5}main{padding:71.42px 52px 900px}.photo{width:212px;height:242px;background:#5ff;mask:${mask(path)}}section{${layer}}</style></head><body><main><section><div class="photo"></div></section></main></body></html>`;
+  const options = await site(t, { '/same/': page('will-change:transform'), '/other/': page('will-change:transform', circle.replace('M180 100', 'M179 100')) });
+  for (const route of options.routes) fs.writeFileSync(path.join(options.captureRoot, 'website', route, 'index.html'), page(''));
+  const { remaining, unmeasured } = await exactVisual({ ...options, widths: [390] });
+  assert.deepEqual(unmeasured, []);
+  assert.deepEqual(remaining.map(({ route, evidence }) => [route, evidence.kind]), [['/other/', 'pixels']]);
+});
+
 test('a control that is clipped away is not a difference', async (t) => {
   const over = (style) => `<div style="position:absolute;left:40px;top:40px;${style}">${icon(true)}</div>`;
   const options = await site(t, { '/clipped/': page({ color: '#aa2222', extra: over('clip-path:inset(100%)') }), '/shown/': page({ color: '#aa2222', extra: over('clip-path:inset(10%)') }) });

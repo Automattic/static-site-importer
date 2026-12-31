@@ -69,10 +69,26 @@ function captureDocuments(captureRoot, routes) {
 // One entry per difference for the caller, with the page's evidence.
 const publish = (check, { id, rects, importedRects, subject, ...evidence }, where, prefix = '') => ({ check, ...where, subject: prefix + (subject || evidence.selector || evidence.imported_selector || evidence.kind), evidence });
 
+// In the page: draw what lies at each of `places` on a layer of its own. The
+// outermost of the smallest boxes around a place is the same box on two pages
+// that look the same, however they are built.
+function layerAt(places) {
+  const boxes = [...document.querySelectorAll('body *')].map((el) => { const { x, y, width, height } = el.getBoundingClientRect(); return { el, x: x + scrollX, y: y + scrollY, width, height }; });
+  for (const place of places) {
+    const around = boxes.filter(({ x, y, width, height }) => x <= place.x && y <= place.y && x + width >= place.x + place.w && y + height >= place.y + place.h);
+    const least = Math.min(...around.map(({ width, height }) => width * height));
+    around.find(({ width, height }) => width * height <= least + 1)?.el.style.setProperty('will-change', 'transform', 'important');
+  }
+}
+
 // What differs between a reference and a candidate, each loaded by a function
 // that returns a fresh look. The reference is loaded twice: where it differs
 // from itself nothing can be said. A difference has to be there in a second
-// load of both. Returns { entries, unstable, looks }.
+// load of both. Chromium draws a round, masked edge at a fraction of a pixel
+// differently on another layer, and chooses layers by how a page is built. So
+// pixels that nothing on the page accounts for have to differ as well once both
+// pages draw that place on a layer of its own: then the layer is the same.
+// Returns { entries, unstable, looks }.
 async function lastingDifferences(loadReference, loadCandidate) {
   const [first, again, candidate] = [await loadReference(), await loadReference(), await loadCandidate()];
   const noise = compareLooks(first, again);
@@ -85,6 +101,12 @@ async function lastingDifferences(loadReference, loadCandidate) {
     const repeated = new Set(compareLooks(again, await loadCandidate()).map(({ id }) => id));
     unstable.push(...entries.filter(({ id }) => !repeated.has(id)).map((entry) => ({ entry, reason: 'difference_not_repeated' })));
     entries = entries.filter(({ id }) => repeated.has(id));
+  }
+  const unexplained = entries.filter(({ kind, rects }) => kind === 'pixels' && rects.length > 0);
+  if (unexplained.length) {
+    const places = unexplained.flatMap(({ rects }) => rects), layered = [await loadReference(places), await loadCandidate(places)];
+    const still = compareLooks(...layered);
+    entries = entries.filter((entry) => !unexplained.includes(entry) || still.some((other) => other.rects.concat(other.importedRects).some((rect) => entry.rects.some((own) => overlaps(rect, own)))));
   }
   return { entries, unstable, looks: [first, candidate] };
 }
@@ -106,7 +128,7 @@ export async function exactVisual({ wpUrl, captureRoot, routes, importedRoutes =
   const check = 'exact_visual', remaining = [], unmeasured = [], captureLosses = [];
   const { website, documents } = captureDocuments(captureRoot, routes);
   const browser = await launch();
-  const lookAt = async (url, width, prepare, patience = 0) => {
+  const lookAt = async (url, width, prepare, patience = 0, places = []) => {
     const context = await browser.newContext(contextAt(width));
     try {
       await prepare?.(context);
@@ -116,6 +138,7 @@ export async function exactVisual({ wpUrl, captureRoot, routes, importedRoutes =
       await page.waitForTimeout(patience);
       await page.evaluate(scrollThrough);
       const broken = await page.evaluate(settleLook);
+      if (places.length) await page.evaluate(layerAt, places);
       const look = await page.evaluate(readLook, {});
       return { ...look, broken, png: readPng(await page.screenshot({ fullPage: true, animations: 'disabled' })) };
     } finally { await context.close(); }
@@ -139,8 +162,8 @@ export async function exactVisual({ wpUrl, captureRoot, routes, importedRoutes =
       if (!documents.has(sourceRoute)) { unmeasured.push({ check, ...where, subject: 'page', reason: 'no_captured_page' }); return; }
       try {
         const { entries: differences, unstable, looks } = await lastingDifferences(
-          () => lookAt(CAPTURE_ORIGIN + sourceRoute, width, (context) => serveCapture(context, website, documents)),
-          () => lookAt(new URL(route, wpUrl).href, width),
+          (places) => lookAt(CAPTURE_ORIGIN + sourceRoute, width, (context) => serveCapture(context, website, documents), 0, places),
+          (places) => lookAt(new URL(route, wpUrl).href, width, null, 0, places),
         );
         const denied = await deniedByLive(differences, looks, sourceRoute, width), entries = differences.filter((entry) => !denied.has(entry));
         captureLosses.push(...[...denied].map((entry) => publish(check, entry, where)));
@@ -658,10 +681,11 @@ function editorSession(wp) {
 // look of it at rest at the top. A sticky element would show in each window,
 // and a fixed one belongs to the first only. `clip` is where the document's
 // window lies in the page; `frame` runs code in the document.
-async function lookInWindows(page, frame, clip) {
+async function lookInWindows(page, frame, clip, places = []) {
   await frame.evaluate(scrollThrough);
   await frame.evaluate(() => { for (const el of document.querySelectorAll('body *')) if (getComputedStyle(el).position === 'sticky') { el.style.setProperty('position', 'relative', 'important'); el.style.setProperty('inset', 'auto', 'important'); } });
   await frame.evaluate(settleLook);
+  if (places.length) await frame.evaluate(layerAt, places);
   const look = await frame.evaluate(readLook, { skip: '.block-list-appender,.block-editor-block-list__insertion-point,.components-popover,[data-rich-text-placeholder]' });
   const png = new PNG({ width: clip.width, height: Math.max(look.height, clip.height) });
   for (let y = 0; y < look.height; y += clip.height) {
@@ -685,15 +709,15 @@ export async function editorVisual({ wpUrl, site, wpCli, routes, importedRoutes 
   const noEditor = new Set(without.length ? JSON.parse(wp('eval', `require_once ABSPATH . 'wp-admin/includes/post.php'; echo wp_json_encode( array_values( array_filter( json_decode( '${JSON.stringify(without).replace(/['\\]/g, '\\$&')}' ), static function ( $route ) { $id = url_to_postid( home_url( $route ) ); return $id > 0 && ! use_block_editor_for_post( $id ); } ) ) );`)) : []);
   const session = editorSession(wp);
   const browser = await launch();
-  const frontLook = async (route) => {
+  const frontLook = async (route, places) => {
     const context = await browser.newContext({ viewport: { width, height } });
     try {
       const page = await context.newPage();
       await open(page, new URL(route, wpUrl).href);
-      return await lookInWindows(page, page, { x: 0, y: 0, width, height });
+      return await lookInWindows(page, page, { x: 0, y: 0, width, height }, places);
     } finally { await context.close(); }
   };
-  const canvasLook = async (id) => {
+  const canvasLook = async (id, places) => {
     const context = await browser.newContext({ viewport: { width, height: height + 100 } });
     try {
       await context.addCookies(session.cookies.map((cookie) => ({ ...cookie, url: wpUrl })));
@@ -721,7 +745,7 @@ export async function editorVisual({ wpUrl, site, wpCli, routes, importedRoutes 
       // every window of a scrolled page would show. It is outside the document.
       await page.addStyleTag({ content: '* { box-shadow: none !important; }' });
       const box = await canvas.boundingBox();
-      return await lookInWindows(page, frame, { x: Math.round(box.x), y: Math.round(box.y), width, height });
+      return await lookInWindows(page, frame, { x: Math.round(box.x), y: Math.round(box.y), width, height }, places);
     } finally { await context.close(); }
   };
   try {
@@ -730,7 +754,7 @@ export async function editorVisual({ wpUrl, site, wpCli, routes, importedRoutes 
       if (!id && noEditor.has(route)) return;
       if (!id) { unmeasured.push({ check, ...where, subject: 'page', reason: 'not_a_page_with_a_block_editor' }); return; }
       try {
-        const { entries, unstable, looks } = await lastingDifferences(() => frontLook(route), () => canvasLook(id));
+        const { entries, unstable, looks } = await lastingDifferences((places) => frontLook(route, places), (places) => canvasLook(id, places));
         const named = (entry) => { const { source, imported, imported_selector: editor, ...rest } = entry; return { ...rest, frontend: source, editor: imported, ...(editor === undefined ? {} : { editor_selector: editor }) }; };
         remaining.push(...entries.map((entry) => publish(check, named(entry), where)));
         unmeasured.push(...unstable.map(({ entry, reason }) => ({ ...publish(check, named(entry), where), reason })));
