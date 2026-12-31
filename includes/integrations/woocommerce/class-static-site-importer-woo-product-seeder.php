@@ -777,10 +777,11 @@ class Static_Site_Importer_Woo_Product_Seeder {
 
 			$images       = ! empty( $manifest_product['gallery']['images'] ) ? $manifest_product['gallery']['images'] : ( $manifest_product['images'] ?? array() );
 			$image_source = $images[0]['src'] ?? self::string_value( $manifest_product, 'image' );
+			$photo_id     = 0;
 			if ( '' !== $image_source ) {
-				$attachment_id = self::resolve_product_image_attachment( $image_source, $images[0]['alt'] ?? self::string_value( $manifest_product, 'image_alt' ), $product_name, $args, $created_attachments );
-				if ( $attachment_id > 0 ) {
-					$product->set_image_id( $attachment_id );
+				$photo_id = self::resolve_product_image_attachment( $image_source, $images[0]['alt'] ?? self::string_value( $manifest_product, 'image_alt' ), $product_name, $args, $created_attachments );
+				if ( $photo_id > 0 ) {
+					$product->set_image_id( $photo_id );
 				} else {
 					$losses[] = array(
 						'dimension'   => 'product',
@@ -804,7 +805,8 @@ class Static_Site_Importer_Woo_Product_Seeder {
 						);
 					}
 				}
-				$product->set_gallery_image_ids( array_values( array_unique( $gallery_ids ) ) );
+				// Two captured sizes of one photo are one attachment, not two slides.
+				$product->set_gallery_image_ids( array_values( array_diff( array_unique( $gallery_ids ), array( $photo_id ) ) ) );
 			}
 
 			$attribute_rows = $manifest_product['attributes'] ?? array();
@@ -1356,7 +1358,7 @@ class Static_Site_Importer_Woo_Product_Seeder {
 			// The import's media path owns plan images: it admits validated SVG
 			// and keys identity so page content later reuses this attachment.
 			require_once dirname( __DIR__, 2 ) . '/class-static-site-importer-media-library-materializer.php';
-			$media = Static_Site_Importer_Media_Library_Materializer::plan_image_attachment( $theme_dir, $target_path, $bytes, $alt, is_array( $resolved['record'] ?? null ) ? $resolved['record'] : null );
+			$media = Static_Site_Importer_Media_Library_Materializer::plan_image_attachment( $theme_dir, $target_path, $bytes, $alt, is_array( $resolved['record'] ?? null ) ? $resolved['record'] : null, $resolved['renditions'] ?? array() );
 			if ( $media['id'] <= 0 ) {
 				return 0;
 			}

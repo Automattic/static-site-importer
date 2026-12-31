@@ -864,6 +864,30 @@ if ( class_exists( 'ZipArchive' ) ) {
 	$entry_result  = $archive_with_limits( array( 'max_entry_uncompressed_bytes' => 64, 'max_total_uncompressed_bytes' => 96 ), array( 'index.html' => '<main>Home</main>', 'assets/clip.mp4' => str_repeat( 'v', 128 ) ), $entry_skipped );
 	$assert( is_array( $entry_result ) && array( 'website/index.html' ) === array_column( $entry_result, 'path' ), 'rest-zip-skips-oversize-non-entry-entry' );
 	$assert( 1 === count( $entry_skipped ) && 'static_site_importer_archive_entry_skipped' === ( $entry_skipped[0]['code'] ?? '' ) && 'website/assets/clip.mp4' === ( $entry_skipped[0]['source_path'] ?? '' ) && 'entry_uncompressed_bytes_exceeded' === ( $entry_skipped[0]['reason_code'] ?? '' ) && 128 === ( $entry_skipped[0]['metrics']['uncompressed_bytes'] ?? 0 ), 'rest-zip-reports-oversize-entry-finding', wp_json_encode( $entry_skipped ) );
+	$feed_skipped = array();
+	$feed_result  = $archive_with_limits( array( 'max_entry_uncompressed_bytes' => 64 ), array( 'index.xml' => str_repeat( 'a', 128 ), 'index.html' => '<main>Home</main>' ), $feed_skipped );
+	$assert( is_array( $feed_result ) && array( 'website/index.html' ) === array_column( $feed_result, 'path' ) && array( 'website/index.xml' ) === array_column( $feed_skipped, 'source_path' ), 'rest-zip-skips-oversize-root-feed-beside-html-home', wp_json_encode( $feed_skipped ) );
+	$declared_zip_path = tempnam( sys_get_temp_dir(), 'ssi-declared-' );
+	$declared_zip      = new ZipArchive();
+	$declared_zip->open( $declared_zip_path, ZipArchive::OVERWRITE );
+	$declared_zip->addFromString( 'index.html', '<main>Home</main>' );
+	$declared_zip->addFromString( 'index.xml', str_repeat( 'a', 128 ) );
+	$declared_zip->close();
+	$GLOBALS['ssi_filters']['static_site_importer_archive_limits'] = array(
+		static fn ( array $configured_limits ): array => array_merge( $configured_limits, array( 'max_entry_uncompressed_bytes' => 64 ) ),
+	);
+	$declared_result = static_site_importer_source_runtime(
+		array(
+			'entrypoint' => 'index.xml',
+			'archive'    => array(
+				'name'           => 'declared-entry.zip',
+				'content_base64' => base64_encode( file_get_contents( $declared_zip_path ) ),
+			),
+		)
+	);
+	unset( $GLOBALS['ssi_filters']['static_site_importer_archive_limits'] );
+	@unlink( $declared_zip_path );
+	$assert( is_wp_error( $declared_result ) && 'static_site_importer_archive_entry_uncompressed_bytes_exceeded' === $declared_result->get_error_code(), 'rest-zip-rejects-oversize-declared-entrypoint' );
 	$ratio_skipped = array();
 	$ratio_result  = $archive_with_limits( array( 'max_entry_uncompressed_bytes' => 4096, 'max_compression_ratio' => 2 ), array( 'index.html' => '<main>Home</main>', 'assets/data.json' => str_repeat( 'a', 2048 ) ), $ratio_skipped );
 	$assert( is_array( $ratio_result ) && array( 'website/index.html' ) === array_column( $ratio_result, 'path' ) && 'compression_ratio_exceeded' === ( $ratio_skipped[0]['reason_code'] ?? '' ), 'rest-zip-skips-high-ratio-non-entry-entry' );

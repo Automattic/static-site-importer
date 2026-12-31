@@ -44,6 +44,7 @@ final class Static_Site_Importer_Theme_Hygiene {
 	public const BOOTSTRAP_FEATURES = array(
 		'accordion_icons',
 		'alternate_language_links',
+		'author_profiles',
 		'block_whitespace',
 		'breadcrumb_labels',
 		'button_variations',
@@ -71,6 +72,7 @@ final class Static_Site_Importer_Theme_Hygiene {
 		'navigation_anchor',
 		'navigation_container',
 		'navigation_header_offset',
+		'navigation_in_flow_submenus',
 		'navigation_item_whitespace',
 		'navigation_links',
 		'navigation_opener',

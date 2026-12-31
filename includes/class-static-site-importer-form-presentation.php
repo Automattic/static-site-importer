@@ -211,7 +211,7 @@ final class Static_Site_Importer_Form_Presentation {
 	 * saves the colour itself; an overlay literal at scope specificity makes the
 	 * control a no-op. A colour moves onto the block only when the overlay would
 	 * have stated one plain value unconditionally: every source fact for it is
-	 * unconditional, no responsive variant restates it, and no interaction
+	 * unconditional, no responsive variant changes it, and no interaction
 	 * state rule on the role's own source classes can change it, since a saved
 	 * inline colour would outrank that state's paint. The graph's
 	 * `unsupported_rules` name what such a rule sets; a rule without a row
@@ -219,7 +219,7 @@ final class Static_Site_Importer_Form_Presentation {
 	 *
 	 * @param array<string,mixed> $graph   Presentation graph.
 	 * @param int                 $index   Control index.
-	 * @param string              $role    Presentation role (`label` or `control`).
+	 * @param string              $role    Presentation role (`label`, `control` or `group_caption`).
 	 * @param array<int,string>   $tokens  Source class tokens the role's element carries.
 	 * @return string|null Lowercase hex colour, or null when the colour stays CSS.
 	 * @internal
@@ -242,7 +242,7 @@ final class Static_Site_Importer_Form_Presentation {
 			}
 		}
 		foreach ( is_array( $graph['variants'] ?? null ) ? $graph['variants'] : array() as $variant ) {
-			if ( is_array( $variant ) && ( $variant['index'] ?? null ) === $index && ( $variant['role'] ?? null ) === $role && array_key_exists( 'color', is_array( $variant['style_patch'] ?? null ) ? $variant['style_patch'] : array() ) ) {
+			if ( is_array( $variant ) && ( $variant['index'] ?? null ) === $index && ( $variant['role'] ?? null ) === $role && array_key_exists( 'color', is_array( $variant['style_patch'] ?? null ) ? $variant['style_patch'] : array() ) && self::hex_color( $variant['style_patch']['color'] ) !== $color ) {
 				return null;
 			}
 		}
@@ -282,7 +282,40 @@ final class Static_Site_Importer_Form_Presentation {
 				unset( $graph['controls'][ $offset ][ $role ]['styles']['color'] );
 			}
 		}
+		foreach ( is_array( $graph['variants'] ?? null ) ? $graph['variants'] : array() as $offset => $variant ) {
+			if ( in_array( $variant['role'] ?? null, $native[ $variant['index'] ?? -1 ] ?? array(), true ) ) {
+				unset( $graph['variants'][ $offset ]['style_patch']['color'] );
+			}
+		}
 		return $graph;
+	}
+
+	/**
+	 * Save a block's text colour as the planned palette preset that has the
+	 * same value, so the colour follows Global Styles; any other colour stays
+	 * a literal. Core renders the preset class for the same colour.
+	 *
+	 * @param array<int,mixed>    $palette Theme palette (`settings.color.palette`).
+	 * @param array<string,mixed> $attrs   Block attributes.
+	 * @return array<string,mixed>
+	 * @internal
+	 */
+	public static function with_text_color( array $palette, array $attrs, string $color ): array {
+		$slug = self::palette_slug( $palette, $color );
+		if ( null === $slug ) {
+			$attrs['style']['color']['text'] = $color;
+			return $attrs;
+		}
+		// An inline colour the block already states would hide the preset.
+		unset( $attrs['style']['color']['text'] );
+		if ( empty( $attrs['style']['color'] ) ) {
+			unset( $attrs['style']['color'] );
+		}
+		if ( empty( $attrs['style'] ) ) {
+			unset( $attrs['style'] );
+		}
+		$attrs['textColor'] = $slug;
+		return $attrs;
 	}
 
 	/**
@@ -368,6 +401,34 @@ final class Static_Site_Importer_Form_Presentation {
 			'nodes'    => $nodes,
 			'variants' => array_values( array_filter( is_array( $graph['variants'] ?? null ) ? $graph['variants'] : array(), static fn( $variant ): bool => is_array( $variant ) && 'form' === ( $variant['node'] ?? null ) ) ),
 		);
+	}
+
+	/**
+	 * Whether a source element fills the height of its box at any width: it
+	 * states a percentage height, or grows in its parent's row or column.
+	 *
+	 * @param mixed  $graph Producer layout graph.
+	 * @param string $id    Layout node id.
+	 */
+	public static function fills_its_box( mixed $graph, string $id ): bool {
+		$facts = array();
+		foreach ( is_array( $graph ) ? $graph['nodes'] ?? array() : array() as $node ) {
+			if ( ( $node['id'] ?? null ) === $id ) {
+				$facts[] = $node['layout'] ?? array();
+			}
+		}
+		foreach ( is_array( $graph ) ? $graph['variants'] ?? array() : array() as $variant ) {
+			if ( ( $variant['node'] ?? null ) === $id ) {
+				$facts[] = $variant['layout_patch'] ?? array();
+			}
+		}
+		foreach ( $facts as $layout ) {
+			if ( str_ends_with( (string) ( $layout['height'] ?? '' ), '%' ) || str_ends_with( (string) ( $layout['min_height'] ?? '' ), '%' )
+				|| 0.0 < (float) ( $layout['flex_grow'] ?? 0 ) || 1 === preg_match( '/^(?:auto|0*[1-9]|0*\.0*[1-9])/', (string) ( $layout['flex'] ?? '' ) ) ) {
+				return true;
+			}
+		}
+		return false;
 	}
 
 	/**

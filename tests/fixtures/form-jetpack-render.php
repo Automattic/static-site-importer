@@ -111,6 +111,7 @@ function ssi_role_box_render_field( array $block ): string {
 	$input_cls   = '';
 	$input_style = '';
 	$option_cls  = '';
+	$option_css  = '';
 	$options     = array();
 	$options_cls = '';
 	$show_cc     = ! empty( $attrs['showCountrySelector'] );
@@ -128,6 +129,7 @@ function ssi_role_box_render_field( array $block ): string {
 		} elseif ( 'jetpack/option' === $inner['name'] ) {
 			$label       = (string) ( $inner['attrs']['label'] ?? '' );
 			$option_cls  = trim( 'wp-block-jetpack-option ' . $support['class'] );
+			$option_css  = $support['style'];
 			$required_tx = is_string( $inner['attrs']['requiredText'] ?? null ) ? $inner['attrs']['requiredText'] : $required_tx;
 		} elseif ( 'jetpack/options' === $inner['name'] ) {
 			$options_cls = $support['class'];
@@ -136,6 +138,7 @@ function ssi_role_box_render_field( array $block ): string {
 				$options[]      = array(
 					'label' => trim( (string) ( $option['attrs']['label'] ?? '' ) ),
 					'class' => trim( $option_support['class'] . ' wp-block-jetpack-option' ),
+					'style' => $option_support['style'],
 				);
 			}
 		}
@@ -197,7 +200,7 @@ function ssi_role_box_render_field( array $block ): string {
 			$checkbox_label = 'grunion-field-label checkbox' . ( '' !== $option_cls ? ' ' . $option_cls : '' );
 			// render_checkbox_field() ticks the box when the field has a default.
 			$defaulted = ! empty( $attrs['defaultValue'] ) ? " checked='checked'" : '';
-			$html      .= "<div class='contact-form__checkbox-wrap' style='' ><input id='" . ssi_role_box_esc( $id ) . "' type='checkbox' name='" . ssi_role_box_esc( $id ) . "' value='Yes' " . $field_class . ( $required ? "required aria-required='true'" : '' ) . $defaulted . "/> \n<label for='" . ssi_role_box_esc( $id ) . "' class='" . ssi_role_box_esc( $checkbox_label ) . "' style=''>" . $label . $required_mark() . "</label>\n<div class='clear-form'></div>\n</div>" . ssi_role_box_error_div( $id, 'checkbox' );
+			$html      .= "<div class='contact-form__checkbox-wrap' style='" . ssi_role_box_esc( $option_css ) . "' ><input id='" . ssi_role_box_esc( $id ) . "' type='checkbox' name='" . ssi_role_box_esc( $id ) . "' value='Yes' " . $field_class . ( $required ? "required aria-required='true'" : '' ) . $defaulted . "/> \n<label for='" . ssi_role_box_esc( $id ) . "' class='" . ssi_role_box_esc( $checkbox_label ) . "' style='" . ssi_role_box_esc( $option_css ) . "'>" . $label . $required_mark() . "</label>\n<div class='clear-form'></div>\n</div>" . ssi_role_box_error_div( $id, 'checkbox' );
 			break;
 		case 'radio':
 		case 'checkbox-multiple':
@@ -207,7 +210,7 @@ function ssi_role_box_render_field( array $block ): string {
 			$html  .= "<fieldset id='" . ssi_role_box_esc( $id . '-label' ) . "' class='jetpack-field-multiple__fieldset' >" . $legend . "<div class='" . ssi_role_box_esc( trim( 'grunion-' . $type . '-options wp-block-jetpack-options ' . $options_cls ) ) . "' style=''>";
 			foreach ( $options as $option ) {
 				$value = $option['label'];
-				$html .= "<label class='contact-form-field " . ssi_role_box_esc( $option['class'] ) . "'><input id='" . ssi_role_box_esc( $id . '-' . $value ) . "' type='" . ( $multiple ? 'checkbox' : 'radio' ) . "' name='" . ssi_role_box_esc( $id . ( $multiple ? '[]' : '' ) ) . "' value='" . ssi_role_box_esc( $value ) . "' " . $field_class . ( $required && ! $multiple ? "required aria-required='true'" : '' ) . "/> <span class='grunion-" . $type . '-label ' . $type . "'><span class='grunion-field-text'>" . ssi_role_box_esc( $value ) . '</span></span></label>';
+				$html .= '<label ' . ( '' !== $option['style'] ? "style='" . ssi_role_box_esc( $option['style'] ) . "' " : '' ) . "class='contact-form-field " . ssi_role_box_esc( $option['class'] ) . "'><input id='" . ssi_role_box_esc( $id . '-' . $value ) . "' type='" . ( $multiple ? 'checkbox' : 'radio' ) . "' name='" . ssi_role_box_esc( $id . ( $multiple ? '[]' : '' ) ) . "' value='" . ssi_role_box_esc( $value ) . "' " . $field_class . ( $required && ! $multiple ? "required aria-required='true'" : '' ) . "/> <span class='grunion-" . $type . '-label ' . $type . "'><span class='grunion-field-text'>" . ssi_role_box_esc( $value ) . '</span></span></label>';
 			}
 			$html .= '</div>' . ssi_role_box_error_div( $id, $multiple ? 'select' : 'radio' ) . '</fieldset>';
 			break;
@@ -218,7 +221,7 @@ function ssi_role_box_render_field( array $block ): string {
 	// Contact_Form_Field::render(): grunion_contact_form_field_html, in the
 	// runtime's registered priority order (10, 20, 30).
 	$html = Static_Site_Importer_Provider_Form_Runtime_V1::project_wrapper_classes( $html );
-	return Static_Site_Importer_Provider_Form_Runtime_V1::project_choice_values( $html );
+	return Static_Site_Importer_Provider_Form_Runtime_V1::project_disabled_controls( Static_Site_Importer_Provider_Form_Runtime_V1::project_choice_values( $html ) );
 }
 
 /** Model of a core/button render, with its render_block filter. */
@@ -266,7 +269,9 @@ function ssi_role_box_render_block( array $block ): string {
 		$class = trim( 'wp-block-' . $slug . ' ' . (string) ( $block['attrs']['className'] ?? '' ) . ' ' . ssi_role_box_layout_classes( $slug, (array) ( $block['attrs']['layout'] ?? array() ), 'buttons' === $slug ? 'flex' : 'flow' ) );
 		// Blocks Engine's runtime attributes put a source `hidden` back on the group.
 		$hidden = isset( $block['attrs']['metadata']['blocksEngineRuntimeAttributes']['hidden'] ) ? ' hidden' : '';
-		return '<div class="' . ssi_role_box_esc( $class ) . '"' . $hidden . '>' . $inner . '</div>';
+		// A static block keeps the inline style it saved.
+		$style = 1 === preg_match( '/^\s*<div\b[^>]*?\s(style="[^"]*")/', $block['innerHTML'], $saved ) ? ' ' . $saved[1] : '';
+		return '<div class="' . ssi_role_box_esc( $class ) . '"' . $style . $hidden . '>' . $inner . '</div>';
 	}
 	// Blocks Engine's generated layout shell saves its authored wrapper
 	// chain (LayoutShellBlockGenerator savedContent()) around its children.

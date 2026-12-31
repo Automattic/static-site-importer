@@ -78,7 +78,7 @@ final class Static_Site_Importer_Form_Field_Markup {
 	/** Identify a provider-owned field companion without consuming ordinary buttons. */
 	public static function is_provider_auxiliary_button( array $controls, int $control_index ): bool {
 		$button = $controls[ $control_index ] ?? array();
-		$next   = $controls[ $control_index + 1 ] ?? array();
+		$next   = $controls[ self::control_after_trigger_copies( $controls, $control_index ) ] ?? array();
 		if ( ! is_array( $button ) || 'button' !== strtolower( trim( (string) ( $button['tag'] ?? '' ) ) ) ) {
 			return false;
 		}
@@ -102,6 +102,41 @@ final class Static_Site_Importer_Form_Field_Markup {
 		// for. Incompatible popup values and ordinary buttons stay native.
 		return ( '' === $popup || in_array( $popup, array( 'true', 'menu', 'listbox', 'tree', 'grid', 'dialog' ), true ) )
 			&& self::names_country_choice_for( $button, $next );
+	}
+
+	/**
+	 * The control that follows a button and its copies.
+	 *
+	 * A capture of a page that serves each device its own markup holds one copy
+	 * of a button per device, side by side and under one name, of which a
+	 * visitor sees one.
+	 *
+	 * @param array<int,mixed> $controls Source controls.
+	 */
+	private static function control_after_trigger_copies( array $controls, int $control_index ): int {
+		$name = Static_Site_Importer_Form_Fallback_Contract::control_text( is_array( $controls[ $control_index ] ?? null ) ? $controls[ $control_index ] : array() );
+		do {
+			++$control_index;
+			$next = $controls[ $control_index ] ?? null;
+		} while ( '' !== $name && is_array( $next ) && 'button' === strtolower( trim( (string) ( $next['tag'] ?? '' ) ) ) && Static_Site_Importer_Form_Fallback_Contract::control_text( $next ) === $name );
+		return $control_index;
+	}
+
+	/**
+	 * The source country pickers a phone field consumes: the button before it
+	 * and that button's copies, in source order.
+	 *
+	 * @param array<int,mixed> $controls Source controls.
+	 * @return list<int>
+	 */
+	public static function country_triggers( array $controls, int $field_index ): array {
+		$triggers = array();
+		$index    = $field_index - 1;
+		while ( 0 <= $index && self::control_after_trigger_copies( $controls, $index ) === $field_index && self::is_provider_auxiliary_button( $controls, $index ) ) {
+			array_unshift( $triggers, $index );
+			--$index;
+		}
+		return $triggers;
 	}
 
 	/**
@@ -173,6 +208,10 @@ final class Static_Site_Importer_Form_Field_Markup {
 	 * generic topology supplies membership; the group's label is its fieldset
 	 * legend, its ARIA group name, or else the nearest preceding label in the
 	 * wrapper that wraps no control. No provider semantics are inferred.
+	 *
+	 * Radios that no such group names are one group by their shared name, as in
+	 * the browser, whatever wraps them. The question beside them stays content,
+	 * so the field keeps only the name, unseen, as an unlabelled select does.
 	 *
 	 * A group named by reference or ARIA that holds only checkboxes is one field
 	 * (checkbox_group_members()); its membership is the group, not the name,
@@ -262,6 +301,15 @@ final class Static_Site_Importer_Form_Field_Markup {
 				$groups[] = $node + array( 'radio_members' => $members );
 			}
 		}
+		// Last, so a group with a label of its own keeps it.
+		foreach ( $all_radio_names as $name => $members ) {
+			$groups[] = array(
+				'id'            => 'radio-name-' . $name,
+				'kind'          => 'wrapper',
+				'radio_members' => $members,
+				'radio_name'    => (string) $name,
+			);
+		}
 		foreach ( $groups as $group ) {
 			if ( ! is_array( $group ) || 'wrapper' !== ( $group['kind'] ?? null ) || 'label' === ( $group['tag'] ?? null ) || ! is_string( $group['id'] ?? null ) ) {
 				continue;
@@ -286,7 +334,19 @@ final class Static_Site_Importer_Form_Field_Markup {
 			if ( $explicit_group ) {
 				$members = $group['radio_members'];
 			}
-			if ( ! $unambiguous_shape || count( $members ) < 2 || count( $members ) !== count( array_unique( $members ) ) || isset( $result['groups'][ $members[0] ] ) || isset( $result['suppressed_controls'][ $members[0] ] ) ) {
+			$named_group = null;
+			if ( isset( $group['radio_name'] ) ) {
+				$semantic_nodes = array();
+				$named_groups   = array_intersect_key( $result['groups'], array_flip( $members ) );
+				$named_group    = array_values( $named_groups )[0] ?? null;
+				$members        = array_values( array_filter( $members, static fn( int $index ): bool => ! isset( $result['groups'][ $index ] ) && ! isset( $result['suppressed_controls'][ $index ] ) && ! is_array( $controls[ $index ]['hidden'] ?? null ) ) );
+				// Radios sharing a name are one choice, so the ones outside its
+				// labelled group join that group's field.
+				if ( null !== $named_group && array() !== $members ) {
+					$members = array_merge( $named_group['radio_members'], $members );
+				}
+			}
+			if ( ! $unambiguous_shape || count( $members ) < 2 || count( $members ) !== count( array_unique( $members ) ) || ( null === $named_group && isset( $result['groups'][ $members[0] ] ) ) || isset( $result['suppressed_controls'][ $members[0] ] ) ) {
 				continue;
 			}
 			$choice_type    = $group['choice_type'] ?? 'radio';
@@ -295,6 +355,7 @@ final class Static_Site_Importer_Form_Field_Markup {
 			$options        = array();
 			$checked_labels = array();
 			$required       = false;
+			$enabled        = 0;
 			foreach ( $members as $control_index ) {
 				$control = $controls[ $control_index ] ?? null;
 				if ( ! is_array( $control ) || 'input' !== strtolower( trim( (string) ( $control['tag'] ?? '' ) ) ) || strtolower( trim( (string) ( $control['type'] ?? '' ) ) ) !== $choice_type || ( 'radio' === $choice_type && trim( (string) ( $control['name'] ?? '' ) ) !== $name ) ) {
@@ -310,13 +371,14 @@ final class Static_Site_Importer_Form_Field_Markup {
 					$checked_labels[] = $option;
 				}
 				$options[] = $option;
+				$enabled  += empty( $control['disabled'] ) ? 1 : 0;
 				$required  = $required || ! empty( $control['required'] ) || 'true' === strtolower( trim( (string) ( $control['aria-required'] ?? $control['aria_required'] ?? '' ) ) );
 			}
 			if ( ! $unambiguous_shape || ( 'radio' === $choice_type && '' === $name ) || ( ! $explicit_group && count( $all_radio_names[ $name ] ?? array() ) !== count( $members ) ) ) {
 				continue;
 			}
 			$is_fieldset = isset( $legends[ $group['id'] ] );
-			$group_label = self::radio_group_label( $form, $group, (string) ( $first['selector'] ?? '' ) );
+			$group_label = $named_group['label'] ?? $group['radio_name'] ?? self::radio_group_label( $form, $group, (string) ( $first['selector'] ?? '' ) );
 			if ( empty( $group['group_label'] ) && $is_fieldset ) {
 				$group_label = $legends[ $group['id'] ];
 			}
@@ -326,16 +388,20 @@ final class Static_Site_Importer_Form_Field_Markup {
 
 			$group_control = $first;
 			// The first option's label presentation does not name the group.
-			unset( $group_control['label_class'], $group_control['label_classes'], $group_control['label_marker'] );
+			unset( $group_control['label_class'], $group_control['label_classes'], $group_control['label_marker'], $group_control['disabled'], $group_control['required'] );
 			$group_control['text']    = $group_label;
 			$group_control['label']   = $group_label;
 			$group_control['options'] = $options;
+			if ( isset( $group['radio_name'] ) && null === $named_group ) {
+				$group_control['label_visible'] = false;
+			}
 			// The one choice the source shows selected is the group's default; more
 			// than one is not a radio state, so it is not carried as one.
 			if ( 1 === count( $checked_labels ) ) {
 				$group_control['checked_option'] = $checked_labels[0];
 			}
-			if ( $required ) {
+			// No choice can answer a question whose choices are all disabled.
+			if ( $required && 0 < $enabled ) {
 				$group_control['required'] = true;
 			}
 			$result['groups'][ $members[0] ] = $group_control + array( 'radio_members' => $members );
@@ -496,6 +562,22 @@ final class Static_Site_Importer_Form_Field_Markup {
 	}
 
 	/**
+	 * Name a control its source gives no label. Browsers read a placeholder as
+	 * the control's name; the `name` attribute is only its submission key.
+	 *
+	 * @param array<string, mixed> $control Source control.
+	 */
+	private static function unlabelled_control_name( array $control ): string {
+		foreach ( array( 'placeholder', 'name' ) as $key ) {
+			$name = isset( $control[ $key ] ) && is_scalar( $control[ $key ] ) ? trim( (string) $control[ $key ] ) : '';
+			if ( '' !== $name ) {
+				return $name;
+			}
+		}
+		return '';
+	}
+
+	/**
 	 * Build a Jetpack field block definition from a source control.
 	 *
 	 * @param string               $tag     Source control tag.
@@ -534,7 +616,10 @@ final class Static_Site_Importer_Form_Field_Markup {
 		if ( '' !== $label && isset( $control['required_text'] ) && is_scalar( $control['label'] ?? null ) && 1 === preg_match( '/\s$/u', (string) $control['label'] ) ) {
 			$label = rtrim( $label ) . ' ';
 		}
-		if ( ! empty( $control['required'] ) || 'true' === strtolower( trim( (string) ( $control['aria-required'] ?? $control['aria_required'] ?? '' ) ) ) ) {
+		// Jetpack has no disabled state. The runtime reads this class and disables
+		// the rendered control, which a browser then neither checks nor sends.
+		$disabled_class = empty( $control['disabled'] ) ? '' : ' ' . Static_Site_Importer_Provider_Form_Runtime_V1::DISABLED_CLASS;
+		if ( '' === $disabled_class && ( ! empty( $control['required'] ) || 'true' === strtolower( trim( (string) ( $control['aria-required'] ?? $control['aria_required'] ?? '' ) ) ) ) ) {
 			$attrs['required'] = true;
 		}
 		if ( false === ( $control['required_indicator'] ?? null ) && '' === trim( (string) ( $control['required_text'] ?? '' ) ) ) {
@@ -638,18 +723,6 @@ final class Static_Site_Importer_Form_Field_Markup {
 		}
 
 		$inner_blocks = array();
-		// An omitted label child makes Jetpack synthesize its type's default
-		// visible label. Preserve source controls named only by name/placeholder
-		// through Jetpack's own hidden-label/accessible-name contract instead.
-		if ( '' === $label && ! in_array( $lookup, array( 'checkbox', 'radio', 'select' ), true ) ) {
-			$inner_blocks[] = array(
-				'name'  => 'jetpack/label',
-				'attrs' => array(
-					'label'    => trim( (string) ( $control['name'] ?? $control['placeholder'] ?? '' ) ),
-					'metadata' => array( 'blockVisibility' => false ),
-				),
-			);
-		}
 		if ( 'checkbox' === $lookup && empty( $attrs['options'] ) ) {
 			if ( ! empty( $control['checked'] ) ) {
 				$attrs['defaultValue'] = true;
@@ -664,22 +737,30 @@ final class Static_Site_Importer_Form_Field_Markup {
 						'isStandalone' => true,
 					),
 					self::required_marker_attrs( $control, $label, ! empty( $attrs['required'] ) ),
-					array( 'className' => trim( $control_class . ' ' . $label_class ) )
+					array( 'className' => trim( $control_class . ' ' . $label_class . $disabled_class ) )
 				) ),
 			);
-		} elseif ( '' !== $label ) {
-			$label_attrs = array( 'label' => $label );
+		} elseif ( '' !== $label || ! in_array( $lookup, array( 'checkbox', 'radio', 'select' ), true ) ) {
+			// An omitted label child makes Jetpack synthesize its type's default
+			// visible label. A source control without a label keeps its placeholder
+			// or name, in that order, as the text of a hidden label instead.
+			$label_attrs = array( 'label' => '' !== $label ? $label : self::unlabelled_control_name( $control ) );
+			// Jetpack's editor copies this attribute from the field to its label on
+			// mount. A label saved with another value, hidden or not, opens the page
+			// with unsaved changes.
 			if ( isset( $attrs['requiredIndicator'] ) ) {
 				$label_attrs['requiredIndicator'] = $attrs['requiredIndicator'];
 			}
-			$label_attrs = array_merge( $label_attrs, self::required_marker_attrs( $control, $label, ! empty( $attrs['required'] ) ) );
+			if ( '' !== $label ) {
+				$label_attrs = array_merge( $label_attrs, self::required_marker_attrs( $control, $label, ! empty( $attrs['required'] ) ) );
 
-			$source_label_class = isset( $control['label_class'] ) && is_scalar( $control['label_class'] ) ? trim( (string) $control['label_class'] ) : '';
-			$label_class        = trim( $source_label_class . ' ' . $label_class );
-			if ( '' !== $label_class ) {
-				$label_attrs['className'] = $label_class;
+				$source_label_class = isset( $control['label_class'] ) && is_scalar( $control['label_class'] ) ? trim( (string) $control['label_class'] ) : '';
+				$label_class        = trim( $source_label_class . ' ' . $label_class );
+				if ( '' !== $label_class ) {
+					$label_attrs['className'] = $label_class;
+				}
 			}
-			if ( false === ( $control['label_visible'] ?? null ) ) {
+			if ( '' === $label || false === ( $control['label_visible'] ?? null ) ) {
 				// The source names this control without a rendered label box. Jetpack's
 				// own label visibility keeps the name as the control's accessible name
 				// without adding a label line the source never had.
@@ -748,7 +829,7 @@ final class Static_Site_Importer_Form_Field_Markup {
 			$source_id   = isset( $control['id'] ) && is_string( $control['id'] ) && 1 === preg_match( '/^[A-Za-z][A-Za-z0-9_-]*$/D', $control['id'] ) ? 'blocks-engine-editor-anchor-' . $control['id'] : '';
 			$width_count = $control['intrinsic_width_count'] ?? '';
 			$width_class = is_string( $width_count ) && preg_match( '/^[1-9][0-9]{0,8}$/D', $width_count ) ? 'ssi-intrinsic-width-' . $width_count : '';
-			$input_class = trim( $source_class . ' ' . $source_id . ' ' . $control_class . ( '' === $width_class ? '' : ' ' . $width_class ) );
+			$input_class = trim( $source_class . ' ' . $source_id . ' ' . $control_class . ( '' === $width_class ? '' : ' ' . $width_class ) . $disabled_class );
 			if ( '' !== $input_class ) {
 				$input_attrs['className'] = $input_class;
 			}
@@ -1209,6 +1290,48 @@ final class Static_Site_Importer_Form_Field_Markup {
 	}
 
 	/**
+	 * Whether Jetpack's select renders the source's choices from its own attributes.
+	 *
+	 * Jetpack submits an option's label as its value and selects the option that
+	 * equals the default. A list whose values are its labels therefore needs no
+	 * separate copy of them. Jetpack passes the list through a comma-separated
+	 * shortcode attribute, so a label that transport may change does not count.
+	 *
+	 * @param mixed                $options Source option metadata.
+	 * @param array<string, mixed> $attrs   Provider field attributes.
+	 * @return bool
+	 */
+	public static function provider_renders_choices( mixed $options, array $attrs ): bool {
+		if ( ! is_array( $options ) ) {
+			return false;
+		}
+		$labels   = array();
+		$selected = array();
+		foreach ( array_values( $options ) as $position => $option ) {
+			if ( ! is_array( $option ) || ! is_string( $option['label'] ?? null ) || ! is_string( $option['value'] ?? null ) ) {
+				return false;
+			}
+			$label  = $option['label'];
+			$chosen = ! empty( $option['selected'] );
+			if ( ! empty( $option['placeholder'] ) || ( ! $chosen && self::is_select_prompt( $option, $position ) ) ) {
+				continue;
+			}
+			if ( $option['value'] !== $label || trim( $label ) !== $label || in_array( $label, array( '', '0' ), true ) || 1 === preg_match( '/[,<>\[\]\\\\]|&#?[a-z0-9]+;/i', $label ) ) {
+				return false;
+			}
+			$labels[] = $label;
+			if ( $chosen ) {
+				$selected[] = $label;
+			}
+		}
+		if ( array() === $labels || array_unique( $labels ) !== $labels || ( $attrs['options'] ?? null ) !== $labels || 1 < count( $selected ) ) {
+			return false;
+		}
+		// The default is compared with the escaped option, so quotes and ampersands may miss.
+		return ( $attrs['defaultValue'] ?? null ) === ( $selected[0] ?? null ) && ( array() === $selected || false === strpbrk( $selected[0], '&\'"' ) );
+	}
+
+	/**
 	 * Return whether a source select option is the field's unselected prompt
 	 * rather than a visitor-selectable answer.
 	 *
@@ -1243,17 +1366,20 @@ final class Static_Site_Importer_Form_Field_Markup {
 	 * Jetpack prepends a synthetic "Select an option" unless togglelabel or a
 	 * default is set. The source's prompt option is that text: the flagged
 	 * empty-value disabled option, or a leading option whose empty value the
-	 * producer left unflagged.
+	 * producer left unflagged. A prompt with no text is a no-break space: it
+	 * shows nothing, keeps the empty value, and stops Jetpack's own prompt.
 	 *
 	 * @param array<string, mixed> $control Source control metadata.
 	 * @return string
 	 */
 	private static function select_placeholder_label( array $control ): string {
 		$options = isset( $control['options'] ) && is_array( $control['options'] ) ? $control['options'] : array();
+		$blank   = false;
 		foreach ( array_values( $options ) as $position => $option ) {
 			if ( ! is_array( $option ) || ! self::is_select_prompt( $option, $position ) ) {
 				continue;
 			}
+			$blank = $blank || 0 === $position;
 			$label = isset( $option['label'] ) && is_scalar( $option['label'] ) ? trim( (string) $option['label'] ) : '';
 			if ( '' === $label && isset( $option['value'] ) && is_scalar( $option['value'] ) ) {
 				$label = trim( (string) $option['value'] );
@@ -1263,7 +1389,7 @@ final class Static_Site_Importer_Form_Field_Markup {
 			}
 		}
 
-		return '';
+		return $blank ? "\u{00a0}" : '';
 	}
 
 	/**

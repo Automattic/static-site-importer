@@ -14,6 +14,7 @@ import { fileURLToPath } from 'node:url';
 import { FIXTURE_MATRIX_RUN_FIELDS, MAX_EXTRA_SURFACE_COUNT, createFixtureMatrix, discoverFixtures, fixtureMatrixHomeboySettings, inspectFixtureDirectories, normalizeFixtureMatrixRunConfig, normalizeSurfaceCoverageOptions, normalizeVisualAttributionOptions, resolveFixtureSearchRoots } from './index.mjs';
 
 export const RIG_ID = 'static-site-importer-fixture-matrix';
+const WORKLOAD_ID = 'static-site-fixture-matrix';
 export const SOLVED_ONLY_LANE_ID = 'fixtures-solved-only/v1';
 export const FIXTURE_MATRIX_PHASE_PLAN_SCHEMA = 'static-site-importer/fixture-matrix-phase-plan/v1';
 
@@ -52,8 +53,12 @@ async function main() {
     return;
   }
 
+  // Clear previous evidence even if this execution is rejected by preflight.
+  fs.rmSync(plan.output_file, { force: true });
+
   if (!plan.execution_eligible) {
     process.stderr.write(`${plan.fixture_selection.message}\n`);
+    printSummary(summarizeRun(plan));
     process.exitCode = 1;
     return;
   }
@@ -65,27 +70,21 @@ async function main() {
 
   fs.mkdirSync(path.dirname(plan.output_file), { recursive: true });
 
-  // Install/sync run first; a non-zero exit there is a genuine setup failure and
-  // should still abort via runCommand's throw.
-  const benchStep = plan.steps.at(-1);
+  const workloadStep = plan.steps.at(-1);
   for (const step of plan.steps.slice(0, -1)) {
     runCommand(step);
   }
 
-  // The bench step exits non-zero on a gate-FAIL (one or more fixtures failed).
-  // That is an expected, summarizable outcome — not a fatal error — so capture
-  // its exit status instead of throwing. summarizeBenchRun only throws when the
-  // bench genuinely crashed (no parseable result payload written to --output).
-  const benchStatus = runStep(benchStep);
-  const { summary, gateFailed } = summarizeBenchRun({
-    plan,
-    benchStatus,
-    benchLabel: benchStep.label,
-  });
-  process.stdout.write(`${JSON.stringify(summary, null, 2)}\n`);
+  const workloadStatus = runStep(workloadStep);
+  const { summary, gateFailed } = summarizeWorkloadRun({ plan, workloadStatus });
+  printSummary(summary);
   if (gateFailed) {
     process.exitCode = 1;
   }
+}
+
+function printSummary(summary) {
+  process.stdout.write(`${JSON.stringify(summary, null, 2)}\n`);
 }
 
 export function buildFixtureMatrixRunPlan(input) {
@@ -261,7 +260,7 @@ function normalizeOptions(input) {
   const runId = input.runId || `ssi-matrix-${mode}-${timestamp()}`;
   const namespace = sanitizePathSegment(input.namespace || runId);
   const tempRoot = input.tempRoot ? path.resolve(input.tempRoot) : defaultTempRoot(namespace, input);
-  const output = path.resolve(input.output || path.join(tempRoot, `${runId}.homeboy-bench.json`));
+  const output = path.resolve(input.output || path.join(tempRoot, `${runId}.homeboy-workload.json`));
   const executionTarget = normalizeExecutionTarget(input);
   const executionIsLocal = executionTarget.local;
   const sharedStateExplicit = Boolean(input.sharedState);
@@ -334,9 +333,6 @@ function resolveFixtureSelection({ fixtureRoot, targetFixture, promotionGate, so
   const solvedFixtureIds = fixtures.filter((fixture) => fixture.fixture_corpus === 'solved').map((fixture) => fixture.id);
   if (solvedOnly) {
     assertSolvedOnlySelectionIsCompatible(input);
-    if (!solvedFixtureIds.length) {
-      throw new Error(`--solved-only requires at least one valid fixture under ${path.join(fixtureRoot, 'solved')}.`);
-    }
     return {
       fixtureIds: solvedFixtureIds,
       targetFixture: '',
@@ -460,16 +456,16 @@ function buildWarnings(options) {
   return [
     ...(options.placement === 'auto' ? [{
       code: 'lab_auto_offload_risk',
-      message: 'No --runner/--lab-only/--local routing was provided. The bench uses Homeboy typed auto placement, which may select a connected Lab runner. Default --shared-state/--artifact-root paths are omitted unless --local or explicit path overrides are provided.',
+      message: 'No --runner/--lab-only/--local routing was provided. The workload uses Homeboy typed auto placement, which may select a connected Lab runner. Default --shared-state/--artifact-root paths are omitted unless --local or explicit path overrides are provided.',
     }] : []),
     ...labLocalTempPathWarnings(options),
     ...(options.local ? [{
       code: 'forced_local_execution',
-      message: '--local passes --placement local to the bench, so Homeboy runs it on this machine.',
+      message: '--local passes --placement local to the workload, so Homeboy runs it on this machine.',
     }] : []),
     ...(options.placement === 'lab-or-local' ? [{
       code: 'local_fallback_allowed',
-      message: '--allow-local-fallback maps the bench to --placement lab-or-local.',
+      message: '--allow-local-fallback maps the workload to --placement lab-or-local.',
     }] : []),
     ...(options.allowDirtyLabWorkspace ? [{
       code: 'dirty_lab_workspace_allowed',
@@ -705,36 +701,38 @@ function buildSteps(options, settings) {
     }));
   }
 
-  const benchArgs = [
-    'bench',
+  const workloadArgs = [
+    'workload', 'run', '--kind', 'bench',
     '--rig', RIG_ID,
-    '--profile', 'fixture-matrix',
-    '--iterations', '1',
+    '--extension', 'nodejs',
+    '--workload', WORKLOAD_ID,
+    '--wait',
+    '--setting', 'iterations=1',
+    '--setting', 'warmup=0',
     '--path', options.staticSiteImporter,
     '--run-id', options.runId,
     '--output', options.output,
-    '--json',
     '--setting', `static_site_importer_fixture_matrix_namespace=${options.namespace}`,
     ...Object.entries(settings).flatMap(([key, value]) => ['--setting', `bench_env.${key}=${value}`]),
   ];
   if (options.sharedState) {
-    benchArgs.push('--shared-state', options.sharedState);
+    workloadArgs.push('--setting', `shared_state=${options.sharedState}`);
   }
   if (options.artifactRoot) {
-    benchArgs.push('--artifact-root', options.artifactRoot);
+    workloadArgs.push('--artifact-root', options.artifactRoot);
   }
-  const routedBenchArgs = withBenchRouting(benchArgs, options);
+  const routedArgs = withWorkloadRouting(workloadArgs, options);
   if (options.passthrough.length > 0) {
-    routedBenchArgs.push('--', ...options.passthrough);
+    routedArgs.push('--', ...options.passthrough);
   }
   steps.push(createPhaseStep({
     phase: 'fixture-workload',
     placement: options.placement,
     resolvedPlacement: workloadResolvedPlacement(options),
     reason: 'Fixture execution owns the requested Homeboy placement and runner.',
-    label: `Run SSI fixture matrix bench through Homeboy/Lab/WP Codebox (${options.executionTarget})`,
+    label: `Run SSI fixture matrix through Homeboy/Lab/WP Codebox (${options.executionTarget})`,
     command: options.homeboyBin,
-    args: routedBenchArgs,
+    args: routedArgs,
   }));
 
   return steps;
@@ -760,16 +758,13 @@ function workloadResolvedPlacement(options) {
   return options.placement;
 }
 
-function withBenchRouting(args, options) {
+function withWorkloadRouting(args, options) {
   const routed = [...args];
   if (!(options.runner && options.placement === 'lab')) {
     routed.push('--placement', options.placement);
   }
   if (options.runner) {
     routed.push('--runner', options.runner);
-  }
-  if (options.detachAfterHandoff) {
-    routed.push('--detach-after-handoff');
   }
   if (options.allowDirtyLabWorkspace) {
     routed.push('--allow-dirty-lab-workspace');
@@ -784,62 +779,57 @@ function runCommand(step) {
   }
 }
 
-export function phaseFailureDiagnostic(step, status) {
+function phaseFailureDiagnostic(step, status) {
   const phase = step.phase || 'unknown';
   const retry = step.retry_command || shellCommand(step);
   return `${step.label} failed with exit ${status} during ${phase}. Retry: ${retry}`;
 }
 
 // Run a step and return its exit status without throwing, so callers can decide
-// whether a non-zero exit is fatal (setup) or an expected outcome (bench gate).
+// whether a non-zero exit is fatal (setup) or an expected outcome (gate failure).
 function runStep(step) {
   process.stderr.write(`\n# ${step.label}\n${shellCommand(step)}\n`);
   const result = spawnSync(step.command, step.args, { stdio: 'inherit' });
-  return result.status;
+  return result.status ?? 1;
 }
 
-// A bench gate-FAIL exits non-zero but still writes a parseable result payload
-// to --output. Distinguish that (summarizable) from a genuine crash (no output
-// or unparseable) so the operator always gets the summary on a failing run.
-// On crash, preserve the historical throw/error behavior.
-export function summarizeBenchRun({ plan, benchStatus, benchLabel = 'bench step' }) {
-  if (benchStatus !== 0 && !benchProducedResult(plan.output_file)) {
-    const benchStep = plan.steps?.at(-1);
-    throw new Error(benchStep
-      ? phaseFailureDiagnostic(benchStep, benchStatus)
-      : `${benchLabel} failed with exit ${benchStatus}`);
+function readWorkloadOutcome(outputFile) {
+  const outcome = readJson(outputFile)?.data;
+  const result = outcome?.result;
+  if (outcome?.command !== 'workload.run' || result?.schema !== 'homeboy/workload-result/v1'
+    || result.kind !== 'bench' || result.workload_id !== WORKLOAD_ID) {
+    return null;
   }
-  const gateFailed = benchStatus !== 0;
-  return {
-    gateFailed,
-    summary: summarizeRun(plan, { status: gateFailed ? 'failed' : 'passed' }),
-  };
+  return outcome;
 }
 
-// The bench RAN if --output exists, parses, and carries a result payload
-// (a `result_summary` somewhere in the tree). That presence is the signal the
-// gate evaluated a real run rather than the process crashing before writing
-// results.
-function benchProducedResult(outputFile) {
-  const output = readJson(outputFile);
-  if (!output || typeof output !== 'object') {
-    return false;
+export function summarizeWorkloadRun({ plan, workloadStatus }) {
+  const outcome = readWorkloadOutcome(plan.output_file);
+  const scenarios = outcome?.result.payload?.scenarios;
+  const scenario = Array.isArray(scenarios) ? scenarios.find((entry) => entry?.id === WORKLOAD_ID) : undefined;
+  // A producer crash can leave a workload envelope with no matrix scenario.
+  if (!scenario?.metadata?.result_summary) {
+    throw new Error(phaseFailureDiagnostic(plan.steps.at(-1), workloadStatus || 1));
   }
-  return findFirstKey(output, 'result_summary') !== undefined;
+  const summary = summarizeRun(plan, { outcome, scenario, workloadStatus });
+  return { gateFailed: summary.status === 'failed', summary };
 }
 
-export function summarizeRun(plan, { status } = {}) {
-  const output = readJson(plan.output_file);
-  const resultSummary = findFirstKey(output, 'result_summary') || {};
-  const artifacts = findFirstKey(output, 'artifacts') || findFirstKey(output, 'artifact_refs') || {};
-  const failedFixtureCount = Number(resultSummary.failed || 0);
+function summarizeRun(plan, { outcome, scenario, workloadStatus } = {}) {
+  const resultSummary = scenario?.metadata?.result_summary || {};
+  const metrics = scenario?.metrics || {};
+  const { fixture_count: fixtureCount, passed_fixture_count: passed, failed_fixture_count: failed, not_run_fixture_count: notRun } = metrics;
+  // The generic workload engine gates runner status and baselines, not the
+  // rig's absolute result_gates. Require positive evidence for every fixture.
+  const passedGate = workloadStatus === 0 && outcome?.exit_code === 0 && outcome.result.status === 'pass'
+    && scenario?.metadata?.execution_requested === true
+    && Number.isInteger(fixtureCount) && fixtureCount >= 1 && failed === 0 && notRun === 0 && passed === fixtureCount;
+  const runId = outcome?.run_id || plan.run_id;
   return {
     schema: 'static-site-importer/fixture-matrix-operator-summary/v1',
-    // Explicit gate outcome; falls back to the failed count when not provided
-    // so the field is always present on success and failure alike.
-    status: status || (failedFixtureCount > 0 ? 'failed' : 'passed'),
+    status: passedGate ? 'passed' : 'failed',
     mode: plan.mode,
-    run_id: findFirstKey(output, 'run_id') || plan.run_id,
+    run_id: runId,
     code_freshness: plan.code_freshness || null,
     transformer_commit: plan.transformer_commit || resolveTransformerCommit(plan.code_freshness),
     surface_coverage: plan.surface_coverage || null,
@@ -849,9 +839,10 @@ export function summarizeRun(plan, { status } = {}) {
     selected_fixture_count: Number(plan.selected_fixture_count || plan.fixture_count || 0),
     selected_active_fixture_count: Number(plan.selected_active_fixture_count || 0),
     selected_solved_fixture_count: Number(plan.selected_solved_fixture_count || 0),
-    fixture_count: Number(findFirstKey(output, 'fixture_count') || plan.fixture_count || 0),
-    passed_fixture_count: Number(resultSummary.succeeded || resultSummary.passed || 0),
-    failed_fixture_count: failedFixtureCount,
+    fixture_count: fixtureCount ?? 0,
+    passed_fixture_count: passed ?? 0,
+    failed_fixture_count: failed ?? 0,
+    not_run_fixture_count: notRun ?? plan.fixture_count ?? 0,
     finding_count: Number(resultSummary.finding_count || 0),
     fixture_failure_categories: resultSummary.fixture_failure_categories || {},
     matrix_evidence_readiness: resultSummary.matrix_evidence_readiness || null,
@@ -862,8 +853,8 @@ export function summarizeRun(plan, { status } = {}) {
     fixture_exemplars: normalizeSummaryRows(resultSummary.fixture_exemplars),
     diagnostic_blind_spots: normalizeSummaryRows(resultSummary.diagnostic_blind_spots),
     fixture_coverage: resultSummary.fixture_coverage || plan.fixture_coverage || null,
-    run_refs: buildRunRefs(findFirstKey(output, 'run_id') || plan.run_id, plan.homeboy_bin),
-    artifact_urls: collectArtifactUrls(artifacts),
+    run_refs: buildRunRefs(runId, plan.homeboy_bin),
+    artifact_urls: collectArtifactUrls(scenario?.artifacts),
     output_file: plan.output_file,
   };
 }
@@ -899,7 +890,10 @@ function parseArgs(args) {
     if (arg.startsWith('--')) {
       const [rawKey, rawValue] = arg.slice(2).split('=');
       const key = camelCase(rawKey);
-       const booleanKeys = new Set(['dryRun', 'skipInstall', 'labOnly', 'local', 'allowLocalFallback', 'detachAfterHandoff', 'allowDirtyLabWorkspace', 'allowStaleOverride', 'visualParityGate', 'visualParityAlignment', 'liveWpParity', 'promotionGate', 'solvedOnly', 'dependencyOverlayReferences']);
+      if (key === 'detachAfterHandoff') {
+        throw new Error('The fixture matrix must wait for a terminal workload result; remove the detach option.');
+      }
+      const booleanKeys = new Set(['dryRun', 'skipInstall', 'labOnly', 'local', 'allowLocalFallback', 'allowDirtyLabWorkspace', 'allowStaleOverride', 'visualParityGate', 'visualParityAlignment', 'liveWpParity', 'promotionGate', 'solvedOnly', 'dependencyOverlayReferences']);
       if (booleanKeys.has(key)) {
         options[key] = true;
         continue;
@@ -956,7 +950,9 @@ function fixtureSelectionSummary({ matrix, corpusCounts, options }) {
       ? matrix.fixture_coverage?.gate?.status === 'failed'
         ? 'Fixture coverage validation failed; resolve malformed, duplicate, or omitted fixtures before Homeboy handoff.'
         : `Selected ${matrix.count} executable fixture${matrix.count === 1 ? '' : 's'} before Homeboy handoff.`
-      : 'Fixture matrix execution requires at least one executable fixture; this is an explicit empty planning result and cannot be handed to Homeboy.',
+      : options.solvedOnly
+        ? `--solved-only requires at least one valid fixture under ${path.join(options.fixtureRoot, 'solved')}.`
+        : 'Fixture matrix execution requires at least one executable fixture; this is an explicit empty planning result and cannot be handed to Homeboy.',
   };
 }
 
@@ -966,22 +962,6 @@ function readJson(file) {
   } catch {
     return null;
   }
-}
-
-function findFirstKey(value, key) {
-  if (!value || typeof value !== 'object') {
-    return undefined;
-  }
-  if (Object.prototype.hasOwnProperty.call(value, key)) {
-    return value[key];
-  }
-  for (const child of Object.values(value)) {
-    const found = findFirstKey(child, key);
-    if (found !== undefined) {
-      return found;
-    }
-  }
-  return undefined;
 }
 
 function topObjectCounts(value, limit = 10) {
@@ -1039,8 +1019,8 @@ function sanitizePathSegment(value) {
 }
 
 function printHelp() {
-  process.stdout.write(`Usage: node lab/fixture-matrix/run-fixture-matrix.mjs --static-site-importer <path> --blocks-engine <path> [options] [-- <bench args>...]\n\nRuns the canonical Static Site Importer fixture matrix through Homeboy/Lab/WP Codebox.\n\nExecution modes:\n  --local                             Passes --placement local to homeboy bench.\n  --runner <id>                       Passes --runner <id> to homeboy bench (implies Lab placement).\n  --lab-only                          Passes --placement lab without selecting a runner.\n  --allow-local-fallback              Passes --placement lab-or-local to homeboy bench.\n  no routing flags                    Passes --placement auto to homeboy bench.\n\nRules:\n  --runner local                      Alias for --local.\n  --local cannot be combined with --runner <remote>, --lab-only, or --allow-local-fallback.\n  --lab-only cannot be combined with --allow-local-fallback.\n\nOptions:\n  --static-site-importer <path>       Static Site Importer checkout/plugin path. Required.\n  --blocks-engine <path>              Blocks Engine checkout. Defaults fixture root and PHP transformer override.\n    --fixture-root <path>               Fixture corpus. Defaults to <blocks-engine>/fixtures, which discovers both fixtures/websites and fixtures/solved.
-\n  --blocks-engine-php-transformer-path <path>\n                                      Override transformer package/repo path. Defaults to --blocks-engine.\n  --mode <development-override|release-proof>\n                                      Labels output; default is development-override when transformer override is used.\n  --run-id <id>                       Stable proof label. Defaults to ssi-matrix-<mode>-<timestamp>.\n  --shared-state <dir>                Shared Homeboy bench state directory.\n  --artifact-root <dir>               Homeboy artifact root.\n  --output <file>                     Structured Homeboy bench output file.\n  --batch-size <n>                    SSI fixture matrix WP Codebox batch size.\n  --concurrency <n>                   Parallel WP Codebox sandbox batches. Defaults to 2, hard-capped at 16.\n  --target-fixture <id>               Run one active fixture for the fast inner loop.\n  --promotion-gate                    Run the target plus every solved fixture, one per batch, and require solved_candidate for all.\n  --wordpress-version <version>       WP Codebox WordPress version.\n  --wp-codebox-bin <path>             WP Codebox CLI path.\n  --allow-stale-override              Proceed even when an override checkout is behind upstream.\n  --allow-local-fallback              Permit selected Lab runner fallback to local execution.\n  --allow-dirty-lab-workspace         Permit reusing/overwriting a dirty Lab workspace.\n  --detach-after-handoff              Return after runner daemon accepts the job.\n  --dry-run                           Print the plan without running Homeboy.\n  --skip-install                      Skip rig install.\n  --no-editor-validation              Omit editor block validation.\n  --no-visual-parity                  Omit visual parity capture.\n  --no-visual-parity-gate             Capture visual parity without gating.\n  --help                              Show this help.\n`);
+  process.stdout.write(`Usage: node lab/fixture-matrix/run-fixture-matrix.mjs --static-site-importer <path> --blocks-engine <path> [options] [-- <workload args>...]\n\nRuns the canonical Static Site Importer fixture matrix via homeboy workload run --kind bench.\nWaits for a terminal result; empty, failed, or unexecuted matrices exit 1.\n\nExecution modes:\n  --local                             Passes --placement local.\n  --runner <id>                       Passes --runner <id> (implies Lab placement).\n  --lab-only                          Passes --placement lab without selecting a runner.\n  --allow-local-fallback              Passes --placement lab-or-local.\n  no routing flags                    Passes --placement auto.\n\nRules:\n  --runner local                      Alias for --local.\n  --local cannot be combined with --runner <remote>, --lab-only, or --allow-local-fallback.\n  --lab-only cannot be combined with --allow-local-fallback.\n\nOptions:\n  --static-site-importer <path>       Static Site Importer checkout/plugin path. Required.\n  --blocks-engine <path>              Blocks Engine checkout. Defaults fixture root and PHP transformer override.\n    --fixture-root <path>               Fixture corpus. Defaults to <blocks-engine>/fixtures, which discovers both fixtures/websites and fixtures/solved.
+\n  --blocks-engine-php-transformer-path <path>\n                                      Override transformer package/repo path. Defaults to --blocks-engine.\n  --mode <development-override|release-proof>\n                                      Labels output; default is development-override when transformer override is used.\n  --run-id <id>                       Stable proof label. Defaults to ssi-matrix-<mode>-<timestamp>.\n  --shared-state <dir>                Shared state directory (the shared_state workload setting).\n  --artifact-root <dir>               Homeboy artifact root.\n  --output <file>                     Structured Homeboy workload output file.\n  --batch-size <n>                    SSI fixture matrix WP Codebox batch size.\n  --concurrency <n>                   Parallel WP Codebox sandbox batches. Defaults to 2, hard-capped at 16.\n  --target-fixture <id>               Run one active fixture for the fast inner loop.\n  --promotion-gate                    Run the target plus every solved fixture, one per batch, and require solved_candidate for all.\n  --wordpress-version <version>       WP Codebox WordPress version.\n  --wp-codebox-bin <path>             WP Codebox CLI path.\n  --allow-stale-override              Proceed even when an override checkout is behind upstream.\n  --allow-dirty-lab-workspace         Permit reusing/overwriting a dirty Lab workspace.\n  --dry-run                           Print the plan without running Homeboy.\n  --skip-install                      Skip rig install.\n  --no-editor-validation              Omit editor block validation.\n  --no-visual-parity                  Omit visual parity capture.\n  --no-visual-parity-gate             Capture visual parity without gating.\n  --help                              Show this help.\n`);
   process.stdout.write('  --theme-materialization <strategy>  Imported theme strategy: block (default) or classic.\n');
   printSolvedOnlyHelp();
   printSurfaceCoverageHelp();

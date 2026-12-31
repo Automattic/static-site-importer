@@ -46,6 +46,10 @@ final class Static_Site_Importer_Prepared_Plan_Application {
 		if ( is_wp_error( $preflight ) ) {
 			return $preflight;
 		}
+		if ( is_array( $preflight ) ) {
+			$lifecycle                = $preflight['lifecycle'];
+			$lifecycle['diagnostics'] = array_merge( $lifecycle['diagnostics'] ?? array(), $preflight['diagnostics'] );
+		}
 		$page_ready = ! empty( $args['page_ready_checkpoint'] );
 		if ( $page_ready && Static_Site_Importer_Entity_Materializer_Registry::page_ready_requires_final_hydration( $lifecycle, $args ) ) {
 			return new WP_Error(
@@ -168,10 +172,33 @@ final class Static_Site_Importer_Prepared_Plan_Application {
 		if ( ! $page_ready ) {
 			$bind = Static_Site_Importer_Entity_Materializer_Registry::operation( 'bind_provider_fallbacks' );
 			if ( null !== $bind ) {
-				$lifecycle = $bind( $lifecycle, $entities, $prepared['plan']['quality']['fallbacks'] ?? array(), $prepared['resolved'] );
+				$classic_projection = $classic ? $args['classic_theme_projection'] : null;
+				$bound              = $bind( $lifecycle, $entities, $prepared['plan']['quality']['fallbacks'] ?? array(), $prepared['resolved'], $classic_projection );
+				// Catalog fallback recovery can add anchors after product IDs are known.
+				// Check those too, before producing or applying any replacement markup.
+				$recovered = null !== $classic_projection
+					? Static_Site_Importer_Runtime_Entity_Binding_Validation::preflight_classic_runtime_entity_bindings( $classic_projection, $bound, $args, $lifecycle['entities'] )
+					: Static_Site_Importer_Runtime_Entity_Binding_Validation::preflight_runtime_entity_binding_anchors( $prepared['resolved'], $bound, $args );
+				if ( is_wp_error( $recovered ) ) {
+					return self::lifecycle_failure(
+						array(
+							'code'    => $recovered->get_error_code(),
+							'message' => $recovered->get_error_message(),
+						),
+						$lifecycle,
+						$dependencies,
+						$entities,
+						'runtime_entity_bindings'
+					);
+				}
+				$lifecycle = $bound;
+				if ( is_array( $recovered ) ) {
+					$lifecycle                = $recovered['lifecycle'];
+					$lifecycle['diagnostics'] = array_merge( $lifecycle['diagnostics'] ?? array(), $recovered['diagnostics'] );
+				}
 			}
 		}
-		$bindings = $page_ready ? array() : Static_Site_Importer_Entity_Materializer_Registry::block_bindings( $lifecycle, $entities, Static_Site_Importer_Site_Plan_Preparation::runtime_binding_documents( $prepared['resolved'] ?? array() ) );
+		$bindings = $page_ready || $classic ? array() : Static_Site_Importer_Entity_Materializer_Registry::block_bindings( $lifecycle, $entities, Static_Site_Importer_Site_Plan_Preparation::runtime_binding_documents( $prepared['resolved'] ?? array() ) );
 		if ( is_wp_error( $bindings ) ) {
 			return self::lifecycle_failure(
 				array(
@@ -184,7 +211,7 @@ final class Static_Site_Importer_Prepared_Plan_Application {
 				'runtime_entity_bindings'
 			);
 		}
-		$prepared['args']['runtime_entity_bindings'] = $classic ? array() : self::resolve_binding_asset_references( $bindings, $prepared['plan'] ?? array(), $prepared['resolved'] ?? array() );
+		$prepared['args']['runtime_entity_bindings'] = self::resolve_binding_asset_references( $bindings, $prepared['plan'] ?? array(), $prepared['resolved'] ?? array() );
 		if ( $classic ) {
 			$classic_bindings = Static_Site_Importer_Entity_Materializer_Registry::classic_bindings( $lifecycle, $entities );
 			if ( is_wp_error( $classic_bindings ) ) {
@@ -477,7 +504,7 @@ final class Static_Site_Importer_Prepared_Plan_Application {
 	 *
 	 * @param array<string,mixed> $lifecycle Runtime entity lifecycle.
 	 * @param array<string,mixed> $prepared  Prepared plan state (`plan`, `resolved`, `payload_reader`).
-	 * @return array<string,array{bytes:string,mime_type:string,target_path:string,theme_dir:string,record:array|null}> Resolved images keyed by their manifest `image` value.
+	 * @return array<string,array{bytes:string,mime_type:string,target_path:string,theme_dir:string,record:array|null,renditions?:array<string,string>}> Resolved images keyed by their manifest `image` value.
 	 */
 	private static function resolve_product_image_references( array $lifecycle, array $prepared ): array {
 		$plan     = isset( $prepared['plan'] ) && is_array( $prepared['plan'] ) ? $prepared['plan'] : array();
@@ -488,7 +515,8 @@ final class Static_Site_Importer_Prepared_Plan_Application {
 			return array();
 		}
 
-		$sources = array();
+		$sources    = array();
+		$photo_sets = array();
 		foreach ( $lifecycle['entities'] ?? array() as $prepared_entity ) {
 			if ( ! is_array( $prepared_entity ) ) {
 				continue;
@@ -505,11 +533,12 @@ final class Static_Site_Importer_Prepared_Plan_Application {
 					array_column( $product['gallery']['images'] ?? array(), 'src' ),
 					array_column( $product['variants'] ?? array(), 'image' )
 				);
-				foreach ( $image_sources as $source ) {
-					if ( is_string( $source ) && '' !== $source ) {
-						$sources[ $source ] = true;
-					}
-				}
+				$image_sources = array_values( array_unique( array_filter( $image_sources, static fn( mixed $source ): bool => is_string( $source ) && '' !== $source ) ) );
+				$sources      += array_fill_keys( $image_sources, true );
+				$photo_sets[]  = array(
+					'sources' => $image_sources,
+					'route'   => (string) ( $product['source_route'] ?? '' ),
+				);
 			}
 		}
 		if ( empty( $sources ) ) {
@@ -550,22 +579,10 @@ final class Static_Site_Importer_Prepared_Plan_Application {
 		}
 		$theme_dir = is_string( $prepared['theme_dir'] ?? null ) ? $prepared['theme_dir'] : '';
 
-		$resolved_images = array();
-		foreach ( array_keys( $sources ) as $source ) {
-			$token = $canonicalizer->reference( $source, $origin );
-			if ( ! is_string( $token ) || '' === $token ) {
-				continue;
-			}
-			$target_path = $target_path_by_token[ $token ] ?? '';
-			$write       = '' !== $target_path ? ( $writes_by_target_path[ $target_path ] ?? null ) : null;
-			if ( null === $write ) {
-				continue;
-			}
-			$bytes = Static_Site_Importer_Site_Plan_Persistence::write_payload_bytes( $write, $payload_reader );
-			if ( ! is_string( $bytes ) || '' === $bytes ) {
-				continue;
-			}
-			$resolved_images[ $source ] = array(
+		$resolve         = static function ( string $target_path ) use ( $writes_by_target_path, $payload_reader, $mime_type_by_target_path, $theme_dir, $record_by_target_path ): ?array {
+			$write = $writes_by_target_path[ $target_path ] ?? null;
+			$bytes = null === $write ? null : Static_Site_Importer_Site_Plan_Persistence::write_payload_bytes( $write, $payload_reader );
+			return ! is_string( $bytes ) || '' === $bytes ? null : array(
 				'bytes'       => $bytes,
 				'mime_type'   => (string) ( $mime_type_by_target_path[ $target_path ] ?? '' ),
 				'target_path' => $target_path,
@@ -573,7 +590,79 @@ final class Static_Site_Importer_Prepared_Plan_Application {
 				'theme_dir'   => $theme_dir,
 				'record'      => $record_by_target_path[ $target_path ] ?? null,
 			);
+		};
+		$resolved_images = array();
+		foreach ( array_keys( $sources ) as $source ) {
+			$token = $canonicalizer->reference( $source, $origin );
+			if ( ! is_string( $token ) || '' === $token ) {
+				continue;
+			}
+			$target_path = $target_path_by_token[ $token ] ?? '';
+			$image       = $resolve( $target_path );
+			if ( null !== $image ) {
+				$resolved_images[ $source ] = $image;
+			}
 		}
-		return $resolved_images;
+		return self::with_photo_renditions( $resolved_images, $photo_sets, $plan['assets'] ?? array(), $root, $resolve );
+	}
+
+	/**
+	 * Give each product photo the largest file its pages show of it, and the
+	 * other sizes. Product data often names a small file made for sharing.
+	 *
+	 * @param array<string,array{bytes:string,mime_type:string,target_path:string,theme_dir:string,record:array|null,renditions?:array<string,string>}> $images Resolved images by manifest source.
+	 * @param list<array{sources:list<string>,route:string}> $sets Manifest sources and page of each product.
+	 * @param array<mixed>                      $assets Plan assets.
+	 * @param string                            $root   Artifact directory of the site root.
+	 * @param callable                          $resolve Target path => resolved image or null.
+	 * @return array<string,array{bytes:string,mime_type:string,target_path:string,theme_dir:string,record:array|null,renditions?:array<string,string>}>
+	 */
+	private static function with_photo_renditions( array $images, array $sets, array $assets, string $root, callable $resolve ): array {
+		$pages = array();
+		$shown = array();
+		foreach ( $assets as $asset ) {
+			foreach ( is_array( $asset ) && is_array( $asset['references'] ?? null ) ? $asset['references'] : array() as $reference ) {
+				$page = (string) ( $reference['source_path'] ?? '' );
+				if ( 'img' === ( $reference['element'] ?? '' ) && '' !== $page && preg_match( '/\.(?:png|jpe?g|webp|avif)$/i', (string) $asset['target_path'] ) ) {
+					$pages[ $asset['target_path'] ][ $page ] = true;
+					$shown[ $page ][ $asset['target_path'] ] = true;
+				}
+			}
+		}
+		require_once __DIR__ . '/class-static-site-importer-photo-renditions.php';
+		require_once __DIR__ . '/class-static-site-importer-source-route.php';
+		$photos = $images;
+		$routes = array();
+		foreach ( array_keys( $shown ) as $page ) {
+			$path = '' !== $root && str_starts_with( $page, $root . '/' ) ? substr( $page, strlen( $root ) ) : $page;
+
+			$routes[ self::page_key( $path ) ] = $page;
+		}
+		foreach ( $sets as $set ) {
+			$sources = array_values( array_intersect( $set['sources'], array_keys( $images ) ) );
+			// The product's own page counts even when it shows none of the named files.
+			$own     = $routes[ self::page_key( $set['route'] ) ] ?? '';
+			$targets = '' === $set['route'] || '' === $own ? array() : $shown[ $own ];
+			foreach ( $sources as $source ) {
+				foreach ( array_keys( $pages[ $images[ $source ]['target_path'] ] ?? array() ) as $page ) {
+					$targets += $shown[ $page ];
+				}
+			}
+			$candidates = array_values( array_filter( array_map( $resolve, array_keys( $targets ) ) ) );
+			foreach ( $sources as $source ) {
+				$photo = Static_Site_Importer_Photo_Renditions::largest( $images[ $source ], $candidates );
+				// Another product may name the same file without a page that shows it.
+				if ( $photo !== $images[ $source ] ) {
+					$photos[ $source ] = $photo;
+				}
+			}
+		}
+		return $photos;
+	}
+
+	/** One key for a route and for the document that serves it. */
+	private static function page_key( string $path ): string {
+		$route = Static_Site_Importer_Source_Route::public_source_route( rawurldecode( $path ) );
+		return (string) preg_replace( '~(?:(?:^|/)index)?\.html?$~i', '', $route );
 	}
 }

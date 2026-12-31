@@ -1,0 +1,28 @@
+<!doctype html>
+<html><head><title>Rate us</title><style>
+.panel { height: 600px; }
+.card { display: flex; position: relative; min-height: 100%; }
+.backdrop { position: absolute; inset: 0; }
+.paint { position: absolute; inset: 0; background: #763c1d; }
+.fields { display: flex; flex-direction: column; flex-grow: 1; width: 100%; }
+.rows { display: flex; flex-direction: column; flex-grow: 1; gap: 12px; }
+.row { display: flex; flex-direction: column; flex-grow: 1; }
+.group { display: flex; flex-direction: column; flex-grow: 1; }
+.group legend { padding-block-end: 9px; }
+.title { height: 100%; }
+.options { display: grid; gap: 6px; height: 100%; }
+.option { display: flex; align-items: center; justify-content: space-between; position: relative; padding: 7px; background-color: #333333; }
+.option input { position: absolute; inset: 0; margin: 0; opacity: 0; }
+.option label { display: block; }
+@media (max-width: 766px) { .option label { display: block; } }
+.note textarea { width: 100%; }
+</style></head><body><main><div class="panel">
+<form class="card" method="post"><div class="backdrop"><div class="paint"></div></div>
+<div class="fields"><div class="rows">
+<div class="row"><fieldset class="group"><legend><div class="title"><p>Model</p></div></legend><div class="options">
+<div class="option"><input type="radio" id="a" name="model" value="a"><label for="a">Triangle</label></div>
+<div class="option"><input type="radio" id="b" name="model" value="b"><label for="b">Square</label></div>
+</div></fieldset></div>
+<div class="note"><label for="note">Note</label><textarea id="note" name="note"></textarea></div>
+</div><footer><button>Send</button></footer></div></form>
+</div></main></body></html>

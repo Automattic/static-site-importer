@@ -130,7 +130,7 @@ test('corpus-pr shares one pinned install and reports retained diagnostics only 
   esac`);
   script('git', `case "$*" in
     *'rev-parse --show-prefix HEAD') printf 'php-transformer/\\n${head}\\n' ;;
-    *'rev-parse FETCH_HEAD'|*'rev-parse HEAD') echo '${trunk}' ;;
+    *'rev-parse refs/import-loop/corpus/trunk'|*'rev-parse refs/import-loop/corpus/main'|*'rev-parse HEAD'|*'log --date-order '*) echo '${trunk}' ;;
     *' fetch '*|'clone '*) exit 0 ;;
     *) exit 1 ;;
   esac`);
@@ -157,7 +157,7 @@ test('corpus-pr shares one pinned install and reports retained diagnostics only 
   assert.equal(path.dirname(kept), replayDir);
   // While it replayed, the run claimed every tree it used, so a pass scored
   // meanwhile could not expire one (retain.mjs); its claims end with it.
-  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(root, 'claims.json'), 'utf8')).paths, [`trunk-${trunk.slice(0, 12)}`, path.basename(replayDir), `heads/blocks-engine-1-${head.slice(0, 8)}-own-on-${trunk.slice(0, 8)}`]);
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(root, 'claims.json'), 'utf8')).paths.sort(), [`heads/blocks-engine-1-${head.slice(0, 8)}-own-on-${trunk.slice(0, 8)}`, path.basename(replayDir), `trunk-${trunk.slice(0, 12)}`]);
   assert.deepEqual(fs.readdirSync(path.join(runs, 'corpus-pr', '.claims')), []);
   const [install, ...compares] = calls();
   assert.match(install, /^install /);
@@ -201,7 +201,7 @@ test('corpus-pr measures a waiting tools head before three transformer heads', t
     *) exit 1 ;;
   esac`);
   script('git', `case "$*" in
-    *'rev-parse FETCH_HEAD') echo '${'e'.repeat(40)}' ;;
+    *'rev-parse refs/import-loop/corpus/trunk'|*'rev-parse refs/import-loop/corpus/main'|*'log --date-order '*) echo '${'e'.repeat(40)}' ;;
     *' fetch '*|'clone '*) exit 0 ;;
     *) exit 1 ;;
   esac`);

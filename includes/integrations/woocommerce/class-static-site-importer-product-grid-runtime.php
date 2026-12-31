@@ -56,6 +56,9 @@ final class Static_Site_Importer_Product_Grid_Runtime {
 	/** Class of a live description that takes the place of one captured text block. */
 	public const DESCRIPTION_CLASS = 'ssi-live-description';
 
+	/** Declared before any stylesheet, so a source that layers its own rules still wins over these layers. */
+	public const LAYER_ORDER = '@layer woocommerce,ssi-live-description;';
+
 	/** Block attributes an owner's design edit changes; none of them holds product data. */
 	private const DESIGN_ATTRIBUTES = array( 'className', 'align', 'textAlign', 'textColor', 'backgroundColor', 'gradient', 'borderColor', 'fontSize', 'fontFamily', 'style', 'layout' );
 
@@ -84,11 +87,13 @@ final class Static_Site_Importer_Product_Grid_Runtime {
 		add_filter( 'woocommerce_add_to_cart_fragments', array( self::class, 'cart_fragments' ) );
 		add_filter( 'woocommerce_empty_price_html', array( self::class, 'price_label' ), 10, 2 );
 		add_filter( 'render_block_woocommerce/add-to-cart-form', array( self::class, 'render_bound_layout' ), 20, 2 );
+		add_filter( 'render_block_woocommerce/product-image-gallery', array( self::class, 'photo_sizes' ), 20, 2 );
 		add_filter( 'render_block_woocommerce/cart', array( self::class, 'render_device_view' ), 20, 2 );
 		add_filter( 'render_block_woocommerce/checkout', array( self::class, 'render_device_view' ), 20, 2 );
 		add_filter( 'post_class', array( self::class, 'item_classes' ), 10, 2 );
 		// WooCommerce's gallery block turns zoom on at the default priority.
 		add_filter( 'woocommerce_single_product_zoom_enabled', array( self::class, 'photo_zoom' ), 20 );
+		add_filter( 'render_block_woocommerce/product-image-gallery', array( self::class, 'rest_drawn_picture' ) );
 		add_filter( 'woocommerce_get_price_html', array( self::class, 'price_affixes' ), 10, 2 );
 		add_action( 'wp_enqueue_scripts', array( self::class, 'enqueue_layout' ), 20 );
 		add_filter( 'page_template_hierarchy', array( self::class, 'imported_store_page_templates' ), 20 );
@@ -394,6 +399,25 @@ final class Static_Site_Importer_Product_Grid_Runtime {
 			}
 		}
 		return self::pin_purchase_button( $tags->get_updated_html(), (string) ( $block['attrs']['className'] ?? '' ) );
+	}
+
+	/**
+	 * Name the width the imported frame shows a photo at. WooCommerce names the
+	 * width of its own image size, and the browser then picks a file for that.
+	 */
+	public static function photo_sizes( string $content, array $block ): string {
+		$width = $block['attrs']['metadata']['staticSiteImporterFieldPresentation']['photoWidth'] ?? 0;
+		if ( ! is_int( $width ) || $width <= 0 ) {
+			return $content;
+		}
+		$tags = new WP_HTML_Tag_Processor( $content );
+		while ( $tags->next_tag( array( 'tag_name' => 'IMG' ) ) ) {
+			$sizes = $tags->get_attribute( 'sizes' );
+			if ( is_string( $sizes ) && null !== $tags->get_attribute( 'data-large_image' ) ) {
+				$tags->set_attribute( 'sizes', ( str_starts_with( $sizes, 'auto' ) ? 'auto, ' : '' ) . sprintf( '(max-width: %1$dpx) 100vw, %1$dpx', $width ) );
+			}
+		}
+		return $tags->get_updated_html();
 	}
 
 	/**
@@ -1030,10 +1054,39 @@ final class Static_Site_Importer_Product_Grid_Runtime {
 		return $enabled && array() !== self::product_ids_with( '_static_site_importer_source_route', 1 ) ? false : $enabled;
 	}
 
-	/** Boxless editor-only scaffolding; the plan styles the native wrappers. */
+	/**
+	 * A shop draws a stand-in, an inline SVG, for a product without a photo. The
+	 * import keeps it as the product's picture, but there is no larger photo to
+	 * open: it takes no press until the owner adds one.
+	 */
+	public static function rest_drawn_picture( mixed $content ): mixed {
+		$product = function_exists( 'wc_get_product' ) ? wc_get_product( get_the_ID() ) : null;
+		if ( ! is_string( $content ) || ! is_object( $product ) ) {
+			return $content;
+		}
+		$pictures = array_filter( array_merge( array( (int) $product->get_image_id() ), array_map( 'intval', $product->get_gallery_image_ids() ) ) );
+		foreach ( $pictures as $id ) {
+			if ( ! preg_match( '~(?:^|/)materialized-svg/~', (string) get_post_meta( $id, '_static_site_importer_source_image', true ) ) ) {
+				return $content;
+			}
+		}
+		$tags = new WP_HTML_Tag_Processor( $content );
+		if ( ! $pictures || ! $tags->next_tag() ) {
+			return $content;
+		}
+		$tags->set_attribute( 'inert', true );
+		return $tags->get_updated_html();
+	}
+
+	/**
+	 * Boxless editor-only scaffolding; the plan styles the native wrappers. A
+	 * list layout that is itself a block is the source's own container, whose
+	 * grid lays the cards out. WooCommerce renders the selected card twice and
+	 * hides the copy inline; the copy stays hidden.
+	 */
 	public static function editor_layout_css(): string {
-		return '.block-editor-block-list__layout:has(>.blocks-engine-collection-items-transport),'
-			. '.blocks-engine-collection-items-transport>li.wc-block-product{display:contents!important;}';
+		return '.block-editor-block-list__layout:not(.block-editor-block-list__block):has(>.blocks-engine-collection-items-transport),'
+			. '.blocks-engine-collection-items-transport>li.wc-block-product:not([style*="display: none"]){display:contents!important;}';
 	}
 
 	/** Apply the editor-only rules inside the canvas. */
@@ -1087,6 +1140,7 @@ final class Static_Site_Importer_Product_Grid_Runtime {
 		if ( function_exists( 'is_product' ) && is_product() ) {
 			wp_register_script( $handle, false, array(), '1', array( 'in_footer' => true ) );
 			wp_add_inline_script( $handle, self::gallery_height_script() );
+			wp_add_inline_script( $handle, self::quantity_limit_script() );
 			wp_enqueue_script( $handle );
 		}
 	}
@@ -1143,6 +1197,27 @@ JS
 			. ')(' . wp_json_encode( $selector ) . ');';
 	}
 
+	/** Disable "fewer" at the minimum where the source does; WooCommerce leaves it enabled. */
+	public static function quantity_limit_script(): string {
+		return <<<'JS'
+(function () {
+	document.querySelectorAll('form.cart .quantity').forEach(stepper => {
+		const amount = stepper.querySelector('input.qty');
+		const fewer = stepper.querySelector('.wc-block-components-quantity-selector__button--minus');
+		if (!amount || !fewer || getComputedStyle(stepper).getPropertyValue('--ssi-stop-at-limit').trim() !== '1') return;
+
+		const update = () => { fewer.disabled = amount.min !== '' && Number(amount.value) <= Number(amount.min); };
+		update();
+		amount.addEventListener('input', update);
+		amount.addEventListener('change', update);
+		// WooCommerce changes the value after the press, and the limits with the variation.
+		stepper.addEventListener('click', () => setTimeout(update));
+		new MutationObserver(update).observe(amount, { attributes: true, attributeFilter: ['min', 'value'] });
+	});
+})();
+JS;
+	}
+
 	/** Only pass frame height to an in-flow photo authored to fill it. */
 	public static function gallery_height_script(): string {
 		return <<<'JS'
@@ -1185,7 +1260,7 @@ JS;
 	 * wherever they set a property, and every WooCommerce rule still applies
 	 * where the source says nothing (store notice, select2, cart tables).
 	 * A source that layers its own rules must still win, and later layers beat
-	 * earlier ones, so the WooCommerce layer is declared before any stylesheet.
+	 * earlier ones, so the layers here are declared before any stylesheet.
 	 * Surfaces WooCommerce renders itself keep the plain stylesheets.
 	 */
 	public static function layer_store_styles(): void {
@@ -1197,7 +1272,7 @@ JS;
 		$order   = 'static-site-importer-woocommerce-order';
 		wp_register_style( $order, false, array(), '1' );
 		wp_enqueue_style( $order );
-		wp_add_inline_style( $order, '@layer woocommerce;' );
+		wp_add_inline_style( $order, self::LAYER_ORDER );
 		$styles->queue = array_values( array_unique( array_merge( array( $order ), $styles->queue ) ) );
 		foreach ( $handles as $handle ) {
 			$style = $styles->registered[ $handle ] ?? null;

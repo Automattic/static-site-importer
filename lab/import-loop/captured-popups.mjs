@@ -106,7 +106,9 @@ function openState(index) {
 // Click a control. Playwright never clicks one whose styles let the pointer
 // through (`pointer-events: none`), but a visitor still clicks there: once it
 // stays so past any entrance effect, do the same at its centre, so what opens
-// is judged. Returns what the finding says about how the control was clicked.
+// is judged. Nor does it tap the right place where a phone shows only part of
+// a page wider than its screen: a touch counts from what the screen shows.
+// Returns what the finding says about how the control was clicked.
 async function clickControl(page, control, touch) {
   const passedThrough = () => control.evaluate((el) => [el, ...el.querySelectorAll('*')].every((node) => getComputedStyle(node).pointerEvents === 'none'), null, { timeout: 5_000 });
   let through = await passedThrough();
@@ -114,31 +116,65 @@ async function clickControl(page, control, touch) {
     await page.waitForTimeout(100);
     through = await passedThrough();
   }
-  const box = through && await control.boundingBox({ timeout: 5_000 });
-  if (!box) {
+  const { centre, panned, covered } = await control.evaluate((el, touch) => {
+    const { x, y, width, height } = el.getBoundingClientRect(), { offsetLeft, offsetTop } = visualViewport;
+    const at = [x + width / 2, y + height / 2], shown = touch ? [offsetLeft, offsetTop] : [0, 0];
+    return { centre: [at[0] - shown[0], at[1] - shown[1]], panned: shown.some((offset) => offset > 0), covered: !el.contains(document.elementFromPoint(...at)) };
+  }, touch, { timeout: 5_000 });
+  if (!through && !panned) {
     await (touch ? control.tap({ timeout: 5_000 }) : control.click({ timeout: 5_000 }));
     return {};
   }
-  const centre = [box.x + box.width / 2, box.y + box.height / 2];
+  if (!through && covered) throw new Error('something else is on top of the control');
   await (touch ? page.touchscreen.tap(...centre) : page.mouse.click(...centre));
-  return { pointer_events: 'none' };
+  return through ? { pointer_events: 'none' } : {};
+}
+
+// In the imported page: the messages a visitor sees that announce themselves.
+function messages() {
+  return [...document.querySelectorAll('[role="alert"],[role="status"]')].filter((el) => {
+    const { width, height } = el.getBoundingClientRect();
+    return width > 1 && height > 1 && el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true });
+  }).map((el) => el.textContent.replace(/\s+/g, ' ').trim()).filter(Boolean);
 }
 
 // Click one control and wait for something its captured panel holds to appear.
+// A button that submits a form, such as a store's "Add to cart", is answered
+// by the page the form returns: that page is waited for, and a message it
+// shows about the press stands in for the source's popup.
 async function openPopup(page, index, { texts }, touch) {
   const count = async () => (await page.evaluate(countVisible, { states: [texts] }))[0];
   const address = page.url().split('#')[0];
   const control = page.locator(`[data-loop-popup="${index}"]`);
   // Scrolled to first: content that enters with the scroll is not the popup.
   await control.scrollIntoViewIfNeeded({ timeout: 5_000 });
-  const [before, rest] = [await count(), await page.evaluate(openState, index)];
-  const how = await clickControl(page, control, touch);
-  let opens = false;
-  for (const deadline = Date.now() + SETTLE_MS; !opens && Date.now() < deadline;) {
-    await page.waitForTimeout(100);
-    if (page.url().split('#')[0] !== address) return { reason: 'opens_nothing', ...how, navigated_to: page.url() };
-    opens = (await count()).some((n, t) => n > before[t]);
-  }
+  const [before, rest, said] = [await count(), await page.evaluate(openState, index), await page.evaluate(messages)];
+  let submitted = false;
+  const onRequest = (request) => { if (request.isNavigationRequest() && request.frame() === page.mainFrame() && request.method() === 'POST') submitted = true; };
+  page.on('request', onRequest);
+  let how, opens = false;
+  try {
+    const loaded = page.waitForEvent('load', { timeout: NAVIGATION_TIMEOUT_MS }).then(() => true, () => false);
+    how = await clickControl(page, control, touch);
+    for (const deadline = Date.now() + SETTLE_MS; !opens && !submitted && Date.now() < deadline;) {
+      await page.waitForTimeout(100);
+      if (submitted) break;
+      if (page.url().split('#')[0] !== address) return { reason: 'opens_nothing', ...how, navigated_to: page.url() };
+      // The form's answer can replace the page while it is read.
+      const now = await count().catch((error) => { if (submitted) return []; throw error; });
+      opens = now.some((n, t) => n > before[t]);
+    }
+    if (submitted) {
+      if (!await loaded) throw new Error('the form it submits got no answer');
+      if (page.url().split('#')[0] !== address) return { reason: 'opens_nothing', ...how, navigated_to: page.url() };
+      for (const deadline = Date.now() + SETTLE_MS; Date.now() < deadline; await page.waitForTimeout(100)) {
+        const answered = (await page.evaluate(messages)).some((message) => !said.includes(message)) || (await count()).some((n, t) => n > before[t]);
+        // The page is a new one: load it afresh for the next control.
+        if (answered) return { closed: false };
+      }
+      return { reason: 'opens_nothing', ...how, submitted: true };
+    }
+  } finally { page.off('request', onRequest); }
   const state = await page.evaluate(openState, index);
   if (opens) {
     // Closed again for the next control, or the page is loaded afresh.

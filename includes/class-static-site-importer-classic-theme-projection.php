@@ -253,69 +253,116 @@ final class Static_Site_Importer_Classic_Theme_Projection {
 		return is_wp_error( $result ) ? $result : true;
 	}
 
+	/** Resolve claims against untouched source DOMs, including shared chrome. */
+	public static function binding_ranges( array $projection, array $bindings ) {
+		$documents = array();
+		$positions = array();
+		$ranges    = array();
+		foreach ( $bindings as $binding ) {
+			$match = self::binding_target( $projection, $binding, $documents );
+			if ( is_wp_error( $match ) ) {
+				return $match;
+			}
+			list( $identity, $target ) = $match;
+			if ( ! isset( $positions[ $identity ] ) ) {
+				$offset = 0;
+				$walk   = static function ( DOMElement $element ) use ( &$walk, &$offset, &$positions, $identity ): void {
+					$start = $offset++;
+					foreach ( $element->childNodes as $child ) {
+						if ( $child instanceof DOMElement ) {
+							$walk( $child );
+						}
+					}
+					$positions[ $identity ][ $element->getNodePath() ] = array(
+						'start' => $start,
+						'end'   => $offset,
+					);
+				};
+				$walk( $documents[ $identity ]->getElementById( 'ssi-classic-root' ) );
+			}
+			$ranges[] = $binding + array( 'document' => $identity ) + $positions[ $identity ][ $target->getNodePath() ];
+		}
+		return $ranges;
+	}
+
 	/** Run the same ordered mutation transaction for preflight and final projection. */
 	private static function transaction( array $projection, array $bindings, bool $apply_replacements ) {
-		foreach ( $bindings as $left_index => $left ) {
-			foreach ( $bindings as $right_index => $right ) {
-				if ( $right_index <= $left_index || ( $left['source_path'] ?? '' ) !== ( $right['source_path'] ?? '' ) ) {
-					continue;
-				} $a = trim( (string) ( $left['selector'] ?? '' ) );
-				$b   = trim( (string) ( $right['selector'] ?? '' ) );
-				if ( '' !== $a && '' !== $b && ( $a === $b || str_starts_with( $a, $b . ' ' ) || str_starts_with( $a, $b . '>' ) || str_starts_with( $b, $a . ' ' ) || str_starts_with( $b, $a . '>' ) ) ) {
-					return new WP_Error( 'static_site_importer_classic_html_binding_overlap', 'Classic binding selectors may not claim equivalent or ancestor/descendant source nodes.' ); }
-			}
-		}
 		$documents = array();
+		$targets   = array();
 		foreach ( $bindings as $binding ) {
-			$source     = (string) ( $binding['source_path'] ?? '' );
-			$surface    = (string) ( $binding['surface'] ?? '' );
-			$selector   = $binding['selector'] ?? null;
-			$occurrence = $binding['occurrence'] ?? null;
-			if ( ! is_string( $selector ) || ! is_int( $occurrence ) || $occurrence < 1 || ( $apply_replacements && ( ! is_string( $binding['replacement_html'] ?? null ) || ! is_array( $binding['render'] ?? null ) ) ) ) {
-				return new WP_Error( 'static_site_importer_classic_html_binding_invalid', 'Classic runtime binding is missing its exact source selector and adapter render contract.' ); }
-			$query = self::selector_xpath( $selector );
-			if ( '' === $query ) {
-				return new WP_Error( 'static_site_importer_classic_html_binding_selector_invalid', 'Classic runtime bindings require bounded source-owned selectors.' ); }
-			$candidates = '' === $surface ? array( 'page', 'header', 'footer' ) : array( $surface );
-			$matches    = array();
-			foreach ( $candidates as $candidate ) {
-				$identity = 'page' === $candidate ? $source : 'chrome:' . $candidate;
-				$html     = 'page' === $candidate ? (string) ( $projection['pages'][ $source ]['html'] ?? '' ) : (string) ( $projection['chrome'][ $candidate ] ?? '' );
-				if ( '' === $html ) {
-					continue;
-				} if ( ! isset( $documents[ $identity ] ) ) {
-					$documents[ $identity ] = self::dom( $html );
-				} $root = $documents[ $identity ]->getElementById( 'ssi-classic-root' );
-				$nodes  = ( new DOMXPath( $documents[ $identity ] ) )->query( $query, $root );
-				if ( false !== $nodes && $nodes->length === $occurrence ) {
-					$matches[] = array( $identity, $nodes ); }
+			if ( $apply_replacements && ( ! is_string( $binding['replacement_html'] ?? null ) || ! is_array( $binding['render'] ?? null ) ) ) {
+				return new WP_Error( 'static_site_importer_classic_html_binding_invalid', 'Classic runtime binding is missing its exact source selector and adapter render contract.' );
 			}
-			if ( 1 !== count( $matches ) ) {
-				return new WP_Error(
-					'static_site_importer_classic_html_binding_cardinality_mismatch',
-					'Classic runtime binding must resolve exactly one page or chrome surface.',
-					array(
-						'selector' => $selector,
-						'surface'  => $surface,
-					)
-				); }
-			$identity    = $matches[0][0];
-			$nodes       = $matches[0][1];
-			$dom         = $documents[ $identity ];
-			$root        = $dom->getElementById( 'ssi-classic-root' );
-			$replacement = $apply_replacements ? $binding['replacement_html'] : '<div data-static-site-importer-preflight="1" />';
-			$fragment    = $dom->createDocumentFragment();
-			if ( ! $fragment->appendXML( $replacement ) ) {
-				return new WP_Error( 'static_site_importer_classic_html_binding_replacement_invalid', 'Classic runtime binding replacement is not valid fixed provider markup.' ); }
-			$target = $nodes->item( $occurrence - 1 );
-			if ( ! $target instanceof DOMNode || $target === $root || ! $target->parentNode ) {
-				return new WP_Error( 'static_site_importer_classic_html_binding_reserved_target', 'Classic bindings may only replace source-owned descendants.' ); }
-			$target->parentNode->replaceChild( $fragment, $target );
+			$match = self::binding_target( $projection, $binding, $documents );
+			if ( is_wp_error( $match ) ) {
+				return $match;
+			}
+			list( $identity, $target ) = $match;
+			$path                      = $target->getNodePath() . '/';
+			foreach ( $targets[ $identity ] ?? array() as list( $other_path ) ) {
+				if ( str_starts_with( $other_path, $path ) || str_starts_with( $path, $other_path ) ) {
+					return new WP_Error( 'static_site_importer_classic_html_binding_overlap', 'Classic binding selectors may not claim equivalent or ancestor/descendant source nodes.' );
+				}
+			}
+			$fragment = $documents[ $identity ]->createDocumentFragment();
+			if ( ! $fragment->appendXML( $apply_replacements ? $binding['replacement_html'] : '<div data-static-site-importer-preflight="1" />' ) ) {
+				return new WP_Error( 'static_site_importer_classic_html_binding_replacement_invalid', 'Classic runtime binding replacement is not valid fixed provider markup.' );
+			}
+			$targets[ $identity ][] = array( $path, $target, $fragment );
 		}
 		$output = array();
-		foreach ( $documents as $source => $dom ) {
-			$output[ $source ] = self::root_html( $dom );
-		} return $output;
+		foreach ( $targets as $source => $matches ) {
+			foreach ( $matches as list( , $target, $fragment ) ) {
+				$target->parentNode->replaceChild( $fragment, $target );
+			}
+			$output[ $source ] = self::root_html( $documents[ $source ] );
+		}
+		return $output;
+	}
+
+	/** Resolve one selector to exactly one source-owned target. */
+	private static function binding_target( array $projection, array $binding, array &$documents ) {
+		$source     = (string) ( $binding['source_path'] ?? '' );
+		$surface    = (string) ( $binding['surface'] ?? '' );
+		$selector   = $binding['selector'] ?? null;
+		$occurrence = $binding['occurrence'] ?? null;
+		if ( ! is_string( $selector ) || ! is_int( $occurrence ) || $occurrence < 1 ) {
+			return new WP_Error( 'static_site_importer_classic_html_binding_invalid', 'Classic runtime binding is missing its exact source selector and adapter render contract.' );
+		}
+		$query = self::selector_xpath( $selector );
+		if ( '' === $query ) {
+			return new WP_Error( 'static_site_importer_classic_html_binding_selector_invalid', 'Classic runtime bindings require bounded source-owned selectors.' );
+		}
+		$candidates = '' === $surface ? array( 'page', 'header', 'footer' ) : array( $surface );
+		$matches    = array();
+		foreach ( $candidates as $candidate ) {
+			$identity = 'page' === $candidate ? $source : 'chrome:' . $candidate;
+			$html     = 'page' === $candidate ? (string) ( $projection['pages'][ $source ]['html'] ?? '' ) : (string) ( $projection['chrome'][ $candidate ] ?? '' );
+			if ( '' === $html ) {
+				continue;
+			}
+			$documents[ $identity ] ??= self::dom( $html );
+			$root                     = $documents[ $identity ]->getElementById( 'ssi-classic-root' );
+			$nodes                    = ( new DOMXPath( $documents[ $identity ] ) )->query( $query, $root );
+			if ( false !== $nodes && $nodes->length === $occurrence ) {
+				$matches[] = array( $identity, $nodes->item( $occurrence - 1 ) );
+			}
+		}
+		if ( 1 !== count( $matches ) ) {
+			return new WP_Error(
+				'static_site_importer_classic_html_binding_cardinality_mismatch',
+				'Classic runtime binding must resolve exactly one page or chrome surface.',
+				array(
+					'selector' => $selector,
+					'surface'  => $surface,
+				)
+			);
+		}
+		list( $identity, $target ) = $matches[0];
+		if ( ! $target instanceof DOMElement || $target === $documents[ $identity ]->getElementById( 'ssi-classic-root' ) || ! $target->parentNode ) {
+			return new WP_Error( 'static_site_importer_classic_html_binding_reserved_target', 'Classic bindings may only replace source-owned descendants.' );
+		}
+		return $matches[0];
 	}
 
 	private static function dom( string $html ): DOMDocument {

@@ -64,6 +64,14 @@ foreach ( $cases as $name => list( $style, $front, $editor ) ) {
 	$checks[ $name . ' in the editor' ]    = $editor === preg_match_all( $chevron_reset, $styled['editor_css'] );
 	$checks[ $name . ' overlay validates' ] = null !== Static_Site_Importer_Form_Presentation_Overlay::validate_overlay( $styled );
 }
+// A select keeps a normal line height only while it has its native look. The
+// editor's toggle is not a select, so it follows the same rule.
+foreach ( array( 'auto' => true, 'none' => false ) as $appearance => $normal ) {
+	$css = $seed( str_replace( 'appearance:auto;', 'appearance:' . $appearance . '; line-height:24px;', $fixture ) )[1]['provider_layout_overlay_css']['editor_css'];
+
+	$checks[ 'appearance:' . $appearance . ' toggle states the source line height' ] = str_contains( $css, 'line-height:24px!important' );
+	$checks[ 'appearance:' . $appearance . ' toggle line height' ]                   = $normal === str_contains( $css, '{line-height:normal!important}' );
+}
 // A flex or grid select fills its field: Jetpack's box around it holds one
 // child, which the source's own display would shrink to the longest option.
 foreach ( array( 'flex' => 'block', 'inline-flex' => 'inline-block', 'grid' => 'block' ) as $display => $box ) {

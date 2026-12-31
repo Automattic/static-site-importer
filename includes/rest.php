@@ -696,6 +696,12 @@ function static_site_importer_source_runtime( array $source, ?object $payload_re
 	}
 
 	$entrypoint = isset( $source['entrypoint'] ) ? static_site_importer_rest_artifact_path( (string) $source['entrypoint'] ) : '';
+	// A declared entry page the archive skipped at a limit is not replaced by another page.
+	foreach ( $archive_skipped as $finding ) {
+		if ( '' !== $entrypoint && 'static_site_importer_archive_entry_skipped' === ( $finding['code'] ?? '' ) && ( $finding['path'] ?? '' ) === $entrypoint ) {
+			return static_site_importer_rest_archive_limit_error( (string) $finding['reason_code'] );
+		}
+	}
 	if ( '' === $entrypoint || ! in_array( $entrypoint, array_column( $files, 'path' ), true ) ) {
 		$entrypoint = static_site_importer_rest_entrypoint( $files, isset( $source['archive'] ) );
 		if ( is_wp_error( $entrypoint ) ) {
@@ -943,6 +949,11 @@ function static_site_importer_archive_files_from_path( string $archive_path, arr
 	// reported, unless the site cannot be imported without it.
 	$total_uncompressed_bytes = 0;
 	$oversize                 = array();
+	$entry_paths              = array();
+	for ( $i = 0; $i < $zip->numFiles; $i++ ) {
+		$entry_paths[] = static_site_importer_rest_archive_entry_path( (string) $zip->getNameIndex( $i ), $report_paths );
+	}
+	$has_html_home = Static_Site_Importer_Content_Policy::has_html_home( $entry_paths );
 	for ( $i = 0; $i < $zip->numFiles; $i++ ) {
 		$stat = $zip->statIndex( $i );
 		if ( ! is_array( $stat ) || $stat['size'] < 0 || $stat['comp_size'] < 0 ) {
@@ -954,8 +965,8 @@ function static_site_importer_archive_files_from_path( string $archive_path, arr
 		$entry_compressed_bytes   = (int) $stat['comp_size'];
 		$entry_limit              = static_site_importer_rest_archive_entry_limit( $stat, $limits );
 		if ( '' !== $entry_limit ) {
-			$entry_path = static_site_importer_rest_archive_entry_path( $stat['name'], $report_paths );
-			if ( '' !== $entry_path && Static_Site_Importer_Content_Policy::fails_closed( $entry_path ) ) {
+			$entry_path = $entry_paths[ $i ];
+			if ( '' !== $entry_path && Static_Site_Importer_Content_Policy::fails_closed( $entry_path, '', $has_html_home ) ) {
 				$cleanup( $zip );
 				return static_site_importer_rest_archive_limit_error( $entry_limit );
 			}

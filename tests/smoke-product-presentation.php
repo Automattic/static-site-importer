@@ -233,6 +233,17 @@ require_once __DIR__ . '/fixtures/core-html-api.php';
 function wp_get_inline_script_tag( $data ) {
 	return '<script>' . $data . '</script>';
 }
+// WooCommerce states the width of its own image size; the browser must choose a
+// file for the width the imported frame shows the photo at.
+$photo_block = array( 'attrs' => array( 'metadata' => array( 'staticSiteImporterFieldPresentation' => array( 'photoWidth' => 498 ) ) ) );
+$photo_html  = '<img src="a.jpg" data-large_image="a.jpg" sizes="(max-width: 600px) 100vw, 600px"><img src="b.jpg" data-large_image="b.jpg" sizes="auto, (max-width: 600px) 100vw, 600px"><img src="flag.png" sizes="20px">';
+$photo_sizes = Static_Site_Importer_Product_Grid_Runtime::photo_sizes( $photo_html, $photo_block );
+if ( ! str_contains( $photo_sizes, '"a.jpg" sizes="(max-width: 498px) 100vw, 498px"' ) || ! str_contains( $photo_sizes, '"b.jpg" sizes="auto, (max-width: 498px) 100vw, 498px"' ) || ! str_contains( $photo_sizes, 'sizes="20px"' ) ) {
+	throw new RuntimeException( 'Product photos do not name their shown width: ' . $photo_sizes );
+}
+if ( $photo_html !== Static_Site_Importer_Product_Grid_Runtime::photo_sizes( $photo_html, array( 'attrs' => array() ) ) ) {
+	throw new RuntimeException( 'A gallery without a captured width changed.' );
+}
 // SSI #4323: a copy of the purchase button that the source pins to the screen
 // on phones stays, as a second native button in the same WooCommerce form.
 ( static function (): void {
@@ -422,6 +433,25 @@ $frame = Static_Site_Importer_Product_Presentation::capture( $fitted )['rules'][
 if ( str_contains( $frame, 'fit-content' ) || str_contains( $frame, 'transparent' ) || ! str_contains( $frame, 'background:#fafafa' ) ) {
 	throw new RuntimeException( 'A painted frame keeps its background, and one with an unsized control its track: ' . $frame );
 }
+// One photo shared by a desktop and a phone keeps each device's box.
+$shared_photo = array(
+	'blockName'    => 'core/image',
+	'attrs'        => array( 'metadata' => array( 'blocksEngineImageSelection' => array( 'src' => 'cake.jpg', 'deviceInline' => '{"mobile":"object-fit:cover;width:240px;height:238px"}' ) ) ),
+	'innerBlocks'  => array(),
+	'innerHTML'    => '<figure class="wp-block-image"><img src="cake.jpg" alt="Cake" style="object-fit:cover;width:498px;height:495px"/></figure>',
+	'innerContent' => array(),
+);
+$shared_gallery = Static_Site_Importer_Product_Presentation::capture( array( 'gallery' => Static_Site_Importer_Product_Presentation::gallery_attrs( $shared_photo ) ) );
+$shared_scope   = '.' . $shared_gallery['className'] . '.' . $shared_gallery['className'];
+foreach ( array( $shared_scope . ' .flex-viewport{width:498px !important;height:495px', 'html[data-blocks-engine-capture-selected-document="mobile"] ' . $shared_scope . ' .flex-viewport{width:240px !important;height:238px', 'html[data-blocks-engine-capture-selected-document="mobile"] ' . $shared_scope . ' .woocommerce-product-gallery__image img{height:238px' ) as $rule ) {
+	if ( ! str_contains( $shared_gallery['css'], $rule ) ) {
+		throw new RuntimeException( 'Shared product photo lost a device box: ' . $rule . ' in ' . $shared_gallery['css'] );
+	}
+}
+if ( $shared_gallery !== Static_Site_Importer_Product_Presentation::validate_overlay( $shared_gallery ) ) {
+	throw new RuntimeException( 'Shared product photo receipt rejected.' );
+}
+
 // SSI #3883: a stepper frame and a gallery wrapper in one capture must keep
 // the capture's slot order through validation (the order feeds the class hash).
 $stepper_gallery            = $frame_cases['quantity stepper'];
@@ -1196,6 +1226,46 @@ if ( ! str_contains( $capture['rules']['quantity-button'] ?? '', 'font-size:14px
 }
 if ( $capture !== Static_Site_Importer_Product_Presentation::validate_overlay( $capture ) ) {
 	throw new RuntimeException( 'Marked stepper receipt rejected.' );
+}
+// Each icon stands off its outer edge only, in its own button's color. The
+// capture shows the start value, where the source disables "fewer": that color
+// is the limit's, and the number shows the font around it.
+$sided = $marked;
+foreach ( array( 0 => array( 'padding_inline_start', '#c7c7c7' ), 2 => array( 'padding_inline_end', '#40362f' ) ) as $flank => list( $side, $color ) ) {
+	$sided['presentation_graph']['controls'][ $flank ]['control']['styles'] += array( $side => '4px', 'color' => $color );
+	foreach ( $sided['presentation_graph']['visual_parts'] as &$part ) {
+		$part['markup'] = '<svg viewBox="0 0 24 24" fill="currentColor"><path d="M5 12h15"/></svg>';
+	}
+	unset( $part );
+}
+$sided['controls'][0]['disabled'] = true;
+$sided['presentation_graph']['controls'][1]['control']['styles']['font']     = 'inherit';
+$sided['presentation_graph']['controls'][1]['label']['styles']['font_family'] = 'Lato,sans-serif';
+$capture = Static_Site_Importer_Product_Presentation::capture( $sided );
+$paint   = static fn( string $padding, string $color ): string => 'padding:7px 0 !important;' . $padding . ':4px !important;color:' . $color . ' !important;opacity:1 !important;';
+foreach ( array(
+	'quantity-minus' => $paint( 'padding-inline-start', '#40362f' ),
+	'quantity-plus'  => $paint( 'padding-inline-end', '#40362f' ),
+	'quantity-limit' => 'color:#c7c7c7 !important;opacity:1 !important;',
+	'quantity-stop'  => '--ssi-stop-at-limit:1 !important;',
+) as $slot => $expected ) {
+	if ( ( $capture['rules'][ $slot ] ?? '' ) !== $expected ) {
+		throw new RuntimeException( 'Stepper button lost its own look: ' . $slot . ': ' . ( $capture['rules'][ $slot ] ?? '' ) );
+	}
+}
+if ( str_contains( $capture['rules']['quantity-button'], 'padding' ) || ! str_contains( $capture['css'], '__button--minus:disabled{color:#c7c7c7' ) ) {
+	throw new RuntimeException( 'One stepper button gave its padding or limit to the other: ' . $capture['css'] );
+}
+if ( ! str_contains( $capture['rules']['quantity'], 'font-family:Lato,sans-serif !important;' ) ) {
+	throw new RuntimeException( 'The number lost the font it inherits: ' . $capture['rules']['quantity'] );
+}
+if ( $capture !== Static_Site_Importer_Product_Presentation::validate_overlay( $capture ) ) {
+	throw new RuntimeException( 'Sided stepper receipt rejected.' );
+}
+$bad = $capture;
+$bad['rules']['quantity-limit'] .= 'position:fixed !important;';
+if ( null !== Static_Site_Importer_Product_Presentation::validate_overlay( $bad ) ) {
+	throw new RuntimeException( 'Stepper limit accepted an unsupported declaration.' );
 }
 // A label may wrap a lone input: its padding surrounds both, not the caption.
 unset( $marked['controls'][0], $marked['controls'][2], $marked['presentation_graph']['control_rows'] );

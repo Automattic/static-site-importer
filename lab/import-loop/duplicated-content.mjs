@@ -1,14 +1,9 @@
-// Content a builder ships twice in one document and hides per breakpoint with
-// CSS (a `.desktop-only` and a `.mobile-only` copy). When the copies survive
-// the import, the editor shows the same heading, text or image twice, and
-// editing the visible copy leaves the hidden one stale at the other width.
-//
-// The saved post content says what was duplicated; the rendered frontend at
-// each evaluated width says which copy shows where. A duplicate is content
-// saved more than once whose copies show at disjoint widths. Copies visible at
-// the same widths (cards, testimonials) are repeated structure, which
-// `block_repeated_structure` covers, not duplication.
+// Content a builder or capture ships twice and hides by device or breakpoint.
+// The saved post content says what was duplicated; each rendered device and
+// width says which copy shows. Copies visible together (cards, testimonials)
+// are repeated structure, not duplication.
 
+import { devices } from 'playwright';
 import { NAVIGATION_TIMEOUT_MS } from './navigation.mjs';
 
 export const MIN_TEXT = 12;
@@ -112,43 +107,82 @@ export function sampleVisibility({ keys, wholePage = false }) {
     if (!images.has(key)) images.set(key, []);
     images.get(key).push(img);
   }
-  return keys.map(({ kind, key }) => ({ kind, key, visible: ((kind === 'text' ? texts : images).get(key) || []).map(shows) }));
+  const marker = 'data-blocks-engine-capture-device-only';
+  return keys.map(({ kind, key }) => {
+    const matches = (kind === 'text' ? texts : images).get(key) || [];
+    const deviceOnly = matches.map((el) => {
+      const marked = el.closest(`[${marker}]`);
+      return marked && marked !== root && root.contains(marked) ? marked.getAttribute(marker) : null;
+    });
+    return { kind, key, visible: matches.map(shows), deviceOnly };
+  });
 }
 
-// Copies whose visible widths do not overlap, each visible somewhere: one is
-// hidden wherever the other shows. `samples` maps width to the
-// sampleVisibility result at that width. A key whose rendered copy count
-// differs from its saved count cannot be matched copy to copy and is skipped.
+// Compare device × width samples, not just widths: profiles can share a
+// width. Only match copies by document order when every count agrees.
 export function duplicatedContent(occurrences, samples) {
-  const duplicates = [];
+  const duplicates = [], unmeasured = [];
+  const ordered = [...samples].sort((a, b) => a.width - b.width);
   for (const { kind, key } of repeatedKeys(occurrences)) {
     const saved = occurrences.filter((o) => o.kind === kind && o.key === key);
-    const widths = Object.keys(samples).map(Number).sort((a, b) => a - b);
-    const per = widths.map((w) => samples[w].find((s) => s.kind === kind && s.key === key)?.visible || []);
-    if (!widths.length || per.some((v) => v.length !== saved.length)) continue;
-    const copies = saved.map((o, i) => ({ block_path: o.block_path, visible_widths: widths.filter((_, wi) => per[wi][i]) }));
-    const shown = copies.filter((c) => c.visible_widths.length);
-    const disjoint = shown.some((a, i) => shown.some((b, j) => j > i && !a.visible_widths.some((w) => b.visible_widths.includes(w))));
-    if (!disjoint) continue;
+    const per = ordered.map(({ matches }) => matches.find((s) => s.kind === kind && s.key === key));
+    const mismatches = ordered.flatMap(({ width, device }, i) => {
+      const rendered_count = per[i]?.visible.length ?? 0;
+      return rendered_count === saved.length ? [] : [{ width, device, rendered_count }];
+    });
+    if (!ordered.length || mismatches.length) {
+      unmeasured.push({ kind, key, saved_count: saved.length, mismatches });
+      continue;
+    }
+    const visible = saved.map((_, i) => ordered.filter((_, j) => per[j].visible[i]));
+    const paired = visible.map((a, i) => a.length > 0 && visible.some((b, j) => i !== j && b.length > 0 && !a.some((view) => b.includes(view))));
+    if (!paired.some(Boolean)) continue;
+    const copies = saved.map((o, i) => {
+      const marker = paired[i] && per.find((sample) => sample.deviceOnly?.[i])?.deviceOnly[i];
+      return {
+        block_path: o.block_path,
+        visible_widths: [...new Set(visible[i].map(({ width }) => width))],
+        visible_devices: [...new Set(visible[i].map(({ device }) => device))],
+        ...(marker ? { capture_device_only: marker } : {}),
+      };
+    });
     duplicates.push({ [kind === 'text' ? 'text' : 'src']: kind === 'text' ? saved[0].text : key, occurrences: saved.length, copies });
   }
-  return duplicates;
+  return { duplicates, unmeasured };
 }
 
-// Render `url` at each width in a fresh page of `browser` and return the
-// duplicates in `postContent`.
-export async function duplicatedContentOnPage(browser, url, postContent, widths) {
+// Match compare's frozen browser identity when available. Unscoped widths
+// and pages without a frozen reference still get a device-appropriate probe.
+function deviceViews(width, entries) {
+  const frozen = entries.filter((entry) => entry.viewport === width && typeof entry.browserProfile?.isMobile === 'boolean' && typeof entry.browserProfile?.hasTouch === 'boolean');
+  if (frozen.length) return frozen.map((entry) => ({
+    device: entry.profile ?? entry.device ?? (entry.browserProfile.isMobile ? 'mobile' : 'desktop'),
+    context: {
+      ...Object.fromEntries(['userAgent', 'isMobile', 'hasTouch', 'deviceScaleFactor', 'locale', 'timezoneId', 'colorScheme', 'reducedMotion', 'screen']
+        .filter((key) => entry.context?.[key] !== undefined).map((key) => [key, entry.context[key]])),
+      viewport: { width, height: entry.viewportHeight ?? 900 },
+      deviceScaleFactor: entry.deviceScaleFactor ?? 1,
+      ...(entry.userAgent ? { userAgent: entry.userAgent } : {}),
+      isMobile: entry.browserProfile.isMobile,
+      hasTouch: entry.browserProfile.hasTouch,
+    },
+  }));
+  const device = width < 768 ? 'mobile' : width < 1024 ? 'tablet' : 'desktop';
+  const { defaultBrowserType: _browser, ...context } = (device === 'mobile' ? devices['iPhone 17'] : device === 'tablet' ? devices['iPad Mini'] : null) ?? {};
+  return [{ device, context: { ...context, viewport: { width, height: context.viewport?.height ?? 900 } } }];
+}
+
+export async function duplicatedContentOnPage(browser, url, postContent, widths, referenceEntries = []) {
   const occurrences = contentOccurrences(postContent);
   const keys = repeatedKeys(occurrences);
-  if (!keys.length) return [];
-  const samples = {};
-  const page = await browser.newPage();
-  try {
-    for (const width of widths) {
-      await page.setViewportSize({ width, height: 900 });
+  if (!keys.length) return { duplicates: [], unmeasured: [] };
+  const samples = [];
+  for (const width of widths) for (const { device, context } of deviceViews(width, referenceEntries)) {
+    const page = await browser.newPage({ ...context, serviceWorkers: 'block' });
+    try {
       await page.goto(url, { waitUntil: 'load', timeout: NAVIGATION_TIMEOUT_MS });
-      samples[width] = await page.evaluate(sampleVisibility, { keys });
-    }
-  } finally { await page.close(); }
+      samples.push({ width, device, matches: await page.evaluate(sampleVisibility, { keys }) });
+    } finally { await page.close(); }
+  }
   return duplicatedContent(occurrences, samples);
 }

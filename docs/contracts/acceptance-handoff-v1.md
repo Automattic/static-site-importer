@@ -49,7 +49,15 @@ least two siblings share, a failing cluster of the same post type and new-item
 template is excused when its siblings have their own template, or when no two
 siblings of the ordinary `page` or `single` template share a layout. The row
 keeps its measured `pass: false`; consumers recompute the excuse from the
-recorded landmarks. A new item that matches no shared layout fails them all.
+recorded landmarks. A new item that matches no shared layout fails them all,
+with one exception. When at least two imported pages have a text column and no
+two of them share one, in any template, a new page is not expected to match a
+column. Its column must then have space at both edges of the page, and be at
+least 320 pixels wide and no narrower than the narrowest imported page's widest
+column. The new page must show a header if any imported page does, and still
+match all other landmarks. `header` is true for a visible header element, or for
+links to at least two other pages of the site in the first 200 pixels; a missing
+value fails. This applies to pages, not to posts or other types.
 
 The import-loop collector publishes a fresh item with its sibling's taxonomy
 terms, compares both at 1440×900, and removes the probe in a finally block. Fresh
@@ -58,6 +66,9 @@ MU observer supplies actual template identity and is also removed. Collection
 errors are unverified blockers, never passes. Landmark counts cover title,
 date, author, terms, complementary/sidebar regions, related queries and comments;
 content left and width must both be measured and differ by at most four pixels.
+A page's title is an `h1` or `h2` spelling its stored title or, when there is
+none, an `h1` in its own content or else an `h1` or `h2` that is the page's first
+visible text (`openingHeading`), whatever it says.
 A title counts even when a fixed header hides it, so a page whose every title has
 something painted over it where the page opens also carries `titleCovered: true`.
 A new item with it fails (`differences` names `titleCovered`) unless the sibling's

@@ -511,16 +511,36 @@ class Static_Site_Importer_Form_Seeder {
 			$choices['control_containers']
 		);
 		// Native radio groups paint their options, and their row lays out the option list.
-		$radios                          = self::radio_group_presentation( $state );
-		$state->presentation_descriptors = array_replace( $state->presentation_descriptors, $radios['descriptors'] );
+		$radios                                  = self::radio_group_presentation( $state );
+		$state->presentation_descriptors         = array_replace( $state->presentation_descriptors, $radios['descriptors'] );
+		$presentation_form['presentation_graph'] = self::with_option_boxes( $presentation_form['presentation_graph'], array_merge( array(), ...array_column( $state->radio_option_groups, 'controls' ) ), $state->form['layout_graph'] ?? array() );
 		$presentation_form['presentation_graph']['controls']           = array_merge(
 			array_values( array_filter( $presentation_form['presentation_graph']['controls'], static fn( array $control ): bool => ! isset( $radios['descriptors'][ $control['index'] ] ) ) ),
 			$radios['controls']
 		);
+		$presentation_form['presentation_graph']['variants']           = array_merge( $presentation_form['presentation_graph']['variants'], $radios['variants'] );
 		$presentation_form['presentation_graph']['control_containers'] = array_merge(
 			array_values( array_filter( $presentation_form['presentation_graph']['control_containers'], static fn( array $container ): bool => ! isset( $radios['descriptors'][ $container['index'] ] ) ) ),
 			$radios['control_containers']
 		);
+		// The caption of a choice group that became one field takes its source presentation.
+		$group_captions = Static_Site_Importer_Form_Readable_Substitution::group_caption_presentation( $state );
+		foreach ( $group_captions['destinations'] as $index => $destination ) {
+			$descriptor                     = $state->presentation_descriptors[ $index ] ?? array(
+				'control_class'      => '',
+				'label_class'        => '',
+				'phone_destinations' => array(),
+				'destinations'       => array(),
+			);
+			$descriptor['has_presentation'] = true;
+			$descriptor['destinations'][]   = $destination;
+
+			$state->presentation_descriptors[ $index ]             = $descriptor;
+			$presentation_form['presentation_graph']['controls'][] = array(
+				'index'         => $index,
+				'group_caption' => $group_captions['rows'][ $index ],
+			);
+		}
 		$captions                        = Static_Site_Importer_Form_Readable_Substitution::handoff_caption_presentation( $state, $state->form['presentation_graph'] ?? array() );
 		$state->presentation_descriptors = array_replace( $state->presentation_descriptors, $captions['descriptors'] );
 		$presentation_form['presentation_graph']['controls'] = array_merge( $presentation_form['presentation_graph']['controls'], $captions['controls'] );
@@ -533,7 +553,8 @@ class Static_Site_Importer_Form_Seeder {
 			// so only the front end leaves class-owned submit colours to the live source rules.
 			Static_Site_Importer_Form_Presentation_Overlay::compile_surfaces( $presentation_form['layout_graph'], $maps['target'], $maps['editor'], Static_Site_Importer_Form_Readable_Substitution::with_editor_control_box_margins( $presentation_form['presentation_graph'], $state->presentation_descriptors ), Static_Site_Importer_Form_Presentation::without_class_carried_submit_colors( $presentation_form['presentation_graph'], $state->controls ) ),
 			$state->scope,
-			$is_steps
+			$is_steps,
+			! $is_steps && ( '' !== $slot_hook || Static_Site_Importer_Form_Presentation::fills_its_box( $state->form['layout_graph'] ?? null, 'form' ) )
 		);
 		foreach ( $state->phone_country_icons as $hook => $source ) {
 			$drawn = Static_Site_Importer_Jetpack_Form_Presentation::with_phone_country_icon( $overlay, $state->scope, $hook, $source['icon'] );
@@ -1256,12 +1277,18 @@ class Static_Site_Importer_Form_Seeder {
 			}
 			foreach ( $inner['innerBlocks'] as $position => &$option ) {
 				$option['attrs']['className'] = Static_Site_Importer_Form_Presentation_Descriptor::presentation_node_class( $state->scope, $members[ $position ], 'option' );
+				if ( ! empty( $state->controls[ $members[ $position ] ]['disabled'] ) ) {
+					$option['attrs']['className'] .= ' ' . Static_Site_Importer_Provider_Form_Runtime_V1::DISABLED_CLASS;
+				}
+				$option['attrs'] = self::with_native_caption_color( $state, $members[ $position ], $state->form['controls'][ $members[ $position ] ] ?? array(), $option['attrs'] );
 			}
 			unset( $option );
+			$fieldset                     = self::radio_group_fieldset( $state->form, $members );
 			$state->radio_option_groups[] = array(
-				'controls' => $members,
-				'row'      => $row,
-				'fieldset' => self::radio_group_fieldset( $state->form, $members ),
+				'controls'     => $members,
+				'row'          => $row,
+				'fieldset'     => $fieldset,
+				'fieldset_box' => null === $fieldset ? array() : self::radio_fieldset_box( $state->form, $fieldset ),
 			);
 		}
 		unset( $inner );
@@ -1305,6 +1332,99 @@ class Static_Site_Importer_Form_Seeder {
 	}
 
 	/**
+	 * Whether the source leaves a choice's input unseen, collapsed or transparent.
+	 *
+	 * @param array<string,mixed> $styles Control presentation facts.
+	 */
+	private static function hides_choice_input( array $styles ): bool {
+		$opacity = $styles['opacity'] ?? null;
+		return self::is_visually_hidden_control_declaration( $styles ) || ( is_numeric( $opacity ) && 0.0 === (float) $opacity );
+	}
+
+	/**
+	 * State each radio's own source box as its label's.
+	 *
+	 * The producer reports the painted box around one radio and its text as that
+	 * control's container, at every width. The provider field stands for the
+	 * whole group, and its option is the one element around a radio and its
+	 * text, so the box and its responsive patches present the option. A fact the
+	 * label states itself stands, except how a flex box arranges the pair: the
+	 * label's own display only concerned its text.
+	 *
+	 * @param array<string,mixed> $graph   Presentation graph.
+	 * @param array<int,int>      $members Radio control indexes of every provider radio group.
+	 * @param array<string,mixed> $layout  Producer layout graph.
+	 * @return array<string,mixed>
+	 */
+	private static function with_option_boxes( array $graph, array $members, array $layout ): array {
+		$nodes    = array_column( $layout['nodes'] ?? array(), null, 'id' );
+		$arranged = array();
+		foreach ( array_intersect( array_column( $graph['control_containers'] ?? array(), 'index' ), $members ) as $index ) {
+			$box   = $nodes[ $nodes[ 'control-' . $index ]['parent'] ?? '' ] ?? array();
+			$facts = $box['layout'] ?? array();
+			if ( 'label' !== ( $box['source']['tag'] ?? 'label' ) && 'flex' === ( $facts['display'] ?? null ) ) {
+				$arranged[ $index ] = array(
+					'display'        => 'flex',
+					'flex_direction' => $facts['direction'] ?? 'row',
+				) + array_intersect_key( $facts, array_flip( array( 'align_items', 'justify_content', 'gap' ) ) );
+			}
+		}
+		foreach ( $graph['controls'] ?? array() as $key => $control ) {
+			if ( isset( $arranged[ $control['index'] ] ) ) {
+				$graph['controls'][ $key ]['label']['styles'] = $arranged[ $control['index'] ] + ( $control['label']['styles'] ?? array() );
+			}
+		}
+		foreach ( $graph['variants'] ?? array() as $key => $variant ) {
+			if ( 'label' === ( $variant['role'] ?? null ) && isset( $arranged[ $variant['index'] ] ) ) {
+				$graph['variants'][ $key ]['style_patch'] = array_diff_key( $variant['style_patch'], $arranged[ $variant['index'] ] );
+			}
+		}
+		$own = array();
+		foreach ( $graph['controls'] ?? array() as $control ) {
+			$own[ $control['index'] ] = $control['label']['styles'] ?? array();
+		}
+		foreach ( $graph['variants'] ?? array() as $variant ) {
+			if ( 'label' === ( $variant['role'] ?? null ) ) {
+				$own[ $variant['index'] ] = ( $own[ $variant['index'] ] ?? array() ) + $variant['style_patch'];
+			}
+		}
+		$boxes = array();
+		foreach ( $graph['control_containers'] ?? array() as $key => $container ) {
+			if ( in_array( $container['index'], $members, true ) ) {
+				$boxes[ $container['index'] ] = $container;
+				unset( $graph['control_containers'][ $key ] );
+			}
+		}
+		foreach ( $graph['controls'] ?? array() as $key => $control ) {
+			$box = $boxes[ $control['index'] ] ?? null;
+			if ( null !== $box ) {
+				$graph['controls'][ $key ]['label'] = array(
+					'styles'     => ( $control['label']['styles'] ?? array() ) + $box['styles'],
+					'provenance' => array_merge( $box['provenance'] ?? array(), $control['label']['provenance'] ?? array() ),
+				);
+			}
+		}
+		foreach ( $graph['variants'] ?? array() as $key => $variant ) {
+			if ( 'control_container' !== ( $variant['role'] ?? null ) || ! in_array( $variant['index'], $members, true ) ) {
+				continue;
+			}
+			$variant['role']        = 'label';
+			$variant['style_patch'] = array_diff_key( $variant['style_patch'], $own[ $variant['index'] ] ?? array() );
+			if ( array() === $variant['style_patch'] ) {
+				unset( $graph['variants'][ $key ] );
+			} else {
+				$graph['variants'][ $key ] = $variant;
+			}
+		}
+		foreach ( array( 'control_containers', 'variants' ) as $list ) {
+			if ( isset( $graph[ $list ] ) ) {
+				$graph[ $list ] = array_values( $graph[ $list ] );
+			}
+		}
+		return $graph;
+	}
+
+	/**
 	 * The presentation of each native radio group on its provider options.
 	 *
 	 * The producer reports each source radio's own facts (its control role,
@@ -1314,24 +1434,30 @@ class Static_Site_Importer_Form_Seeder {
 	 * the control role reaches the option's native input and the label role the
 	 * option itself; the row that laid the radios out lays out the option list.
 	 *
-	 * @return array{descriptors:array<int,array<string,mixed>>,controls:array<int,array<string,mixed>>,control_containers:array<int,array<string,mixed>>}
+	 * @return array{descriptors:array<int,array<string,mixed>>,controls:array<int,array<string,mixed>>,variants:array<int,array<string,mixed>>,control_containers:array<int,array<string,mixed>>}
 	 */
 	private static function radio_group_presentation( Static_Site_Importer_Form_Plan_State $state ): array {
 		$out     = array(
 			'descriptors'        => array(),
 			'controls'           => array(),
+			'variants'           => array(),
 			'control_containers' => array(),
 		);
 		$rows    = array();
 		$proxied = self::proxied_options( $state );
-		$graph   = Static_Site_Importer_Form_Readable_Substitution::choice_proxy_presentation( $state->form['presentation_graph'] ?? array(), $proxied );
+		$graph   = self::with_option_boxes( $state->form['presentation_graph'] ?? array(), array_merge( array(), ...array_column( $state->radio_option_groups, 'controls' ) ), $state->form['layout_graph'] ?? array() );
+		$graph   = Static_Site_Importer_Form_Readable_Substitution::choice_proxy_presentation( $graph, $proxied );
 		foreach ( $graph['controls'] ?? array() as $row ) {
 			if ( is_array( $row ) && is_int( $row['index'] ?? null ) ) {
 				$rows[ $row['index'] ] = $row;
 			}
 		}
 		$checked = array();
+		$spaced  = array();
 		foreach ( $graph['variants'] ?? array() as $variant ) {
+			if ( 'label' === ( $variant['role'] ?? null ) && self::states_option_width( $variant['style_patch'] ) ) {
+				$spaced[ $variant['index'] ] = true;
+			}
 			if ( 'control' === ( $variant['role'] ?? null ) && 'checked' === ( $variant['condition']['state'] ?? null ) ) {
 				$checked[ $variant['index'] ] = true;
 			}
@@ -1347,10 +1473,28 @@ class Static_Site_Importer_Form_Seeder {
 			'destinations'       => array(),
 		);
 		foreach ( $state->radio_option_groups as $group ) {
-			$first     = $group['controls'][0];
-			$list      = null === $group['row'] ? null : Static_Site_Importer_Form_Readable_Substitution::choice_row_presentation( $state, $layouts[ $group['row'] ] ?? null, $group['row'] );
-			$box       = null === ( $group['fieldset'] ?? null ) ? array() : self::radio_fieldset_box( $state->form, $group['fieldset'] );
+			$first  = $group['controls'][0];
+			$source = null === $group['row'] ? null : self::radio_control_row( $state->form, $group['controls'] );
+			$list   = null === $group['row'] ? null : Static_Site_Importer_Form_Readable_Substitution::choice_row_presentation( $state, $layouts[ $group['row'] ] ?? null, $group['row'], $source );
+			$box    = $group['fieldset_box'];
+			if ( array() === preg_grep( '/^padding/', array_keys( $box ) ) && array() !== Static_Site_Importer_Form_Readable_Substitution::legend_spacing( $state->form, $group['fieldset'] ?? null ) ) {
+				// The source legend's own padding stands for the provider's space under its legend.
+				$box['padding_top'] = '0';
+			}
 			$container = array_merge( null === $list ? array() : $list['styles'], $box );
+			foreach ( null === $source || null === $list ? array() : $graph['variants'] ?? array() as $variant ) {
+				$patch = 'control_row' === ( $variant['role'] ?? null ) && $source['index'] === $variant['index'] ? array_intersect_key( $variant['style_patch'], array_flip( $list['destination']['properties'] ) ) : array();
+				if ( array() !== $patch ) {
+					$out['variants'][] = array_merge(
+						$variant,
+						array(
+							'index'       => $first,
+							'role'        => 'control_container',
+							'style_patch' => $patch,
+						)
+					);
+				}
+			}
 			if ( array() !== $container ) {
 				$out['control_containers'][]  = array(
 					'index'  => $first,
@@ -1373,27 +1517,34 @@ class Static_Site_Importer_Form_Seeder {
 					'priority'   => 'important',
 					'editor'     => array( 'selector' => '{scope} .' . $field . '.jetpack-field-multiple' ),
 				);
-				if ( ! empty( $group['fieldset_wrapper'] ) ) {
-					// The preserved group that kept the source fieldset's classes would
-					// draw the same box around the provider fieldset a second time.
-					$wrapper = Static_Site_Importer_Form_Readable_Substitution::radio_fieldset_wrapper_class( $state->scope, $group['fieldset'] );
-
-					$out['descriptors'][ $first ]['destinations'][] = array(
-						'part'       => 'radio_fieldset_wrapper',
-						'role'       => 'control_container',
-						'selector'   => '.' . $state->scope . ' .' . $wrapper,
-						'properties' => array(),
-						'resets'     => array(
-							'margin'  => '0',
-							'padding' => '0',
-							'border'  => '0',
-						),
-						'priority'   => 'important',
-						'editor'     => array( 'selector' => '{scope} .' . $wrapper ),
-					);
-				}
 			}
 			if ( null !== $list ) {
+				// Choices that fill their box in the source fill it through the
+				// provider field, which puts its own elements in between.
+				$fills  = ! empty( $group['wrapper'] ) && Static_Site_Importer_Form_Presentation::fills_its_box( $state->form['layout_graph'] ?? null, $group['row'] );
+				$column = array(
+					'display'        => 'flex',
+					'flex-direction' => 'column',
+				);
+				if ( $fills ) {
+					$list['destination']['resets'] = array( 'flex' => '1 1 auto' );
+
+					$field = Static_Site_Importer_Form_Presentation::layout_node_class( $state->scope, 'control-' . $first );
+					foreach ( array(
+						' .' . $field . '-wrap' => array( 'selector' => '{scope} .' . $field . '.jetpack-field-multiple' ),
+						' .' . $field . '-wrap > .jetpack-field-multiple__fieldset' => array( 'drop' => true ),
+					) as $selector => $editor ) {
+						$out['descriptors'][ $first ]['destinations'][] = array(
+							'part'       => 'choice_row_fill',
+							'role'       => 'control_container',
+							'selector'   => '.' . $state->scope . $selector,
+							'properties' => array(),
+							'resets'     => $column + array( 'flex' => '1 1 auto' ),
+							'priority'   => 'important',
+							'editor'     => $editor,
+						);
+					}
+				}
 				$out['descriptors'][ $first ]['destinations'][] = $list['destination'];
 				if ( ! empty( $group['wrapper'] ) ) {
 					// The preserved row wrapper now holds the whole field: its source
@@ -1405,14 +1556,18 @@ class Static_Site_Importer_Form_Seeder {
 						'role'       => 'control_container',
 						'selector'   => '.' . $state->scope . ' .' . $wrapper,
 						'properties' => array(),
-						'resets'     => array( 'display' => 'block' ),
+						'resets'     => $fills ? $column : array( 'display' => 'block' ),
 						'priority'   => 'important',
 						'editor'     => array( 'selector' => '{scope} .' . $wrapper ),
 					);
 				}
 			}
+			$inline = null === $source ? array() : self::inline_option_resets( $source );
 			foreach ( $group['controls'] as $index ) {
 				$row = array_intersect_key( $rows[ $index ] ?? array(), array_flip( array( 'index', 'control', 'label' ) ) );
+				if ( array() !== $inline && ! isset( $row['label'] ) ) {
+					$row = array( 'index' => $index ) + $row + array( 'label' => array( 'styles' => array() ) );
+				}
 				if ( ! isset( $row['control'] ) && ! isset( $row['label'] ) ) {
 					continue;
 				}
@@ -1443,34 +1598,53 @@ class Static_Site_Importer_Form_Seeder {
 					// The provider draws its own ring over the radio, on top of the source's.
 					$states[ $option . ' > input::before' ] = array( 'display' => 'none' );
 				}
-				if ( isset( $proxied[ $index ] ) && ! isset( $checked[ $index ] ) ) {
+				$is_proxied = isset( $proxied[ $index ] );
+				$pictured   = $is_proxied && isset( $row['control']['styles']['background_image'] );
+				if ( $pictured && ! isset( $checked[ $index ] ) ) {
+					// The picture is the same in both states, so the option marks the chosen one.
+					$states[ $option . ':has(> input:checked)' ] = array( 'box-shadow' => 'inset 0 0 0 2px currentcolor' );
+				} elseif ( $is_proxied && ! isset( $checked[ $index ] ) ) {
 					$states[ $option . ' > input:checked' ] = array( 'background' => 'currentcolor' );
-				} elseif ( Static_Site_Importer_Form_Readable_Substitution::paints_a_frame( $row['label']['styles'] ?? array() ) && self::is_visually_hidden_control_declaration( $row['control']['styles'] ?? array() ) ) {
+				} elseif ( Static_Site_Importer_Form_Readable_Substitution::paints_a_frame( $row['label']['styles'] ?? array() ) && self::hides_choice_input( $row['control']['styles'] ?? array() ) ) {
 					$states[ $option . ':has(> input:checked)' ]       = array( 'box-shadow' => 'inset 0 0 0 2px currentcolor' );
 					$states[ $option . ':has(> input:focus-visible)' ] = array( 'outline' => '2px solid currentcolor' );
+				}
+				if ( $pictured && false === ( $state->form['controls'][ $index ]['choice_text_visible'] ?? null ) ) {
+					// The source shows the picture alone. The text stays the option's name.
+					$states[ $option ] = array( 'font-size' => '0' );
 				}
 				foreach ( $states as $selector => $resets ) {
 					$out['descriptors'][ $index ]['destinations'][] = array(
 						'part'       => 'choice_option_state',
-						'role'       => isset( $proxied[ $index ] ) ? 'control' : 'label',
+						'role'       => $is_proxied ? 'control' : 'label',
 						'selector'   => $selector,
 						'properties' => array(),
 						'resets'     => $resets,
 						'priority'   => 'important',
-						'editor'     => array( 'drop' => true ),
+						// The editor loads this rule too, and shows the text it edits.
+						'editor'     => $selector !== $option ? array( 'drop' => true ) : array(
+							'selector'   => '{scope} .' . $hook,
+							'add_resets' => array( 'font-size' => 'inherit' ),
+						),
 					);
 				}
 				if ( isset( $row['label'] ) ) {
+					$editor_display = match ( $row['label']['styles']['display'] ?? null ) {
+						'block'                  => 'flex',
+						'inline', 'inline-block' => 'inline-flex',
+						default                  => null,
+					};
 					$out['descriptors'][ $index ]['destinations'][] = array(
 						'part'       => 'radio_option',
 						'role'       => 'label',
 						'selector'   => '.' . $state->scope . ' .' . $hook,
 						'properties' => array_values( array_diff( $properties, Static_Site_Importer_Form_Presentation_Overlay::choice_paint_property_keys() ) ),
 						// The provider bolds every label; the source option inherits its weight.
-						'resets'     => array( 'font-weight' => 'inherit' ),
+						'resets'     => array( 'font-weight' => 'inherit' ) + ( isset( $spaced[ $index ] ) || self::states_option_width( $row['label']['styles'] ) ? array_diff_key( $inline, array( 'margin-inline-end' => true ) ) : $inline ),
 						'priority'   => 'important',
-						// The editor option is the option block, which carries the same class.
-						'editor'     => array( 'selector' => '{scope} .' . $hook ),
+						// The editor option is the option block, which carries the same class. Its
+						// caption is a block, which only a flex box sets beside the input.
+						'editor'     => array( 'selector' => '{scope} .' . $hook ) + ( null === $editor_display ? array() : array( 'forced' => array( 'display' => $editor_display ) ) ),
 					);
 				}
 				$out['controls'][] = $row;
@@ -1566,7 +1740,11 @@ class Static_Site_Importer_Form_Seeder {
 	 */
 	private static function radio_group_row( array $form, array $members ): ?string {
 		$parents = array();
-		foreach ( $form['layout_graph']['nodes'] ?? array() as $node ) {
+		// The layout graph leaves out elements with no layout of their own. The
+		// topology names every one by the same id, but only a row the producer
+		// reports is known to set its choices side by side.
+		$graph = null === self::radio_control_row( $form, $members ) ? 'layout_graph' : 'control_topology';
+		foreach ( $form[ $graph ]['nodes'] ?? array() as $node ) {
 			if ( is_array( $node ) && is_string( $node['id'] ?? null ) ) {
 				$parents[ $node['id'] ] = is_string( $node['parent'] ?? null ) ? $node['parent'] : null;
 			}
@@ -1588,27 +1766,115 @@ class Static_Site_Importer_Form_Seeder {
 	}
 
 	/**
-	 * Save a visible field label's unconditional colour on its `jetpack/label`
-	 * block, so the editor's colour control owns it, and record that the
-	 * overlay no longer states it (Form_Presentation::native_text_color()).
+	 * The source row the producer reports around exactly a group's radios, when
+	 * it can set them side by side. A stacked row is the provider's own default,
+	 * and stays so where the source can stack the choices under a condition the
+	 * overlay cannot state.
+	 *
+	 * @param array<string,mixed> $form    Producer form.
+	 * @param array<int,int>      $members Source radio control indexes.
+	 * @return array<string,mixed>|null
+	 */
+	private static function radio_control_row( array $form, array $members ): ?array {
+		foreach ( $form['presentation_graph']['control_rows'] ?? array() as $row ) {
+			if ( array_column( $row['members'], 'index' ) === $members ) {
+				return 'stacked' === ( $row['flow'] ?? null ) || self::row_loses_a_layout( $form['presentation_graph']['variants'] ?? array(), $row['index'], $members ) ? null : $row;
+			}
+		}
+		return null;
+	}
+
+	/**
+	 * Whether the overlay drops a conditional fact that decides if a source row's
+	 * choices share a line: any the producer reports for the row or its items, or
+	 * a display that takes a choice off the line.
+	 *
+	 * @param array<int,array<string,mixed>> $variants Conditional facts.
+	 * @param int                            $row      Source row index.
+	 * @param array<int,int>                 $members  Source radio control indexes.
+	 */
+	private static function row_loses_a_layout( array $variants, int $row, array $members ): bool {
+		foreach ( $variants as $variant ) {
+			$applies = match ( $variant['role'] ?? null ) {
+				'control_row', 'control_row_item' => $row === $variant['index'],
+				'label', 'control'                => in_array( $variant['index'], $members, true ) && ! str_starts_with( (string) ( $variant['style_patch']['display'] ?? 'inline' ), 'inline' ),
+				default                           => false,
+			};
+			if ( $applies && ! Static_Site_Importer_Form_Presentation_Overlay::emits_condition( $variant['condition'] ?? null ) ) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/**
+	 * Whether a source choice states its own width or margins, which an added
+	 * space between two choices would break.
+	 *
+	 * @param array<string,mixed> $styles Label facts.
+	 */
+	private static function states_option_width( array $styles ): bool {
+		return array() !== preg_grep( '/^(?:margin|width|min_width)/', array_keys( $styles ) );
+	}
+
+	/**
+	 * The provider makes each option a box on a line of its own. An inline
+	 * source choice shares its line; the option keeps arranging its own input and
+	 * caption. The provider's markup drops the space between two inline choices,
+	 * so it is stated here, except where the source sizes or spaces the choice
+	 * itself (see the caller).
+	 *
+	 * @param array<string,mixed> $row Source row (radio_control_row()).
+	 * @return array<string,string>
+	 */
+	private static function inline_option_resets( array $row ): array {
+		if ( ! isset( $row['flow'] ) ) {
+			// A flex or grid row makes its choices boxes. Where a width drops
+			// that layout, a label or input is inline again.
+			foreach ( $row['members'] as $member ) {
+				if ( 1 !== preg_match( '/(?:^| > )(?:label|input)(?::[^ >]*)?$/D', $member['source_selector'] ) ) {
+					return array();
+				}
+			}
+		}
+		return array( 'display' => 'inline-flex' ) + ( isset( $row['flow'] ) ? array( 'margin-inline-end' => '0.25em' ) : array() );
+	}
+
+	/**
+	 * Save a visible field caption's unconditional colour on the block that
+	 * shows it: the field's `jetpack/label`, or a standalone checkbox's
+	 * `jetpack/option`.
 	 *
 	 * @param array<string,mixed> $field_block Provider field block.
 	 * @return array<string,mixed>
 	 */
 	private static function with_native_label_color( Static_Site_Importer_Form_Plan_State $state, int $control_index, array $control, array $field_block ): array {
+		foreach ( $field_block['innerBlocks'] ?? array() as $offset => $inner_block ) {
+			if ( ! in_array( $inner_block['name'] ?? '', array( 'jetpack/label', 'jetpack/option' ), true ) || false === ( $inner_block['attrs']['metadata']['blockVisibility'] ?? null ) ) {
+				continue;
+			}
+			$field_block['innerBlocks'][ $offset ]['attrs'] = self::with_native_caption_color( $state, $control_index, $control, $inner_block['attrs'] ?? array() );
+		}
+		return $field_block;
+	}
+
+	/**
+	 * Save a source label's unconditional colour on the provider block that
+	 * shows its text, so the editor's colour control owns it, and record that
+	 * the overlay no longer states it (Form_Presentation::native_text_color()).
+	 *
+	 * @param array<string,mixed> $control Source control the label names.
+	 * @param array<string,mixed> $attrs   Provider block attributes.
+	 * @return array<string,mixed>
+	 */
+	private static function with_native_caption_color( Static_Site_Importer_Form_Plan_State $state, int $control_index, array $control, array $attrs ): array {
 		$tokens = preg_split( '/\s+/', trim( (string) ( is_scalar( $control['label_class'] ?? null ) ? $control['label_class'] : '' ) ) );
 		$color  = Static_Site_Importer_Form_Presentation::native_text_color( is_array( $state->form['presentation_graph'] ?? null ) ? $state->form['presentation_graph'] : array(), $control_index, 'label', false === $tokens ? array() : $tokens );
 		if ( null === $color ) {
-			return $field_block;
+			return $attrs;
 		}
-		foreach ( $field_block['innerBlocks'] ?? array() as $offset => $inner_block ) {
-			if ( 'jetpack/label' !== ( $inner_block['name'] ?? '' ) || false === ( $inner_block['attrs']['metadata']['blockVisibility'] ?? null ) ) {
-				continue;
-			}
-			$field_block['innerBlocks'][ $offset ]['attrs'] = self::with_text_color( $state, $inner_block['attrs'] ?? array(), $color );
-			$state->native_text_colors[ $control_index ][]  = 'label';
-		}
-		return $field_block;
+		$state->native_text_colors[ $control_index ][] = 'label';
+		return Static_Site_Importer_Form_Presentation::with_text_color( $state->palette, $attrs, $color );
 	}
 
 	/**
@@ -1637,28 +1903,10 @@ class Static_Site_Importer_Form_Seeder {
 			if ( 'jetpack/phone-input' !== ( $inner_block['name'] ?? '' ) ) {
 				continue;
 			}
-			$field_block['innerBlocks'][ $offset ]['attrs'] = self::with_text_color( $state, $inner_block['attrs'] ?? array(), $color );
+			$field_block['innerBlocks'][ $offset ]['attrs'] = Static_Site_Importer_Form_Presentation::with_text_color( $state->palette, $inner_block['attrs'] ?? array(), $color );
 			$state->native_text_colors[ $control_index ][]  = 'control';
 		}
 		return $field_block;
-	}
-
-	/**
-	 * Save a block's text colour as the planned palette preset that has the
-	 * same value, so the colour follows Global Styles; any other colour stays
-	 * a literal. Core renders the preset class for the same colour.
-	 *
-	 * @param array<string,mixed> $attrs Block attributes.
-	 * @return array<string,mixed>
-	 */
-	private static function with_text_color( Static_Site_Importer_Form_Plan_State $state, array $attrs, string $color ): array {
-		$slug = Static_Site_Importer_Form_Presentation::palette_slug( $state->palette, $color );
-		if ( null === $slug ) {
-			$attrs['style']['color']['text'] = $color;
-		} else {
-			$attrs['textColor'] = $slug;
-		}
-		return $attrs;
 	}
 
 	/** Whether a control variant owns any border property, so inline block styles cannot mask it. */
@@ -1713,7 +1961,9 @@ class Static_Site_Importer_Form_Seeder {
 			unset( $inner_block );
 			$field_block = self::with_native_phone_color( $state, $control_index, $field_block );
 		}
-		if ( ! $choice_box && ! isset( $control['radio_members'] ) && ! Static_Site_Importer_Form_Presentation_Descriptor::source_label_wraps_control( $state->form, $control_index ) ) {
+		// A standalone checkbox's option states its own caption even when the
+		// source label wraps the input.
+		if ( 'jetpack/field-checkbox' === $field_block['name'] || ( ! $choice_box && ! isset( $control['radio_members'] ) && ! Static_Site_Importer_Form_Presentation_Descriptor::source_label_wraps_control( $state->form, $control_index ) ) ) {
 			$field_block = self::with_native_label_color( $state, $control_index, $control, $field_block );
 		}
 		foreach ( $field_block['losses'] ?? array() as $loss ) {
@@ -1731,12 +1981,14 @@ class Static_Site_Importer_Form_Seeder {
 		$help_classes                      = isset( $field_block['attrs']['helpText'] ) ? Static_Site_Importer_Form_Field_Markup::help_class_markers( $state->form, $control ) : '';
 		$field_block['attrs']['className'] = trim( $field_source_class . ' ' . $layout_hook . ' ' . $help_classes );
 		if ( 'jetpack/field-select' === ( $field_block['name'] ?? '' ) ) {
-			// Every provider select carries the source's own option values and
-			// selected state through the runtime's persisted choice token, so a
-			// submitted choice is the value the source would have submitted.
-			$choice_token = Static_Site_Importer_Provider_Form_Runtime_V1::choice_token( $control['options'] );
-			if ( '' === $choice_token ) {
-				if ( self::options_carry_values( $control['options'] ?? null ) ) {
+			// A provider select whose own options would submit something else
+			// carries the source's option values and selected state through the
+			// runtime's persisted choice token, so a submitted choice is the
+			// value the source would have submitted.
+			$choice_token = '';
+			if ( ! Static_Site_Importer_Form_Field_Markup::provider_renders_choices( $control['options'], $field_block['attrs'] ) ) {
+				$choice_token = Static_Site_Importer_Provider_Form_Runtime_V1::choice_token( $control['options'] );
+				if ( '' === $choice_token && self::options_carry_values( $control['options'] ?? null ) ) {
 					$state->control_attribute_losses[] = array(
 						'dimension'     => 'control',
 						'reason_code'   => 'unsupported_control_attribute',
@@ -1744,7 +1996,8 @@ class Static_Site_Importer_Form_Seeder {
 						'control_index' => $control_index,
 					);
 				}
-			} else {
+			}
+			if ( '' !== $choice_token ) {
 				$field_block['attrs']['className'] .= ' ' . $choice_token;
 			}
 		}
@@ -1760,14 +2013,16 @@ class Static_Site_Importer_Form_Seeder {
 			}
 			unset( $inner_block );
 		}
-		if ( 'jetpack/field-telephone' === ( $field_block['name'] ?? '' ) && 0 < $control_index && Static_Site_Importer_Form_Field_Markup::is_provider_auxiliary_button( $state->controls, $control_index - 1 ) ) {
-			$field_block['attrs'] = Static_Site_Importer_Form_Field_Markup::with_country_selector( $field_block['attrs'], $state->controls[ $control_index - 1 ] );
+		$country_triggers = 'jetpack/field-telephone' === ( $field_block['name'] ?? '' ) ? Static_Site_Importer_Form_Field_Markup::country_triggers( $state->controls, $control_index ) : array();
+		if ( array() !== $country_triggers ) {
+			$country_trigger      = $country_triggers[0];
+			$field_block['attrs'] = Static_Site_Importer_Form_Field_Markup::with_country_selector( $field_block['attrs'], $state->controls[ $country_trigger ] );
 			// A field with a default country shows its flag from the start.
-			$icon = isset( $field_block['attrs']['default'] ) ? null : Static_Site_Importer_Jetpack_Form_Presentation::phone_country_icon( is_array( $state->form['presentation_graph'] ?? null ) ? $state->form['presentation_graph'] : array(), $control_index - 1 );
+			$icon = isset( $field_block['attrs']['default'] ) ? null : Static_Site_Importer_Jetpack_Form_Presentation::phone_country_icon( is_array( $state->form['presentation_graph'] ?? null ) ? $state->form['presentation_graph'] : array(), $country_trigger );
 			$hook = array_values( array_filter( array_column( $control_phone_destinations, 'class' ), static fn( string $class_name ): bool => str_ends_with( $class_name, '-destination-prefix' ) ) );
 			if ( null !== $icon && array() !== $hook ) {
 				$state->phone_country_icons[ $hook[0] ] = array(
-					'trigger' => $control_index - 1,
+					'trigger' => $country_trigger,
 					'icon'    => $icon,
 				);
 			}
@@ -2123,7 +2378,8 @@ class Static_Site_Importer_Form_Seeder {
 
 	/**
 	 * The carrier's options with the selection its visible trigger shows: the
-	 * option the trigger names, or the trigger's own text as an unanswered prompt.
+	 * option the trigger names, or the trigger's own text as an unanswered prompt,
+	 * blank when the trigger shows nothing.
 	 *
 	 * @param array<int,mixed>    $options Carrier option rows.
 	 * @param array<string,mixed> $trigger Visible choice trigger.
@@ -2133,11 +2389,13 @@ class Static_Site_Importer_Form_Seeder {
 		// `text` is the accessible name; the producer adds `visible_text` when the trigger shows something else.
 		$text = $trigger['visible_text'] ?? $trigger['text'] ?? '';
 		$text = is_string( $text ) ? trim( $text ) : '';
-		if ( '' === $text || array() !== array_filter( $trigger['options'], static fn( $option ): bool => is_array( $option ) && ! empty( $option['selected'] ) ) ) {
+		// An empty `visible_text` is a trigger that shows nothing, so its prompt is blank.
+		$blank = '' === $text && isset( $trigger['visible_text'] );
+		if ( ( '' === $text && ! $blank ) || array() !== array_filter( $trigger['options'], static fn( $option ): bool => is_array( $option ) && ! empty( $option['selected'] ) ) ) {
 			return $options;
 		}
 		$options = self::unselected_options( $options );
-		$shown   = array_search( $text, array_map( static fn( $option ): string => is_array( $option ) ? trim( (string) ( $option['label'] ?? '' ) ) : '', $options ), true );
+		$shown   = $blank ? false : array_search( $text, array_map( static fn( $option ): string => is_array( $option ) ? trim( (string) ( $option['label'] ?? '' ) ) : '', $options ), true );
 		if ( false !== $shown ) {
 			$options[ $shown ]['selected'] = true;
 			return $options;

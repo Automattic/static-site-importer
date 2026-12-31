@@ -9,8 +9,8 @@
 // footer, lost that same chrome past the cut. A block present on both sides
 // was then reported as missing from the front end.
 
-// Runs in the page: every visible heading, paragraph, label and figure image
-// under `root`, in document order.
+// Runs in the page: every visible heading, paragraph, label, legend and
+// figure image under `root`, in document order.
 //
 // A label's caption can span siblings. A Jetpack field's editor renders its
 // required marker as a span beside the `<label>` (`<label>Email</label>
@@ -127,7 +127,7 @@ export async function sampleCanvas(root) {
     const nodes = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
     while (nodes.nextNode()) {
       const { data, parentElement } = nodes.currentNode;
-      if (!data.trim() || !parentElement.closest('a,button,[role="button"]') || parentElement.closest('h1,h2,p,label,svg')) continue;
+      if (!data.trim() || !parentElement.closest('a,button,[role="button"]') || parentElement.closest('h1,h2,p,label,legend,svg')) continue;
       const range = document.createRange();
       range.selectNodeContents(nodes.currentNode);
       if (!range.getBoundingClientRect().width) continue;
@@ -166,7 +166,7 @@ export async function sampleCanvas(root) {
       return null;
     }
   };
-  const samples = (await Promise.all([...root.querySelectorAll('h1,h2,p,label,figure img,svg')]
+  const samples = (await Promise.all([...root.querySelectorAll('h1,h2,p,label,legend,figure img,svg')]
     .filter((e) => visible(e) && !blockSettings(e))
     .map(async (e) => {
       const sample = { text: text(e), tag: e.tagName.toUpperCase(), color: getComputedStyle(e).color, font: getComputedStyle(e).fontFamily };
@@ -183,12 +183,18 @@ export async function sampleCanvas(root) {
 // A paragraph and a label are the same line of text to a visitor. Blocks
 // Engine imports a `<label for>` as a core paragraph, which the editor shows
 // as `<p>` and the theme publishes back as `<label for>` (blocks-engine#7976,
-// issue #3649): only the tag differs. Likewise a figure image and an SVG
-// image in the same color and font are one image. Headings still need their
-// own tag. Text in a control stands only for a control's label, so a link that
-// repeats a lost paragraph's words cannot hide the loss.
-const role = (tag) => ({ LABEL: 'P', SVG: 'IMG' })[tag] ?? tag;
-const same = (a, b) => (b.control ? !!a.controlLabel : role(a.tag) === role(b.tag)) && a.text === b.text && a.color === b.color && a.font === b.font
+// issue #3649): only the tag differs. So is a legend: Jetpack's editor shows the
+// caption of a checkbox or radio group as a `<label>`, and its front end prints
+// it as the fieldset's `<legend>`. Likewise a figure image and an SVG
+// image in the same color are one image. The font an image inherits is never
+// painted, and the two sides can inherit different ones: when the page sets no
+// body font, a plugin's editor stylesheet can still set one in the canvas. So
+// fonts are compared for text only. Headings still need their own tag. Text in a
+// control stands only for a control's label, so a link that repeats a lost
+// paragraph's words cannot hide the loss.
+const role = (tag) => ({ LABEL: 'P', LEGEND: 'P', SVG: 'IMG' })[tag] ?? tag;
+const same = (a, b) => (b.control ? !!a.controlLabel : role(a.tag) === role(b.tag)) && a.text === b.text && a.color === b.color
+  && (role(a.tag) === 'IMG' || a.font === b.font)
   && (!b.decorative || a.artwork === b.artwork);
 
 // A heading, paragraph or label with no text shows the visitor no text, so
@@ -202,8 +208,8 @@ const textless = (e) => role(e.tag) !== 'IMG' && !String(e.text ?? '').trim();
 // Samples that can account for an editor element and are never required.
 const optional = (e) => !!(e.decorative || e.control);
 
-// Editor elements with no front-end element of the same tag (a paragraph and
-// a label count as one), text, color and font. An empty editor sample is itself a mismatch: the canvas shows nothing.
+// Editor elements with no front-end element of the same tag (a paragraph,
+// a label and a legend count as one), text, color and, for text, font. An empty editor sample is itself a mismatch: the canvas shows nothing.
 export function canvasParityMismatches(editor, frontend) {
   if (!editor.some((e) => !optional(e))) return [{ reason: 'empty_editor_canvas' }];
   return editor.filter((e) => !optional(e) && !textless(e) && !frontend.some((f) => same(e, f)));

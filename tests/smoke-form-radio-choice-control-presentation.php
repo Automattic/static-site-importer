@@ -78,12 +78,14 @@ $checks = array(
 );
 for ( $index = 0; $index < 5; $index++ ) {
 	$hook        = Static_Site_Importer_Form_Presentation_Descriptor::presentation_node_class( $scope_name, $index, 'option' );
-	$typography  = array( 'color:#514d43', 'font-size:27px', 'line-height:1' );
+	$typography  = array( 'font-size:27px', 'line-height:1' );
 	$input       = array_merge( array( 'position:absolute' ), array_map( static fn( string $key, string $value ): string => str_replace( '_', '-', $key ) . ':' . $value, array_keys( $paint ), $paint ) );
 	$front_input = $rule( $front, $scope . $scope . ' .' . $hook . ' > input' );
 	$checks[ "option {$index} paints the star" ] = $carries( $rule( $front, $scope . $scope . ' .' . $hook ), $typography )
 		&& $carries( $rule( $editor, '.editor-styles-wrapper ' . $scope . $scope . ' .' . $hook ), $typography )
-		&& str_contains( $rendered, "<label class='contact-form-field " . $hook . " wp-block-jetpack-option'><input " );
+		// The option's own colour setting states the star's colour.
+		&& str_contains( $markup, '"className":"' . $hook . '","style":{"color":{"text":"#514d43"}}' )
+		&& str_contains( $rendered, "<label style='color:#514d43;' class='contact-form-field has-text-color " . $hook . " wp-block-jetpack-option'><input " );
 	$checks[ "option {$index} input takes the reported control facts" ] = $carries( $front_input, $input )
 		&& $carries( $rule( $editor, '.editor-styles-wrapper ' . $scope . $scope . ' .' . $hook . ' > input.jetpack-option__type' ), $input )
 		// Never re-derived: an engine that reports no paint visibility gets none.

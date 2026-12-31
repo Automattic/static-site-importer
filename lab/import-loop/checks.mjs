@@ -32,6 +32,7 @@ import { SOURCE_UNOBSERVED, WIDTHS, compareInvocation, visualCells } from './vis
 import { logSourceObservations, sourceObservationsDir, sourceObservationsFor } from './source-observations.mjs';
 import { assertClientBrowser, clientCommand, installChromium, installClient, rethrowMissingBrowser } from './playwright.mjs';
 import { fixedViewports, servedCandidates, withCandidateRoutes } from './candidate-routes.mjs';
+import { loginFormRoutes } from './login-form.mjs';
 import { whileServed } from './studio.mjs';
 import { editorVisual, exactVisual, openStateVisual } from './exact-match.mjs';
 import { contentStoredPerDevice } from './per-device-content.mjs';
@@ -118,6 +119,14 @@ const keptCarousel = (b, slug) => slug === CAROUSEL && b.carousel?.operable === 
 const LISTING_SELECT = 'authored-select';
 const keptSelect = (b, slug) => slug === LISTING_SELECT && typeof b.listingParam === 'string' && b.listingParam !== '';
 
+// core/button's label is text, so it cannot hold a button that is only an icon
+// and copies the page address, prints or plays media (Blocks Engine's
+// `buttonAction`). A labelled button, one without an action, and one the editor
+// finds invalid still block.
+const ACTION_BUTTON = 'copy-to-clipboard';
+const ICON_ACTIONS = new Set(['copy-page-address', 'print', 'play-media']);
+const keptAction = (b, slug) => slug === ACTION_BUTTON && b.valid === true && ICON_ACTIONS.has(b.iconAction);
+
 // The parts of Blocks Engine's in-page collection filter
 // (CollectionFilterBlockGenerator): core has no block that filters or searches
 // the items already on a page, so a filter and its parts are advisory too. A
@@ -149,6 +158,7 @@ export function nonCoreBlockFindings(blocks, rawSlugs = new Set()) {
   let carousels = 0;
   let descriptionLists = 0;
   const selects = new Map();
+  const actions = new Map();
   for (const { b, slug } of generated) {
     if (keptInput(b, slug)) {
       const type = String(b.inputType).toLowerCase();
@@ -167,6 +177,10 @@ export function nonCoreBlockFindings(blocks, rawSlugs = new Set()) {
       selects.set(b.listingParam, (selects.get(b.listingParam) || 0) + 1);
       continue;
     }
+    if (keptAction(b, slug)) {
+      actions.set(b.iconAction, (actions.get(b.iconAction) || 0) + 1);
+      continue;
+    }
     if (keptFilter(b, slug, blocks)) {
       filter.set(slug, (filter.get(slug) || 0) + 1);
       continue;
@@ -179,6 +193,7 @@ export function nonCoreBlockFindings(blocks, rawSlugs = new Set()) {
   if (carousels) findings.push({ stage: 'editability', check: 'non_core_block_no_core_equivalent', measurement: 'editor', owner_repo: 'blocks-engine', subject: CAROUSEL, evidence: { count: carousels, of: blocks.length } });
   if (descriptionLists) findings.push({ stage: 'editability', check: 'non_core_block_no_core_equivalent', measurement: 'editor', owner_repo: 'blocks-engine', subject: DESCRIPTION_LIST, evidence: { count: descriptionLists, of: blocks.length } });
   if (selects.size) findings.push({ stage: 'editability', check: 'non_core_block_no_core_equivalent', measurement: 'editor', owner_repo: 'blocks-engine', subject: LISTING_SELECT, evidence: { count: [...selects.values()].reduce((n, c) => n + c, 0), of: blocks.length, params: Object.fromEntries(selects) } });
+  if (actions.size) findings.push({ stage: 'editability', check: 'non_core_block_no_core_equivalent', measurement: 'editor', owner_repo: 'blocks-engine', subject: ACTION_BUTTON, evidence: { count: [...actions.values()].reduce((n, c) => n + c, 0), of: blocks.length, actions: Object.fromEntries(actions) } });
   if (filter.size) findings.push({ stage: 'editability', check: 'non_core_block_no_core_equivalent', measurement: 'editor', owner_repo: 'blocks-engine', subject: COLLECTION_FILTER, evidence: { count: [...filter.values()].reduce((n, c) => n + c, 0), of: blocks.length, parts: Object.fromEntries(filter) } });
   return findings;
 }
@@ -467,7 +482,17 @@ const assemblyDocuments = (node, found = new Set()) => {
   for (const child of node.childNodes || []) assemblyDocuments(child, found);
   return found;
 };
-const formControls = (html, shown = null, entry = null) => {
+// A field one device draws as a native select can ship as another device's
+// scripted dropdown, with the choices the capture recorded for it. The dropdown
+// stands in for the select that takes its name from the same caption.
+const captionOf = (node) => node.attrs?.find(({ name }) => name === 'aria-labelledby')?.value.trim();
+const selectCaptions = (node) => [...(node.tagName === 'select' && captionOf(node) ? [captionOf(node)] : []), ...(node.childNodes || []).flatMap(selectCaptions)];
+const recordsChoices = (node, trigger) => {
+  const attr = (name) => node.attrs?.find((a) => a.name === name)?.value;
+  return (attr('data-blocks-engine-capture-listbox-panel') === trigger && hasOption(node)) || (node.childNodes || []).some((child) => recordsChoices(child, trigger));
+};
+const hasOption = (node) => node.attrs?.some(({ name, value }) => name === 'role' && value === 'option') || (node.childNodes || []).some(hasOption);
+const formControls = (html, shown = null, entry = null, selects = []) => {
   const document = parse(html);
   const device = entry && (entry.profile ?? entry.device ?? 'desktop');
   let shownAssembly = null;
@@ -488,6 +513,8 @@ const formControls = (html, shown = null, entry = null) => {
     if (device && attrs['data-blocks-engine-capture-device-hide']?.split(/\s+/).includes(device)) return;
     const assembly = shownAssembly && assemblyDocument(node);
     if (assembly && assembly !== shownAssembly) return;
+    const trigger = attrs['data-blocks-engine-capture-listbox-trigger'];
+    if (attrs.role === 'combobox' && node.tagName !== 'input' && trigger !== undefined && selects.includes(captionOf(node)) && recordsChoices(document, trigger)) counts.set('select', (counts.get('select') || 0) + 1);
     if (['input', 'select', 'textarea'].includes(node.tagName)) {
       const type = (attrs.type || '').trim().toLowerCase();
       if (type !== 'hidden') {
@@ -546,7 +573,7 @@ export const referenceDrift = (captureRoot, url) => {
     const exported = route && routeDocument(website, route);
     if (!reference || !exported || !fs.existsSync(reference)) continue;
     const referenceHtml = fs.readFileSync(reference, 'utf8'), exportedHtml = readCaptureHtml(website, exported);
-    const want = formControls(referenceHtml), have = formControls(exportedHtml, shownDeviceDocument(exportedHtml, entry.profile ?? entry.device), entry);
+    const want = formControls(referenceHtml), have = formControls(exportedHtml, shownDeviceDocument(exportedHtml, entry.profile ?? entry.device), entry, selectCaptions(parse(referenceHtml)));
     const diff = (a, b) => Object.fromEntries([...a].filter(([key, n]) => n > (b.get(key) || 0)).map(([key, n]) => [key, n - (b.get(key) || 0)]));
     const missing = diff(want, have), extra = diff(have, want);
     if (Object.keys(missing).length || Object.keys(extra).length) found.push({ route, width: entry.viewport, subject: 'form_controls', evidence: { reference: entry.document.path, missing, extra } });
@@ -591,15 +618,20 @@ export const foldedRoutes = (captureRoot) => {
   }).map(({ url, canonicalUrl }) => ({ route: new URL(url).pathname, canonical: new URL(canonicalUrl).pathname }));
 };
 
-// Content saved twice and shown at disjoint widths (duplicated-content.mjs):
-// one blocker per route, counted by duplicate. A route whose source shipped
-// separate device documents carries that finding's signature, so triage can
-// route the duplicate to capture.
-export const duplicatedContentFindings = (duplicates, route, findings = []) => {
-  if (duplicates?.error) return [{ stage: 'editability', check: 'block_duplicated_content', measured: false, subject: 'duplicated_content', evidence: duplicates.error }];
-  if (!duplicates?.length) return [];
+// Report confirmed duplicates by owner. Route-level capture evidence is a
+// cross-reference, not proof that a particular duplicate came from capture.
+// Keys whose copies could not be matched are listed in the check's coverage:
+// a page's own text can repeat a template's, which is no gap in the check.
+export const duplicatedContentFindings = (result, route, findings = []) => {
+  const base = { stage: 'editability', check: 'block_duplicated_content', subject: 'duplicated_content' };
+  if (!result) return [];
+  if (result.error) return [{ ...base, measured: false, evidence: result.error }];
+  const { duplicates } = result;
   const device = findings.filter((f) => f.check === 'source_device_documents' && f.occurrences.some((o) => o.route == null || o.route === route)).map((f) => f.signature);
-  return [{ stage: 'editability', check: 'block_duplicated_content', owner_repo: 'blocks-engine', subject: 'duplicated_content', evidence: { count: duplicates.length, duplicates, ...(device.length ? { source_device_documents: device } : {}) } }];
+  return ['blocks-engine', compareClient.owner_repo].flatMap((owner_repo) => {
+    const owned = duplicates.filter((d) => d.copies.some((c) => c.capture_device_only) === (owner_repo === compareClient.owner_repo));
+    return owned.length ? [{ ...base, owner_repo, evidence: { count: owned.length, duplicates: owned, ...(device.length ? { source_device_documents: device } : {}) } }] : [];
+  });
 };
 
 // Compare exits 1 when it has findings, and also when it stops on SIGTERM: a
@@ -895,11 +927,16 @@ async function measureImport(args, getClient, freezeReference, measureSolved) {
   const compareRoutes = hasVisualScope ? await servedCandidates(args['wp-url'], visualRoutes, importedRoutes) : {};
   const servedLayouts = path.resolve(args.out, 'served-layouts.json');
   fs.rmSync(servedLayouts, { force: true });
-  if (hasVisualScope && (Object.keys(compareRoutes).length || viewports.size)) {
+  const loginRecord = path.resolve(args.out, 'login-forms.json');
+  fs.rmSync(loginRecord, { force: true });
+  const website = path.resolve(captureRoot, 'website');
+  const loginRoutes = hasVisualScope ? loginFormRoutes(website, visualRoutes) : [];
+  if (hasVisualScope && (Object.keys(compareRoutes).length || viewports.size || loginRoutes.length)) {
     const routesFile = path.resolve(args.out, 'compare-routes.json');
     fs.writeFileSync(routesFile, JSON.stringify({
       routes: compareRoutes, source: args.url, record: servedLayouts,
       viewports: Object.fromEntries([...viewports].map(([route, viewport]) => [new URL(route, args['wp-url']).href, viewport])),
+      forms: Object.fromEntries(loginRoutes.map((route) => [new URL(route, args['wp-url']).href, route])), website, formRecord: loginRecord,
     }));
     compareCommand = withCandidateRoutes(compareCommand, routesFile);
   }
@@ -980,6 +1017,13 @@ async function measureImport(args, getClient, freezeReference, measureSolved) {
       route: importedRoutes.get(cell.route) ?? cell.route, source_route: cell.route, width: cell.width,
     });
   }
+  // How a login form was compared (login-form.mjs): accepted as WordPress's
+  // own, or as served, with the reason. Kept on the cell, so it is inherited with it.
+  const loginForms = fs.existsSync(loginRecord) ? JSON.parse(fs.readFileSync(loginRecord, 'utf8')) : [];
+  for (const cell of visual) {
+    const decisions = loginForms.filter(({ route, width }) => route === cell.route && width === cell.width);
+    if (decisions.length) cell.wordpress_login_form = decisions;
+  }
   // Performance (performance.mjs): each route's page weight against its
   // captured source page, and the import against the hosted importer's budgets.
   const performance = { routes: {}, import: null };
@@ -1045,7 +1089,10 @@ async function measureImport(args, getClient, freezeReference, measureSolved) {
       for (const finding of duplicatedContentFindings(duplicates, sourceRoute, [...findings.values()])) report({ ...finding, ...cell });
     }
     if (inspect) for (const finding of templateInvalidBlockFindings(pages)) report(finding);
-    if (inspect && pages.length && pages.every(({ duplicates }) => duplicates && !duplicates.error)) cover({ check: 'block_duplicated_content', status: 'measured' });
+    if (inspect && pages.length && pages.every(({ duplicates }) => duplicates && !duplicates.error)) {
+      const notJudged = pages.flatMap((page) => page.duplicates.unmeasured.map((key) => ({ route: page.route, ...key })));
+      cover({ check: 'block_duplicated_content', status: 'measured', ...(notJudged.length ? { not_judged: notJudged } : {}) });
+    }
     if (themeFailure) await runCheck({ stage: 'theme', check: 'theme_checks', subject: 'site_editor' }, 'editor', async (report, cover) => {
       await editorPages(...editorInputs, (finding) => report(withSourceRoute({ measurement: 'theme_checks', ...finding })), ...editorScope, { themeOnlyRoutes: themeFailure.routes });
       cover({ check: 'theme_checks', status: 'measured' });
@@ -1187,6 +1234,7 @@ async function measureImport(args, getClient, freezeReference, measureSolved) {
   result.solved = solvedResult(measuredList, { ...forSolved, coverage });
   const measuredResult = result;
   if (args.inherit && scope) result = inheritRoutes(args.inherit, result, allRoutes, scopedCell, scopedVisual);
+  result.wordpress_login_forms = result.visual.flatMap((cell) => cell.wordpress_login_form ?? []);
   const list = result.findings;
   result.progress = compareImports(previous, result).blockers;
   const findingsPath = path.join(args.out, 'findings.json');

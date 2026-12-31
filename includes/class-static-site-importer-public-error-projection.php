@@ -163,6 +163,9 @@ final class Static_Site_Importer_Public_Error_Projection {
 		if ( '' !== $gate ) {
 			return $gate;
 		}
+		if ( 'compile_pages' === ( $diagnostic['phase'] ?? '' ) && ! empty( $diagnostic['exception_class'] ) ) {
+			return self::project_compile_exception_message( $diagnostic, 'static_site_importer_direct_artifact_worker_failed' === $code );
+		}
 		$source_path = isset( $diagnostic['source_path'] ) ? (string) $diagnostic['source_path'] : '';
 		$message     = '' !== $source_path ? 'Materialization failed for ' . $source_path : 'Materialization failed (' . self::project_public_token( $code, 128, 'materialization_failed' ) . ')';
 		$reason      = self::project_public_reason( $diagnostic );
@@ -627,6 +630,34 @@ final class Static_Site_Importer_Public_Error_Projection {
 			$detail   .= ' at ' . implode( ' <- ', $locations );
 		}
 		return $detail;
+	}
+
+	/** Format a projected exception for both the worker's stderr and the in-process failure. */
+	private static function project_compile_exception_message( array $diagnostic, bool $worker ): string {
+		$class  = $diagnostic['exception_class'];
+		$detail = $diagnostic['detail'] ?? '';
+		$sites  = $diagnostic['exception_locations'] ?? array();
+		$page   = $diagnostic['source_path'] ?? '';
+		$first  = array_shift( $sites );
+
+		// Leave room for the coordinator's "Compile worker N of M …" prefix in its 256-byte detail.
+		$budget = $worker ? self::FAILURE_DIAGNOSTIC_MAX_BYTES - 56 : PHP_INT_MAX;
+		$reason = '' === $detail ? 0 : min( 32, strlen( $detail ) ) + 2;
+		$trace  = $worker ? self::project_public_bounded( $class, 48 ) : $class;
+		if ( null !== $first ) {
+			$file   = $worker ? self::project_public_bounded( $first['path'], 80 ) : $first['path'];
+			$trace .= ' at ' . $file . ':' . $first['line'];
+		}
+		$subject = '' === $page ? '' : 'Compiling ' . self::project_public_bounded( $page, $budget - strlen( $trace ) - $reason - strlen( 'Compiling : ' ) ) . ': ';
+		foreach ( $sites as $site ) {
+			$frame = ' <- ' . $site['path'] . ':' . $site['line'];
+			if ( strlen( $subject . $trace . $frame ) + $reason > $budget ) {
+				break;
+			}
+			$trace .= $frame;
+		}
+		$context = $subject . $trace;
+		return '' === $detail ? $context : $context . ': ' . self::project_public_bounded( $detail, $budget - strlen( $context ) - 2 );
 	}
 
 	/**
