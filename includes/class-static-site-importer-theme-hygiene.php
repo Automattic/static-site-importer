@@ -55,6 +55,7 @@ final class Static_Site_Importer_Theme_Hygiene {
 		'document_attributes',
 		'editor_interaction',
 		'editor_resting_state',
+		'editor_shell_transport',
 		'editor_stylesheets',
 		'iframe_embeds',
 		'image_selection',
