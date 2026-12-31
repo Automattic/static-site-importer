@@ -110,6 +110,54 @@ reap() {
   [ "${#gone[@]}" -gt 0 ] || return 0
   studio site delete --no-files "${gone[@]}" > /dev/null 2>&1 < /dev/null || return 0
 }
+# Allocate only for new sites; Studio keeps the ports in existing registries.
+# Reserve 500-port blocks across this account, independent of each job's HOME
+# or TMPDIR. Studio searches upward from the base and does not take an upper bound.
+base_port() (
+  umask 077
+  if command -v flock > /dev/null; then
+    flock -x -w 30 9 || exit 1
+  else
+    # macOS has flock(2) but not the flock command. Lock the same inherited fd.
+    perl -e 'alarm 30; open(my $lock, "<&=9") && flock($lock, 2) or exit 1' || exit 1
+  fi
+  mkdir -p "$port_state" || exit 1
+  node - "$port_state/homes.json" "$home" <<'JS'
+const fs = require('node:fs');
+const [file, home] = process.argv.slice(2);
+const root = fs.realpathSync(home);
+function identity(path) {
+  try {
+    const stat = fs.statSync(path, { bigint: true });
+    return stat.isDirectory() ? `${stat.dev}:${stat.ino}` : null;
+  } catch (error) {
+    if (['ENOENT', 'ENOTDIR'].includes(error.code)) return null;
+    throw error;
+  }
+}
+const id = identity(root);
+if (!id) throw new Error('Studio home disappeared during port allocation');
+// A removed (or replaced) home no longer holds a reservation.
+const homes = (fs.existsSync(file) ? JSON.parse(fs.readFileSync(file)) : [])
+  .filter(entry => identity(entry.root) === entry.id);
+let port = homes.find(entry => entry.root === root)?.port;
+if (port === undefined) {
+  const blockSize = 500;
+  port = 10000;
+  while (homes.some(entry => entry.port === port)) port += blockSize;
+  if (port + blockSize - 1 > 32767) throw new Error('no free Studio port blocks');
+  homes.push({ root, id, port });
+  fs.writeFileSync(`${file}.tmp`, JSON.stringify(homes));
+  fs.renameSync(`${file}.tmp`, file);
+}
+console.log(port);
+JS
+) 9> "$port_state.lock"
+if [ "${1:-} ${2:-}" = 'site create' ] && [ -z "${STUDIO_BASE_PORT+x}" ]; then
+  port_state=$(node -p 'require("os").userInfo().homedir')/.import-loop-studio-ports
+  STUDIO_BASE_PORT=$(base_port) || { echo "studio_port_allocation_failed: $home" >&2; exit 1; }
+  export STUDIO_BASE_PORT
+fi
 if [ "${1:-}" = site ]; then daemon || true; fi
 if [ "${1:-}" = site ] && { [ "${2:-}" = create ] || [ "${2:-}" = start ]; }; then reap || true; fi
 count() {

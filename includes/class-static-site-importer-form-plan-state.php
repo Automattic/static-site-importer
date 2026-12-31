@@ -64,7 +64,7 @@ final class Static_Site_Importer_Form_Plan_State {
 	/**
 	 * Source country trigger icons, by the generated prefix hook of their phone field.
 	 *
-	 * @var array<string,array{trigger:int,icon:array{width:string,height:string,color:string,image:string,arrow:string,gap:string,arrow_icon:array{width:string,height:string,color:string,image:string}|null}}>
+	 * @var array<string,array{trigger:int,icon:array<string,mixed>}>
 	 */
 	public array $phone_country_icons = array();
 	/** @var array<string,string|bool> Provider form attributes of a multi-step form; empty when the form has one page. */
