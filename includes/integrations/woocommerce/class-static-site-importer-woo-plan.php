@@ -379,10 +379,9 @@ final class Static_Site_Importer_Woo_Plan {
 		}
 		$slug = array_search( $box, $parts, true );
 		if ( false === $slug ) {
-			$slug   = 'product-page-menu';
-			$number = 2;
-			while ( isset( $parts[ $slug ] ) ) {
-				$slug = 'product-page-menu-' . $number++;
+			$slug = 'product-page-menu';
+			for ( $number = 2; isset( $parts[ $slug ] ); ++$number ) {
+				$slug = 'product-page-menu-' . $number;
 			}
 			if ( ! Static_Site_Importer_Template_Writer::register_template_part( $state, $slug, 'Product page menu' ) ) {
 				return $frame;
