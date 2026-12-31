@@ -806,12 +806,21 @@ final class Static_Site_Importer_Direct_Artifact_Import {
 						$compiled = count( $run['refs']['receipts'] ?? array() );
 						$rate     = (float) ( $run['timings']['compile_pages_seconds'] ?? 0 ) / max( 1, $compiled );
 						$now      = (float) call_user_func( $clock );
-						// Shrink the batch to what still fits. The rate is refreshed after every
-						// batch, so an early overestimate (the entrypoint compiles alone) costs
-						// at most a smaller next batch, not the rest of the site.
-						$fit = count( $batch_ids );
+						$fit      = count( $batch_ids );
+						$sample   = 1 === $compiled && 'fanout' === $policy['compile_mode'];
+						if ( $sample ) {
+							// Sample two waves before planning the rest: the entrypoint compiles
+							// alone and its cost includes startup, unlike the full worker queue.
+							$fit = min( $fit, 2 * $policy['compile_workers'] * $policy['compile_shard_pages'] );
+						}
+						// Shrink the batch to what still fits with the latest measured rate.
 						while ( 0 < $fit && $now + $rate * $fit >= $compile_deadline - self::project_compose_seconds( $compiled + $fit, $rate ) ) {
 							--$fit;
+						}
+						// Even if the entrypoint rate predicts no fit, let one optional worker
+						// sample the available compile window without using the compose reserve.
+						if ( 0 === $fit && $sample && $now < $compile_deadline - self::project_compose_seconds( $compiled + 1, $rate ) ) {
+							$fit = 1;
 						}
 						if ( 0 === $fit ) {
 							$compile_budget_exhausted = true;
@@ -884,14 +893,15 @@ final class Static_Site_Importer_Direct_Artifact_Import {
 						if ( is_wp_error( $adopted ) ) {
 							return self::fail( $workspace, $run, 'compile_pages', $adopted, $batch_ids );
 						}
-						$stalled_ids = array();
+						$stalled_ids   = array();
+						$unstarted_ids = array();
 						foreach ( is_array( $fanout ) ? ( $fanout['stalled_workers'] ?? array() ) : array() as $stalled ) {
 							foreach ( array_diff( $stalled['page_ids'], array_keys( $adopted ) ) as $page_id ) {
-								$stalled_ids[] = $page_id;
-								// A shard the deadline left unstarted is a plain deadline skip.
-								if ( ! empty( $stalled['not_started'] ) ) {
+								if ( ! empty( $stalled['not_started'] ) && $entry_id !== $page_id ) {
+									$unstarted_ids[] = $page_id;
 									continue;
 								}
+								$stalled_ids[]                    = $page_id;
 								$run['stalled_pages'][ $page_id ] = $stalled;
 							}
 						}
@@ -901,11 +911,15 @@ final class Static_Site_Importer_Direct_Artifact_Import {
 						}
 						// Pages the invocation deadline left unstarted stay pending for the next step.
 						$deferred_ids = array_diff( is_array( $fanout ) ? ( $fanout['deferred_pages'] ?? array() ) : array(), array_keys( $adopted ) );
-						if ( count( array_intersect( array_merge( array_keys( $adopted ), $stalled_ids, $deferred_ids ), $batch_ids ) ) !== count( $batch_ids ) ) {
+						if ( count( array_intersect( array_merge( array_keys( $adopted ), $stalled_ids, $unstarted_ids, $deferred_ids ), $batch_ids ) ) !== count( $batch_ids ) ) {
 							return self::fail( $workspace, $run, 'compile_pages', new WP_Error( 'static_site_importer_direct_artifact_receipt_set_mismatch', 'Compile workers did not publish the exact requested receipt shards.' ), $batch_ids );
 						}
+						// Replan unless the worker cutoff prevented the entire round from
+						// making progress. Invocation deferrals still yield independently.
+						$compile_budget_exhausted = ! empty( $unstarted_ids ) && empty( $stalled_ids ) && empty( array_intersect( $batch_ids, array_keys( $adopted ) ) );
 						self::record_peak_memory( $run, 'compile_pages', memory_get_peak_usage( true ) );
-						$run['work']['compile_batches'] = (int) $run['work']['compile_batches'] + count( array_filter( $shards, static fn ( array $ids ): bool => ! empty( array_diff( $ids, $deferred_ids ) ) ) );
+						$unattempted_ids                = array_merge( $deferred_ids, $unstarted_ids );
+						$run['work']['compile_batches'] = (int) $run['work']['compile_batches'] + count( array_filter( $shards, static fn ( array $ids ): bool => ! empty( array_diff( $ids, $unattempted_ids ) ) ) );
 						$write                          = self::write_run( $workspace, $run );
 						if ( is_wp_error( $write ) ) {
 							return self::fail( $workspace, $run, 'compile_pages_checkpoint', $write, $batch_ids );
@@ -987,7 +1001,6 @@ final class Static_Site_Importer_Direct_Artifact_Import {
 					}
 					self::publish_compile_progress( $run );
 					++$batches;
-					$compile_budget_exhausted = ! $mandatory && null !== $worker_deadline && self::deadline_reached( $worker_deadline, $clock );
 				} while ( ! $compile_budget_exhausted && $policy['compile_batches_per_invocation'] > $batches );
 
 				$remaining                = array_diff( $run['page_ids'], array_keys( $run['refs']['receipts'] ?? array() ), $run['deadline_skipped_pages'] ?? array() );
@@ -2633,17 +2646,17 @@ final class Static_Site_Importer_Direct_Artifact_Import {
 	}
 
 	/**
-	 * Estimate atomic compose. Locally one site took 13 s for one page and
-	 * 103 s for 12, while another took 133 s for 51. Allow 12 s for
-	 * shared work plus 8.5 s/page (the first site's ~8.2 s per additional page).
-	 * Use the observed compile rate if it is higher, as a slow-runtime signal
-	 * (#3498: 38 s/page compile, compose still running at 21 s/page).
+	 * Reserve 12 s for shared work in atomic compose. The measurements in #4771
+	 * ranged from 0.7 to 7.5 s/page for compile and 0.5 to 6.3 s/page for compose:
+	 * compose took 0.7 to 1.4 times the same import's wall-clock compile rate.
+	 * Allow 1.5 times that rate for headroom, with a 1 s/page floor so a tiny
+	 * compile sample does not leave compose with effectively no per-page time.
 	 *
 	 * @param int   $pages                    Receipts already compiled plus the next batch.
 	 * @param float $compile_seconds_per_page Observed wall-clock compile cost per receipt.
 	 */
 	private static function project_compose_seconds( int $pages, float $compile_seconds_per_page ): float {
-		return 12.0 + $pages * max( 8.5, $compile_seconds_per_page );
+		return 12.0 + $pages * max( 1.0, 1.5 * $compile_seconds_per_page );
 	}
 
 	private static function deadline_reached( float $deadline, callable $clock ): bool {

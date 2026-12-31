@@ -365,6 +365,14 @@ JS
 			foreach ( $tags->class_list() as $class ) {
 				if ( preg_match( '/^' . self::SCOPE_PATTERN . '$/D', $class ) && $tags->seek( 'container' ) ) {
 					$tags->add_class( $class );
+					// WordPress ignores a watch directive with a `--` suffix, so
+					// Jetpack never brings a sent form's confirmation into view.
+					// `---` is the name WordPress reads.
+					$scroll = $tags->get_attribute( 'data-wp-watch--scroll-to-wrapper' );
+					if ( is_string( $scroll ) ) {
+						$tags->remove_attribute( 'data-wp-watch--scroll-to-wrapper' );
+						$tags->set_attribute( 'data-wp-watch---scroll-to-wrapper', $scroll );
+					}
 					return $tags->get_updated_html();
 				}
 			}

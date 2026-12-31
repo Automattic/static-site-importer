@@ -556,6 +556,7 @@ class Static_Site_Importer_Form_Seeder {
 			$is_steps,
 			! $is_steps && ( '' !== $slot_hook || Static_Site_Importer_Form_Presentation::fills_its_box( $state->form['layout_graph'] ?? null, 'form' ) )
 		);
+		$overlay = Static_Site_Importer_Jetpack_Form_Presentation::with_confirmation( $overlay, $state->scope, $state->form );
 		foreach ( $state->phone_country_icons as $hook => $source ) {
 			$drawn = Static_Site_Importer_Jetpack_Form_Presentation::with_phone_country_icon( $overlay, $state->scope, $hook, $source['icon'] );
 			if ( null === $drawn ) {

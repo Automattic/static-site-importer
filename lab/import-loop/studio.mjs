@@ -62,11 +62,15 @@ const run = ([command, ...prefix], argv) => spawnSync(command, [...prefix, ...ar
 export const studio = (...argv) => run([STUDIO], argv);
 
 // Start a site's server (a no-op while it runs) through the Studio `wpCli`
-// names: the one whose registry holds the site. A failed start is reported on
-// stderr; whatever then cannot reach the site records its own blocker.
+// names: the one whose registry holds the site. Do not measure a URL Studio
+// says is owned by another site. Leave other failures to the existing checks.
 export function startSite(site, wpCli) {
   const started = run(studioOf(wpCli), ['site', 'start', '--path', site, '--skip-browser', '--skip-log-details']);
-  if (started.error || started.status !== 0) process.stderr.write(`studio_start_failed: ${studioOf(wpCli).join(' ')} site start --path ${site} (${started.error?.message || `exit ${started.status}`})\n${started.stderr || ''}`);
+  if (started.error || started.status !== 0) {
+    const collision = `${started.stderr}\n${started.stdout}`.split('\n').find((line) => line.includes('EADDRINUSE'));
+    if (collision) throw new Error(`gate transport failed: Studio could not start ${site}: ${collision}`);
+    process.stderr.write(`studio_start_failed: ${studioOf(wpCli).join(' ')} site start --path ${site} (${started.error?.message || `exit ${started.status}`})\n${started.stderr || ''}`);
+  }
   return started;
 }
 

@@ -52,7 +52,10 @@ function collect(block, slug, chunks, respectQueryContext) {
   if (!respectQueryContext || block.name !== 'core/query') for (const child of block.children) collect(child, slug, chunks, respectQueryContext);
 }
 
-function repeatedBytes(chunks) {
+// Model an unwrapped shared frame part using the engine's reference format.
+const referenceBytes = Buffer.byteLength('<!-- wp:template-part {"slug":"frame-chrome-2","tagName":"div","className":"blocks-engine-shell-transport"} /-->');
+
+function repeatedBytes(chunks, referenceCost = 0) {
   let bytes = 0;
   const covered = new Map();
   const cover = (block, owners) => {
@@ -65,7 +68,11 @@ function repeatedBytes(chunks) {
     .sort((a, b) => b.bytes - a.bytes || Buffer.compare(Buffer.from(a.block.markup), Buffer.from(b.block.markup)))) {
     const remaining = [...chunk.owners].filter((owner) => !covered.get(chunk.block.markup)?.has(owner));
     if (remaining.length < 2) continue;
-    bytes += chunk.bytes * (remaining.length - 1);
+    const repeated = chunk.bytes * (remaining.length - 1);
+    // Extraction stores one copy and adds one reference per owner. Require
+    // another reference's worth of savings to allow for final class renaming.
+    if (repeated <= (remaining.length + 1) * referenceCost) continue;
+    bytes += repeated;
     cover(chunk.block, remaining);
   }
   return bytes;
@@ -112,7 +119,7 @@ export function remeasureTemplateEconomy(site, slug, measured, threshold) {
       || customShapes.size !== measured?.distinct_custom_template_structures || customShapes.size !== threshold?.custom_templates_max
       || repeatedBytes(oldChunks) !== measured?.repeated_block_markup_bytes || threshold?.repeated_block_markup_bytes_max !== 0) return null;
     return {
-      measured: { ...measured, repeated_block_markup_bytes: repeatedBytes(shareableChunks) },
+      measured: { ...measured, repeated_block_markup_bytes: repeatedBytes(shareableChunks, referenceBytes) },
       pass_threshold: { ...threshold, custom_templates_max: variants.size },
     };
   } catch (error) {
