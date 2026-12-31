@@ -1832,7 +1832,8 @@ PHP;
 	 * @return string
 	 */
 	private static function sanitize_slug( string $value ): string {
-		return Static_Site_Importer_Site_Identity::sanitize_slug( $value );
+		// Theme slugs keep a lone underscore; a companion slug joins words with dashes only.
+		return strtr( Static_Site_Importer_Site_Identity::sanitize_slug( $value ), '_', '-' );
 	}
 
 	/**
