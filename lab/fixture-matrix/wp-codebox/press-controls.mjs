@@ -4,7 +4,7 @@
 //
 //   node press-controls.mjs <wp-codebox> <original folder> <result.json> recipe-run …
 import { spawn, spawnSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { wpCodeboxCommand } from './recipe.mjs';
@@ -40,7 +40,9 @@ if (lease?.leaseFile) {
   while (lease.pid && alive(lease.pid)) await new Promise((resolve) => setTimeout(resolve, 500));
 }
 clearInterval(heartbeat);
-let result = '';
-try { result = readFileSync(lease.outputFile, 'utf8'); } catch { /* the lease never started */ }
+if (!existsSync(out)) writeFileSync(out, JSON.stringify({ error: `the import did not stay up: ${lease?.error?.message ?? lease?.status ?? 'no lease'}` }));
+// WP Codebox writes its result to --output when the caller names one.
+const read = (file) => { try { return readFileSync(file, 'utf8'); } catch { return ''; } };
+const result = [args[args.indexOf('--output') + 1], lease?.outputFile].map((file) => file ? read(file) : '').find((text) => json(text)) ?? '';
 process.stdout.write(result || stdout);
-process.exit(json(result)?.success === false || !result ? 1 : 0);
+process.exit(json(result)?.success ? 0 : 1);
