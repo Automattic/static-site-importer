@@ -29,60 +29,18 @@ $assert     = static function ( bool $condition, string $label, string $detail =
 
 add_filter( 'static_site_importer_can_manage_imports', '__return_true' );
 
-$ability_stub = new class {
-	public function execute( array $input ) {
-		$url = isset( $input['source']['url'] ) ? (string) $input['source']['url'] : '';
-		if ( 'https://127.0.0.1/' === $url ) {
-			return new WP_Error( 'static_site_importer_url_private_ip', 'The URL resolves to a private, loopback, link-local, or otherwise reserved IP address.' );
-		}
-		if ( 'https://localhost/' === $url ) {
-			return new WP_Error( 'static_site_importer_url_host', 'The URL host is not allowed.' );
-		}
-		return array( 'success' => true, 'continuation' => false );
-	}
-};
-
-add_filter(
-	'wp_get_ability',
-	static function ( $ability, $name ) use ( $ability_stub ) {
-		if ( 'static-site-importer/import' === $name ) {
-			return $ability_stub;
-		}
-		return $ability;
-	},
-	10,
-	2
-);
-
 do_action( 'rest_api_init' );
 
-$loopback = new WP_REST_Request( 'POST', '/static-site-importer/v1/imports' );
-$loopback->set_header( 'content-type', 'application/json' );
-$loopback->set_body(
-	wp_json_encode(
-		array(
-			'source'                => array( 'url' => 'https://127.0.0.1/' ),
-		)
-	)
-);
-$response = rest_get_server()->dispatch( $loopback );
-
-$assert( 400 === $response->get_status() || 500 === $response->get_status(), 'loopback-ip-status', (string) $response->get_status() );
-$body = $response->get_data();
-$assert( 'static_site_importer_url_private_ip' === ( $body['code'] ?? '' ), 'loopback-ip-error-code', wp_json_encode( $body ) );
-
-$host = new WP_REST_Request( 'POST', '/static-site-importer/v1/imports' );
-$host->set_header( 'content-type', 'application/json' );
-$host->set_body(
-	wp_json_encode(
-		array(
-			'source'                => array( 'url' => 'https://localhost/' ),
-		)
-	)
-);
-$response = rest_get_server()->dispatch( $host );
-$body     = $response->get_data();
-$assert( 'static_site_importer_url_host' === ( $body['code'] ?? '' ), 'localhost-host-error-code', wp_json_encode( $body ) );
+foreach ( array(
+	'https://127.0.0.1/' => 'static_site_importer_url_private_ip',
+	'https://localhost/' => 'static_site_importer_url_host',
+) as $url => $code ) {
+	$request = new WP_REST_Request( 'POST', '/static-site-importer/v1/imports' );
+	$request->set_header( 'content-type', 'application/json' );
+	$request->set_body( wp_json_encode( array( 'source' => array( 'url' => $url ) ) ) );
+	$body = rest_get_server()->dispatch( $request )->get_data();
+	$assert( false === ( $body['success'] ?? null ) && $code === ( $body['error']['code'] ?? '' ), 'refuses-' . $url, wp_json_encode( $body ) );
+}
 
 if ( ! empty( $failures ) ) {
 	fwrite( STDERR, implode( "\n", $failures ) . "\n" );
