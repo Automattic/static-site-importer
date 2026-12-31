@@ -38,6 +38,14 @@ An import writes a conventional block theme directory under `wp-content/themes/<
 - Generated templates are lightweight block-theme wrappers: header template part, imported background decoration, `core/post-content`, and optional footer template part.
 - Page patterns are reusable/reference copies of each converted page body; they are not the primary storage for imported page content.
 
+## Editing imported HTML sections
+
+On WordPress 7.1 and later, select a Custom HTML block and use **Edit section element** in its toolbar, or click visible text, a link, or an image. The element picker is keyboard accessible. Edit one text run at a time (including either side of an inline icon or formatting), use the WordPress link picker for addresses, or choose an image from the Media Library. Enter applies an edit; Escape cancels. Native inner blocks keep their own controls. In-place editing is offered only to users with `unfiltered_html`.
+
+The generated theme ships this editor in `ssi-runtime/` only when the resolved block documents contain visible raw HTML. It does not need the importer at runtime. Edits patch source ranges rather than rebuilding markup from the canvas. If markup is ambiguous, repaired by the browser, or uses unsupported syntax, use core’s **Edit code** instead. Replacing an image clears the old responsive source attributes but keeps the authored dimensions, classes, and crop styles.
+
+The generated theme loads the imported editor styles and removes the extra Custom HTML selection-box spacing and width cap in flow layouts. Parity is measured within the content area, not against the editor chrome. The editor cannot reproduce arbitrary frontend JavaScript, runtime body classes, ancestor or direct-child selectors that depend on a different wrapper tree (including native block slots), or intentionally constrained template layouts. Source styles that depend on those conditions may need a separate editor rule.
+
 ## Navigation
 
 - SSI creates deterministic `wp_navigation` posts for supported header/footer navigation and references them from generated template parts.

@@ -467,6 +467,7 @@
     { "path": "tests/cli-import-path.test.mjs", "environment": "node" },
     { "path": "lab/solved-site/tests/verify-solved-site-promotion.test.mjs", "environment": "node" },
     { "path": "tests/smoke-generated-theme-block-validation.cjs", "environment": "browser-wp-codebox" },
+    { "path": "tests/html-section-editor-acceptance.mjs", "environment": "operator-only", "reason": "Requires a disposable WordPress 7.1+ site seeded with tests/fixtures/html-section-editor.php and a Chromium browser." },
     { "path": "tests/editor-companion-acceptance.mjs", "environment": "browser-wp-codebox", "command": ["bash", "tools/run-editor-companion-acceptance.sh"] },
     { "path": "tests/run-validation-harness.cjs", "environment": "operator-only", "command": ["node", "tests/run-validation-harness.cjs"] },
     { "path": "lab/fixture-matrix/run-fixture-matrix.mjs", "environment": "operator-only", "command": ["node", "lab/fixture-matrix/run-fixture-matrix.mjs"] },

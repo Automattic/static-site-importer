@@ -1,0 +1,14 @@
+/* Custom HTML has no frontend block box. Keep the editor selection box in
+ * flow, but do not let it add space or cap the width of imported sections. */
+.is-layout-flow > .block-library-html__edit:has(> .block-editor-inner-content):not(.has-no-output) {
+	max-width: none;
+	margin: 0;
+	padding: 0;
+	border: 0;
+}
+
+/* The generated theme disables preview links. Restore hit testing only
+ * where the section editor intercepts clicks; leave portalled blocks alone. */
+:root .editor-styles-wrapper [data-ssi-html-section-edit] a[href]:not(wp-inner-block-slot a) {
+	pointer-events: auto !important;
+}

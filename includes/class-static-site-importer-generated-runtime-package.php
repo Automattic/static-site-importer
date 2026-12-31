@@ -80,6 +80,50 @@ final class Static_Site_Importer_Generated_Runtime_Package {
 		return self::with_declared_features( $payload, $lifecycle );
 	}
 
+	/** Declare the visual editor only for resolved documents that actually carry raw HTML. */
+	public static function with_html_section_editor( array $payload, array $resolved ): array {
+		$documents = array();
+		foreach ( array( 'pages', 'templates', 'template_parts', 'synced_patterns' ) as $group ) {
+			foreach ( $resolved[ $group ] ?? array() as $document ) {
+				if ( empty( $document['skip_materialization'] ) ) {
+					$documents[] = $document['materialized_block_markup'] ?? $document['resolved_block_markup'] ?? '';
+				}
+			}
+		}
+		foreach ( $resolved['writes'] ?? array() as $write ) {
+			if ( in_array( $write['kind'] ?? '', array( 'theme_template', 'theme_template_part' ), true ) ) {
+				$documents[] = Static_Site_Importer_Site_Plan_Persistence::payload_data( $write );
+			}
+		}
+		foreach ( $documents as $markup ) {
+			if ( ! is_string( $markup ) || ( ! str_contains( $markup, 'wp:html' ) && ! str_contains( $markup, 'wp:core/html' ) ) ) {
+				continue;
+			}
+			if ( self::has_visible_html( parse_blocks( $markup ) ) ) {
+				$payload['runtime_features'] = array_values( array_unique( array_merge( $payload['runtime_features'] ?? array(), array( 'html_section_editor' ) ) ) );
+				break;
+			}
+		}
+		return $payload;
+	}
+
+	/** Recognize visible text or visual elements, not comments, placeholders or CSS/JS-only blocks. */
+	private static function has_visible_html( array $blocks ): bool {
+		foreach ( $blocks as $block ) {
+			if ( 'core/html' === ( $block['blockName'] ?? null ) ) {
+				$html = (string) ( $block['innerHTML'] ?? '' );
+				$html = preg_replace( '~<!--.*?-->|<(script|style|template|noscript|title)\b[^>]*>.*?</\1\s*>~is', '', $html ) ?? '';
+				if ( preg_match( '~<(?:img|svg|video|audio|canvas|iframe|object|embed|hr|input|select|textarea|button)\b~i', $html ) || '' !== trim( html_entity_decode( wp_strip_all_tags( $html ), ENT_QUOTES | ENT_HTML5, 'UTF-8' ), " \n\r\t\v\xC2\xA0" ) ) {
+					return true;
+				}
+			}
+			if ( self::has_visible_html( $block['innerBlocks'] ?? array() ) ) {
+				return true;
+			}
+		}
+		return false;
+	}
+
 	/**
 	 * Block names that block documents reference: serialized documents by their
 	 * block delimiters, parsed blocks by their `blockName`. Core blocks are
@@ -152,7 +196,8 @@ final class Static_Site_Importer_Generated_Runtime_Package {
 		$prefix = self::DIRECTORY . '/';
 		$owners = array();
 		foreach ( Static_Site_Importer_Companion_Runtimes::declarations() as $runtime ) {
-			foreach ( array_keys( $runtime['files'] ) as $file ) {
+			$paths = array_merge( array_keys( $runtime['files'] ), array_column( $runtime['editor_scripts'] ?? array(), 'src' ) );
+			foreach ( $paths as $file ) {
 				$owners[ $prefix . $file ] = $runtime['feature'];
 			}
 		}

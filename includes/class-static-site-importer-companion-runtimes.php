@@ -20,8 +20,33 @@ final class Static_Site_Importer_Companion_Runtimes {
 	 */
 	public static function declarations(): array {
 		require_once __DIR__ . '/class-static-site-importer-entity-materializer-registry.php';
-		// These two runtimes serve core document features, not entity providers.
+		// These runtimes serve core document features, not entity providers.
 		$runtimes = array(
+			array(
+				'feature'                   => 'html_section_editor',
+				'theme_hooks_require_files' => true,
+				'files'                     => array(
+					'editor/html-section-canvas.css' => array(
+						'source' => __DIR__ . '/editor/html-section-canvas.css',
+					),
+				),
+				'theme_hooks'               => static fn ( string $prefix ): array => array(
+					"add_action( 'after_setup_theme', static function () {",
+					"\tif ( {$prefix}_is_current_owner() ) {",
+					"\t\tadd_theme_support( 'editor-styles' );",
+					"\t\tadd_editor_style( 'ssi-runtime/editor/html-section-canvas.css' );",
+					"\t}",
+					'} );',
+				),
+				'editor_scripts'            => array(
+					array(
+						'handle'       => 'ssi-html-sections',
+						'src'          => 'editor/ssi-html-sections.js',
+						'source'       => __DIR__ . '/editor/html-sections.js',
+						'dependencies' => array( 'wp-block-editor', 'wp-components', 'wp-data', 'wp-element', 'wp-hooks', 'wp-i18n' ),
+					),
+				),
+			),
 			array(
 				'feature' => 'interactions',
 				'order'   => 20,
@@ -81,13 +106,13 @@ final class Static_Site_Importer_Companion_Runtimes {
 		return null !== $key ? ! empty( $payload[ $key ] ) : in_array( $runtime['feature'], Static_Site_Importer_Companion_Plugin::declared_runtime_features( $payload, array( $runtime['feature'] ) ), true );
 	}
 
-	/** Emit unconditional theme-owner hooks declared by the runtime adapters. */
-	public static function theme_hooks( string $owner, string $fn_prefix ): array {
+	/** Emit theme-owner hooks declared by the runtime adapters. */
+	public static function theme_hooks( string $owner, string $fn_prefix, array $files ): array {
 		$lines = array();
 		if ( 'theme' === $owner ) {
 			foreach ( self::declarations() as $runtime ) {
 				$callback = $runtime['theme_hooks'] ?? null;
-				if ( is_callable( $callback ) ) {
+				if ( is_callable( $callback ) && ( empty( $runtime['theme_hooks_require_files'] ) || array_intersect_key( $files, $runtime['files'] ) ) ) {
 					$lines = array_merge( $lines, $callback( $fn_prefix ) );
 				}
 			}
