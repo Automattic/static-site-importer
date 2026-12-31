@@ -9,6 +9,6 @@
 
 /* The generated theme disables preview links. Restore hit testing only
  * where the section editor intercepts clicks; leave portalled blocks alone. */
-:root .editor-styles-wrapper [data-ssi-html-section-edit] a[href]:not(wp-inner-block-slot a) {
+:root .editor-styles-wrapper [data-ssi-html-section-edit] :is(a[href], img):not(wp-inner-block-slot *) {
 	pointer-events: auto !important;
 }

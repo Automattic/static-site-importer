@@ -10,11 +10,16 @@ try {
 	const context = await browser.newContext({ viewport: { width: 1280, height: 1000 } });
 	const page = await context.newPage();
 	page.setDefaultTimeout(10000);
-	await page.goto(`${base}/wp-login.php`);
-	await page.locator('#user_login').fill(process.env.SSI_EDITOR_USER);
-	await page.locator('#user_pass').fill(process.env.SSI_EDITOR_PASSWORD);
-	await page.locator('#wp-submit').click();
-	await page.goto(`${base}/wp-admin/post.php?post=${id}&action=edit`);
+	const editor = `${base}/wp-admin/post.php?post=${id}&action=edit`;
+	if (process.env.SSI_EDITOR_STUDIO) {
+		await page.goto(`${base}/studio-auto-login?redirect_to=${encodeURIComponent(editor)}`);
+	} else {
+		await page.goto(`${base}/wp-login.php`);
+		await page.locator('#user_login').fill(process.env.SSI_EDITOR_USER);
+		await page.locator('#user_pass').fill(process.env.SSI_EDITOR_PASSWORD);
+		await page.locator('#wp-submit').click();
+		await page.goto(editor);
+	}
 	const frame = page.frameLocator('iframe[name="editor-canvas"]');
 	const section = frame.locator('.ssi-edit-fixture');
 	await section.waitFor();
@@ -49,43 +54,107 @@ try {
 	}
 	await front.close();
 
-	const picker = page.getByLabel('Section element');
-	const toolbar = () => page.getByRole('button', { name: /Edit section element|^\d+\. (Text|Link address|Image):/ });
-	const choose = async (label) => picker.selectOption({ label: (await picker.locator('option').allTextContents()).find((name) => name.includes(label)) });
-	await section.locator('.loose').click();
-	await picker.waitFor();
-	await page.getByLabel('Text', { exact: true }).fill('Cancel this edit');
-	await page.keyboard.press('Escape');
-	assert.equal(await edited(), markup);
-	await section.locator('.social').click();
-	await picker.waitFor();
-	await page.keyboard.press('Escape');
-	await picker.waitFor({ state: 'hidden' });
-	let expected = markup;
-	const text = async (label, field, value, before, after) => {
+	const popover = page.locator('.ssi-html-element-popover');
+	const toolbar = () => page.getByRole('button', { name: /Edit section element|^\d+\. (Text|Link address|Image):|This HTML cannot be edited here/ });
+	const choose = async (label) => {
+		if (!(await toolbar().count())) await section.locator('.star').click();
 		await toolbar().focus();
 		await page.keyboard.press('Enter');
-		await choose(label);
-		await page.getByLabel(field, { exact: true }).fill(value);
-		await page.getByLabel(field, { exact: true }).press('Enter');
-		expected = expected.replace(before, after);
-		assert.equal(await edited(), expected);
+		const item = page.getByRole('menuitem', { name: label, exact: false });
+		await item.focus();
+		await page.keyboard.press('Enter');
 	};
-	await text('Loose © text', 'Text', 'Loose © copy', 'Loose &copy; text', 'Loose &copy; copy');
+	const loose = section.locator('.loose');
+	const typeRun = async (locator, index, text) => {
+		assert.ok(await locator.evaluate((node) => node.isContentEditable));
+		await locator.evaluate((node, i) => node.ownerDocument.getSelection().setBaseAndExtent(node.childNodes[i], 0, node.childNodes[i], node.childNodes[i].length), index);
+		if (text) await page.keyboard.type(text);
+		else await page.keyboard.press('Backspace');
+	};
+	const clickPoint = await loose.evaluate((node) => {
+		const range = node.ownerDocument.createRange();
+		range.setStart(node.firstChild, 4);
+		range.collapse(true);
+		const caret = range.getBoundingClientRect(), box = node.getBoundingClientRect();
+		return { x: caret.x - box.x, y: caret.y - box.y + caret.height / 2 };
+	});
+	await loose.click({ position: clickPoint });
+	await page.keyboard.type('/');
+	assert.equal(await loose.textContent(), 'Loos/e © text');
+	await typeRun(loose, 0, 'Cancel / this edit');
+	assert.equal(await loose.textContent(), 'Cancel / this edit');
+	await page.keyboard.press('Escape');
+	assert.equal(await loose.textContent(), 'Loose © text');
+	assert.equal(await edited(), markup);
+	await loose.click();
+	await loose.evaluate((node) => {
+		const text = node.firstChild;
+		node.ownerDocument.getSelection().setBaseAndExtent(text, 0, text, text.length);
+		const data = new DataTransfer();
+		data.setData('text/plain', '<plain>');
+		data.setData('text/html', '<b>formatted</b>');
+		node.dispatchEvent(new ClipboardEvent('paste', { bubbles: true, cancelable: true, clipboardData: data }));
+	});
+	assert.equal(await loose.textContent(), '<plain>');
+	assert.equal(await loose.locator('b').count(), 0);
+	await page.keyboard.press('Escape');
+	let expected = markup;
+	await choose('Loose © text');
+	await typeRun(loose, 0, 'Loose © copy');
+	await page.evaluate(() => wp.data.dispatch('core/block-editor').updateSettings({ ssiFixtureRerender: true }));
+	assert.equal(await loose.textContent(), 'Loose © copy');
+	assert.equal(await edited(), expected);
+	await page.keyboard.press('Enter');
+	expected = expected.replace('Loose &copy; text', 'Loose &copy; copy');
+	assert.equal(await edited(), expected);
 	await page.evaluate(() => wp.data.dispatch('core/editor').undo());
 	assert.equal(await edited(), markup);
 	await page.evaluate(() => wp.data.dispatch('core/editor').redo());
 	assert.equal(await edited(), expected);
-	await text('second & third', 'Text', ' second & fourth', 'second &amp; third', 'second &amp; fourth');
-	await text('Read more', 'Text', 'Learn more', '>Read more<', '>Learn more<');
-	await text('Text: New', 'Text', 'Updated', '>New<', '>Updated<');
-	await text('Image: Old', 'Alternative text', 'New alt', 'alt="Old"', 'alt="New alt"');
-	await toolbar().click();
-	await choose('Social');
-	const link = page.getByRole('dialog').getByRole('combobox').last();
+	const heading = section.locator('h2').first();
+	await heading.click();
+	await heading.locator('.star').evaluate((node) => node.remove());
+	await page.keyboard.press('Enter');
+	assert.equal(await heading.locator('.star').count(), 1);
+	await frame.getByRole('status').filter({ hasText: 'The HTML structure changed' }).waitFor();
+	assert.equal(await edited(), expected);
+	await heading.click();
+	await typeRun(heading, 0, 'Start ');
+	await typeRun(heading, 2, ' second & fourth');
+	await page.keyboard.press('Enter');
+	expected = expected.replace('First <i', 'Start <i').replace('second &amp; third', 'second &amp; fourth');
+	assert.equal(await edited(), expected);
+	await frame.locator('.closed td').click();
+	await frame.getByRole('status').filter({ hasText: 'This HTML cannot be edited here' }).waitFor();
+	const afterLeaves = frame.locator('.after-leaves');
+	await afterLeaves.click();
+	await typeRun(afterLeaves, 0, 'Still editable');
+	await frame.getByText('Another block', { exact: true }).click();
+	expected = expected.replace('After closed leaves', 'Still editable');
+	assert.equal(await edited(), expected);
+	const cta = section.locator('.cta');
+	await cta.click();
+	await popover.getByRole('button', { name: 'Edit text' }).click();
+	await typeRun(cta, 0, 'Learn more');
+	await page.keyboard.press('Enter');
+	expected = expected.replace('>Read more<', '>Learn more<');
+	assert.equal(await edited(), expected);
+	const badge = section.locator('.tag');
+	await badge.click();
+	await typeRun(badge, 0, '');
+	await page.keyboard.press('Enter');
+	expected = expected.replace('>New</b>', '></b>');
+	assert.equal(await edited(), expected);
+	await section.locator('.hero').click();
+	await popover.getByLabel('Alternative text').fill('New alt');
+	await popover.getByLabel('Alternative text').press('Enter');
+	expected = expected.replace('alt="Old"', 'alt="New alt"');
+	assert.equal(await edited(), expected);
+	await section.locator('.social').click();
+	const link = popover.getByRole('combobox');
 	await link.fill('javascript:alert(1)');
 	await link.press('Enter');
-	await picker.waitFor();
+	await popover.waitFor();
 	assert.equal(await edited(), expected);
 	await link.fill('/different');
 	await link.press('Enter');
@@ -95,9 +164,8 @@ try {
 		['Image: New alt', `src='/old.svg' srcset="/old.svg 1x" sizes="100px" width="100" height="50" alt="New alt"`, `src='${image}' width="100" height="50" alt="Replacement"`],
 		['Image: Picture', `srcset="/old.svg 1x" media="(min-width: 100px)"><img src="/old.svg" alt="Picture"`, `media="(min-width: 100px)"><img src="${image}" alt="Replacement"`],
 	]) {
-		await toolbar().click();
 		await choose(label);
-		await page.getByRole('button', { name: 'Choose image' }).click();
+		await popover.getByRole('button', { name: 'Replace' }).click();
 		const library = page.locator('.media-modal');
 		await library.getByRole('tab', { name: 'Media Library' }).click();
 		await library.getByRole('checkbox', { name: /SSI replacement/ }).first().click();
@@ -114,7 +182,7 @@ try {
 	assert.equal(await edited(), expected);
 	await save();
 	assert.equal(await read(), expected);
-	console.log('HTML section packaging, byte preservation, undo, keyboard editing and three-width parity passed.');
+	console.log('HTML section packaging, in-place and keyboard editing, cancellation, rollback, byte preservation, undo/redo and three-width parity passed.');
 } finally {
 	await browser.close();
 }

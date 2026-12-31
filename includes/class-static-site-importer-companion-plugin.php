@@ -290,7 +290,7 @@ class Static_Site_Importer_Companion_Plugin {
 		$block_namespace = self::block_namespace( $payload );
 		$preserved       = self::preserved_js( $payload, $block_namespace );
 		$editor_scripts  = self::editor_scripts( $payload );
-		foreach ( Static_Site_Importer_Companion_Runtimes::declarations() as $runtime ) {
+		foreach ( 'theme' === $owner ? Static_Site_Importer_Companion_Runtimes::declarations() : array() as $runtime ) {
 			if ( ! Static_Site_Importer_Companion_Runtimes::is_selected( $runtime, $payload ) ) {
 				continue;
 			}
@@ -343,7 +343,7 @@ class Static_Site_Importer_Companion_Plugin {
 			$files[ $plugin_slug . '/' . $script['src'] ] = $script['content'];
 		}
 		$external_metrics = is_array( $payload['external_metrics'] ?? null ) ? array_values( $payload['external_metrics'] ) : array();
-		$runtime_files    = Static_Site_Importer_Companion_Runtimes::selected_files( $payload );
+		$runtime_files    = Static_Site_Importer_Companion_Runtimes::selected_files( $payload, $owner );
 		$class_prefix     = strtoupper( str_replace( '-', '_', $plugin_slug ) );
 		if ( 'theme' === $owner ) {
 			$class_prefix = 'SSI_THEME_' . strtoupper( str_replace( '-', '_', $owner_slug ) );
@@ -546,11 +546,6 @@ class Static_Site_Importer_Companion_Plugin {
 		}
 		foreach ( is_array( $payload['editor_scripts'] ?? null ) ? $payload['editor_scripts'] : array() as $entry ) {
 			if ( is_array( $entry ) && isset( $entry['content'] ) && is_scalar( $entry['content'] ) && '' !== (string) $entry['content'] ) {
-				return true;
-			}
-		}
-		foreach ( Static_Site_Importer_Companion_Runtimes::declarations() as $runtime ) {
-			if ( ! empty( $runtime['editor_scripts'] ) && Static_Site_Importer_Companion_Runtimes::is_selected( $runtime, $payload ) ) {
 				return true;
 			}
 		}

@@ -22,11 +22,20 @@ $markup = <<<'HTML'
 <picture><source srcset="/old.svg 1x" media="(min-width: 100px)"><img src="/old.svg" alt="Picture" width="100" height="50"></picture>
 <b class="tag">New</b>
 <a class="social" aria-label="Social" href="/social"><svg width="24" height="24" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8" /></svg></a>
+<svg aria-label="Drawing" width="32" height="24" viewBox="0 0 32 24"><path d="M0 24L16 0L32 24Z" /></svg>
 <!-- wp:heading -->
 <h2 class="wp-block-heading">Native heading</h2>
 <!-- /wp:heading -->
 </section>
 <!-- /wp:html -->
+
+<!-- wp:html -->
+<section class="closed"><iframe title="Embedded fixture" srcdoc="&lt;p&gt;Frame&lt;/p&gt;" width="80" height="36">a < b</iframe><style>.closed span::after { content: "<i>"; }</style><script type="application/json">{"raw":"<em>"}</script><span class="after-leaves">After closed leaves</span><table><tr><td>Ambiguous table text</td></tr></table></section>
+<!-- /wp:html -->
+
+<!-- wp:paragraph -->
+<p>Another block</p>
+<!-- /wp:paragraph -->
 HTML;
 $payload = array(
 	'schema'           => Static_Site_Importer_Companion_Plugin::PAYLOAD_SCHEMA,
@@ -40,22 +49,27 @@ $declare = static fn ( string $content, array $page = array() ): array => Static
 	array( 'pages' => array( array( 'materialized_block_markup' => $content ) + $page ) )
 );
 $feature_payload = $declare( $markup );
-$asset = 'ssi-runtime/editor/ssi-html-sections.js';
-$package = Static_Site_Importer_Generated_Runtime_Package::theme( $feature_payload );
-$plugin = Static_Site_Importer_Companion_Plugin::scaffold( $feature_payload );
+$asset           = 'ssi-runtime/editor/ssi-html-sections.js';
+$canvas_style    = 'ssi-runtime/editor/html-section-canvas.css';
+$package         = Static_Site_Importer_Generated_Runtime_Package::theme( $feature_payload );
+$plugin          = Static_Site_Importer_Companion_Plugin::scaffold( array_replace( $feature_payload, array( 'post_source_routes' => true ) ) );
+$plugin_assets   = array( $plugin['slug'] . '/editor/ssi-html-sections.js', $plugin['slug'] . '/editor/html-section-canvas.css' );
+if ( Static_Site_Importer_Companion_Plugin::has_materializable_content( $feature_payload ) ) {
+	WP_CLI::error( 'HTML editing alone should not require a companion plugin.' );
+}
 foreach ( array( '<!-- wp:paragraph --><p>Native</p><!-- /wp:paragraph -->', '<!-- wp:html --><style>p{color:red}</style><!-- note --><div>&nbsp;</div><!-- /wp:html -->' ) as $negative ) {
 	$without = Static_Site_Importer_Generated_Runtime_Package::theme( $declare( $negative ) );
-	if ( isset( $without['files'][ $asset ] ) ) {
+	if ( isset( $without['files'][ $asset ] ) || isset( $without['files'][ $canvas_style ] ) ) {
 		WP_CLI::error( 'HTML editor shipped without visible raw HTML.' );
 	}
 }
-if ( ! empty( $declare( $markup, array( 'skip_materialization' => true ) )['runtime_features'] ) || ! isset( $package['files'][ $asset ], $plugin['files'][ $plugin['slug'] . '/editor/ssi-html-sections.js' ] ) ) {
+if ( ! empty( $declare( $markup, array( 'skip_materialization' => true ) )['runtime_features'] ) || ! isset( $package['files'][ $asset ], $package['files'][ $canvas_style ] ) || array_intersect( array_keys( $plugin['files'] ), $plugin_assets ) ) {
 	WP_CLI::error( 'HTML editor packaging did not follow document content and owner.' );
 }
 $theme = get_theme_root() . '/ssi-html-fixture';
 $css = <<<'CSS'
 body { margin: 0; font: 16px/1.4 sans-serif; }
-.ssi-edit-fixture { box-sizing: border-box; display: grid; grid-template-columns: 1fr 2fr; gap: 8px; margin: 0 4vw; padding: 24px; background: #eef; }
+.ssi-edit-fixture { box-sizing: border-box; display: grid; grid-template-columns: 1fr 2fr; gap: 8px; margin: 0 4vw; padding: 24px; background: #eef; transform: skewX(-1deg); }
 .ssi-edit-fixture > *, .ssi-edit-fixture .wp-block-heading { margin: 0; }
 .ssi-edit-fixture .cta { display: inline-block; padding: 8px; background: #254; color: #fff; transform: skew(-7deg); }
 .ssi-edit-fixture svg { fill: #254; }

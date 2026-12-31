@@ -24,6 +24,7 @@ final class Static_Site_Importer_Companion_Runtimes {
 		$runtimes = array(
 			array(
 				'feature'                   => 'html_section_editor',
+				'theme_only'                => true,
 				'theme_hooks_require_files' => true,
 				'files'                     => array(
 					'editor/html-section-canvas.css' => array(
@@ -86,14 +87,15 @@ final class Static_Site_Importer_Companion_Runtimes {
 	 * Map the files of runtimes selected by the given payload.
 	 *
 	 * @param array<string,mixed> $payload Companion payload.
+	 * @param string              $owner   Runtime owner: theme or plugin.
 	 * @return array<string,RuntimeFile>
 	 */
-	public static function selected_files( array $payload ): array {
+	public static function selected_files( array $payload, string $owner = 'plugin' ): array {
 		$files    = array();
 		$runtimes = self::declarations();
 		usort( $runtimes, static fn ( array $a, array $b ): int => ( $a['file_order'] ?? $a['order'] ?? 100 ) <=> ( $b['file_order'] ?? $b['order'] ?? 100 ) );
 		foreach ( $runtimes as $runtime ) {
-			if ( self::is_selected( $runtime, $payload ) ) {
+			if ( ( 'theme' === $owner || empty( $runtime['theme_only'] ) ) && self::is_selected( $runtime, $payload ) ) {
 				$files += $runtime['files'];
 			}
 		}
