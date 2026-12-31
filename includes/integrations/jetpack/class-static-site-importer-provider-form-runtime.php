@@ -698,14 +698,13 @@ JS
 		$start  = $list[0][1];
 		$end    = self::element_end( $html, $start );
 		$tokens = preg_split( '/\s+/', trim( $list[2][0] ) );
-		if ( null === $end || false === $tokens ) {
+		$marked = false === $tokens ? false : preg_grep( $marker, $tokens );
+		$kept   = false === $tokens ? false : preg_grep( $marker, $tokens, PREG_GREP_INVERT );
+		if ( null === $end || false === $marked || false === $kept ) {
 			return $html;
 		}
-		$classes = array();
-		foreach ( preg_grep( $marker, $tokens ) as $token ) {
-			$classes[] = substr( $token, strlen( self::OPTION_BOX_MARKER ) );
-		}
-		$open    = str_replace( $list[2][0], implode( ' ', preg_grep( $marker, $tokens, PREG_GREP_INVERT ) ), $list[0][0] );
+		$classes = array_map( static fn( string $name ): string => substr( $name, strlen( self::OPTION_BOX_MARKER ) ), $marked );
+		$open    = str_replace( $list[2][0], implode( ' ', $kept ), $list[0][0] );
 		$choices = substr( $html, $start + strlen( $list[0][0] ), $end - $start - strlen( $list[0][0] ) );
 		$boxed   = preg_replace( '/<label\b[^>]*>.*?<\/label>/is', '<div class="' . implode( ' ', $classes ) . '">$0</div>', $choices );
 		return is_string( $boxed ) ? substr( $html, 0, $start ) . $open . $boxed . substr( $html, $end ) : $html;
