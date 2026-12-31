@@ -20,10 +20,10 @@ const LOAD_SETTLE_MS = 500;
 const QUIET_MS = 250;
 const SETTLE_LIMIT_MS = 1_200;
 // How long a press may take to show an effect, first and on the fresh page.
-const PATIENCE_MS = [1_000, 2_000];
+export const PATIENCE_MS = [1_000, 2_000];
 // Copies of one control pressed on a page. The second tells a dead component
 // from one dead copy; the finding counts them all.
-const COPIES_PER_CONTROL = 2;
+export const COPIES_PER_CONTROL = 2;
 // Presses per page and width. A dead control costs about 6 s with its retry,
 // so one page stays within about two minutes.
 const PRESSES_PER_PAGE = 20;
@@ -32,7 +32,7 @@ const PRESSES_PER_PAGE = 20;
 // is judged, timers the page set before it wait, so a slideshow or a poll
 // cannot pass for the press's effect. Animation frames, videos and events are
 // not held: learn what they change and discount pending viewport entrances.
-function watchPage() {
+export function watchPage() {
   let holding = false, learning = false, activity = 0, press = 0, log = [], calls = [], restless = new Map(), moving = [], resting = null, active = null, amount;
   const entrance = '[data-blocks-engine-capture-viewport-entrance]';
   let pendingEntrances = new Map();
@@ -234,7 +234,7 @@ function watchPage() {
 // `judged` those of the tabs and popups checks. `record` is what the capture
 // says the control does, null when it says nothing. `components` are the
 // captured ones with more than one state.
-function readControls({ components }) {
+export function readControls({ components }) {
   const mark = 'data-loop-control', capture = (name) => `[data-blocks-engine-capture-${name}]`;
   const query = (selector) => { try { return [...document.querySelectorAll(selector)]; } catch { return []; } };
   const squeeze = (text) => (text || '').replace(/\s+/g, ' ').trim();
@@ -285,7 +285,7 @@ function readControls({ components }) {
 
 // The controls to press, each with the captured one it came from: the one at
 // the same place among those with the same name. `key` is the same for copies.
-function pairControls(imported, captured) {
+export function pairControls(imported, captured) {
   const norm = (name) => name.replace(/\s+/g, '').toLowerCase();
   const same = (a, b) => (a.names.length ? a.names.some((name) => b.names.some((other) => norm(name) === norm(other))) : !b.names.length);
   const copies = new Map(), wanted = imported.filter(({ shown, press }) => shown && press);
@@ -329,6 +329,66 @@ async function pressControl(page, index, touch, events, patience) {
   return { effect };
 }
 
+// A page whose controls can be pressed one by one. `load` opens it afresh,
+// `read` lists its controls, `press` presses one that `pairControls` returned
+// and says what happened. The context must run `watchPage` in every page.
+export function controlPage(context, page, { url, touch }) {
+  const events = [];
+  const address = () => page.url().replace(/#$/, '');
+  let at = null, clean = false;
+  const onRequest = (request) => {
+    if (request.isNavigationRequest()) events.push(`navigation ${request.url()}`);
+    else events.push(`request ${request.method()} ${request.url().split(/[?#]/)[0]}`);
+  };
+  const onPage = () => events.push('window');
+  context.on('request', onRequest); context.on('page', onPage);
+  page.on('download', () => events.push('download'));
+  page.on('dialog', (dialog) => { events.push('dialog'); dialog.dismiss().catch(() => {}); });
+  page.on('framenavigated', (frame) => { if (frame === page.mainFrame() && at !== null && address() !== at) { at = address(); events.push(`navigation ${at}`); } });
+  const load = async () => {
+    at = null;
+    await context.unrouteAll({ behavior: 'ignoreErrors' });
+    await page.mouse.move(0, 0);
+    const response = await page.goto(url, { waitUntil: 'load', timeout: NAVIGATION_TIMEOUT_MS });
+    if (!response?.ok()) throw new Error(`HTTP ${response?.status() ?? 'no response'}`);
+    await page.evaluate(scrollThrough);
+    await holdPage(page);
+    // Count attempted writes without sending them to the imported site.
+    await context.route('**/*', (held) => {
+      const request = held.request();
+      return request.isNavigationRequest() || ['GET', 'HEAD'].includes(request.method()) ? held.fallback() : held.fulfill({ status: 204 });
+    });
+    // Scripts that answer a press anywhere, such as one that marks a
+    // mouse user on the body, answer this one.
+    await page.evaluate(() => { for (const type of ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click']) document.body.dispatchEvent(new MouseEvent(type, { bubbles: true })); });
+    await page.waitForTimeout(LOAD_SETTLE_MS);
+    at = address(); clean = true;
+  };
+  const read = () => page.evaluate(readControls, { components: [] });
+  const locate = async ({ key, copy }) => pairControls(await read(), []).find((other) => other.key === key && other.copy === copy)?.index;
+  const press = async (control, patience, offLimit = false) => {
+    let index = await locate(control);
+    if (offLimit && index !== undefined) {
+      const moved = await page.evaluate((i) => loopWatch.offLimit(i), index);
+      if (moved === null) return { effect: null };
+      if (!moved) return { skipped: 'at_limit' };
+      // Let the page answer the new value before the press is judged.
+      await page.waitForTimeout(LOAD_SETTLE_MS);
+      index = await locate(control);
+    }
+    if (index === undefined) return { skipped: 'not_shown' };
+    const result = await pressControl(page, index, touch, events, patience);
+    if (result.effect) clean = false;
+    return result;
+  };
+  return {
+    load, read, press,
+    get clean() { return clean; },
+    spoil() { clean = false; },
+    close() { context.off('request', onRequest); context.off('page', onPage); },
+  };
+}
+
 // One finding per route, width, owner and selector, and one unmeasured finding
 // per route and width whose page or control could not be tried. `coverage`
 // counts the presses and lists the controls something covers, steppers without
@@ -357,54 +417,8 @@ export async function deadControlsFindings({ wpUrl, captureRoot, routes, routeFo
         if (!inScope(route, sourceRoute, width)) continue;
         const finding = (subject, evidence, rest) => findings.push({ stage: 'materialization', check: CHECK, subject, route, source_route: sourceRoute, width, evidence, ...rest });
         const page = await context.newPage(), sourcePage = await source.newPage();
-        const events = [], unjudged = [], dead = [];
-        const address = () => page.url().replace(/#$/, '');
-        let at = null, clean = false;
-        const onRequest = (request) => {
-          if (request.isNavigationRequest()) events.push(`navigation ${request.url()}`);
-          else events.push(`request ${request.method()} ${request.url().split(/[?#]/)[0]}`);
-        };
-        const onPage = () => events.push('window');
-        context.on('request', onRequest); context.on('page', onPage);
-        page.on('download', () => events.push('download'));
-        page.on('dialog', (dialog) => { events.push('dialog'); dialog.dismiss().catch(() => {}); });
-        page.on('framenavigated', (frame) => { if (frame === page.mainFrame() && at !== null && address() !== at) { at = address(); events.push(`navigation ${at}`); } });
-        const load = async () => {
-          at = null;
-          await context.unrouteAll({ behavior: 'ignoreErrors' });
-          await page.mouse.move(0, 0);
-          const response = await page.goto(new URL(route, wpUrl).href, { waitUntil: 'load', timeout: NAVIGATION_TIMEOUT_MS });
-          if (!response?.ok()) throw new Error(`HTTP ${response?.status() ?? 'no response'}`);
-          await page.evaluate(scrollThrough);
-          await holdPage(page);
-          // Count attempted writes without sending them to the imported site.
-          await context.route('**/*', (held) => {
-            const request = held.request();
-            return request.isNavigationRequest() || ['GET', 'HEAD'].includes(request.method()) ? held.fallback() : held.fulfill({ status: 204 });
-          });
-          // Scripts that answer a press anywhere, such as one that marks a
-          // mouse user on the body, answer this one.
-          await page.evaluate(() => { for (const type of ['pointerdown', 'mousedown', 'pointerup', 'mouseup', 'click']) document.body.dispatchEvent(new MouseEvent(type, { bubbles: true })); });
-          await page.waitForTimeout(LOAD_SETTLE_MS);
-          at = address(); clean = true;
-        };
-        const read = () => page.evaluate(readControls, { components: [] });
-        const locate = async ({ key, copy }) => pairControls(await read(), []).find((other) => other.key === key && other.copy === copy)?.index;
-        const press = async (control, patience, offLimit = false) => {
-          let index = await locate(control);
-          if (offLimit && index !== undefined) {
-            const moved = await page.evaluate((i) => loopWatch.offLimit(i), index);
-            if (moved === null) return { effect: null };
-            if (!moved) return { skipped: 'at_limit' };
-            // Let the page answer the new value before the press is judged.
-            await page.waitForTimeout(LOAD_SETTLE_MS);
-            index = await locate(control);
-          }
-          if (index === undefined) return { skipped: 'not_shown' };
-          const result = await pressControl(page, index, options.hasTouch, events, patience);
-          if (result.effect) clean = false;
-          return result;
-        };
+        const unjudged = [], dead = [];
+        const tab = controlPage(context, page, { url: new URL(route, wpUrl).href, touch: options.hasTouch }), { load, read, press } = tab;
         try {
           await load();
           coverage.pages++;
@@ -423,10 +437,10 @@ export async function deadControlsFindings({ wpUrl, captureRoot, routes, routeFo
           if (queue.length > PRESSES_PER_PAGE) coverage.over_limit.push({ route, width, count: queue.length - PRESSES_PER_PAGE });
           const pressed = queue.slice(0, PRESSES_PER_PAGE), results = new Map();
           const attempt = async (control, patience, offLimit) => {
-            try { results.set(control, await press(control, patience, offLimit)); } catch (error) { clean = false; results.set(control, { error: error.message.split('\n')[0] }); }
+            try { results.set(control, await press(control, patience, offLimit)); } catch (error) { tab.spoil(); results.set(control, { error: error.message.split('\n')[0] }); }
           };
           for (const control of pressed) {
-            if (!clean) await load();
+            if (!tab.clean) await load();
             await attempt(control, PATIENCE_MS[0]);
           }
           // Nothing happened counts when it repeats on a fresh page, also after
@@ -441,11 +455,11 @@ export async function deadControlsFindings({ wpUrl, captureRoot, routes, routeFo
             await attempt(control, PATIENCE_MS[1]);
             const beside = pressed.find((other) => other !== control && other.place === control.place && ['document', 'scroll'].includes(results.get(other).effect));
             if (results.get(control).effect === null && beside) {
-              try { await press(beside, PATIENCE_MS[1]); if ((await press(control, PATIENCE_MS[1])).effect) results.set(control, { effect: 'document' }); } catch { clean = false; }
+              try { await press(beside, PATIENCE_MS[1]); if ((await press(control, PATIENCE_MS[1])).effect) results.set(control, { effect: 'document' }); } catch { tab.spoil(); }
             }
             // "Fewer" does nothing at the minimum.
             if (results.get(control).effect === null) {
-              if (!clean) await load();
+              if (!tab.clean) await load();
               await attempt(control, PATIENCE_MS[1], true);
             }
             const { effect, skipped, error } = results.get(control);
@@ -473,7 +487,7 @@ export async function deadControlsFindings({ wpUrl, captureRoot, routes, routeFo
           }
         } catch (error) {
           unjudged.push({ reason: 'page_failed', error: error.message.split('\n')[0] });
-        } finally { context.off('request', onRequest); context.off('page', onPage); await sourcePage.close(); await page.close(); }
+        } finally { tab.close(); await sourcePage.close(); await page.close(); }
         if (unjudged.length) finding('imported_controls', { unjudged }, { measured: false });
       }
       await source.close(); await context.close();
