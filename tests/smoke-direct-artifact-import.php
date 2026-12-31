@@ -1492,8 +1492,9 @@ $worker_source = '#!' . PHP_BINARY . "\n<?php\n"
 	. '$pages = array_values(array_filter($argv, static fn($arg) => str_starts_with($arg, "--pages=")));' . "\n"
 	. '$decoded = json_decode(rawurldecode(substr($pages[0] ?? "", 8)), true);' . "\n"
 	. '$events = $decoded[0] ?? ""; $marker = $decoded[1] ?? "missing";' . "\n"
+	. '$retry = in_array("start:" . $marker, file_exists($events) ? file($events, FILE_IGNORE_NEW_LINES) : [], true);' . "\n"
 	. 'file_put_contents($events, "start:" . $marker . "\\n", FILE_APPEND | LOCK_EX);' . "\n"
-	. 'usleep(500000);' . "\n"
+	. 'usleep($retry ? 100000 : (int) ($decoded[2] ?? 500000));' . "\n"
 	. 'file_put_contents($events, "end:" . $marker . "\\n", FILE_APPEND | LOCK_EX);' . "\n"
 	. 'if ("fail" === $marker) { fwrite(STDERR, "worker failure\\n" . str_repeat("x", 15000) . "\\nPHP Fatal error:  Allowed memory size of 402653184 bytes exhausted in /srv/wp/blocks.php on line 12\\n"); fwrite(STDOUT, "worker output\\n" . str_repeat("y", 15000)); exit(2); }' . "\n"
 	. 'if ("kill" === $marker) { fwrite(STDERR, "Deprecated: Case statements followed by a semicolon (;) are deprecated, use a colon (:) instead in /srv/wp/promise.php on line 369\n"); exec("kill -9 " . getmypid()); sleep(5); exit(0); }' . "\n"
@@ -1549,6 +1550,47 @@ $assert( true === $oom_recovered && 1 === count( WP_CLI::$warnings ) && str_cont
 $assert( 'Fatal error: boom' === Static_Site_Importer_Compile_Workers::failure_cause( "Fatal error: boom\nDeprecated: noise on line 369\nPHP Notice:  more noise", '' ), 'deprecation and notice lines never win as the failure cause' );
 $assert( 'last words' === Static_Site_Importer_Compile_Workers::failure_cause( "Deprecated: noise", "last words" ), 'a stream holding only deprecations falls through to the next stream' );
 $assert( str_contains( static_site_importer_cli_invalid_step_message( (object) array( 'return_code' => 137, 'stderr' => "Deprecated: noise\nKilled" ) ), 'code 137 (killed by signal 9, likely out of memory) without a JSON response. Killed' ), 'a 137 fresh runtime must name the likely out-of-memory kill and drop deprecation noise' );
+// Synthetic free-memory readings exercise admission and the guard with real subprocesses.
+$mib = 1024 * 1024;
+foreach ( array(
+	'plenty of memory'  => array( 4096 * $mib, 3, 3, array() ),
+	'exactly for two'   => array( ( 2 * ( 384 + 32 ) + 256 ) * $mib, 2, 2, array() ), // Two worker budgets plus the system margin, with no extra RSS charge.
+	'memory for one'    => array( 512 * $mib, 3, 1, array() ),
+	'falling memory'    => array( 4096 * $mib, 3, 3, array( 'gamma', 'beta' ) ),
+	'last worker'      => array( 0, 1, 1, array() ),
+	'unreadable memory' => array( null, 3, 3, array() ),
+) as $scenario => list( $available, $workers, $overlap, $killed ) ) {
+	$memory_events = $test_root . '/worker-memory-' . str_replace( ' ', '-', $scenario ) . '.log';
+	$markers       = array_slice( array( 'alpha', 'beta', 'gamma' ), 0, $workers );
+	$shards        = array_map( static fn ( string $marker ): array => array( $memory_events, $marker, empty( $killed ) ? '200000' : '1800000' ), $markers );
+	$memory_probe  = static function () use ( $available, $killed, $memory_events, $mib ): ?int {
+		$events = file_exists( $memory_events ) ? file( $memory_events, FILE_IGNORE_NEW_LINES ) : array();
+		// Stay just below the system margin, well above the old guard floor.
+		return ! empty( $killed ) && in_array( 'start:gamma', $events, true ) ? 255 * $mib : $available;
+	};
+	WP_CLI::$warnings = array();
+	$bounds           = array( 'memory_probe' => $memory_probe );
+	if ( ! empty( $killed ) ) {
+		// Both guarded shards must reach serial retry even after the invocation's yield time.
+		$bounds['yield_at'] = microtime( true ) + 1.4;
+	}
+	$memory_result = Static_Site_Importer_Compile_Workers::fanout( str_repeat( 'f', 64 ), $shards, $workers, $bounds );
+	$memory_log    = file( $memory_events, FILE_IGNORE_NEW_LINES );
+	$first_end     = min( array_keys( array_filter( $memory_log, static fn ( string $event ): bool => str_starts_with( $event, 'end:' ) ) ) );
+	$assert( true === $memory_result && $overlap === $first_end, $scenario . ': expected all pages to finish with the specified overlap: ' . implode( ' ', $memory_log ) );
+	if ( 1 === $overlap && 1 < $workers ) {
+		$assert( array( 'start:alpha', 'end:alpha', 'start:beta', 'end:beta', 'start:gamma', 'end:gamma' ) === $memory_log, $scenario . ': waiting workers start in order, each after the previous one finishes' );
+	}
+	foreach ( $markers as $marker ) {
+		$attempts = array_keys( $memory_log, 'start:' . $marker, true );
+		$ends     = array_keys( $memory_log, 'end:' . $marker, true );
+		$retried  = in_array( $marker, $killed, true );
+		$assert( ( $retried ? 2 : 1 ) === count( $attempts ) && 1 === count( $ends ), $scenario . ': ' . $marker . ' compiles exactly once, with a retry only if killed' );
+		if ( $retried ) {
+			$assert( $attempts[1] > $first_end && $ends[0] > $attempts[1], $scenario . ': the killed worker compiles its page after its siblings exit' );
+		}
+	}
+}
 ini_set( 'memory_limit', $original_memory_limit );
 if ( null === $original_argv_zero ) {
 	unset( $_SERVER['argv'][0] );

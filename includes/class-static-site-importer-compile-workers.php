@@ -14,6 +14,18 @@ final class Static_Site_Importer_Compile_Workers {
 	/** CPUs assumed where the host's count cannot be read, and the most workers started where its free memory cannot. */
 	private const ASSUMED_CPUS = 4;
 
+	/** Existing worker estimate when PHP has no memory limit. */
+	private const UNLIMITED_WORKER_BYTES = 768 * 1024 * 1024;
+
+	/** Round up the native overhead from #4769: 1047 MiB RSS at a 1024 MiB PHP limit. */
+	private const WORKER_MARGIN_BYTES = 32 * 1024 * 1024;
+
+	/** Admission reserve and guard floor: headroom for the OS and memory growth between samples. */
+	private const SYSTEM_MARGIN_BYTES = 256 * 1024 * 1024;
+
+	/** Check for pressure twice a second, independent of the pipe poll. */
+	private const MEMORY_POLL_SECONDS = 0.5;
+
 	/**
 	 * Size compile concurrency for this host. This is the only owner of the
 	 * worker count; run policy carries the result without another bound.
@@ -21,11 +33,10 @@ final class Static_Site_Importer_Compile_Workers {
 	 * @return array{compile_workers:int,compile_cpus:int|null,compile_memory:array{available_bytes:int|null,budget_bytes:int,reserve_bytes:int}}
 	 */
 	public static function size(): array {
-		$limit  = ini_parse_quantity( (string) ini_get( 'memory_limit' ) );
 		$memory = array(
 			'available_bytes' => self::available_bytes(),
-			'budget_bytes'    => 0 < $limit ? $limit : 768 * 1024 * 1024,
-			'reserve_bytes'   => memory_get_usage( true ) + 64 * 1024 * 1024,
+			'budget_bytes'    => self::worker_budget(),
+			'reserve_bytes'   => self::SYSTEM_MARGIN_BYTES,
 		);
 		$cpus   = self::available_cpus();
 		return array(
@@ -96,6 +107,39 @@ final class Static_Site_Importer_Compile_Workers {
 		return $cpus;
 	}
 
+	/** PHP's allocation limit does not include native allocations. */
+	private static function worker_budget(): int {
+		$limit = ini_parse_quantity( (string) ini_get( 'memory_limit' ) );
+		return ( 0 < $limit ? $limit : self::UNLIMITED_WORKER_BYTES ) + self::WORKER_MARGIN_BYTES;
+	}
+
+	/**
+	 * Memory the running workers can still consume before reaching their budgets.
+	 *
+	 * @param array $processes   Running workers, with PIDs from the process poll.
+	 * @param int   $budget      Memory budget per worker in bytes.
+	 */
+	private static function remaining_worker_bytes( array $processes, int $budget ): int {
+		$remaining = 0;
+		foreach ( $processes as $worker ) {
+			// Credit anonymous RSS only, not shared libraries or reclaimable cache.
+			// A new worker not yet polled (or unreadable RSS) gets the full budget.
+			$held       = isset( $worker['pid'] ) ? self::status_bytes( self::probe( '/proc/' . $worker['pid'] . '/status' ), 'RssAnon' ) : null;
+			$remaining += max( 0, $budget - ( $held ?? 0 ) );
+		}
+		return $remaining;
+	}
+
+	/**
+	 * Read a resident-memory counter from Linux process status, in bytes.
+	 *
+	 * @param string $status Contents of the process status file.
+	 * @param string $field  Counter name.
+	 */
+	private static function status_bytes( string $status, string $field ): ?int {
+		return preg_match( '/^' . $field . ':\s+(\d+)\s+kB$/m', $status, $match ) ? (int) $match[1] * 1024 : null;
+	}
+
 	/** Free memory of this host or its cgroup v2 limit, whichever is tighter; null when unreadable. */
 	private static function available_bytes(): ?int {
 		$available = array();
@@ -115,7 +159,10 @@ final class Static_Site_Importer_Compile_Workers {
 			$limit     = trim( self::probe( $directory . '/memory.max' ) );
 			$used      = trim( self::probe( $directory . '/memory.current' ) );
 			if ( ctype_digit( $limit ) && ctype_digit( $used ) ) {
-				$available[] = max( 0, (int) $limit - (int) $used );
+				// Inactive file cache can be reclaimed; don't count it as committed memory.
+				$stats       = self::probe( $directory . '/memory.stat' );
+				$cache       = preg_match( '/^inactive_file (\d+)$/m', $stats, $match ) ? (int) $match[1] : 0;
+				$available[] = max( 0, (int) $limit - max( 0, (int) $used - $cache ) );
 				break;
 			}
 		}
@@ -191,13 +238,11 @@ final class Static_Site_Importer_Compile_Workers {
 	 * absolute invocation deadline, and on_finish, called as workers finish.
 	 *
 	 * At most $workers shards run at once, dispatched in the given order as
-	 * workers free up; null runs every shard at once.
+	 * workers and memory free up; null does not cap the number of workers.
 	 *
-	 * A worker killed by SIGKILL most likely met the out-of-memory killer while
-	 * its siblings held memory too, so its shard is retried on its own, one shard
-	 * at a time. Workers skip receipts they already published, so a retry only
-	 * compiles the pages the killed worker did not finish. Past yield_at only the
-	 * first retry runs, so every invocation advances and still yields.
+	 * SIGKILL from the memory guard or the kernel triggers a serial shard retry.
+	 * Workers skip receipts they already published. Guarded shards are retried
+	 * up to the run deadline; other retries can be deferred past yield_at.
 	 */
 	public static function fanout( string $import_id, array $shards, ?int $workers = null, array $bounds = array() ) {
 		if ( ! function_exists( 'proc_open' ) || empty( $_SERVER['argv'][0] ) ) {
@@ -216,17 +261,21 @@ final class Static_Site_Importer_Compile_Workers {
 				if ( 9 !== $results[ $index ]['signal'] ) {
 					continue;
 				}
-				if ( $retried && microtime( true ) >= ( $bounds['yield_at'] ?? INF ) ) {
+				$guarded = $results[ $index ]['memory_guard'];
+				if ( ! $guarded && $retried && microtime( true ) >= ( $bounds['yield_at'] ?? INF ) ) {
 					$deferred_pages = array_merge( $deferred_pages, $shards[ $index ] );
 					unset( $results[ $index ] );
 					continue;
 				}
 				$retried = true;
-				WP_CLI::warning( sprintf( 'Compile worker %d was killed by signal 9 (likely out of memory); retrying its shard on its own.', (int) $index + 1 ) );
+				WP_CLI::warning( sprintf( 'Compile worker %d was killed by signal 9 (%s); retrying its shard on its own.', (int) $index + 1, $guarded ? 'low available memory' : 'likely out of memory' ) );
 				$retry           = self::run( $import_id, array( $index => $shards[ $index ] ), null, $bounds );
 				$stalled_workers = array_merge( $stalled_workers, $retry['stalled_workers'] );
 				if ( isset( $retry['results'][ $index ] ) ) {
 					$results[ $index ] = $retry['results'][ $index ];
+				} elseif ( ! empty( $retry['stalled_workers'] ) ) {
+					// The run deadline passed before the retry could start.
+					unset( $results[ $index ] );
 				}
 			}
 		}
@@ -289,8 +338,8 @@ final class Static_Site_Importer_Compile_Workers {
 	/**
 	 * Run one receipt worker per shard and collect how each ended.
 	 *
-	 * Shards start in order, at most $concurrency at a time; each finished worker
-	 * frees its slot for the next pending shard.
+	 * Shards start in order, at most $concurrency at a time, when memory permits.
+	 * Shed the newest worker if available memory drops critically low.
 	 *
 	 * Past yield_at a freed slot takes another shard only while a worker started
 	 * before it is still running: the invocation waits for that worker anyway.
@@ -300,8 +349,8 @@ final class Static_Site_Importer_Compile_Workers {
 	 * @param string                 $import_id   Retained run id.
 	 * @param array<int|string,array> $shards      Page id shards keyed by worker index, in dispatch order.
 	 * @param int|null               $concurrency Maximum concurrent workers; null runs every shard at once.
-	 * @param array                  $bounds      Optional absolute run deadline, exempt entry_id, absolute yield_at and on_finish callback.
-	 * @return array{spawn_error:bool,results:array<int|string,array{signal:int,exitcode:int,error:string,output:string}>,stalled_workers:array,deferred_pages:string[]}
+	 * @param array                  $bounds      Optional absolute run deadline, exempt entry_id, absolute yield_at and on_finish callback. Internal tests may supply a memory_probe callback.
+	 * @return array{spawn_error:bool,results:array<int|string,array{signal:int,exitcode:int,error:string,output:string,memory_guard:bool}>,stalled_workers:array,deferred_pages:string[]}
 	 */
 	public static function run( string $import_id, array $shards, ?int $concurrency = null, array $bounds = array() ): array {
 		// Bundled WP-CLI PHARs are readable PHP entrypoints, not necessarily executables.
@@ -322,6 +371,10 @@ final class Static_Site_Importer_Compile_Workers {
 		$yield_at        = $bounds['yield_at'] ?? INF;
 		$started         = false;
 		$finished        = false;
+		$memory_probe    = $bounds['memory_probe'] ?? self::available_bytes( ... );
+		$budget          = self::worker_budget();
+		$next_guard      = 0.0;
+		$retry_admission = 0.0;
 		while ( ! empty( $processes ) || ( ! $spawn_error && ! empty( $queue ) ) ) {
 			while ( ! $spawn_error && ! empty( $queue ) ) {
 				if ( count( $processes ) >= $concurrency ) {
@@ -332,9 +385,8 @@ final class Static_Site_Importer_Compile_Workers {
 					$queue          = array();
 					break;
 				}
-				$index    = array_key_first( $queue );
-				$page_ids = $queue[ $index ];
-				unset( $queue[ $index ] );
+				$index           = array_key_first( $queue );
+				$page_ids        = $queue[ $index ];
 				$worker_deadline = in_array( $bounds['entry_id'] ?? null, $page_ids, true ) ? null : ( $bounds['deadline'] ?? null );
 				if ( null !== $worker_deadline && microtime( true ) >= $worker_deadline ) {
 					// Never started: the deadline was exhausted before dispatch, which is
@@ -346,8 +398,22 @@ final class Static_Site_Importer_Compile_Workers {
 						'peak_memory_bytes' => null,
 						'not_started'       => true,
 					);
+					unset( $queue[ $index ] );
 					continue;
 				}
+				if ( ! empty( $processes ) ) {
+					if ( microtime( true ) < $retry_admission || ! empty( $processes[ array_key_last( $processes ) ]['memory_guard'] ) ) {
+						break;
+					}
+					// Available memory already excludes what the importer and workers hold.
+					$needed    = $budget + self::remaining_worker_bytes( $processes, $budget ) + self::SYSTEM_MARGIN_BYTES;
+					$available = $memory_probe();
+					if ( null !== $available && $available < $needed ) {
+						$retry_admission = microtime( true ) + self::MEMORY_POLL_SECONDS;
+						break;
+					}
+				}
+				unset( $queue[ $index ] );
 				$spawned = self::spawn( $base_command, $import_id, $page_ids );
 				if ( null === $spawned ) {
 					$spawn_error = true;
@@ -372,7 +438,8 @@ final class Static_Site_Importer_Compile_Workers {
 				$now              = microtime( true );
 				// Only the first status read after exit carries the real exit code
 				// and signal, so this one read is the worker's outcome.
-				$status = proc_get_status( $worker['process'] );
+				$status        = proc_get_status( $worker['process'] );
+				$worker['pid'] = (int) $status['pid'];
 				// Linux exposes the child's high-water RSS without requiring the
 				// worker to cooperate. Other hosts report memory as unavailable.
 				$memory_path = '/proc/' . (int) $status['pid'] . '/status';
@@ -386,7 +453,7 @@ final class Static_Site_Importer_Compile_Workers {
 					// A worker is silent while it compiles a page, and a healthy page
 					// can take minutes on slow runtimes. The run deadline only
 					// stops optional work; the host bounds the entrypoint worker.
-					if ( null === $worker['deadline'] || $now < $worker['deadline'] ) {
+					if ( ! empty( $worker['memory_guard'] ) || null === $worker['deadline'] || $now < $worker['deadline'] ) {
 						continue;
 					}
 					$stalled_workers[] = array(
@@ -411,15 +478,25 @@ final class Static_Site_Importer_Compile_Workers {
 				proc_close( $worker['process'] );
 				$signaled          = ! empty( $status['signaled'] );
 				$results[ $index ] = array(
-					'signal'   => $signaled ? max( 1, (int) $status['termsig'] ) : 0,
-					'exitcode' => $signaled ? 0 : (int) $status['exitcode'],
-					'error'    => $worker['error'],
-					'output'   => $worker['output'],
+					'signal'       => $signaled ? max( 1, (int) $status['termsig'] ) : 0,
+					'exitcode'     => $signaled ? 0 : (int) $status['exitcode'],
+					'error'        => $worker['error'],
+					'output'       => $worker['output'],
+					'memory_guard' => ! empty( $worker['memory_guard'] ),
 				);
 				unset( $processes[ $index ] );
-				$finished = true;
+				$finished        = true;
+				$retry_admission = 0.0;
 			}
 			unset( $worker );
+			if ( count( $processes ) >= 2 && microtime( true ) >= $next_guard ) {
+				$next_guard = microtime( true ) + self::MEMORY_POLL_SECONDS;
+				$newest     = array_key_last( $processes );
+				$available  = $memory_probe();
+				if ( null !== $available && $available < self::SYSTEM_MARGIN_BYTES && empty( $processes[ $newest ]['memory_guard'] ) ) {
+					$processes[ $newest ]['memory_guard'] = proc_terminate( $processes[ $newest ]['process'], 9 );
+				}
+			}
 			if ( ! empty( $processes ) ) {
 				usleep( 10000 );
 			}
