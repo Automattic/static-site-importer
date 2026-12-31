@@ -50,12 +50,12 @@ final class Static_Site_Importer_Template_Writer {
 	/**
 	 * Rewrite one list, such as `customTemplates`, in the pending theme.json write.
 	 *
-	 * @param array<mixed>                         $state  Materialization state.
-	 * @param string                               $list   Top-level theme.json key.
-	 * @param callable(array<mixed>): array<mixed> $change Returns the new list.
+	 * @param array<mixed>                         $state    Materialization state.
+	 * @param string                               $property Top-level theme.json key.
+	 * @param callable(array<mixed>): array<mixed> $change   Returns the new list.
 	 * @return bool Whether a pending theme.json now carries the list.
 	 */
-	private static function rewrite_theme_list( array &$state, string $list, callable $change ): bool {
+	private static function rewrite_theme_list( array &$state, string $property, callable $change ): bool {
 		foreach ( $state['resolved']['writes'] ?? array() as $key => $write ) {
 			if ( 'theme.json' !== ( $write['target_path'] ?? '' ) || 'utf8' !== ( $write['payload']['encoding'] ?? '' ) ) {
 				continue;
@@ -66,12 +66,12 @@ final class Static_Site_Importer_Template_Writer {
 			if ( ! $theme instanceof stdClass ) {
 				break;
 			}
-			$entries = is_array( $theme->$list ?? null ) ? $theme->$list : array();
+			$entries = is_array( $theme->$property ?? null ) ? $theme->$property : array();
 			$changed = $change( $entries );
 			if ( $changed === $entries ) {
 				return true;
 			}
-			$theme->$list = $changed;
+			$theme->$property = $changed;
 
 			$data = wp_json_encode( $theme, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE );
 			if ( ! is_string( $data ) ) {
