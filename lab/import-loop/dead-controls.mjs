@@ -330,8 +330,8 @@ async function pressControl(page, index, touch, events, patience) {
 }
 
 // A page whose controls can be pressed one by one. `load` opens it afresh,
-// `read` lists its controls, `press` presses one that `pairControls` returned
-// and says what happened. The context must run `watchPage` in every page.
+// `read` lists its controls, `press` presses one that `pairControls` returned,
+// or that a function picks from the list, and says what happened. The context must run `watchPage` in every page.
 export function controlPage(context, page, { url, touch }) {
   const events = [];
   const address = () => page.url().replace(/#$/, '');
@@ -365,7 +365,8 @@ export function controlPage(context, page, { url, touch }) {
     at = address(); clean = true;
   };
   const read = () => page.evaluate(readControls, { components: [] });
-  const locate = async ({ key, copy }) => pairControls(await read(), []).find((other) => other.key === key && other.copy === copy)?.index;
+  const locate = async (control) => typeof control === 'function' ? control(await read())?.index
+    : pairControls(await read(), []).find((other) => other.key === control.key && other.copy === control.copy)?.index;
   const press = async (control, patience, offLimit = false) => {
     let index = await locate(control);
     if (offLimit && index !== undefined) {
