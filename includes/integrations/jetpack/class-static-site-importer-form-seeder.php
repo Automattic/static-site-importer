@@ -1975,6 +1975,13 @@ class Static_Site_Importer_Form_Seeder {
 		}
 
 		$source_class                      = isset( $control['class'] ) && is_scalar( $control['class'] ) ? trim( (string) $control['class'] ) : '';
+		$opacity                           = $state->control_presentations[ $control_index ]['control']['styles']['opacity'] ?? null;
+		if ( isset( $control['radio_members'] ) && is_numeric( $opacity ) && 0.0 === (float) $opacity ) {
+			// A transparent radio sits behind its drawn choice. The option styles
+			// already state that; on the field, the class would hide the whole
+			// question in the editor.
+			$source_class = '';
+		}
 		$has_provider_input                = (bool) array_filter( $field_block['innerBlocks'] ?? array(), static fn ( array $block ): bool => in_array( $block['name'] ?? '', array( 'jetpack/input', 'jetpack/phone-input' ), true ) );
 		$field_source_class                = $has_provider_input ? '' : $source_class;
 		$layout_hook                       = Static_Site_Importer_Form_Presentation::layout_node_class( $state->scope, 'control-' . $control_index );
