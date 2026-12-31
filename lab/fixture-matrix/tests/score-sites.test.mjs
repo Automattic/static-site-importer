@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { collectVisualParityDiagnostics } from '../collectors/visual-parity.mjs';
 import { compareScores, latestRows, scoreRow, scoreRows } from '../score-sites.mjs';
 
 const summary = (...gate_failure_reasons) => ({ gate_failure_reasons, passed_fixture_count: gate_failure_reasons.length ? 0 : 1, not_run_fixture_count: 0 });
@@ -35,4 +36,10 @@ test('one import gives a row per width, each with its own difference', () => {
   assert.deepEqual(scoreRows('a', [390, 1280], summary(visual, phone)).map(({ width, mismatch }) => [width, mismatch]), [[390, 0.25], [1280, 0.01]]);
   assert.deepEqual(scoreRows('a', [390, 1280], summary(phone)).map(({ status, mismatch }) => [status, mismatch]), [['passed', 0], ['failed', 0.01]]);
   assert.deepEqual(scoreRows('a', [390, 1280], undefined).map(({ status }) => status), ['error', 'error']);
+});
+
+test('differences in one payload keep the width they were compared at', () => {
+  const comparison = (folder, mismatchPixels) => ({ schema: 'wp-codebox/visual-compare/v1', comparison: { mismatchPixels, totalPixels: 1000, mismatchRatio: mismatchPixels / 1000 }, files: { sourceScreenshot: `files/browser/visual-compare/${folder}/source.png`, candidateScreenshot: `files/browser/visual-compare/${folder}/candidate.png` } });
+  const found = collectVisualParityDiagnostics({ comparisons: [comparison('site', 250), comparison('site--front-page-w1280', 10)] }, { gate: true });
+  assert.deepEqual(found.map(({ surface_id, mismatch_pixels }) => [surface_id, mismatch_pixels]), [[undefined, 250], ['front-page-w1280', 10]]);
 });

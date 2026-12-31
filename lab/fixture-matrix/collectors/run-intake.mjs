@@ -644,8 +644,7 @@ function collectFixtureDiagnostics(payload, options = {}) {
     ...collectRuntimeTargetGaps(payload).map((gap) => ({ kind: 'runtime_target_gap', ...objectValue(gap), message: diagnosticMessage(gap) || 'Runtime target gap detected.' })),
     ...collectMissingAssets(payload).map((asset) => ({ kind: missingAssetKind(asset), ...objectValue(asset), message: diagnosticMessage(asset) || 'Missing imported asset.' })),
     ...editorValidationDiagnostics,
-    // Which page or width of the site a difference belongs to.
-    ...collectVisualParityDiagnostics(payload, options.visualParity).map((diagnostic) => (payload.metadata?.surface_id ? { ...diagnostic, surface_id: payload.metadata.surface_id } : diagnostic)),
+    ...collectVisualParityDiagnostics(payload, options.visualParity),
   ].map(normalizeActionableDiagnosticPayload).filter(Boolean);
   const invalidBlockCount = Object.values(collectInvalidBlockCounts(payload)).reduce((sum, value) => sum + numberValue(value), 0);
   if (invalidBlockCount > 0 && editorValidationDiagnostics.length === 0) {
