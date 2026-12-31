@@ -140,6 +140,8 @@ jobs:
           echo "$HOME/score-tools/homeboy" >> "$GITHUB_PATH"
           for id in nodejs wordpress; do ~/score-tools/homeboy/homeboy extension install https://github.com/Extra-Chill/homeboy --id "$id" --ref "$HOMEBOY_EXTENSIONS_REF"; done
           node ~/score-tools/wp-codebox/lib/node_modules/wp-codebox-workspace/node_modules/playwright/cli.js install --with-deps chromium
+          # The importer's own Playwright presses the buttons; it can want another version.
+          node static-site-importer/node_modules/playwright/cli.js install chromium
       - name: Score
         env:
           SITES: ${{ matrix.sites }}
