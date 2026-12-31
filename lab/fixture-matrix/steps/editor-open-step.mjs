@@ -39,10 +39,10 @@ export function editorOpenStep(input = {}) {
   if (waitSelector !== undefined) {
     args.push(`wait-selector=${waitSelector}`);
   }
-  const waitTimeout = firstPresent([input.waitTimeout, input.wait_timeout, fixture.editor_wait_timeout, fixture.editorWaitTimeout]);
-  if (waitTimeout !== undefined) {
-    args.push(`wait-timeout=${waitTimeout}`);
-  }
+  // The first editor load on a fresh Playground can take longer than the
+  // command's own 15 seconds.
+  const waitTimeout = firstPresent([input.waitTimeout, input.wait_timeout, fixture.editor_wait_timeout, fixture.editorWaitTimeout]) ?? '60s';
+  args.push(`wait-timeout=${waitTimeout}`);
 
   args.push('capture=screenshot,editor-state,editor-validity');
   args.push(`presentation-url=${presentationUrl}`);

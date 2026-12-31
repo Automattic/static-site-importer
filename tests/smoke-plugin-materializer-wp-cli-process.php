@@ -77,8 +77,26 @@ $arguments = array_values( array_slice( $GLOBALS['argv'], 1 ) );
 foreach ( $arguments as $offset => $argument ) {
 	if ( 'plugin' === $argument && 'install' === ( $arguments[ $offset + 1 ] ?? '' ) ) {
 		WP_CLI::line( 'controlled child output' );
-		file_put_contents( %MARKER%, (string) getenv( 'SSI_WP_CLI_PROCESS_OUTCOME' ) . "\n", FILE_APPEND | LOCK_EX );
-		if ( 'success' === getenv( 'SSI_WP_CLI_PROCESS_OUTCOME' ) ) {
+		$outcome = getenv( 'SSI_WP_CLI_PROCESS_OUTCOME' );
+		$first_retry_attempt = 'retry' === $outcome && ! str_contains( file_get_contents( %MARKER% ), "retry\n" );
+		file_put_contents( %MARKER%, $outcome . "\n", FILE_APPEND | LOCK_EX );
+		if ( 'unknown' === $outcome ) {
+			WP_CLI::warning( "Couldn't find 'controlled-plugin' in the WordPress.org plugin directory." );
+			WP_CLI::error( 'No plugins installed.' );
+		}
+		if ( $first_retry_attempt || 'exhausted' === $outcome ) {
+			$message = 'Download failed. HTTP 503 from https://example.test/plugin.zip?token=private-token at /private/package.zip';
+			if ( $first_retry_attempt ) {
+				WP_CLI::line( $message );
+			} else {
+				WP_CLI::warning( $message );
+			}
+			WP_CLI::error( 'No plugins installed.' );
+		}
+		if ( 'retry' === $outcome && ! in_array( getenv( 'WP_CLI_CACHE_DIR' ), array( '/dev/null', 'NUL' ), true ) ) {
+			WP_CLI::error( 'Retry still uses the package cache.' );
+		}
+		if ( in_array( $outcome, array( 'success', 'retry' ), true ) ) {
 			mkdir( %PLUGIN_DIR% . '/controlled-plugin', 0700, true );
 			file_put_contents( %PLUGIN_DIR% . '/controlled-plugin/controlled-plugin.php', '<?php /* Plugin Name: Controlled */' );
 		}
@@ -161,6 +179,25 @@ PHP;
 	$success_report = json_decode( trim( $success['stdout'] ), true );
 	if ( 0 !== $success['status'] || 'installed_activated' !== ( $success_report['status'] ?? '' ) || "failure\nempty\nsuccess\n" !== file_get_contents( $marker ) ) {
 		throw new RuntimeException( 'A successful WP-CLI child with output must preserve plugin installation success.' );
+	}
+
+	unlink( $tmp . '/plugins/controlled-plugin/controlled-plugin.php' );
+	rmdir( $tmp . '/plugins/controlled-plugin' );
+	foreach ( array( 'unknown' => array( 'not found', 1 ), 'exhausted' => array( 'HTTP 503', 3 ) ) as $outcome => list( $cause, $attempts ) ) {
+		file_put_contents( $marker, '' );
+		$result  = $run( 'ssi-process materialize', $outcome );
+		$report  = json_decode( trim( $result['stdout'] ), true );
+		$message = $report['error']['message'] ?? '';
+		if ( 0 !== $result['status'] || 'failed' !== ( $report['status'] ?? '' ) || ! str_contains( $message, $cause ) || ! str_contains( $message, "$attempts attempt" ) || str_repeat( "$outcome\n", $attempts ) !== file_get_contents( $marker ) || str_contains( $message, 'private' ) || str_contains( $message, 'https://' ) ) {
+			throw new RuntimeException( "WP-CLI $outcome must report a safe cause and the actual number of attempts: $message" );
+		}
+	}
+
+	file_put_contents( $marker, '' );
+	$retry        = $run( 'ssi-process materialize', 'retry' );
+	$retry_report = json_decode( trim( $retry['stdout'] ), true );
+	if ( 0 !== $retry['status'] || 'installed_activated' !== ( $retry_report['status'] ?? '' ) || "retry\nretry\n" !== file_get_contents( $marker ) ) {
+		throw new RuntimeException( 'A transient download failure must retry and install through WP-CLI.' );
 	}
 
 	$invalid = $run( 'ssi-process invalid-option', 'failure' );
