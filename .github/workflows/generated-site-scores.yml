@@ -80,24 +80,24 @@ jobs:
       WP_CODEBOX_VERSION: 0.65.2
       WP_CODEBOX_SHA256: 10a43e9bca32a73fec65e2204cd5b98f74841344e8ad8e9a98c34bc670ee5d75
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           repository: Automattic/static-site-importer
           ref: ${{ needs.plan.outputs.importer }}
           path: static-site-importer
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           repository: Automattic/blocks-engine
           ref: ${{ needs.plan.outputs.engine }}
           path: blocks-engine
           sparse-checkout: php-transformer
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           repository: Automattic/blocks-engine
           ref: trunk
           path: sites
           sparse-checkout: fixtures/generated-sites
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: '24'
           cache: npm
@@ -115,7 +115,7 @@ jobs:
           npm ci --ignore-scripts --no-audit --no-fund
           composer install --no-interaction --prefer-dist --no-progress
       - id: tools
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: ~/score-tools
           key: generated-site-scores-${{ runner.os }}-${{ env.HOMEBOY_VERSION }}-${{ env.WP_CODEBOX_VERSION }}
@@ -144,7 +144,7 @@ jobs:
             --sites "$GITHUB_WORKSPACE/sites/fixtures/generated-sites" --only "$SITES" \
             --importer "$GITHUB_WORKSPACE/static-site-importer" --engine "$GITHUB_WORKSPACE/blocks-engine" \
             --wp-codebox-bin "$HOMEBOY_WP_CODEBOX_BIN" --out "$GITHUB_WORKSPACE/scores"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: ${{ env.ARTIFACT }}
@@ -159,10 +159,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ needs.plan.outputs.importer }}
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v8
         with:
           pattern: scores-*
           path: parts
@@ -170,7 +170,7 @@ jobs:
       - run: |
           cat parts/*/*.jsonl > scores.jsonl
           node lab/fixture-matrix/score-sites.mjs --table scores.jsonl >> "$GITHUB_STEP_SUMMARY"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: generated-site-scores
           path: scores.jsonl
