@@ -8,7 +8,11 @@
 $tmp = sys_get_temp_dir() . '/ssi-plugin-lifecycle-' . getmypid();
 define( 'ABSPATH', $tmp . '/wordpress/' );
 define( 'WP_PLUGIN_DIR', $tmp . '/plugins' );
-define( 'WP_CLI', true );
+// Run the original WP-CLI lifecycle cases by default and the native cases below
+// in a separate invocation, since the WP_CLI constant cannot be unset.
+if ( '--native' !== ( $argv[1] ?? '' ) ) {
+	define( 'WP_CLI', true );
+}
 mkdir( WP_PLUGIN_DIR . '/late-plugin', 0777, true );
 file_put_contents( WP_PLUGIN_DIR . '/late-plugin/late-plugin.php', "<?php\n" );
 
@@ -22,8 +26,8 @@ class Plugin_Upgrader {
 	public function __construct( mixed $skin = null ) {}
 	public function install( string $download_link ): bool|WP_Error {
 		++$GLOBALS['ssi_install_attempts'];
-		if ( 'install_failure' === $GLOBALS['ssi_install_outcome'] ) {
-			return new WP_Error( 'install_failed', 'Plugin installation failed.' );
+		if ( 'retry' === $GLOBALS['ssi_install_outcome'] && 1 === $GLOBALS['ssi_install_attempts'] ) {
+			return new WP_Error( 'download_failed', 'Download failed.', 'Service Unavailable' );
 		}
 		mkdir( WP_PLUGIN_DIR . '/absent-plugin', 0777, true );
 		file_put_contents( WP_PLUGIN_DIR . '/absent-plugin/absent-plugin.php', "<?php\n" );
@@ -35,12 +39,12 @@ class WP_CLI {
 	public static array $commands = array();
 	public static function runcommand( string $command, array $options ): mixed {
 		self::$commands[] = array( 'command' => $command, 'options' => $options );
-		if ( true !== ( $options['launch'] ?? false ) || false !== ( $options['exit_error'] ?? true ) || 'return_code' !== ( $options['return'] ?? false ) ) {
+		if ( true !== ( $options['launch'] ?? false ) || false !== ( $options['exit_error'] ?? true ) || 'all' !== ( $options['return'] ?? false ) ) {
 			throw new RuntimeException( 'WP-CLI installation command must request a child return code without exiting the parent.' );
 		}
 		++$GLOBALS['ssi_install_attempts'];
 		if ( 'install_failure' === $GLOBALS['ssi_install_outcome'] ) {
-			return 1;
+			return (object) array( 'return_code' => 1, 'stdout' => '', 'stderr' => '' );
 		}
 		mkdir( WP_PLUGIN_DIR . '/absent-plugin', 0777, true );
 		file_put_contents( WP_PLUGIN_DIR . '/absent-plugin/absent-plugin.php', "<?php\n" );
@@ -50,15 +54,14 @@ class WP_CLI {
 				mkdir( ABSPATH, 0777, true );
 			}
 			file_put_contents( ABSPATH . '.maintenance', '<?php $upgrading = ' . time() . '; ?>' );
-			return 0;
 		}
-		if ( 'install_reconcile' === $GLOBALS['ssi_install_outcome'] ) {
-			// Upgraders can persist the entrypoint before reporting a terminal failure.
-			return 1;
-		}
-		// A launched WP-CLI install writes to disk only. It cannot update this
-		// process's cached plugin inventory.
-		return 0;
+		// Upgraders can persist the entrypoint before reporting a failure. A
+		// launched install cannot update this process's cached plugin inventory.
+		return (object) array(
+			'return_code' => 'install_reconcile' === $GLOBALS['ssi_install_outcome'] ? 1 : 0,
+			'stdout'      => '',
+			'stderr'      => 'install_reconcile' === $GLOBALS['ssi_install_outcome'] ? 'Download failed: HTTP 503' : '',
+		);
 	}
 }
 class SSI_Test_Hook {
@@ -76,6 +79,7 @@ $GLOBALS['ssi_prepared']      = false;
 $GLOBALS['ssi_activation_outcome'] = 'success';
 $GLOBALS['ssi_activation_attempts'] = 0;
 $GLOBALS['ssi_install_attempts'] = 0;
+$GLOBALS['ssi_api_attempts'] = 0;
 $GLOBALS['ssi_install_outcome'] = 'success';
 $GLOBALS['ssi_plugin_cache_cleans'] = 0;
 $GLOBALS['ssi_plugin_cache_deletes'] = 0;
@@ -104,7 +108,11 @@ function is_wp_error( mixed $value ): bool { return $value instanceof WP_Error; 
 function trailingslashit( string $value ): string { return rtrim( $value, '/\\' ) . '/'; }
 function is_plugin_active( string $plugin_file ): bool { return $GLOBALS['ssi_plugin_active']; }
 function plugins_api( string $action, array $args ): object {
-	unset( $action, $args );
+	unset( $action );
+	++$GLOBALS['ssi_api_attempts'];
+	if ( 'unknown-plugin' === $args['slug'] ) {
+		return new WP_Error( 'plugins_api_failed', 'Plugin not found.' );
+	}
 	return (object) array( 'download_link' => 'https://example.test/absent-plugin.zip' );
 }
 /**
@@ -190,6 +198,38 @@ add_action( 'plugins_loaded', static function (): void { ++$GLOBALS['ssi_existin
 add_action( 'init', static function (): void { ++$GLOBALS['ssi_existing_runs']; } );
 
 require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-plugin-materializer.php';
+
+if ( ! defined( 'WP_CLI' ) ) {
+	require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-dependency-manager.php';
+	$empty = Static_Site_Importer_Dependency_Manager::materialize_lifecycle_dependencies( array(), array( 'materialize_dependencies' => true ) );
+	if ( array() !== $empty || 0 !== $GLOBALS['ssi_api_attempts'] || 0 !== $GLOBALS['ssi_install_attempts'] ) {
+		throw new RuntimeException( 'An import with no plugin dependencies must make no install requests.' );
+	}
+	$unknown = Static_Site_Importer_Plugin_Materializer::ensure_wp_org_plugin( 'unknown-plugin', 'unknown-plugin/unknown-plugin.php' );
+	$GLOBALS['ssi_install_outcome'] = 'retry';
+	$limit = ini_set( 'max_execution_time', '1' );
+	$started = $_SERVER['REQUEST_TIME_FLOAT'];
+	$_SERVER['REQUEST_TIME_FLOAT'] = microtime( true ) - 1;
+	$expired = Static_Site_Importer_Plugin_Materializer::ensure_wp_org_plugin( 'absent-plugin', 'absent-plugin/absent-plugin.php' );
+	$_SERVER['REQUEST_TIME_FLOAT'] = $started;
+	ini_set( 'max_execution_time', $limit );
+	if ( 1 !== $GLOBALS['ssi_install_attempts'] || 'failed' !== ( $expired['status'] ?? '' ) || ! str_contains( $expired['error']['message'] ?? '', '(1 attempt)' ) ) {
+		throw new RuntimeException( 'A transient failure must not launch another attempt when there is no request budget left.' );
+	}
+	$GLOBALS['ssi_install_attempts'] = 0;
+	$retry = Static_Site_Importer_Plugin_Materializer::ensure_wp_org_plugin( 'absent-plugin', 'absent-plugin/absent-plugin.php', static fn (): bool => $GLOBALS['ssi_plugin_active'] );
+	foreach ( glob( WP_PLUGIN_DIR . '/*/*.php' ) ?: array() as $file ) {
+		unlink( $file );
+		rmdir( dirname( $file ) );
+	}
+	rmdir( WP_PLUGIN_DIR );
+	rmdir( $tmp );
+	if ( 4 !== $GLOBALS['ssi_api_attempts'] || 2 !== $GLOBALS['ssi_install_attempts'] || 'installed_activated' !== ( $retry['status'] ?? '' ) || 'failed' !== ( $unknown['status'] ?? '' ) || ! str_contains( $unknown['error']['message'] ?? '', 'Plugin not found in the WordPress.org directory (1 attempt)' ) ) {
+		throw new RuntimeException( 'Native dependency setup must skip empty imports, stop on an unknown plugin and recover from a transient download failure.' );
+	}
+	echo "Plugin materializer native retry smoke test passed.\n";
+	exit( 0 );
+}
 
 $report = Static_Site_Importer_Plugin_Materializer::ensure_wp_org_plugin(
 	'late-plugin',
@@ -320,7 +360,7 @@ $absent_report = Static_Site_Importer_Plugin_Materializer::ensure_wp_org_plugin(
 $assert( 'installed_activated' === ( $absent_report['status'] ?? '' ) && 1 === $GLOBALS['ssi_install_attempts'] && in_array( 'install', $absent_report['attempted_actions'] ?? array(), true ) && in_array( 'activate', $absent_report['attempted_actions'] ?? array(), true ), 'absent-provider-installs-then-activates' );
 $assert( 1 === $GLOBALS['ssi_plugin_cache_cleans'], 'newly-installed-provider-refreshes-plugin-cache-before-activation' );
 $assert( true === ( WP_CLI::$commands[0]['options']['launch'] ?? false ), 'wp-cli-install-launches-in-child-process' );
-$assert( false === ( WP_CLI::$commands[0]['options']['exit_error'] ?? true ) && 'return_code' === ( WP_CLI::$commands[0]['options']['return'] ?? false ) && ! array_key_exists( 'exit_on_error', WP_CLI::$commands[0]['options'] ?? array() ), 'wp-cli-install-uses-recognized-child-status-options' );
+$assert( false === ( WP_CLI::$commands[0]['options']['exit_error'] ?? true ) && 'all' === ( WP_CLI::$commands[0]['options']['return'] ?? false ) && ! array_key_exists( 'exit_on_error', WP_CLI::$commands[0]['options'] ?? array() ), 'wp-cli-install-uses-recognized-child-status-options' );
 $assert( true === ( $GLOBALS['ssi_activation_seen_inventory'][0]['known'] ?? false ), 'launched-install-refreshes-inventory-before-activation' );
 $assert( true === ( $absent_report['active'] ?? false ), 'fresh-entrypoint-activates-in-same-execution' );
 $assert( 1 === $GLOBALS['ssi_preparation_calls'] && in_array( 'prepare_runtime', $absent_report['attempted_actions'] ?? array(), true ), 'fresh-entrypoint-prepares-in-same-execution' );
@@ -365,6 +405,7 @@ $reconciled_report = Static_Site_Importer_Plugin_Materializer::ensure_wp_org_plu
 	static fn (): bool => $GLOBALS['ssi_plugin_active']
 );
 $assert( 'activated' === ( $reconciled_report['status'] ?? '' ) && true === ( $reconciled_report['active'] ?? false ) && in_array( 'reconciled_installed', $reconciled_report['actions'] ?? array(), true ), 'reconciled-install-activates-in-same-execution' );
+$assert( 1 === $GLOBALS['ssi_install_attempts'], 'reconciled-install-does-not-retry-with-entrypoint-on-disk' );
 $assert( 1 === $GLOBALS['ssi_plugin_cache_cleans'], 'reconciled-install-refreshes-plugin-cache-before-activation' );
 $assert( true === ( $GLOBALS['ssi_activation_seen_inventory'][0]['known'] ?? false ), 'reconciled-install-refreshes-cached-inventory' );
 
@@ -414,4 +455,8 @@ if ( ! empty( $failures ) ) {
 	exit( 1 );
 }
 
+passthru( escapeshellarg( PHP_BINARY ) . ' ' . escapeshellarg( __FILE__ ) . ' --native', $native_status );
+if ( 0 !== $native_status ) {
+	exit( $native_status );
+}
 echo "Plugin materializer lifecycle smoke test passed.\n";

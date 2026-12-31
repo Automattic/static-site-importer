@@ -63,18 +63,12 @@ class Static_Site_Importer_Plugin_Materializer {
 			if ( is_wp_error( $deps ) ) {
 				return self::failed_report( $report, $deps );
 			}
-			$install = self::install_wp_org_plugin_outside_maintenance( $slug );
+			$install = self::install_wp_org_plugin_with_retry( $slug, $plugin_path );
 			if ( is_wp_error( $install ) && 'static_site_importer_plugin_install_left_maintenance_mode' === $install->get_error_code() ) {
 				// An upgrader that left the site in maintenance mode never finished
 				// its run: whatever it wrote is not a reconcilable install.
 				$report['maintenance_cleared'] = true;
 				return self::failed_report( $report, $install );
-			}
-			if ( ! is_wp_error( $install ) && ! self::plugin_entrypoint_exists( $plugin_path ) ) {
-				return self::failed_report(
-					$report,
-					new WP_Error( 'static_site_importer_plugin_install_failed', sprintf( 'Installing %s did not create %s.', $slug, $plugin_file ) )
-				);
 			}
 			if ( is_wp_error( $install ) ) {
 				// Upgraders can persist the entrypoint before reporting a terminal
@@ -902,6 +896,100 @@ class Static_Site_Importer_Plugin_Materializer {
 	}
 
 	/**
+	 * Retry only known transient failures before activation or reconciliation.
+	 *
+	 * @param string $slug        WordPress.org plugin slug.
+	 * @param string $plugin_path Expected plugin entrypoint.
+	 * @return true|WP_Error
+	 */
+	private static function install_wp_org_plugin_with_retry( string $slug, string $plugin_path ) {
+		// The import deadline budgets compilation, not this atomic lifecycle phase.
+		// Use any PHP execution limit as a conservative wall-clock budget for
+		// scheduling retries. An in-flight install remains owned by WordPress.
+		$limit    = (int) ini_get( 'max_execution_time' );
+		$deadline = $limit > 0 ? (float) ( $_SERVER['REQUEST_TIME_FLOAT'] ?? microtime( true ) ) + $limit : INF;
+		for ( $attempt = 1; ; ++$attempt ) {
+			$started = microtime( true );
+			$result  = self::install_wp_org_plugin_outside_maintenance( $slug, $attempt > 1 );
+			if ( is_wp_error( $result ) ) {
+				if ( 'static_site_importer_plugin_install_left_maintenance_mode' === $result->get_error_code() ) {
+					return new WP_Error( 'static_site_importer_plugin_install_left_maintenance_mode', sprintf( 'Installing %s left the site in maintenance mode; SSI cleared it (%d %s).', $slug, $attempt, 1 === $attempt ? 'attempt' : 'attempts' ) );
+				}
+				if ( 'static_site_importer_plugin_download_missing' === $result->get_error_code() ) {
+					return new WP_Error( 'static_site_importer_plugin_download_missing', sprintf( 'WordPress.org did not return a download link for %s (%d %s).', $slug, $attempt, 1 === $attempt ? 'attempt' : 'attempts' ) );
+				}
+				list( $cause, $retry ) = self::plugin_install_failure( $result );
+				// Reserve at least as much time as the last attempt took.
+				$now            = microtime( true );
+				$retry_duration = $now - $started;
+				$retry_delay    = 1 === $attempt ? 2 : 5;
+				if ( $retry && $attempt < 3 && ! self::plugin_entrypoint_exists( $plugin_path ) && $now + $retry_delay + $retry_duration < $deadline ) {
+					sleep( $retry_delay );
+					if ( microtime( true ) + $retry_duration < $deadline ) {
+						continue;
+					}
+				}
+			} elseif ( self::plugin_entrypoint_exists( $plugin_path ) ) {
+				return true;
+			} else {
+				$cause = 'The install did not create the plugin entrypoint';
+			}
+
+			return new WP_Error( 'static_site_importer_plugin_install_failed', sprintf( 'Could not install plugin %s: %s (%d %s).', $slug, $cause, $attempt, 1 === $attempt ? 'attempt' : 'attempts' ) );
+		}
+	}
+
+	/**
+	 * Classify raw diagnostics but report only fixed messages and HTTP codes.
+	 *
+	 * @param WP_Error $error Install failure, possibly containing private details.
+	 * @return array{string, bool} Safe cause and whether a retry can help.
+	 */
+	private static function plugin_install_failure( WP_Error $error ): array {
+		$code = $error->get_error_code();
+		$data = $error->get_error_data();
+		$text = $error->get_error_message() . ( is_string( $data ) ? "\n" . $data : '' );
+
+		if ( preg_match( '/plugin (?:not found|does not exist)|unknown plugin|couldn.t find .* in the WordPress\.org plugin directory/i', $text ) || in_array( $data, array( 'N;', 'b:0;' ), true ) ) {
+			return array( 'Plugin not found in the WordPress.org directory', false );
+		}
+		if ( in_array( $code, array( 'incompatible_php_required_version', 'incompatible_wp_required_version' ), true ) || preg_match( '/(?:version of|minimum|requires|unsupported) (?:PHP|WordPress)\b/i', $text, $matches ) ) {
+			$php = 'incompatible_php_required_version' === $code || str_ends_with( strtolower( $matches[0] ?? '' ), 'php' );
+			return array( 'Unsupported ' . ( $php ? 'PHP' : 'WordPress' ) . ' version', false );
+		}
+		if ( in_array( $code, array( 'fs_unavailable', 'fs_error', 'fs_no_plugins_dir', 'mkdir_failed', 'copy_failed', 'files_not_writable', 'disk_full' ), true ) || preg_match( '/not writable|unwritable|permission denied|could not (?:create director|(?:be )?cop(?:y|ied)\b)|file permissions|no space left/i', $text ) ) {
+			return array( 'WordPress could not write the plugin files', false );
+		}
+		$status = is_array( $data ) ? (int) ( $data['code'] ?? 0 ) : 0;
+		if ( preg_match( '/\bHTTP(?:\/\d+(?:\.\d+)?)?(?:\s+(?:status|code))*[: ]+([45]\d\d)\b/i', $text, $matches ) ) {
+			$status = (int) $matches[1];
+		}
+		if ( $status >= 400 && $status < 600 ) {
+			return array( 'WordPress.org returned HTTP ' . $status, in_array( $status, array( 408, 429 ), true ) || $status >= 500 );
+		}
+		// Core can wrap a download error with only the HTTP reason phrase as data.
+		if ( preg_match( '/too many requests/i', $text ) ) {
+			return array( 'WordPress.org rate limited the request', true );
+		}
+		if ( preg_match( '/internal server error|bad gateway|service (?:temporarily )?unavailable|gateway time.?out/i', $text ) ) {
+			return array( 'WordPress.org returned a temporary server error', true );
+		}
+		if ( preg_match( '/timed?\s*out|timeout|cURL error 28\b/i', $text ) ) {
+			return array( 'The request to WordPress.org timed out', true );
+		}
+		if ( preg_match( '/could not (?:resolve|connect)|failed to connect|no connection|connection (?:refused|reset|failed)|network is unreachable|cURL error (?:6|7)\b/i', $text ) ) {
+			return array( 'Could not connect to WordPress.org', true );
+		}
+		if ( in_array( $code, array( 'incompatible_archive', 'incompatible_archive_empty', 'md5_mismatch' ), true ) || preg_match( '/incompatible archive|PCLZIP_ERR_BAD_FORMAT|"ziparchive_error"\s*:\s*\d+|the package contains no files|(?:invalid|corrupt|incomplete|broken) (?:zip|archive|download)|checksum mismatch|cURL error 18\b/i', $text ) ) {
+			return array( 'The downloaded plugin archive was invalid or incomplete', true );
+		}
+		if ( 'download_failed' === $code || preg_match( '/download failed/i', $text ) ) {
+			return array( 'WordPress could not download the plugin package', false );
+		}
+		return array( 'WordPress did not provide a recognized install cause', false );
+	}
+
+	/**
 	 * Install a WordPress.org plugin without leaving the site in maintenance mode.
 	 *
 	 * WordPress upgraders write `<ABSPATH>/.maintenance` and only remove it on
@@ -911,15 +999,18 @@ class Static_Site_Importer_Plugin_Materializer {
 	 * cleared on every exit path of the install, and an install that left it
 	 * behind is reported as a failed install.
 	 *
-	 * @param string $slug WordPress.org plugin slug.
+	 * @param string $slug  WordPress.org plugin slug.
+	 * @param bool   $retry Whether this attempt must bypass the package cache.
 	 * @return true|WP_Error
 	 */
-	private static function install_wp_org_plugin_outside_maintenance( string $slug ) {
+	private static function install_wp_org_plugin_outside_maintenance( string $slug, bool $retry ) {
 		$marker      = self::maintenance_marker_path();
 		$preexisting = '' !== $marker && file_exists( $marker );
 		$left        = false;
 		try {
-			$result = self::install_wp_org_plugin( $slug );
+			$result = self::install_wp_org_plugin( $slug, $retry );
+		} catch ( Throwable $error ) {
+			$result = new WP_Error( 'static_site_importer_plugin_install_failed', $error->getMessage() );
 		} finally {
 			if ( '' !== $marker && ! $preexisting && file_exists( $marker ) ) {
 				$left = true;
@@ -928,11 +1019,7 @@ class Static_Site_Importer_Plugin_Materializer {
 			}
 		}
 		if ( $left ) {
-			$detail = is_wp_error( $result ) ? ' ' . $result->get_error_message() : '';
-			return new WP_Error(
-				'static_site_importer_plugin_install_left_maintenance_mode',
-				sprintf( 'Installing plugin %s left the site in maintenance mode (%s); SSI cleared it and treats the install as failed.%s', $slug, $marker, $detail )
-			);
+			return new WP_Error( 'static_site_importer_plugin_install_left_maintenance_mode', 'The install left the site in maintenance mode; SSI cleared it.' );
 		}
 		return $result;
 	}
@@ -945,30 +1032,40 @@ class Static_Site_Importer_Plugin_Materializer {
 	/**
 	 * Install a WordPress.org plugin by slug.
 	 *
-	 * @param string $slug WordPress.org plugin slug.
+	 * @param string $slug  WordPress.org plugin slug.
+	 * @param bool   $retry Whether this attempt must bypass the package cache.
 	 * @return true|WP_Error
 	 */
-	private static function install_wp_org_plugin( string $slug ) {
+	private static function install_wp_org_plugin( string $slug, bool $retry ) {
 		if ( defined( 'WP_CLI' ) && class_exists( 'WP_CLI' ) ) {
+			$cache_dir = getenv( 'WP_CLI_CACHE_DIR' );
+			// WP-CLI can cache a corrupt archive before unpacking it. Disable the
+			// cache in retry children instead of deleting shared cached packages.
+			if ( $retry ) {
+				// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.runtime_configuration_putenv -- Pass a cache setting to the WP-CLI child only; restore it below.
+				putenv( 'WP_CLI_CACHE_DIR=' . ( '\\' === DIRECTORY_SEPARATOR ? 'NUL' : '/dev/null' ) );
+			}
 			try {
-				// Admin bootstrap can redirect into onboarding and exit zero before the install runs.
+				// Override inherited --quiet so the child keeps its warning diagnostics.
 				$result = WP_CLI::runcommand(
-					'plugin install ' . escapeshellarg( $slug ) . ' --context=cli',
+					'--no-quiet plugin install ' . escapeshellarg( $slug ) . ' --context=cli',
 					array(
-						'return'     => 'return_code',
+						'return'     => 'all',
 						'exit_error' => false,
-						// Keep nested WP-CLI plugin discovery out of this request before
-						// activate_plugin() validates the newly written entrypoint.
+						// Keep plugin discovery out of the parent request before activation.
 						'launch'     => true,
 					)
 				);
-				if ( 0 === $result ) {
-					return true;
+			} finally {
+				if ( $retry ) {
+					// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.runtime_configuration_putenv -- Restore the caller's cache setting after the child exits.
+					putenv( false === $cache_dir ? 'WP_CLI_CACHE_DIR' : 'WP_CLI_CACHE_DIR=' . $cache_dir );
 				}
-				return new WP_Error( 'static_site_importer_plugin_install_failed', sprintf( 'WP-CLI could not install plugin %s.', $slug ) );
-			} catch ( Throwable $error ) {
-				return new WP_Error( 'static_site_importer_plugin_install_failed', $error->getMessage() );
 			}
+			if ( 0 === $result->return_code ) {
+				return true;
+			}
+			return new WP_Error( 'static_site_importer_plugin_install_failed', $result->stderr . "\n" . $result->stdout );
 		}
 		$api = plugins_api(
 			'plugin_information',
