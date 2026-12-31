@@ -73,7 +73,6 @@ add_filter(
 			'bound_document_projection'  => array( Static_Site_Importer_Woo_Plan::class, 'project_archive' ),
 			'product_overlay_delivery'   => array( Static_Site_Importer_Product_Overlay_Delivery::class, 'delivery' ),
 			'prune_replaced_assets'      => array( Static_Site_Importer_Woo_Plan::class, 'prune_replaced_product_photos' ),
-			'record_store_document'      => array( Static_Site_Importer_Woo_Plan::class, 'record_store_document' ),
 			'share_page_templates'       => array( Static_Site_Importer_Woo_Plan::class, 'share_product_templates' ),
 			'whole_page_markup'          => array( Static_Site_Importer_Woo_Plan::class, 'bind_document' ),
 			'persisted_binding_fragment' => array( Static_Site_Importer_Woo_Plan::class, 'match_fragment' ),
@@ -84,6 +83,17 @@ add_filter(
 			'scorecard_listing_routes'   => array( Static_Site_Importer_Woo_Routes::class, 'scorecard' ),
 			'product_collection_block'   => array( Static_Site_Importer_Woo_Plan::class, 'collection_block' ),
 			'companion_inventory_lines'  => array( Static_Site_Importer_Woo_Plan::class, 'inventory_lines' ),
+		);
+	},
+	0
+);
+
+// Store views keep the imported design without the product it was captured from.
+add_filter(
+	'static_site_importer_provider_operations',
+	static function ( array $operations ): array {
+		return $operations + array(
+			'record_store_document' => array( Static_Site_Importer_Woo_Plan::class, 'record_store_document' ),
 		);
 	},
 	0
