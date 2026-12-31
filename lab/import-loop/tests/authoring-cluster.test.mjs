@@ -192,6 +192,20 @@ test('matching singleton templates can establish a shared authoring layout', () 
   assert.deepEqual(failing([muffins, otherScones, bakers]), ['/single-post-bakers-0/'], 'two distinct passing layouts do not establish a shared one');
 });
 
+test('a matching page in a mixed template can corroborate a layout in another template', () => {
+  const probe = at(360, 720);
+  const directory = at(120, 480);
+  const rows = pageRows(probe, {
+    'page-notes': [probe],
+    'page-mixed': [directory, probe, at(240, 960)],
+    'page-directory': [directory],
+  });
+  assert.equal(rows[1].majority, 1, 'no layout is shared within the mixed template');
+  assert.deepEqual(failing([rows[0], rows[2]]), ['/page-directory-0/'], 'one matching page still proves no shared layout');
+  assert.deepEqual(failing(rows), []);
+  assert.equal(authoringParityPasses(rows), true);
+});
+
 test('an inline paragraph is not measured as the content column', async () => {
   const browser = await chromium.launch();
   try {
