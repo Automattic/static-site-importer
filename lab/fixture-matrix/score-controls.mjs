@@ -21,6 +21,17 @@ const ROW_TOLERANCE_PX = 4;
 
 const norm = (name) => name.replace(/\s+/g, '').toLowerCase();
 
+// In the page: let the clock run from the given date. Playwright's own clock
+// also hides the page's navigation timing, which WordPress reads before its
+// menus and slideshows start.
+function startAt(from) {
+  const Native = Date, shift = from - Native.now();
+  window.Date = class extends Native {
+    constructor(...args) { super(...(args.length ? args : [Native.now() + shift])); }
+    static now() { return Native.now() + shift; }
+  };
+}
+
 // In the page: the texts a visitor sees, with the height they stand at.
 function visibleTexts() {
   const texts = [], walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
@@ -87,12 +98,12 @@ export async function scoreControls({ sourceUrl, importUrl, now = '2027-01-15T12
       const open = async (url) => {
         const context = await browser.newContext(options);
         await context.addInitScript(watchPage);
+        await context.addInitScript(startAt, Date.parse(now));
         const page = await context.newPage(), errors = new Set();
         const report = (text) => errors.add(text.split('\n')[0].slice(0, 200));
         page.on('pageerror', (error) => report(String(error)));
         // A file that does not load is no error of a script.
         page.on('console', (message) => { if (message.type() === 'error' && !/^Failed to load resource/.test(message.text())) report(message.text()); });
-        await page.clock.setFixedTime(new Date(now));
         const tab = controlPage(context, page, { url, touch: Boolean(options.hasTouch) });
         await tab.load();
         return { page, tab, errors };

@@ -11,7 +11,7 @@ const pages = {
     <button onclick="document.body.append('Saved')">Save</button><button>Decoration</button>`,
   '/import': `<style>[hidden]{display:none!important}</style><div class="wp-block-navigation"><button aria-label="Open menu" onclick="n.hidden=!n.hidden">=</button></div>${menu(2)}
     <button>Next</button><p>First slide</p>
-    <button onclick="document.body.append('Something else')">Zoom</button><button>Decoration</button><script>missing()</script>`,
+    <button onclick="document.body.append('Something else')">Zoom</button><button>Decoration</button><script>missing(performance.getEntriesByType('navigation')[0].type, new Date().getFullYear() === 2027 || nope)</script>`,
 };
 
 test('a control counts only when the original reacts, and says how the import differs', async () => {

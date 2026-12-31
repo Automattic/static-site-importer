@@ -148,9 +148,8 @@ not (`broken`): `dead`, `missing` or `opens_something_else`. `rows` lists menus 
 stand closer or wider than in the original, `script_errors` what only the import reports.
 
 Run it by hand with `--sites`, `--importer`, `--engine`, `--wp-codebox-bin` and `--out`;
-`--only` takes a list of sites. It needs WP Codebox 0.65.1 or newer; older versions
-cannot add a plugin to a running site, so designs with a form do not run. Before
-0.65.3 the editor pictures miss every web font, so the editor column is wrong.
+`--only` takes a list of sites. It needs WP Codebox 0.65.5 or newer; older versions
+fail a run whose import was held for the button test.
 
 ### Default / auto routing
 
