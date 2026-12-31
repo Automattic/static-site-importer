@@ -367,6 +367,14 @@ try {
 		$measured = Static_Site_Importer_Block_Theme_Scorecard::measure( $dir, $routes, $context )['checks']['template_economy']['measured']['repeated_block_markup_bytes'];
 		scorecard_assert( ( $counts ? strlen( $box ) : 0 ) === $measured, 'Only a copied box that shows something counts as repeated: ' . $box . $measured );
 	}
+	// The default template and a more specific one must each show the current
+	// item, so its fields are no repeated design work. Anything saved still is.
+	$economy_table = require __DIR__ . '/fixtures/template-economy-cases.php';
+	foreach ( $economy_table['cases'] as $name => list( $templates, $counted ) ) {
+		$economy  = $economy_table['measure']( $root . '/economy-' . md5( $name ), $templates );
+		$expected = $economy_table['bytes']( $counted );
+		scorecard_assert( $expected === $economy['measured']['repeated_block_markup_bytes'], $name . ': expected ' . $expected . ', got ' . json_encode( $economy ) );
+	}
 	$report = Static_Site_Importer_Import_Report::from_array( array( 'materialization_receipt' => array( 'theme' => array( 'dir' => $root . '/good' ), 'scorecard_context' => $context ) ) );
 	Static_Site_Importer_Diagnostic_Projection::refresh_projections( $report, array(), false );
 	scorecard_assert( 'pass' === $report['block_theme_scorecard']['checks']['shared_shell']['status'], 'Projection measures theme' );
