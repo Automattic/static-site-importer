@@ -1,0 +1,9 @@
+body { font: 16px/1.5 sans-serif; color: #24392c; background: #f7f3e9; margin: 0; }
+main { max-width: 850px; margin: 32px auto; padding: 0 20px; }
+.row { display: flex; }
+.cards, .stack { box-sizing: border-box; width: 100%; padding: 0; list-style: none; gap: 16px; }
+.stack { display: flex; flex-direction: column; align-items: start; }
+.phone-kits, .stack > li { width: 100%; }
+.card { box-sizing: border-box; padding: 18px; background: #d9e8d4; }
+.cta { display: flex; padding: 14px 16px; font: 14px/20px sans-serif; border: 0; background: #234930; color: white; }
+.cta.cta--phone { padding: 10px 16px; }

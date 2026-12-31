@@ -1769,9 +1769,10 @@ flaky (the same `splitFlaky` rule as the tools gate). Neither fails a head; the 
   the corpus too: a pass without `LOOP_CORPUS` queues no tools-lane
   Cook and records the item as uncooked (`tools lane needs LOOP_CORPUS`).
 - **Open same-repository pull requests from allowlisted authors** in Blocks
-  Engine and the importer get the commit status `import-loop/corpus` from
-  `corpus-pr.mjs`. Forks and other authors are not replayed or given a status. Run it on the corpus
-  machine on the `corpus-pr.json` cadence:
+  Engine, the importer and the capture client get the commit status
+  `import-loop/corpus` from `corpus-pr.mjs`. Forks and other authors are not
+  replayed or given a status. Run it on the corpus machine on the
+  `corpus-pr.json` cadence:
 
 ```sh
 IMPORT_LOOP_STUDIO= IMPORT_LOOP_STUDIO_HOME= homeboy workflow run lab/import-loop/corpus-pr.json \
@@ -1787,6 +1788,17 @@ updating the checkout. The cadence keeps the workflow definition it was
 registered with: re-register it after the definition itself changes.
 Homeboy refuses a declared environment name that is unset where the workflow
 is admitted; empty selects the default Studio CLI and home (`studio.sh`).
+
+Capture-client heads run alone in that queue. They build the exact PR head
+and its merge base, capture the synthetic folders in `lab/import-loop/client-sites/`
+from loopback without resuming, and import both exports with the same released
+importer. They compare visual cells at 390, 768 and 1440 px and check that no
+page is lost. A new visual difference must repeat on the head; a difference
+already measured on the base is not a regression. Baseline captures and import
+results are shared across heads at the same base, importer release, WordPress
+version and fixture contents. The frozen corpus's `sites` selector does not
+apply to these local fixtures. Changes outside the client package pass without
+capturing.
 
 A Blocks Engine release can request a check by posting a `pending`
 `import-loop/corpus` status whose description starts with `release:`. The cadence

@@ -1,0 +1,5 @@
+body { margin: 0 auto; padding: 24px; max-width: 720px; font: 16px/1.6 sans-serif; color: #293b30; background: #f7f5e9; }
+nav { display: flex; flex-wrap: wrap; gap: 6px 14px; padding: 12px 0; }
+a { color: #25583e; }
+article { padding: 20px; background: #e4ead9; }
+footer { margin-top: 24px; }

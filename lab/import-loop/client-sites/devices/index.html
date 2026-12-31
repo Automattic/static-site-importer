@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<!-- Synthetic Wix device-selection markers. wixstatic.com is a detection token, not a URL this page loads. -->
+<meta id="wixDesktopViewport" name="viewport" content="width=device-width, initial-scale=1">
+<title>Rain Shed Workshop</title>
+<link rel="stylesheet" href="/workshop.css">
+<body class="responsive">
+<main id="workshop">
+  <h1 id="workshop-title">Rain Shed Workshop</h1>
+  <p>Two kits for a quiet afternoon at the workbench.</p>
+  <div id="kit-row" class="row">
+    <ul id="kits" class="cards" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(280px,1fr))">
+      <li id="lantern" class="card"><h2>Paper lantern</h2><p>Fold a small shade with a honeycomb pattern.</p><button class="cta" type="button">Choose lantern</button></li>
+      <li id="kite" class="card"><h2>Window kite</h2><p>Build a bright kite from paper and thread.</p><button class="cta" type="button">Choose kite</button></li>
+    </ul>
+  </div>
+</main>
+<script>
+  // Device copies share content and order, but not classes or inline layout.
+  if (/Mobi|Android/i.test(navigator.userAgent)) {
+    document.body.classList.add('device-mobile-responsive');
+    const kits = document.getElementById('kits');
+    kits.className = 'stack';
+    kits.style.cssText = 'margin:0';
+    // The compact layout puts the same cards inside a different container.
+    const holder = document.createElement('div');
+    holder.className = 'phone-kits';
+    kits.before(holder);
+    holder.append(kits);
+    for (const button of kits.querySelectorAll('.cta')) button.classList.add('cta--phone');
+  }
+</script>
+</body>
+</html>
