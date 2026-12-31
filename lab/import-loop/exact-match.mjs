@@ -20,6 +20,7 @@ import { DEVICES } from './captured-popups.mjs';
 import { capturedComponents, EVIDENCE, holdPage, scrollThrough } from './captured-tabs.mjs';
 import { compareLooks, readLook, readPng, settleLook, showsAsLive } from './exact-look.mjs';
 import { routeDocument } from './lib.mjs';
+import { liveSource } from './live-source.mjs';
 import { NAVIGATION_TIMEOUT_MS } from './navigation.mjs';
 import { wordpressRunner } from './wordpress.mjs';
 
@@ -88,10 +89,10 @@ const shotName = (...parts) => parts.join('-').replace(/%[0-9a-f]{2}/gi, '').rep
 // Each captured page against its imported one. `importedRoutes` maps a source
 // route to the route that serves it. `shots` is a directory for the pictures of
 // both sides of every page and width that differs. A capture holds no state a
-// script gives the page, such as how far a row is scrolled. With `liveUrl`, what
+// script gives the page, such as how far a row is scrolled. With `live` (live-source.mjs; or its address, `liveUrl`), what
 // the import shows just as the live page does is therefore the capture's loss,
 // not a difference, and is listed in `captureLosses` instead.
-export async function exactVisual({ wpUrl, captureRoot, routes, importedRoutes = new Map(), widths = WIDTHS, liveUrl = null, concurrency = 4, shots = null }) {
+export async function exactVisual({ wpUrl, captureRoot, routes, importedRoutes = new Map(), widths = WIDTHS, liveUrl = null, live = liveUrl && liveSource(liveUrl), concurrency = 4, shots = null }) {
   const check = 'exact_visual', remaining = [], unmeasured = [], captureLosses = [];
   const { website, documents } = captureDocuments(captureRoot, routes);
   const browser = await launch();
@@ -113,11 +114,11 @@ export async function exactVisual({ wpUrl, captureRoot, routes, importedRoutes =
   // and neither does the absence of something the capture shows.
   const deniedByLive = async (entries, [reference, imported], sourceRoute, width) => {
     const denied = new Set();
-    for (const patience of liveUrl ? [5_000, 10_000] : []) {
+    for (const patience of live ? [5_000, 10_000] : []) {
       const open = entries.filter((entry) => !denied.has(entry) && !entry.kind.endsWith('_missing'));
       if (!open.length) break;
-      const live = await lookAt(new URL(sourceRoute, liveUrl).href, width, null, patience).catch(() => null);
-      if (live) for (const entry of open) if (showsAsLive(reference, imported, live, entry)) denied.add(entry);
+      const shown = await live.visit((watch) => lookAt(live.href(sourceRoute), width, watch, patience)).catch(() => null);
+      if (shown) for (const entry of open) if (showsAsLive(reference, imported, shown, entry)) denied.add(entry);
     }
     return denied;
   };
@@ -133,14 +134,17 @@ export async function exactVisual({ wpUrl, captureRoot, routes, importedRoutes =
         const denied = await deniedByLive(differences, looks, sourceRoute, width), entries = differences.filter((entry) => !denied.has(entry));
         captureLosses.push(...[...denied].map((entry) => publish(check, entry, where)));
         if (looks[0].width !== looks[1].width) remaining.push({ check, ...where, subject: 'page width', evidence: { kind: 'page_width', source: looks[0].width, imported: looks[1].width } });
-        remaining.push(...entries.map((entry) => publish(check, entry, where)));
+        // Whether the live page shows these too could not be asked.
+        const unasked = live?.refused ? entries.filter(({ kind }) => !kind.endsWith('_missing')) : [];
+        remaining.push(...entries.filter((entry) => !unasked.includes(entry)).map((entry) => publish(check, entry, where)));
+        unmeasured.push(...unasked.map((entry) => ({ ...publish(check, entry, where), reason: 'live_source_refused' })));
         unmeasured.push(...unstable.map(({ entry, reason }) => ({ ...publish(check, entry, where), reason })));
         if (looks[0].broken.length) unmeasured.push({ check, ...where, subject: 'images', reason: 'captured_images_do_not_load', evidence: { images: looks[0].broken } });
         if (entries.length) saveShots(shots, shotName(sourceRoute, width), looks);
       } catch (error) { unmeasured.push({ check, ...where, subject: 'page', reason: reasonOf(error) }); }
     });
   } finally { await browser.close(); }
-  return inOrder({ remaining, unmeasured, ...(liveUrl ? { captureLosses } : {}) }, routes.map((route) => importedRoutes.get(route) ?? route));
+  return inOrder({ remaining, unmeasured, ...(live ? { captureLosses } : {}) }, routes.map((route) => importedRoutes.get(route) ?? route));
 }
 
 const inOrder = (result, routes) => Object.fromEntries(Object.entries(result).map(([key, list]) => [key, list.sort((a, b) => routes.indexOf(a.route) - routes.indexOf(b.route) || a.width - b.width)]));
@@ -339,12 +343,15 @@ async function press(page, selector, { hover, touch, idle = false, top = null },
   return { closed, opened, standIn, expands, changes, opens: expands || changes.length > 0, top: shownAt, came: newTexts(texts[0], await page.evaluate(shownTexts)), offered: newTexts(texts[1], await page.evaluate(shownTexts, true)), picture: await largestPicture(page) };
 }
 
+// Reasons a control is not compared that hold on the live page too.
+const STRUCTURAL = new Set(['not_known_to_open_anything', 'leads_to_another_page']);
+
 // Each recorded control pressed on the source and on the import, and what each
-// then shows compared. The source is the live page when `liveUrl` is given, and
-// for what does not open there the captured page, whose recorded states still
-// open. What already differed before the press belongs to
+// then shows compared. The source is the captured page, whose recorded states
+// still open. With `live` (or `liveUrl`), what differs from it or does not open
+// there is pressed on the live page, which then decides. What already differed before the press belongs to
 // exactVisual and is left out.
-export async function openStateVisual({ wpUrl, captureRoot, routes, routeForUrl, importedRoutes = new Map(), widths = WIDTHS, liveUrl = null, concurrency = 4, shots = null }) {
+export async function openStateVisual({ wpUrl, captureRoot, routes, routeForUrl, importedRoutes = new Map(), widths = WIDTHS, liveUrl = null, live = liveUrl && liveSource(liveUrl), concurrency = 4, shots = null }) {
   const check = 'open_state_visual', remaining = [], unmeasured = [];
   const { website, documents } = captureDocuments(captureRoot, routes);
   const file = path.join(captureRoot, EVIDENCE);
@@ -361,8 +368,8 @@ export async function openStateVisual({ wpUrl, captureRoot, routes, routeForUrl,
     jobs.push({ route, components, seen: new Set() });
   }
   const sources = [
-    ...(liveUrl ? [{ name: 'live', url: (route) => new URL(route, liveUrl).href, has: () => true }] : []),
-    { name: 'capture', url: (route) => CAPTURE_ORIGIN + route, prepare: (context) => serveCapture(context, website, documents), has: (route) => documents.has(route) },
+    { name: 'capture', url: (route) => CAPTURE_ORIGIN + route, visit: (work) => work((context) => serveCapture(context, website, documents)), has: (route) => documents.has(route) },
+    ...(live ? [{ name: 'live', url: live.href, visit: live.visit, has: () => true }] : []),
   ];
   const visit = async (width, url, prepare, work) => {
     const options = contextAt(width), context = await browser.newContext(options);
@@ -377,12 +384,12 @@ export async function openStateVisual({ wpUrl, captureRoot, routes, routeForUrl,
       return await work(page, options);
     } finally { await context.close(); }
   };
-  const pressSource = (source, job, width, index, patience = 0, idle = false) => visit(width, source.url(job.route), source.prepare, async (page, options) => {
+  const pressSource = (source, job, width, index, patience = 0, idle = false) => source.visit((prepare) => visit(width, source.url(job.route), prepare, async (page, options) => {
     await page.waitForTimeout(patience);
     const control = (await page.evaluate(markSourceControls, { components: job.components }))[index], selector = `[data-loop-state="${index}"]`;
     if (!control?.shown) throw new Error('control_gone_on_second_load');
     return { control, rect: await boxOf(page, selector), ...await pressAndLook(page, selector, { hover: control.hover, touch: options.hasTouch, idle }) };
-  });
+  }));
   // The source with the control open. A page still starting up does not answer a
   // press yet, and one that changes by itself then looks opened: a change it
   // also makes when nothing is pressed opens nothing, and it is given longer.
@@ -421,22 +428,28 @@ export async function openStateVisual({ wpUrl, captureRoot, routes, routeForUrl,
     return compareLooks(source.opened, imported.opened).filter((entry) => !before.has(cause(entry)));
   };
   try {
-    await pool(jobs.flatMap((job) => widths.map((width) => ({ job, width }))), concurrency, async ({ job, width }) => {
-      const route = importedRoutes.get(job.route) ?? job.route, where = { route, width };
-      const missed = new Map(), opened = new Set();
-      for (const source of sources) {
+    // By control: why it was not compared, and what differs from the captured
+    // page. The live page is asked about those two, and about recorded controls
+    // the captured page shows at no width.
+    const cells = jobs.flatMap((job) => widths.map((width) => ({ job, width, missed: new Map(), differing: new Map(), settled: new Set() })));
+    for (const source of sources) {
+      const last = source === sources.at(-1);
+      const absent = new Map(jobs.map((job) => [job, new Set(job.components.flatMap(({ opens }, i) => (opens && !job.seen.has(i) ? [i] : [])))]));
+      await pool(cells, concurrency, async ({ job, width, missed, differing, settled }) => {
+        const route = importedRoutes.get(job.route) ?? job.route, where = { route, width };
+        const asks = (key, control) => !settled.has(key) && (source.name === 'capture' || differing.has(key) || (missed.has(key) && !STRUCTURAL.has(missed.get(key).reason)) || Boolean(control?.components.some((i) => absent.get(job).has(i))));
         try {
-          if (!source.has(job.route)) continue;
-          const controls = await visit(width, source.url(job.route), source.prepare, (page) => page.evaluate(markSourceControls, { components: job.components }));
+          if (!source.has(job.route)) return;
+          if (source.name === 'live' && !absent.get(job).size && ![...missed.keys(), ...differing.keys()].some((key) => asks(key))) return;
+          const controls = await source.visit((prepare) => visit(width, source.url(job.route), prepare, (page) => page.evaluate(markSourceControls, { components: job.components })));
           const named = {};
           for (const [index, control] of controls.entries()) {
             // The same control on either source: the nth shown one of its name.
             const name = (control.names[0] ?? '').toLowerCase(), nth = control.shown ? named[name] = (named[name] ?? 0) + 1 : 0, key = `${name} ${nth}`;
             for (const component of control.components) if (control.shown) job.seen.add(component);
-            // The capture gets what the live page could not open.
-            if (!control.shown || opened.has(key)) continue;
+            if (!control.shown || !asks(key, control)) continue;
             const subject = control.names[0] || job.components[control.components[0]]?.selector || 'control';
-            const skip = (reason) => missed.set(key, { check, ...where, subject, reason, evidence: { source: source.name, kind: job.components[control.components[0]]?.kind ?? 'dialog', selector: job.components[control.components[0]]?.selector ?? null } });
+            const skip = (reason) => differing.has(key) || missed.set(key, { check, ...where, subject, reason, evidence: { source: source.name, kind: job.components[control.components[0]]?.kind ?? 'dialog', selector: job.components[control.components[0]]?.selector ?? null } });
             if (!control.opens || control.submits) { skip('not_known_to_open_anything'); continue; }
             // Following a link opens another page, not a state of this one.
             if (control.leaves && !(control.hover && !contextAt(width).hasTouch)) { skip('leads_to_another_page'); continue; }
@@ -445,34 +458,46 @@ export async function openStateVisual({ wpUrl, captureRoot, routes, routeForUrl,
               if (original.left) { skip('leads_to_another_page'); continue; }
               if (!original.opens) { skip('opens_nothing_on_the_source'); continue; }
               if (original.standIn) { skip('the_capture_opens_a_stand_in'); continue; }
-              missed.delete(key); opened.add(key);
-              const trigger = { control: subject, state_source: source.name };
-              const fail = (kind) => remaining.push({ check, ...where, subject, evidence: { kind, ...trigger } });
+              missed.delete(key); differing.delete(key);
+              const found = [], trigger = { control: subject, state_source: source.name };
+              // The last source to open the control decides.
+              const settle = () => (found.length && !last ? differing.set(key, found) : (settled.add(key), remaining.push(...found)));
+              const fail = (kind) => found.push({ check, ...where, subject, evidence: { kind, ...trigger } });
               const imported = await pressImport(route, width, original);
-              if (!imported) { fail('control_missing'); continue; }
+              if (!imported) { fail('control_missing'); settle(); continue; }
               if (!imported.opens) {
                 if ((await pressImport(route, width, original))?.opens) unmeasured.push({ check, ...where, subject, reason: 'difference_not_repeated' });
                 else { fail('does_not_open'); saveShots(shots, shotName('open', job.route, width, subject, index), [original.opened, imported.opened].map((side) => side ?? {})); }
+                settle();
                 continue;
               }
               if (imported.kind !== 'press') {
                 const difference = equivalent(original, imported);
-                if (difference) { remaining.push({ check, ...where, subject, evidence: { ...difference, ...trigger } }); saveShots(shots, shotName('open', job.route, width, subject, index), [original.opened, imported.opened ?? {}]); }
+                if (difference) { found.push({ check, ...where, subject, evidence: { ...difference, ...trigger } }); saveShots(shots, shotName('open', job.route, width, subject, index), [original.opened, imported.opened ?? {}]); }
+                settle();
                 continue;
               }
               let entries = onlyOpen(original, imported);
-              if (!entries.length) continue;
+              if (!entries.length) { settle(); continue; }
               const again = await openSource(source, job, width, index), repeated = new Set(again.opens ? onlyOpen(again, await pressImport(route, width, again)).map(({ id }) => id) : []);
-              unmeasured.push(...entries.filter(({ id }) => !repeated.has(id)).map((entry) => ({ ...publish(check, entry, where, `${subject}: `), reason: 'difference_not_repeated' })));
+              const unrepeated = entries.filter(({ id }) => !repeated.has(id)).map((entry) => ({ ...publish(check, entry, where, `${subject}: `), reason: 'difference_not_repeated' }));
+              // The live page is asked about these as well.
+              if (unrepeated.length && !last) found.push(...unrepeated); else unmeasured.push(...unrepeated);
               entries = entries.filter(({ id }) => repeated.has(id));
-              remaining.push(...entries.map((entry) => publish(check, { ...entry, ...trigger }, where, `${subject}: `)));
+              found.push(...entries.map((entry) => publish(check, { ...entry, ...trigger }, where, `${subject}: `)));
+              settle();
               if (entries.length) saveShots(shots, shotName('open', job.route, width, subject, index), [original.opened, imported.opened]);
             } catch (error) { skip(reasonOf(error)); }
           }
         } catch (error) { unmeasured.push({ check, ...where, subject: 'page', reason: reasonOf(error), evidence: { source: source.name } }); }
-      }
+      });
+    }
+    for (const { missed, differing } of cells) {
+      // What the live page did not open keeps the comparison with the capture;
+      // where it could not be asked, that comparison is not the last word.
+      for (const entry of [...differing.values()].flat()) (entry.reason || live?.refused ? unmeasured : remaining).push(live?.refused ? { ...entry, reason: 'live_source_refused' } : entry);
       unmeasured.push(...missed.values());
-    });
+    }
     for (const { route, components, seen } of jobs) components.forEach(({ kind, status, selector }, i) => { if (!seen.has(i)) unmeasured.push({ check, route: importedRoutes.get(route) ?? route, width: null, subject: selector, reason: 'control_not_shown_on_the_source', evidence: { kind, status } }); });
   } finally { await browser.close(); }
   return inOrder({ remaining, unmeasured }, routes.map((route) => importedRoutes.get(route) ?? route));

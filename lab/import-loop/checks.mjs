@@ -36,6 +36,7 @@ import { whileServed } from './studio.mjs';
 import { editorVisual, exactVisual, openStateVisual } from './exact-match.mjs';
 import { contentStoredPerDevice } from './per-device-content.mjs';
 import { solvedResult, solvedSummary } from './solved.mjs';
+import { liveSource } from './live-source.mjs';
 import { inheritRoutes, routeOf, servedDigests as routeDigests } from './changed-routes.mjs';
 import { renderedDigests as renderRoutes } from './rendered-digests.mjs';
 import { fileDigest } from './evaluation-cache.mjs';
@@ -656,7 +657,9 @@ function readPrevious(file) {
 }
 
 // `serve`: how the site is kept served (whileServed); false leaves that to the caller.
-export async function checkImport(args, { serve = true, clientEntry, freezeReference = false } = {}) {
+// `measureSolved`: also measure what only `solved` needs, which visits the live
+// source. For evaluate.mjs alone: a gate decides on findings.
+export async function checkImport(args, { serve = true, clientEntry, freezeReference = false, measureSolved = false } = {}) {
   for (const key of ['url', 'wp-url', 'site', 'source', 'out', 'wp-cli']) if (!args[key]) throw new Error(`evaluate_argument_missing: --${key}`);
   const url = canonicalSiteUrl(args.url);
   if (!url) throw new Error('evaluate_argument_invalid: --url');
@@ -667,11 +670,11 @@ export async function checkImport(args, { serve = true, clientEntry, freezeRefer
     }
     return clientEntry;
   };
-  const measure = () => measureImport({ ...args, url }, getClient, freezeReference);
+  const measure = () => measureImport({ ...args, url }, getClient, freezeReference, measureSolved);
   return serve ? whileServed(args, measure, serve) : measure();
 }
 
-async function measureImport(args, getClient, freezeReference) {
+async function measureImport(args, getClient, freezeReference, measureSolved) {
   // Read the previous pass before measuring: a missing or unreadable --before
   // must stop evaluation now, not discard hours of measurement at the end.
   const previous = args.before ? readPrevious(args.before) : { findings: [], visual: [] };
@@ -1140,17 +1143,22 @@ async function measureImport(args, getClient, freezeReference) {
   mark = Date.now();
   // Measured for `solved` only (solved.mjs): never a finding. A failure is
   // tried once more, as the checks above are, and then listed as unmeasured.
+  // While a finding blocks, `solved` cannot pass and nothing is measured for
+  // it, unless `--measure-solved always` asks for it.
   const forSolved = { remaining: [], unmeasured: [], measured: [] }, captureLosses = [];
-  const served = { wpUrl: args['wp-url'], captureRoot, importedRoutes };
+  const blocked = args['measure-solved'] !== 'always' && [...findings.values()].some(({ severity }) => severity === 'blocker');
+  const notMeasured = !measureSolved ? 'measured by evaluate.mjs only' : blocked ? 'not measured while blockers remain' : null;
+  const served = { wpUrl: args['wp-url'], captureRoot, importedRoutes }, live = liveSource(args.url);
   const wordpress = { site: args.site, wpCli: args['wp-cli'] };
   for (const [check, measure] of [
     ['content_stored_per_device', (selected) => contentStoredPerDevice({ ...served, ...wordpress, routes: selected })],
-    ['exact_visual', (selected) => exactVisual({ ...served, routes: selected, liveUrl: args.url })],
-    ['open_state_visual', (selected) => openStateVisual({ ...served, routes: selected, routeForUrl, liveUrl: args.url })],
+    ['exact_visual', (selected) => exactVisual({ ...served, routes: selected, live })],
+    ['open_state_visual', (selected) => openStateVisual({ ...served, routes: selected, routeForUrl, live })],
     ['editor_visual', (selected) => editorVisual({ ...served, ...wordpress, routes: selected })],
   ]) {
     const selected = routes.filter((route) => scopedCell(route, route, null, { check }));
     if (!selected.length) continue;
+    if (notMeasured) { forSolved.unmeasured.push({ check, reason: notMeasured }); continue; }
     mark = Date.now();
     try {
       const { remaining, unmeasured, captureLosses: lost = [] } = await measure(selected).catch(() => measure(selected));

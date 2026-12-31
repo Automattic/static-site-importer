@@ -6,6 +6,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { PNG } from 'pngjs';
 import { showsAsLive } from '../exact-look.mjs';
+import { liveSource } from '../live-source.mjs';
 import { editorVisual, exactVisual, openStateVisual } from '../exact-match.mjs';
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'exact-match-'));
@@ -133,6 +134,8 @@ test('a live page that is not ready yet is not taken for one that opened', async
   const opened = page().replace('<p>Water', '<p>Open today.</p><p>Water');
   const components = [{ kind: 'disclosure', status: 'captured', selector: '#more', initial: 'closed', states: [], transitions: [{ trigger: { selector: '#more' } }] }];
   const options = await site(t, { '/late/': opened }, components), live = await site(t, { '/late/': late });
+  // The captured page does not answer the press, so the live page is asked.
+  fs.writeFileSync(path.join(options.captureRoot, 'website/late/index.html'), page().replace(/<script>[^]*?<\/script>/, ''));
   const { remaining, unmeasured } = await openStateVisual({ ...options, widths: [1440], liveUrl: live.wpUrl });
   assert.deepEqual(remaining, []);
   assert.deepEqual(unmeasured, []);
@@ -220,4 +223,34 @@ else if (command === 'eval') console.log(JSON.stringify({ user: 1, token: 'token
     ['editor_visual', '/shifted/', 1440, 'Prune in March.', 'position'],
     ['editor_visual', '/recolored/', 1440, 'Garden notes', 'text_style'],
   ]);
+});
+
+test('the live source is visited one page at a time, for differences only, and never again once it refuses', async (t) => {
+  const components = [{ kind: 'disclosure', status: 'captured', selector: '#more', initial: 'closed', states: [], transitions: [{ trigger: { selector: '#more' } }] }];
+  const routes = { '/same/': page(), '/a/': page({ color: '#aa2222', openIcon: false }), '/b/': page({ color: '#aa2222' }), '/c/': page({ color: '#aa2222' }) };
+  const options = await site(t, routes, components);
+  let status = 200, now = 0, most = 0, asked = [];
+  const source = http.createServer((request, response) => {
+    if (request.url === '/favicon.ico') { response.writeHead(204).end(); return; }
+    asked.push(request.url); most = Math.max(most, ++now);
+    setTimeout(() => { now--; response.writeHead(status, { 'content-type': 'text/html' }).end(page()); }, 150);
+  });
+  await new Promise((resolve) => source.listen(0, '127.0.0.1', resolve));
+  t.after(() => source.close());
+  const address = `http://127.0.0.1:${source.address().port}`;
+  const exact = await exactVisual({ ...options, widths: [1440], live: liveSource(address) });
+  assert.deepEqual([...new Set(exact.remaining.map(({ route }) => route))], ['/a/', '/b/', '/c/']);
+  assert.equal(most, 1);
+  assert.ok(!asked.includes('/same/'));
+
+  status = 429; asked = [];
+  const live = liveSource(address), refused = await exactVisual({ ...options, widths: [1440], live });
+  assert.equal(asked.length, 1);
+  assert.deepEqual(refused.remaining, []);
+  assert.deepEqual([...new Set(refused.unmeasured.map(({ reason }) => reason))], ['live_source_refused']);
+  const pressed = await openStateVisual({ ...options, widths: [1440], live });
+  assert.equal(asked.length, 1);
+  assert.deepEqual(pressed.remaining, []);
+  assert.ok(pressed.unmeasured.some(({ route, reason }) => route === '/a/' && reason === 'live_source_refused'));
+  assert.ok(!pressed.unmeasured.some(({ route }) => route === '/same/'));
 });

@@ -74,7 +74,7 @@ test('evaluation lists content stored once per device, one entry per region, and
   const { result, output } = await checkImport({
     url, 'wp-url': `http://127.0.0.1:${server.address().port}`, site: path.join(dir, 'site'), source: path.join(dir, 'source'), out: path.join(dir, 'checks'),
     'wp-cli': `${process.execPath} ${path.join(dir, 'wp.mjs')}`, 'check-scope': [{ check: 'content_stored_per_device', cells: [{ route: null }] }],
-  }, { serve: false });
+  }, { serve: false, measureSolved: true });
 
   const found = result.solved.remaining.filter(({ check }) => check === 'content_stored_per_device');
   assert.deepEqual(found.map(({ route, evidence: { copies, text, texts, images } }) => ({ route, copies, text, texts, images })), [
@@ -86,4 +86,35 @@ test('evaluation lists content stored once per device, one entry per region, and
   assert.deepEqual(result.findings.filter(({ check }) => check === 'content_stored_per_device'), []);
   assert.deepEqual(output.solved, { pass: false, remaining: result.solved.remaining.length, unmeasured: result.solved.unmeasured.length });
   assert.deepEqual(result.solved.unmeasured.filter(({ check }) => SOLVED_CHECKS.includes(check)).map(({ check }) => check), SOLVED_CHECKS.slice(0, 3));
+});
+
+test('a gate, and an evaluation with a blocker, never ask the live source for solved', async (t) => {
+  try { await (await (await import('playwright')).chromium.launch()).close(); } catch (error) { t.skip(`chromium unavailable: ${error.message.split('\n')[0]}`); return; }
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'solved-live-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const serve = async (body) => {
+    const asked = [], server = http.createServer((request, response) => { asked.push(request.url); response.writeHead(200, { 'content-type': 'text/html' }).end(body); });
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+    t.after(() => server.close());
+    return { asked, url: `http://127.0.0.1:${server.address().port}/` };
+  };
+  const html = (text) => `<!doctype html><html><body><h1>${text}</h1></body></html>`;
+  const live = await serve(html('Garden')), site = await serve(html('Imported garden')), source_path = 'website/index.html';
+  const write = (file, value) => { fs.mkdirSync(path.dirname(path.join(dir, file)), { recursive: true }); fs.writeFileSync(path.join(dir, file), value); };
+  write(`source/127.0.0.1/${source_path}`, html('Garden'));
+  write('source/127.0.0.1/capture-receipt.json', JSON.stringify({ producer: { name: 'data-liberation', version: '0.62.28' }, source: { url: live.url }, reports: [], routes: [{ path: source_path, url: live.url }] }));
+  write('site/wp-content/static-site-importer/run/materialization-receipt.json', JSON.stringify({ skipped_targets: [{ source_path, wordpress_route: '/' }] }));
+  write('wp.mjs', 'console.log("{}")');
+  const evaluate = async (diagnostics, options, extra = {}) => {
+    write('site/wp-content/static-site-importer/run/import-report.json', JSON.stringify({ materialization_receipt: {}, diagnostics }));
+    live.asked.length = 0;
+    const { result } = await checkImport({ url: live.url, 'wp-url': site.url, site: path.join(dir, 'site'), source: path.join(dir, 'source'), out: path.join(dir, 'checks'), 'wp-cli': `${process.execPath} ${path.join(dir, 'wp.mjs')}`,
+      'check-scope': ['exact_visual', 'import_report'].map((check) => ({ check, cells: [{ route: null }] })), ...extra }, { serve: false, ...options });
+    return { asked: live.asked.length, reason: result.solved.unmeasured.find(({ check }) => check === 'exact_visual')?.reason };
+  };
+  const blocker = [{ type: 'raw_html_companion_block', source_path, selector: 'main', context: { block_name: 'example/raw' } }];
+  assert.deepEqual(await evaluate([], {}), { asked: 0, reason: 'measured by evaluate.mjs only' });
+  assert.deepEqual(await evaluate(blocker, { measureSolved: true }), { asked: 0, reason: 'not measured while blockers remain' });
+  assert.ok((await evaluate([], { measureSolved: true })).asked > 0);
+  assert.ok((await evaluate(blocker, { measureSolved: true }, { 'measure-solved': 'always' })).asked > 0);
 });

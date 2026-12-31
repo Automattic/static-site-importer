@@ -120,6 +120,10 @@ Performance is measured the same way, by `lab/import-loop/performance.mjs`, with
 
 An entry is `{ check, route, width, subject, evidence }`. `route` and `width` are null when the entry is not about one page or width.
 
+Only `evaluate.mjs` takes the measurements that count for `solved` alone, and only when no finding is a blocker, because `solved` cannot pass before that. `--measure-solved always` takes them anyway. Acceptance and tools gates never do. A measurement that was not taken is listed in `unmeasured` with the reason.
+
+The live source is asked only about what differs from the capture, one page at a time (`lab/import-loop/live-source.mjs`). After a 429 from any host, or a 503 from the source itself, it is left alone for the rest of the evaluation, and what it could not settle is unmeasured (`live_source_refused`). What the capture and the import both lost is therefore not found.
+
 Some measurements count for `solved` only. They never appear in `findings`, so they change neither the verdict nor a comparison between imports. `SOLVED_CHECKS` in `lab/import-loop/solved.mjs` names them. `exact_visual`, `open_state_visual` and `editor_visual` come from [`exact-match.mjs`](#exact-match-exact-matchmjs).
 
 `content_stored_per_device` (`lab/import-loop/per-device-content.mjs`) finds text and images a page stores more than once where each device shows only one of the copies. Someone who edits the copy they see leaves the others as they were. It reads the post, its template and the template's parts, and opens the page as a phone (390 px), a tablet (768 px) and a desktop (1440 px). Each duplicated region is one entry, with every copy's block path, the widths that show it and a sample of its text. Repetition shown together at one width is not reported. A copy that shows at no width, such as one in a closed menu, is not reported either.
@@ -2142,7 +2146,7 @@ measures how far it still is from a 1:1 clone, for `solved`. It changes neither
   With `liveUrl`, a difference is checked on the live page before it counts.
 - `openStateVisual({ …, routeForUrl, liveUrl })` (`open_state_visual`): each
   recorded control pressed on both sides, and the opened looks compared. With
-  `liveUrl` the source is the live page first, then the capture. It never
+  `liveUrl` the live page decides what differs from the capture. It never
   presses a submit button, or a control not known to open something.
   A look waits until the page stops fetching, since a popup can arrive in parts.
   A native `<select>` stands for a sort menu, and a photo that can be pressed for
