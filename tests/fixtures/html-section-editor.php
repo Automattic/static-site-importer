@@ -36,6 +36,20 @@ $markup = <<<'HTML'
 <!-- wp:paragraph -->
 <p>Another block</p>
 <!-- /wp:paragraph -->
+
+<!-- wp:html -->
+<div class="outer-html">
+<!-- wp:html -->
+<section class="nested-html">
+<h2>Nested title</h2>
+<a href="/nested">Nested link</a>
+<button type="button">Two words</button>
+<span aria-hidden="true">01 / 03</span>
+<img src="/old.svg" alt="Nested image" width="40" height="24">
+</section>
+<!-- /wp:html -->
+</div>
+<!-- /wp:html -->
 HTML;
 $payload = array(
 	'schema'           => Static_Site_Importer_Companion_Plugin::PAYLOAD_SCHEMA,

@@ -10,7 +10,7 @@
 	const htmlNS = 'http://www.w3.org/1999/xhtml';
 	const voidTag = /^(area|base|br|col|embed|hr|img|input|link|meta|param|source|track|wbr)$/;
 	const rawText = /^(script|style|textarea|title|iframe|xmp|noembed|noframes|noscript|plaintext)$/;
-	const closed = /^(template|select|object|video|audio|canvas|button|datalist)$/;
+	const closed = /^(template|select|object|video|audio|canvas|datalist)$/;
 	const escape = (value) => value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 	const quote = (value) => escape(value).replace(/"/g, '&quot;').replace(/'/g, '&#39;');
 	const unavailable = () => __('This HTML cannot be edited here. Use Edit code.', 'static-site-importer');
@@ -105,7 +105,7 @@
 			const attrs = [...parsed.attributes].filter(({ name }) => !name.startsWith('on'));
 			return node.attributes.length === attrs.length && attrs.every(({ name, value }) => node.getAttribute(name) === value);
 		};
-		const visible = (node) => node.getClientRects().length && !node.closest('[hidden],[aria-hidden="true"],[inert]') &&
+		const visible = (node) => node.getClientRects().length && !node.closest('[hidden],[inert]') &&
 			node.ownerDocument.defaultView.getComputedStyle(node).visibility === 'visible';
 		const matches = (node, entry) => {
 			if (!entry.tag) {return entry.comment ? node.nodeType === 8 && node.data === entry.raw.slice(4, -3).replace(/\r\n?/g, '\n') : node.nodeType === 3 && node.data === decode(entry.raw);}
@@ -264,9 +264,15 @@
 			event.stopPropagation();
 			replace(selection.rangeCount && selection.getRangeAt(0), event.clipboardData.getData('text/plain').replace(/\r\n?|\n/g, ' '));
 		});
+		const button = node.closest('button');
 		for (const type of ['keydown', 'keyup', 'keypress', 'input', 'cut', 'drop']) {on(type, (event) => {
 			event.stopPropagation();
 			if (type === 'drop' || type === 'cut') {event.preventDefault();}
+			// Buttons can consume Space before beforeinput (or activate on keyup).
+			if (button && event.key === ' ' && !event.isComposing) {
+				event.preventDefault();
+				if (type === 'keydown') {replace(selection.rangeCount && selection.getRangeAt(0), ' ');}
+			}
 			if (type === 'keydown' && !event.isComposing && ['Enter', 'Escape'].includes(event.key)) {
 				event.preventDefault();
 				close(event.key === 'Enter');
@@ -365,7 +371,7 @@
 				event.stopPropagation();
 				return;
 			}
-			if (node.closest(slot)) {return;}
+			if (content.contains(node.closest(slot))) {return;}
 			const targets = mapCanvas(content, parts);
 			const doc = content.ownerDocument;
 			const position = doc.caretPositionFromPoint?.(event.clientX, event.clientY);
@@ -385,10 +391,18 @@
 			const content = getCanvas(clientId);
 			if (!Array.isArray(parts) || !content) {return;}
 			const click = (event) => current.current(event, content);
+			const mouseDown = (event) => {
+				// Focus on a raw control can move a nested block before mouseup.
+				if (event.button === 0 && content.closest(slot) && !content.contains(event.target.closest(slot)) && event.target.closest('a[href],button') && !active.current?.node.contains(event.target)) {
+					event.preventDefault();
+				}
+			};
+			content.addEventListener('mousedown', mouseDown, true);
 			content.addEventListener('click', click, true);
 			content.setAttribute('data-ssi-html-section-edit', '');
 			return () => {
 				active.current?.close(false);
+				content.removeEventListener('mousedown', mouseDown, true);
 				content.removeEventListener('click', click, true);
 				content.removeAttribute('data-ssi-html-section-edit');
 			};

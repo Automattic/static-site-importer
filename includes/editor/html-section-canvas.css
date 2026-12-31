@@ -8,7 +8,14 @@
 }
 
 /* The generated theme disables preview links. Restore hit testing only
- * where the section editor intercepts clicks; leave portalled blocks alone. */
+ * where the section editor intercepts clicks; leave portalled blocks alone.
+ * Keep top-level hit testing in browsers without @scope. */
 :root .editor-styles-wrapper [data-ssi-html-section-edit] :is(a[href], img):not(wp-inner-block-slot *) {
 	pointer-events: auto !important;
+}
+
+@scope ([data-ssi-html-section-edit]) to (wp-inner-block-slot) {
+	:scope[data-ssi-html-section-edit] :is(a[href], img) {
+		pointer-events: auto !important;
+	}
 }

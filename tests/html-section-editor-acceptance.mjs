@@ -71,6 +71,36 @@ try {
 		if (text) await page.keyboard.type(text);
 		else await page.keyboard.press('Backspace');
 	};
+	const nested = frame.locator('.outer-html wp-inner-block-slot .nested-html');
+	for (const [selector, text] of [['button', 'Two words'], ['h2', 'Nested title'], ['a', 'Nested link'], ['[aria-hidden="true"]', '01 / 03']]) {
+		const target = nested.locator(selector);
+		if (selector === 'button') await target.evaluate((node) => {
+			const win = node.ownerDocument.defaultView;
+			win.ssiButtonActivations = 0;
+			node.addEventListener('click', () => win.ssiButtonActivations++);
+		});
+		await target.click();
+		if (selector === 'a') await popover.getByRole('button', { name: 'Edit text' }).click();
+		assert.ok(await target.evaluate((node) => node.isContentEditable), `${selector} is editable inside the nested HTML block`);
+		await target.evaluate((node) => node.ownerDocument.getSelection().collapse(node.firstChild, node.firstChild.length));
+		await page.keyboard.type('Q');
+		await page.keyboard.press('Space');
+		await page.keyboard.type('Z');
+		assert.equal(await target.textContent(), `${text}Q Z`);
+		assert.equal(await edited(), markup);
+		await page.keyboard.press('Enter');
+		assert.equal(await edited(), markup.replace(`>${text}<`, `>${text}Q Z<`));
+		if (selector === 'button') assert.equal(await target.evaluate((node) => node.ownerDocument.defaultView.ssiButtonActivations), 0);
+		await page.evaluate(() => wp.data.dispatch('core/editor').undo());
+		assert.equal(await edited(), markup);
+	}
+	await nested.locator('img').click();
+	await popover.getByLabel('Alternative text').fill('Updated nested image');
+	await popover.getByLabel('Alternative text').press('Enter');
+	assert.equal(await edited(), markup.replace('alt="Nested image"', 'alt="Updated nested image"'));
+	await page.evaluate(() => wp.data.dispatch('core/editor').undo());
+	assert.equal(await edited(), markup);
+
 	const clickPoint = await loose.evaluate((node) => {
 		const range = node.ownerDocument.createRange();
 		range.setStart(node.firstChild, 4);
@@ -182,7 +212,7 @@ try {
 	assert.equal(await edited(), expected);
 	await save();
 	assert.equal(await read(), expected);
-	console.log('HTML section packaging, in-place and keyboard editing, cancellation, rollback, byte preservation, undo/redo and three-width parity passed.');
+	console.log('HTML section packaging, nested sections, in-place and keyboard editing, cancellation, rollback, byte preservation, undo/redo and three-width parity passed.');
 } finally {
 	await browser.close();
 }
