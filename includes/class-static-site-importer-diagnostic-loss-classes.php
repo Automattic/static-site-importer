@@ -247,6 +247,13 @@ class Static_Site_Importer_Diagnostic_Loss_Classes {
 			'unit'         => 'file',
 			'owning_layer' => self::OWNING_LAYER_STATIC_SITE_IMPORTER,
 		),
+		// Optional capture evidence was skipped before the bundle was read.
+		'static_site_importer_capture_report_skipped'     => array(
+			'loss_class'   => self::OMITTED_UNIT,
+			'unit'         => 'report',
+			'owning_layer' => self::OWNING_LAYER_STATIC_SITE_IMPORTER,
+			'affects_page' => false,
+		),
 		// A non-entry URL route that could not be collected.
 		'static_site_importer_url_route_omitted'          => array(
 			'loss_class'   => self::OMITTED_UNIT,
