@@ -76,6 +76,10 @@ $GLOBALS['ssi_listing_products'] = array(
 	'alpha-item' => array( 22, 7 ),
 );
 function get_post_meta( int $id, string $key, bool $single ): string {
+	$filtered = apply_filters( 'get_post_metadata', null, $id, $key, $single, 'post' );
+	if ( null !== $filtered ) {
+		return (string) $filtered[0];
+	}
 	if ( isset( $GLOBALS['ssi_document_posts'][ $id ] ) ) {
 		return $GLOBALS['ssi_document_posts'][ $id ][ $key ] ?? '';
 	}

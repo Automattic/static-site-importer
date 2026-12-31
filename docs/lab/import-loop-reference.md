@@ -1981,6 +1981,15 @@ and copy diverge (the region's tag, or `text_position` / `page_height`).
 Evidence keeps every failure (`count`, `failures`), the `first_divergence`
 (`y`, `subject`, `failure`) and each class's failures under `regions`.
 
+A frame from another site (a map, a player, a form) that the source shows at a
+width and the import does not is `embed_missing`, and one at another size is
+`embed_size`. Compare checks presence and box size, never the frame's pixels: a
+provider may not draw while the frozen picture is taken, so a blank box can
+match a blank picture. Frames the source hides, or that wait for a consent
+choice, are not expected. When the live page shows the frame and the capture
+already lacks it, the finding is `capture_visual_parity`, owned by
+`data-liberation-agent`.
+
 For measured first-divergence findings and check-only subjects with a failure
 list (such as `editor_block_controls`), the signature alone does not identify
 an issue. Triage matches loop-filed issues for the same site and signature
