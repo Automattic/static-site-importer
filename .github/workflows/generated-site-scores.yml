@@ -54,7 +54,7 @@ jobs:
           groups=$(jq -cn --argjson all "$all" --arg only "$SITES" '
             ($only | split(",") | map(select(length > 0))) as $only
             | [$all[] | select(($only | length) == 0 or (. as $site | $only | index($site)))]
-            | [_nwise(2)] | map(join(","))')
+            | [range(0; length; 2) as $i | .[$i:$i + 2] | join(",")]')
           [ "$groups" != "[]" ] || { echo "::error::No site matches: $SITES"; exit 1; }
           {
             echo "importer=$(sha Automattic/static-site-importer "$IMPORTER_REF")"
