@@ -170,6 +170,7 @@
     { "path": "tests/form-source-geometry.test.mjs", "environment": "operator-only", "reason": "Chromium source, front-end and editor form geometry regression; executed by the Editor Presentation Browser CI job." },
     { "path": "tests/form-field-text-content-lock.test.mjs", "environment": "node" },
     { "path": "tests/form-radio-option-grid.test.mjs", "environment": "operator-only", "reason": "Chromium source, front-end and editor option-group grid regression; executed by the Editor Presentation Browser CI job." },
+    { "path": "tests/form-label-line.test.mjs", "environment": "operator-only", "reason": "Chromium front-end and editor label height regression; executed by the Editor Presentation Browser CI job." },
     { "path": "tests/form-responsive-border.test.mjs", "environment": "operator-only", "reason": "Chromium source, front-end and editor responsive border regression; executed by the Editor Presentation Browser CI job." },
     { "path": "tests/form-placeholder-colors.test.mjs", "environment": "operator-only", "reason": "Chromium placeholder colour regression; executed by the Editor Presentation Browser CI job." },
     { "path": "tests/form-phone-country-icon.test.mjs", "environment": "operator-only", "reason": "Chromium phone country icon regression; executed by the Editor Presentation Browser CI job." },

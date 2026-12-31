@@ -584,12 +584,16 @@ final class Static_Site_Importer_Jetpack_Form_Descriptor {
 		$label_box   = array(
 			'split'      => array(
 				'prefixes'   => array( 'margin', 'padding' ),
-				'properties' => array( 'width', 'max_width', 'min_width', 'box_sizing' ),
+				'properties' => array( 'display', 'width', 'max_width', 'min_width', 'box_sizing' ),
 				'resets'     => array( 'display' => 'block' ),
 			),
 			'retarget'   => array( '', ' > label' ),
+			// The front-end `<label>` holds its text, its required marker and the
+			// source's `::before` and `::after` on one line. In the editor those
+			// stand beside the text element, so a block there would push each one
+			// onto a line of its own and make the field taller.
 			'add_resets' => array(
-				'display' => 'block',
+				'display' => 'inline',
 				'margin'  => '0',
 				'padding' => '0',
 			),

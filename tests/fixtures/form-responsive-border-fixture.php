@@ -10,6 +10,8 @@
  * field keeps an unconditional border; one field scopes its border to the
  * media query without any unconditional rule of its own.
  *
+ * An optional argument names another source form in this directory.
+ *
  * @package StaticSiteImporter
  */
 
@@ -26,7 +28,7 @@ namespace {
 	}
 	require_once $transformer;
 
-	$source = (string) file_get_contents( __DIR__ . '/form-responsive-border.html' );
+	$source = (string) file_get_contents( __DIR__ . '/' . basename( $argv[1] ?? 'form-responsive-border.html' ) );
 	$compiled = ( new Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler() )->compile( array( 'entrypoint' => 'contact.html', 'files' => array( 'contact.html' => $source ) ) )->toArray();
 	$fallback = $compiled['fallbacks'][0] ?? array();
 	$valid    = Static_Site_Importer_Form_Manifest_Validator::validate_forms_manifest( array( 'forms' => array( $fallback ) ) );
