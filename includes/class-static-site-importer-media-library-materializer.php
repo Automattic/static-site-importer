@@ -1810,6 +1810,7 @@ final class Static_Site_Importer_Media_Library_Materializer {
 					'file'   => $file,
 					'width'  => $size[0],
 					'url'    => $target_path,
+					'source' => $target_path,
 					'height' => $size[1],
 					'mime'   => $size['mime'],
 					'hash'   => hash( 'sha256', $bytes ),
@@ -1829,7 +1830,7 @@ final class Static_Site_Importer_Media_Library_Materializer {
 	 * Copy verified files beside their attachment and list them as its sizes.
 	 *
 	 * @param array<string,mixed> $metadata Attachment metadata.
-	 * @param array<int|string,array{file:string,url:string,width?:int,height:int,mime:string,hash:string|false}> $files Files by width, or by `<width>x<height>` for another shape.
+	 * @param array<int|string,array{file:string,url:string,source?:string,width?:int,height:int,mime:string,hash:string|false}> $files Files by width, or by `<width>x<height>` for another shape.
 	 * @return array<string,string> Uploaded URLs by the files' `url`.
 	 */
 	private static function store_renditions( int $attachment_id, array $metadata, array $files ): array {
@@ -1853,6 +1854,11 @@ final class Static_Site_Importer_Media_Library_Materializer {
 			if ( is_array( $existing ) && is_readable( $directory . '/' . $existing['file'] ) && hash_file( 'sha256', $directory . '/' . $existing['file'] ) === $source['hash'] ) {
 				$urls[ $source['url'] ]      = $base_url . $existing['file'];
 				$uploaded[ $source['hash'] ] = $existing['file'];
+				// An attachment of an earlier import does not name its source files.
+				if ( isset( $source['source'] ) && ( $existing['ssi-source'] ?? '' ) !== $source['source'] ) {
+					$metadata['sizes'][ $key ]['ssi-source'] = $source['source'];
+					wp_update_attachment_metadata( $attachment_id, $metadata );
+				}
 				continue;
 			}
 			// Core includes the full-size width natively; other descriptors need aliases.
@@ -1875,7 +1881,11 @@ final class Static_Site_Importer_Media_Library_Materializer {
 				'mime-type' => $source['mime'],
 				'filesize'  => filesize( $source['file'] ),
 			);
-			$urls[ $source['url'] ]    = $base_url . $name;
+			// A card tells by this path which file the source shows on a device.
+			if ( isset( $source['source'] ) ) {
+				$metadata['sizes'][ $key ]['ssi-source'] = $source['source'];
+			}
+			$urls[ $source['url'] ] = $base_url . $name;
 			// Persist immediately so rollback via core owns every copied file.
 			wp_update_attachment_metadata( $attachment_id, $metadata );
 		}

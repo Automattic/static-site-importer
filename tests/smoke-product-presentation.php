@@ -251,6 +251,9 @@ function wp_get_attachment_metadata( $id ) {
 function wp_get_attachment_url( $id ) {
 	return 'https://shop.test/u/p.jpg';
 }
+if ( ! function_exists( 'esc_attr' ) ) {
+	require_once __DIR__ . '/fixtures/core-html-api-attribute-stubs.php';
+}
 // A card that fills a square frame gets the source's own square files of the
 // photo beside WordPress's. A product without them, and a frame the owner gave
 // another shape, keep what WooCommerce prints.
@@ -283,6 +286,21 @@ function wp_get_attachment_url( $id ) {
 	) as $case => list( $expected, $actual ) ) {
 		if ( $expected !== $actual ) {
 			throw new RuntimeException( "Card photo files, $case: $actual" );
+		}
+	}
+	// The file a phone's cards show is no choice of the browser's, whatever its
+	// density. The picture around the image leaves the image itself as it was.
+	$devices = static fn( int $id, array $attrs = array() ): string => Static_Site_Importer_Product_Grid_Runtime::card_photo_files(
+		str_replace( '<img ', '<img alt="1 > 0" ', $html( $id ) ),
+		array( 'attrs' => $attrs + json_decode( '{"scale":"cover","metadata":{"staticSiteImporterFieldPresentation":{"photoShape":"275/275","photoDevices":[{"media":"(max-width:320px)","size":"300x300"},{"media":"(max-width:600px)","size":"999x999"}]}}}', true ) )
+	);
+	$printed = $devices( 7 );
+	if ( 1 !== preg_match( '~<a href="/p"><picture style="display:contents"><source media="\(max-width:320px\)" srcset="https://shop\.test/u/card-300\.jpg"><img alt="1 > 0" [^>]*srcset="[^"]*card\.jpg 275w[^>]*></picture></a>~', $printed ) || 1 !== substr_count( $printed, '<source' ) ) {
+		throw new RuntimeException( 'Card photo by device: ' . $printed );
+	}
+	foreach ( array( $devices( 8 ), $devices( 7, array( 'aspectRatio' => '3/4' ) ) ) as $printed ) {
+		if ( str_contains( $printed, '<picture' ) || str_contains( $printed, 'card' ) ) {
+			throw new RuntimeException( 'A photo without device files, or in another frame, changed: ' . $printed );
 		}
 	}
 } )();
