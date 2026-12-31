@@ -9,9 +9,9 @@ To improve the importer from a real site instead, use the [import loop](import-l
 | Part | Role in the matrix |
 |---|---|
 | Blocks Engine | Owns the corpus (`fixtures/websites`, `fixtures/solved`) and each fixture's `fixture.json`. |
-| Static Site Importer | Owns the matrix: fixture discovery, the WP Codebox recipe, the checks, how findings are grouped, and what counts as solved. The code is in `lab/fixture-matrix/`, `lab/bench/`, `lab/rigs/` and `lab/solved-site/`. |
+| Static Site Importer | Owns the matrix: fixture discovery, the WP Codebox recipe, the checks, how findings are grouped, and what counts as solved. The wrapper passes only when every selected fixture ran and passed. The code is in `lab/fixture-matrix/`, `lab/bench/`, `lab/rigs/` and `lab/solved-site/`. |
 | WP Codebox | Creates the disposable WordPress sites and runs the editor, browser and screenshot commands. |
-| Homeboy | Installs the rig, runs the workload locally or on a Lab runner, and stores the run and its artifacts. It fails a run when the rig's `result_gates` say so, but it never decides import quality. |
+| Homeboy | Installs the rig, runs the workload locally or on a Lab runner, and stores the run and its artifacts. It never decides import quality, and it can report a pass for a run with failed fixtures; use the wrapper's result. |
 
 See [Stack](../architecture/stack.md#where-homeboy-fits) for Homeboy's role in the rest of the project.
 
@@ -61,7 +61,7 @@ pass a host-appropriate `--wp-codebox-bin`.
 Output is a JSON operator summary with the run ID, fixture count, pass/fail
 counts, finding count, top buckets/kinds when present in Homeboy output, a
 `run_refs` block with ready-to-run `homeboy runs show <id>` / `homeboy runs
-artifacts <id>` commands, artifact URLs, and the structured Homeboy bench output
+artifacts <id>` commands, artifact URLs, and the structured Homeboy workload result
 file. Pass `--dry-run` to inspect the composed commands without running
 Lab/WP Codebox. Arguments after `--` are forwarded to the lower-level bench,
 for example:
@@ -78,14 +78,13 @@ node lab/fixture-matrix/run-fixture-matrix.mjs \
 
 ### Local placement
 
-`homeboy workload run` receives typed placement explicitly. To run the matrix on this
+`homeboy workload run --kind bench` receives typed placement explicitly. To run the matrix on this
 machine against local checkouts, a local fixture root, and a local WP Codebox,
 pass `--local` to `lab/fixture-matrix/run-fixture-matrix.mjs`. The wrapper passes
-`--placement local` to the bench command. Local setup commands remain local
-because the rig is always installed on the machine that runs the wrapper.
-Lab execution translates component/checkout paths into the remote workspace but forwards
-`--shared-state`/`--artifact-root` verbatim, so local-only paths fail on the
-runner (`Permission denied`).
+`--placement local` to the workload command. Rig installation remains local.
+Lab execution translates checkout paths into the remote workspace. The wrapper
+passes `--shared-state` as the `shared_state` workload setting and `--artifact-root`
+as the Homeboy persisted artifact root; explicit paths must be usable on the runner.
 
 ```
 node lab/fixture-matrix/run-fixture-matrix.mjs \
@@ -97,7 +96,7 @@ node lab/fixture-matrix/run-fixture-matrix.mjs \
 ```
 
 `--runner local` is accepted as an alias for `--local`. The wrapper maps it to
-the same `--placement local` bench plan and does not pass `--runner local`
+the same `--placement local` workload plan and does not pass `--runner local`
 through to Homeboy.
 
 ### Lab offload
@@ -118,6 +117,33 @@ without a named runner.
 Use `--allow-local-fallback` when a Lab preference may fall back to the local
 machine. The wrapper passes
 `--placement lab-or-local`; it cannot be combined with `--runner`.
+
+### Scores for a folder of sites
+
+`lab/fixture-matrix/score-sites.mjs` imports each site in a folder once, compares it
+at every width, and keeps one row per site and width in `<out>/<importer>+<engine>.jsonl`:
+the share of pixels that differ from the source, the invalid blocks and the native block
+rate, and whether the editor shows the page as published. It imports without the source's scripts, as an import by a user does, and both
+pages see the same fixed date. A run that stops continues with the missing rows.
+
+The [Generated Site Scores](../../.github/workflows/generated-site-scores.yml) workflow
+runs it on GitHub Actions for Blocks Engine's `fixtures/generated-sites`, every night at
+22:00 UTC and on demand for any importer and engine ref, including `refs/pull/<n>/head`:
+
+```bash
+gh workflow run generated-site-scores.yml -f engine-ref=refs/pull/123/head -f sites=claude-50
+gh run download <run-id> -n generated-site-scores
+node lab/fixture-matrix/score-sites.mjs --compare <old.jsonl> <new.jsonl>
+```
+
+Compare only runs of this workflow with each other: another machine draws text a little
+differently. The page is compared at rest, so a menu, slideshow or button that does
+nothing does not show in the score. The scores never block a pull request.
+
+Run it by hand with `--sites`, `--importer`, `--engine`, `--wp-codebox-bin` and `--out`;
+`--only` takes a list of sites. It needs WP Codebox 0.65.1 or newer; older versions
+cannot add a plugin to a running site, so designs with a form do not run. Before
+0.65.3 the editor pictures miss every web font, so the editor column is wrong.
 
 ### Default / auto routing
 
@@ -143,10 +169,9 @@ Notes:
   #1597 the recipe is rejected at schema validation
   (`steps[N].command must be equal to one of the allowed values`). Point
   `--wp-codebox-bin` at a current-`main` build to unblock it.
-- The rig `check` pipeline asserts the SSI checkout exists
-  (`<ssi>/static-site-importer.php`). If the checkout/worktree was removed (e.g.
-  by workspace hygiene), the bench fails with `rig.pipeline_failed` on the
-  `check` step — recreate the checkout before running.
+- The workload needs the SSI checkout and its hydrated dependencies. If the
+  checkout/worktree was removed, recreate it and install its dependencies before
+  running the matrix.
 - Fixture roots must contain real fixture subdirectories with `index.html`.
     Symlinked fixture directories are excluded. Execution and promotion lanes fail
     closed when selection is empty or coverage reports malformed/duplicate/omitted
@@ -584,129 +609,7 @@ the evidence to the requested viewport and missed below-the-fold regressions. Us
 WP Codebox supports `animatedMedia` through `matrix-json`; SSI forwards the
 optional animated-media policy to every front and secondary surface comparison.
 
-## Running the Matrix
-
-## Runtime Media Presentation Evidence
-
-`SSI_FIXTURE_MATRIX_RUNTIME_PRESENTATION_EVIDENCE=1` (or
-`--runtime-presentation-evidence true`) adds opt-in `wordpress.browser-probe`
-steps and one deterministic merge step before `static-site-importer validate-artifact`. The probe waits for explicit
-`networkidle` readiness and requests only the Blocks Engine v1 media observation
-shape: Chromium/version, viewport/DPR, source path and stable selector, normalized
-asset hash, intrinsic/rendered dimensions, transform matrix/origin, and nearest
-clipping bounds. Default static intake does not add this step or alter artifacts.
-
-Replay for one fixture:
-
-```sh
-SSI_FIXTURE_MATRIX_RUNTIME_PRESENTATION_EVIDENCE=1 \
-node lab/bench/static-site-fixture-matrix.bench.mjs --run \
-  --fixture-ids <id> --fixture-root <fixtures> \
-  --static-site-importer-path /Users/chubes/Developer/static-site-importer@feat-796-runtime-media-evidence
-```
-
-For fixture `<id>`, every selected surface is probed before the single merge:
-the front page uses
-`output-artifact=<id>/runtime-presentation-evidence.json`, and each secondary
-surface uses `output-artifact=<id>/runtime-presentation-evidence--<surface-id>.json`.
-Playground recipes declare the matching fixture- and surface-scoped
-`output-runtime-path=/wordpress/.../<id>/runtime-presentation-evidence[--<surface-id>].json`.
-Each observation records that surface's HTML entry path, such as `team.html`,
-as `element.source_path`.
-
-The merge confines every evidence path to the fixture directory under the
-declared runtime artifact root and accepts only typed Blocks Engine envelopes.
-It requires identical browser, viewport, and lifecycle provenance across every
-envelope; rejects duplicate `(source_path, selector)` observations; and fails
-explicitly if the aggregate exceeds Blocks Engine's 100-observation limit. It
-then atomically writes a sibling
-`<id>/artifact-with-runtime-presentation-evidence.json` containing the
-`runtime_presentation_evidence` field. Only then does `validate-artifact`
-compile that derived artifact. A missing output, malformed envelope,
-provenance mismatch, duplicate observation, aggregate limit, unavailable root,
-or boundary violation emits a structured
-`runtime_presentation_evidence_unavailable` diagnostic and fails before
-compilation rather than compiling without the requested input.
-
-The wrapper has three execution modes. Use `--dry-run` with any mode to inspect
-the composed Homeboy commands before running the matrix.
-
-### Local Placement
-
-`homeboy workload run --kind bench` receives typed placement explicitly. To run the matrix on this
-machine against local checkouts, a local fixture root, and a local WP Codebox,
-pass `--local` to `lab/fixture-matrix/run-fixture-matrix.mjs`. The wrapper passes
-`--placement local` to the workload command. Rig installation remains local.
-Lab execution translates checkout paths into the remote workspace. The wrapper
-passes `--shared-state` as the `shared_state` workload setting and `--artifact-root`
-as the Homeboy persisted artifact root; explicit paths must be usable on the runner.
-
-```
-node lab/fixture-matrix/run-fixture-matrix.mjs \
-  --local \
-  --static-site-importer <ssi-checkout> \
-  --blocks-engine <blocks-engine-checkout> \
-  --fixture-root <dir-of-fixture-subdirs> \
-  --wp-codebox-bin <wp-codebox>/packages/cli/dist/index.js
-```
-
-`--runner local` is accepted as an alias for `--local`. The wrapper maps it to
-the same `--placement local` workload plan and does not pass `--runner local`
-through to Homeboy.
-
-### Lab Offload
-
-To offload to the connected Lab runner, select the runner and omit `--local`:
-
-```
-node lab/fixture-matrix/run-fixture-matrix.mjs \
-  --runner homeboy-lab \
-  --static-site-importer <ssi-checkout> \
-  --blocks-engine <blocks-engine-checkout>
-```
-
-This passes `--runner homeboy-lab` to Homeboy, which implies Lab placement. Use `--lab-only`
-without `--local` when any Lab runner is acceptable; it passes `--placement lab`
-without a named runner.
-
-Use `--allow-local-fallback` when a Lab preference may fall back to the local
-machine. The wrapper passes `--placement lab-or-local`; do not combine it
-with `--runner`.
-
-### Default / Auto Routing
-
-With no `--local`, `--runner`, `--lab-only`, or `--allow-local-fallback`, the wrapper passes
-`--placement auto` to `homeboy workload run --kind bench`. Homeboy selects the execution location
-from its command contract, controller pressure, and ready Lab capacity. If you
-need deterministic local execution, pass `--local`; if you need deterministic
-Lab execution, pass `--runner <id>` or `--lab-only`.
-
-Mutual-exclusion rules:
-
-- `--local` cannot be combined with `--runner <remote>`.
-- `--local` cannot be combined with `--lab-only`.
-- `--allow-local-fallback` selects `lab-or-local` placement and cannot be
-  combined with `--local` or `--lab-only`.
-- Pick exactly one explicit target for deterministic runs: local (`--local`) or
-  Lab (`--runner homeboy-lab` / `--lab-only`).
-
-Notes:
-- The `editor-validate-blocks` step (#1597) requires a wp-codebox build that
-  includes #1597. The build homeboy materializes at
-  `~/.cache/homeboy/wp-codebox/source` can lag upstream `main`; if it predates
-  #1597 the recipe is rejected at schema validation
-  (`steps[N].command must be equal to one of the allowed values`). Point
-  `--wp-codebox-bin` at a current-`main` build to unblock it.
-- The workload needs the SSI checkout and its hydrated dependencies. If the
-  checkout/worktree was removed, recreate it and install its dependencies before
-  running the matrix.
-- Fixture roots must contain real fixture subdirectories with `index.html`.
-    Symlinked fixture directories are excluded. Execution and promotion lanes fail
-    closed when selection is empty or coverage reports malformed/duplicate/omitted
-    fixtures; `--dry-run` instead prints the active and solved inventory with
-    bounded reasons and selected IDs. Copy fixtures in rather than symlinking.
-
-## Editor-Quality Metrics
+### Editor quality metrics
 
 Beyond flagging editor-invalid blocks and losses, the matrix scores how *native
 and editable* each import is. `collectBlockComposition` surfaces the transformer's

@@ -5,7 +5,7 @@
 // served its own document, and copies can sit in templates and their parts, so
 // this reads the whole stored page and opens it as each device.
 import { DEVICES } from './captured-popups.mjs';
-import { imageSource, MIN_TEXT, normalizeText, sampleVisibility } from './duplicated-content.mjs';
+import { drawingOf, imageSource, LOOPS, MIN_TEXT, normalizeText, renderedCopies, sampleVisibility, spreadCopies } from './duplicated-content.mjs';
 import { NAVIGATION_TIMEOUT_MS } from './navigation.mjs';
 import { wordpressRunner } from './wordpress.mjs';
 
@@ -79,27 +79,37 @@ const strings = (value) => (typeof value === 'string' ? [value] : value && typeo
 // patterns and post content its template includes read in place. `path` holds
 // one step per enclosing block: the document, and the block's name and place.
 export function pageContent({ template, post }, documents) {
-  const items = [];
+  const items = [], places = [], squeeze = (text) => text.replace(/\s+/g, '');
+  let order = 0;
   const read = (name, above, open) => {
     if (documents[name] == null || open.includes(name)) return;
-    const text = documents[name], root = { path: [...above, name], count: {}, html: [] }, stack = [root];
-    const finish = ({ name: block, path, html, attributes, closed }) => {
-      const own = html.join('').replace(SKIP, ' '), found = new Map();
-      const add = (kind, key, sample) => { if (key) found.set(`${kind}\n${key}`, { kind, key, sample, path }); };
+    const text = documents[name], root = { path: [...above, name], count: {}, html: [], whole: [], inner: [] }, stack = [root];
+    const finish = ({ name: block, path, order: opened, html, whole, inner, json, attributes, closed }) => {
+      const own = html.join('').replace(SKIP, ' '), found = new Map(), plain = (value) => normalizeText(value.replace(SKIP, ' ').replace(/<[^>]+>/g, ' '));
+      const loops = path.slice(0, -1).findLastIndex((step) => LOOPS.has(step.replace(/\[\d+\]$/, '')));
+      const at = { path, order: opened, ...(loops < 0 ? {} : { loop: joined(path.slice(0, loops + 1)) }) };
+      const add = (kind, key, sample, more = {}) => { if (key) found.set(`${kind}\n${key}`, { kind, key, sample, ...at, ...more }); };
+      const all = plain(whole.join('')), parent = stack.at(-1);
+      if (all) places.push({ kind: 'text', key: squeeze(all), sample: all, ...at, own: squeeze(plain(own)), inner });
+      parent?.whole.push(whole.join(''));
+      parent?.inner.push(squeeze(all));
       // A block with no markup of its own keeps its words in its attributes.
       const texts = closed ? strings(attributes) : [own];
       for (const value of texts) {
         const sample = normalizeText(value.replace(/<[^>]+>/g, ' '));
-        add('text', sample.replace(/\s+/g, ''), sample);
+        add('text', squeeze(sample), sample);
       }
-      for (const [, src] of own.matchAll(/<img\b[^>]*?\ssrc\s*=\s*["']([^"']+)["']/gi)) add('image', imageSource(src), imageSource(src));
+      for (const [, src] of own.matchAll(/<img\b[^>]*?\ssrc\s*=\s*["']([^"']+)["']/gi)) {
+        const key = imageSource(src), drawing = drawingOf(json, key);
+        add('image', key, key, drawing ? { drawing } : {});
+      }
       if (closed) for (const value of texts) if (/^[^<>\s]+\.(?:avif|gif|jpe?g|png|svg|webp)(?:\?\S*)?$/i.test(value)) add('image', imageSource(value), imageSource(value));
       if (block) items.push(...found.values());
     };
     let at = 0;
     for (const m of text.matchAll(BLOCK)) {
       const top = stack.at(-1), [, closing, raw, json, closed] = m, block = raw.includes('/') ? raw : `core/${raw}`;
-      top.html.push(text.slice(at, m.index));
+      for (const list of [top.html, top.whole]) list.push(text.slice(at, m.index));
       at = m.index + m[0].length;
       if (closing) {
         const opener = stack.map((f) => f.name).lastIndexOf(block);
@@ -109,7 +119,7 @@ export function pageContent({ template, post }, documents) {
       let attributes = {};
       try { attributes = JSON.parse(json || '{}'); } catch { /* the block's markup is still read */ }
       const place = (top.count[block] = (top.count[block] || 0) + 1);
-      const frame = { name: block, path: [...top.path, `${block}[${place}]`], count: {}, html: [], attributes, closed };
+      const frame = { name: block, path: [...top.path, `${block}[${place}]`], count: {}, html: [], whole: [], inner: [], order: order++, json, attributes, closed };
       const inQuery = stack.some((f) => f.name === 'core/post-template');
       const include = { 'core/template-part': `parts/${attributes.slug}`, 'core/pattern': `pattern/${attributes.slug}`, 'core/block': `block/${attributes.ref}`, 'core/navigation': `navigation/${attributes.ref}`, 'core/post-content': inQuery ? null : post }[block];
       if (include) read(include, frame.path, [...open, name]);
@@ -119,7 +129,7 @@ export function pageContent({ template, post }, documents) {
     while (stack.length > 1) finish(stack.pop());
   };
   read(template, [], []);
-  return items;
+  return [...items, ...spreadCopies(items, places)].sort((a, b) => a.order - b.order);
 }
 
 const joined = (list) => list.join('\n');
@@ -142,10 +152,11 @@ export function perDeviceRegions(items, samples) {
   const pairs = [], unmatched = [], shownAt = new Map();
   for (const group of repeated(items)) {
     const [{ kind, key, sample }] = group;
-    const seen = widths.map((width) => samples[width].find((s) => s.kind === kind && s.key === key)?.visible || []);
-    const shows = (i) => widths.filter((_, w) => seen[w][i]);
-    if (seen.some((copies) => copies.length !== group.length)) {
-      const all = seen[0].map((_, i) => shows(i));
+    const matches = widths.map((width) => samples[width].find((s) => s.kind === kind && s.key === key));
+    const seen = matches.map((match) => match?.visible || []), copies = matches.map((match) => renderedCopies(group, match));
+    const shows = (i) => widths.filter((_, w) => copies[w][i].some((at) => seen[w][at]));
+    if (copies.includes(null)) {
+      const all = seen[0].map((_, i) => widths.filter((_, w) => seen[w][i]));
       if (sample.length >= MIN_TEXT && seen.every((copies) => copies.length === seen[0].length && copies.filter(Boolean).length < 2) && all.some((a) => all.some((b) => apart(a, b)))) unmatched.push(sample);
       continue;
     }
@@ -199,7 +210,8 @@ export async function contentStoredPerDevice({ wpUrl, site, wpCli, routes, impor
     const page = pages[pathOf(route)];
     if (!page) { unmeasured.push({ check: CHECK, route, evidence: 'WordPress resolved no block template for this page' }); continue; }
     const items = pageContent(page, documents), keys = repeated(items).map(([{ kind, key }]) => ({ kind, key }));
-    if (keys.length) queue.push({ route, items, keys, samples: {} });
+    const drawings = items.filter(({ drawing }) => drawing).map(({ key, drawing }) => ({ key, drawing }));
+    if (keys.length) queue.push({ route, items, keys, drawings, samples: {} });
   }
   if (!queue.length) return { remaining, unmeasured };
   const { chromium } = await import('playwright');
@@ -212,7 +224,7 @@ export async function contentStoredPerDevice({ wpUrl, site, wpCli, routes, impor
         try {
           const response = await page.goto(new URL(pathOf(entry.route), wpUrl).href, { waitUntil: 'load', timeout: NAVIGATION_TIMEOUT_MS });
           if (!response.ok()) throw new Error(`HTTP ${response.status()}`);
-          entry.samples[width] = await page.evaluate(sampleVisibility, { keys: entry.keys, wholePage: true });
+          entry.samples[width] = await page.evaluate(sampleVisibility, { keys: entry.keys, wholePage: true, drawings: entry.drawings });
         } catch (error) { unmeasured.push({ check: CHECK, route: entry.route, width, evidence: String(error.message || error).split('\n')[0] }); } finally { await page.close(); }
       }
       await context.close();

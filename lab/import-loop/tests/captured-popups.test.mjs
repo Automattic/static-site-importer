@@ -24,8 +24,8 @@ ${lost ? '' : [['menu', 'Our story'], ['a', 'Morning class form'], ['b', 'Evenin
 document.querySelectorAll('button').forEach((b) => b.onclick = () => document.getElementById(b.dataset.for)?.showModal());</script>`;
 
 // Serve the imported pages; returns a function that evaluates routes whose
-// captured page is `captured`.
-async function serve(t, pages, captured) {
+// captured page is `captured`. `whole` returns the check's coverage as well.
+async function serve(t, pages, captured, whole = false) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'captured-popups-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const server = http.createServer(async (request, response) => {
@@ -52,7 +52,8 @@ async function serve(t, pages, captured) {
       url: 'https://example.test/', 'wp-url': `http://127.0.0.1:${server.address().port}`, site: path.join(dir, 'site'), source: path.join(dir, 'source'),
       out: path.join(dir, 'checks'), 'wp-cli': 'false', 'check-scope': [{ check: 'popup_does_not_open', cells: [{ route: null }] }],
     }, { serve: false });
-    return result.findings.filter((f) => f.check === 'popup_does_not_open');
+    const findings = result.findings.filter((f) => f.check === 'popup_does_not_open');
+    return whole ? { findings, coverage: result.coverage.find(({ check }) => check === 'popup_does_not_open') } : findings;
   };
 }
 
@@ -104,6 +105,23 @@ test('a popup is opened on a phone page wider than the screen', { timeout: 180_0
   const findings = await evaluate(['/wide/', '/covered/']);
   const cells = findings.flatMap((f) => f.occurrences.map(({ route, width, evidence }) => [route, width, evidence.unjudged?.map((c) => c.reason)]));
   assert.deepEqual(cells, [['/covered/', 390, ['click_failed']], ['/covered/', 1440, ['click_failed']]]);
+});
+
+test('a control the import replaced is judged by what stands in for it', { timeout: 240_000 }, async (t) => {
+  // A drawn list of choices and a magnifier on a photo.
+  const photo = '<img alt="" width="300" height="300" src="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 width=%22300%22 height=%22300%22/%3E">';
+  const captured = `<!doctype html><meta name="viewport" content="width=device-width"><style>body{margin:0}</style><main><div style="position:relative;width:300px;height:300px">${photo}<button aria-label="Enlarge" ${at}dialog-trigger="zoom" style="position:absolute;right:10px;top:10px;width:30px;height:30px"></button></div>
+<button ${at}dialog-trigger="sort" ${at}disclosure-label="Sort by: Newest" style="width:200px;height:40px">Sort by: Newest</button></main>
+<div hidden ${at}dialog-panel="zoom">${photo}</div><div hidden ${at}dialog-panel="sort"><h2>Sort</h2><label><input type="radio">Newest</label><label><input type="radio">Lowest price</label><button>Apply</button></div>`;
+  const page = ({ options = ['Newest', 'Lowest price'], opens = true } = {}) => `<!doctype html><meta name="viewport" content="width=device-width"><style>body{margin:0}</style><main><a href="#photo" style="display:block;width:300px;height:300px">${photo}</a>
+<select style="width:200px;height:40px">${options.map((option) => `<option>${option}</option>`).join('')}</select></main><dialog>${photo}</dialog>
+<script>// The gallery fades in once the page has loaded.
+document.querySelector('a').style.opacity = 0; onload = () => setTimeout(() => { document.querySelector('a').style.opacity = 1; }, 500);
+document.querySelector('a').onclick = (event) => { event.preventDefault(); ${opens ? "document.querySelector('dialog').showModal();" : ''} };</script>`;
+  const evaluate = await serve(t, { '/kept/': page(), '/less/': page({ options: ['Newest', 'Oldest'], opens: false }) }, captured, true);
+  const kept = await evaluate(['/kept/']), less = await evaluate(['/less/']);
+  assert.deepEqual([kept.findings, kept.coverage.not_shown, kept.coverage.clicked], [[], [], 4]);
+  assert.deepEqual([less.findings, less.coverage.not_shown.map(({ width, label }) => [width, label]), less.coverage.clicked], [[], [[390, 'Enlarge'], [390, 'Sort by: Newest'], [1440, 'Enlarge'], [1440, 'Sort by: Newest']], 0], 'a stand-in that shows something else proves nothing');
 });
 
 test('buttons that share one captured key are each opened', { timeout: 180_000 }, async (t) => {

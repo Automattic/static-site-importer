@@ -57,21 +57,21 @@ jobs:
           [[ "$BLOCKS_ENGINE_SHA" =~ ^[a-f0-9]{40}$ ]]
 
       - name: Checkout Static Site Importer candidate
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           repository: ${{ inputs.static-site-importer-repository }}
           ref: ${{ inputs.static-site-importer-sha }}
           path: static-site-importer
 
       - name: Checkout Blocks Engine candidate
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           repository: ${{ inputs.blocks-engine-repository }}
           ref: ${{ inputs.blocks-engine-sha }}
           path: blocks-engine
 
       - name: Setup pinned Node
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version: ${{ env.NODE_VERSION }}
 
@@ -248,7 +248,7 @@ jobs:
 
       - name: Upload promotion evidence
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: solved-site-promotion-${{ inputs.static-site-importer-sha }}-${{ inputs.blocks-engine-sha }}
           path: ${{ env.ARTIFACT_ROOT }}

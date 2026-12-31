@@ -2,9 +2,9 @@
 /**
  * Smoke test: imported pages under a core rewrite base stay reachable.
  *
- * Core's taxonomy rules also match a page at `category/<slug>` or `tag/<slug>`.
- * A visitor must get the imported page there, and an archive the site already
- * uses must keep its URL. Core keeps `author/`, so a page there is reported.
+ * Core's archive rules also match a page at `category/<slug>`, `tag/<slug>` or
+ * `author/<slug>`. A visitor must get the imported page there, and an archive
+ * the site already has must keep its URL.
  *
  * Run with: node tools/run-wordpress-runtime-test.mjs tests/smoke-rewrite-base-page-collision.php
  *
@@ -65,7 +65,7 @@ $loads = static function ( string $path ): string {
 $document = static fn( string $title ): string => '<!doctype html><html><head><meta charset="utf-8"><title>' . $title . '</title></head><body><main><h1>' . $title . '</h1><p>' . $title . ' body.</p></main></body></html>';
 
 $import = static function () use ( $document ) {
-	$files = array( 'index.html' => 'Home', 'category/shop-all/index.html' => 'Shop All', 'category/shop-all/sub/index.html' => 'Shop Sub', 'tag/news/index.html' => 'News', 'author/jane/index.html' => 'Jane' );
+	$files = array( 'index.html' => 'Home', 'category/shop-all/index.html' => 'Shop All', 'category/shop-all/sub/index.html' => 'Shop Sub', 'tag/news/index.html' => 'News', 'author/jane/index.html' => 'Jane', 'author/admin/index.html' => 'Admin' );
 	return Static_Site_Importer_Theme_Generator::import_website_artifact(
 		array(
 			'schema' => 'blocks-engine/php-transformer/site-artifact/v1',
@@ -87,7 +87,7 @@ $import = static function () use ( $document ) {
 	);
 };
 
-$pages = array( 'category/shop-all' => 'Shop All', 'category/shop-all/sub' => 'Shop Sub', 'tag/news' => 'News' );
+$pages = array( 'category/shop-all' => 'Shop All', 'category/shop-all/sub' => 'Shop Sub', 'tag/news' => 'News', 'author/jane' => 'Jane' );
 
 // A fresh site, then one whose category and tag archives are in use.
 foreach ( array( 'fresh', 'in-use' ) as $case ) {
@@ -102,7 +102,7 @@ foreach ( array( 'fresh', 'in-use' ) as $case ) {
 	foreach ( $pages as $path => $title ) {
 		$assert( $title === $loads( $path ), $case . '-visitor-gets-page-' . $path, $loads( $path ) );
 	}
-	$assert( str_contains( (string) wp_json_encode( $result, JSON_UNESCAPED_SLASHES ), 'source_route_reserved' ), $case . '-reserved-author-route-is-reported' );
+	$assert( 'archive' === $loads( 'author/admin' ), $case . '-existing-author-keeps-the-archive-url', $loads( 'author/admin' ) );
 	if ( $post_id ) {
 		$assert( 'archive' === $loads( 'category/ceramics' ), 'category-in-use-keeps-its-archive-url', $loads( 'category/ceramics' ) );
 		$assert( 'archive' === $loads( 'tag/clay' ), 'tag-in-use-keeps-its-archive-url', $loads( 'tag/clay' ) );

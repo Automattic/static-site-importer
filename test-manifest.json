@@ -440,6 +440,7 @@
     { "path": "tools/authoring-parity.test.mjs", "environment": "node" },
     { "path": "lab/fixture-matrix/tests/acceptance-handoff.test.mjs", "environment": "node" },
     { "path": "lab/fixture-matrix/tests/owner-handoff-evidence.test.mjs", "environment": "node" },
+    { "path": "lab/fixture-matrix/tests/score-sites.test.mjs", "environment": "node" },
     { "path": "tools/fig-intent-parity-report.test.mjs", "environment": "node" },
     { "path": "lab/fixture-matrix/tests/fixture-matrix.test.mjs", "environment": "node" },
     { "path": "tools/php-wasm-zstd.test.mjs", "environment": "node" },

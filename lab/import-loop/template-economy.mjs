@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { parse } from '@wordpress/block-serialization-default-parser';
@@ -78,6 +79,18 @@ function repeatedBytes(chunks, referenceCost = 0) {
   return bytes;
 }
 
+// The scorecard decides with WordPress's block registry and template hierarchy
+// which copies in a default template only show the current item. It lists them
+// by template and MD5 of the block; take its word rather than decide it twice.
+function dropCurrentItemCopies(chunks, copies) {
+  const dropped = Object.entries(copies ?? {}).map(([slug, digests]) => [slug, new Set(digests)]);
+  if (!dropped.length) return;
+  for (const [markup, { owners }] of chunks) {
+    const digest = crypto.createHash('md5').update(markup).digest('hex');
+    for (const [slug, digests] of dropped) if (digests.has(digest)) owners.delete(slug);
+  }
+}
+
 function* templateFiles(dir, prefix = '') {
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
     const file = path.join(dir, entry.name);
@@ -115,11 +128,13 @@ export function remeasureTemplateEconomy(site, slug, measured, threshold) {
         collect(block, name, shareableChunks, true);
       }
     }
+    const { current_item_copies: currentItemCopies, ...counts } = measured ?? {};
+    for (const chunks of [oldChunks, shareableChunks]) dropCurrentItemCopies(chunks, currentItemCopies);
     if (custom !== measured?.custom_template_count || shapes.size !== measured?.distinct_template_structures
       || customShapes.size !== measured?.distinct_custom_template_structures || customShapes.size !== threshold?.custom_templates_max
       || repeatedBytes(oldChunks) !== measured?.repeated_block_markup_bytes || threshold?.repeated_block_markup_bytes_max !== 0) return null;
     return {
-      measured: { ...measured, repeated_block_markup_bytes: repeatedBytes(shareableChunks, referenceBytes) },
+      measured: { ...counts, repeated_block_markup_bytes: repeatedBytes(shareableChunks, referenceBytes) },
       pass_threshold: { ...threshold, custom_templates_max: variants.size },
     };
   } catch (error) {

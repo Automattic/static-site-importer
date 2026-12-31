@@ -3,9 +3,7 @@
   "description": "Static Site Importer fixture matrix workload that composes upstream WP Codebox recipe contracts while keeping SSI-specific fixture and diagnostic policy in the product repo.",
   "components": {
     "static-site-importer": {
-      "component_id": "static-site-importer",
-      "default_ref": "origin/main",
-      "branch": "main"
+      "component_id": "static-site-importer"
     }
   },
   "resources": {
@@ -57,7 +55,7 @@
   "bench_workloads": {
     "nodejs": [
       {
-        "path": "${package.root}/bench/static-site-fixture-matrix.bench.mjs",
+        "path": "${package.root}/rigs/static-site-importer-fixture-matrix/static-site-fixture-matrix.bench.mjs",
         "env_provider_extensions": ["wordpress"]
       }
     ]

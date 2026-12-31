@@ -1,17 +1,18 @@
 name: Release PHP.wasm zstd
 
+# release.yml starts this after each release. GitHub starts no workflow for a
+# release made with the default workflow token, so `on: release` never fires.
 on:
-  release:
-    types: [published]
   workflow_dispatch:
     inputs:
       release_tag:
-        description: Existing release tag whose Pages publication should be resumed
+        description: Existing release tag to publish
         required: true
         type: string
 
 permissions:
   contents: write
+  issues: write
   pages: write
 
 concurrency:
@@ -24,29 +25,32 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     env:
-      RELEASE_TAG: ${{ github.event.release.tag_name || inputs.release_tag }}
+      RELEASE_TAG: ${{ inputs.release_tag }}
       PLAYGROUND_EXPECT_RESPONSE_ARTIFACTS: not_retained
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
-          ref: ${{ github.event.release.tag_name || inputs.release_tag }}
+          ref: ${{ inputs.release_tag }}
           submodules: false
       - name: Verify the Pages publication target
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh api "repos/$GITHUB_REPOSITORY/pages"
+      # The aliases only move forward. Newer releases during this run do not
+      # stop them; the next run publishes those.
       - name: Resolve mutable alias eligibility
-        env:
-          GH_TOKEN: ${{ github.token }}
         run: |
-          latest_tag="$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)"
-          if [ "$RELEASE_TAG" = "$latest_tag" ]; then
+          published_tag=""
+          if git fetch origin gh-pages; then
+            published_tag="$(git show origin/gh-pages:playground/latest/blueprint.json | grep -oE 'releases/download/v[0-9.]+/' | head -1 | cut -d / -f 3 || true)"
+          fi
+          if [ "$(printf '%s\n' "$published_tag" "$RELEASE_TAG" | sort -V | tail -1)" = "$RELEASE_TAG" ]; then
             echo "ADVANCE_LATEST=true" >> "$GITHUB_ENV"
           else
             echo "ADVANCE_LATEST=false" >> "$GITHUB_ENV"
-            echo "Publishing immutable assets only: $RELEASE_TAG is not latest ($latest_tag)."
+            echo "Publishing immutable assets only: $RELEASE_TAG is older than the published $published_tag."
           fi
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 24
           cache: npm
@@ -141,7 +145,7 @@ jobs:
           echo "GitHub Pages did not publish the immutable safe blueprint for $RELEASE_TAG" >&2
           exit 1
       - name: Check out immutable browser fixtures
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           repository: Automattic/blocks-engine
           ref: 12c93f35529c563257d144b511b0dbd30eb89ebe
@@ -162,12 +166,6 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          latest_tag="$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)"
-          if [ "$RELEASE_TAG" != "$latest_tag" ]; then
-            echo "Skipping safe alias: $RELEASE_TAG is no longer latest ($latest_tag)."
-            echo "ADVANCE_LATEST=false" >> "$GITHUB_ENV"
-            exit 0
-          fi
           pages_dir="$RUNNER_TEMP/static-site-importer-pages"
           mkdir -p "$pages_dir/playground/latest"
           cp "$pages_dir/playground/$RELEASE_TAG.blueprint.json" "$pages_dir/playground/latest/blueprint.json"
@@ -265,12 +263,6 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          latest_tag="$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)"
-          if [ "$RELEASE_TAG" != "$latest_tag" ]; then
-            echo "Skipping extension alias: $RELEASE_TAG is no longer latest ($latest_tag)."
-            echo "ADVANCE_LATEST=false" >> "$GITHUB_ENV"
-            exit 0
-          fi
           pages_dir="$RUNNER_TEMP/static-site-importer-pages"
           mkdir -p "$pages_dir/playground/extensions/latest"
           cp dist/php-wasm-zstd/static-site-importer-zstd-php8.5-jspi.* "$pages_dir/playground/extensions/latest/"
@@ -291,3 +283,17 @@ jobs:
           done
           echo "GitHub Pages did not publish the latest extension aliases" >&2
           exit 1
+      # Nobody watches these runs, so a failure keeps one issue open.
+      - name: Report a failed publication
+        if: failure()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TITLE: Publishing the importer to Playground fails
+        run: |
+          body="Publishing $RELEASE_TAG to the public Playground link failed: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID. Until a run succeeds, the link installs an older importer."
+          issue="$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "\"$TITLE\" in:title" --json number --jq '.[0].number // empty')"
+          if [ -n "$issue" ]; then
+            gh issue comment "$issue" --repo "$GITHUB_REPOSITORY" --body "$body"
+          else
+            gh issue create --repo "$GITHUB_REPOSITORY" --title "$TITLE" --body "$body"
+          fi

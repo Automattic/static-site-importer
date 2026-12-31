@@ -5,7 +5,7 @@ import { promisify } from 'node:util';
 import { createHash } from 'node:crypto';
 import { publicId } from './public-text.mjs';
 import { findingFacts, keep, publicDecision, publish } from './finding-record.mjs';
-import { carriesScope, checkRight, checkWrong, cookHistory, divergenceRecord, gh, linkedPullRequests, predicateEnv, refreshDivergenceRecord, relatedLines, reproEnv, rerouteCause, routeDocument, rerouteScope, trustedAuthor, untrustedData, REROUTE_NOTICE } from './lib.mjs';
+import { carriesScope, checkRight, checkWrong, cookHistory, failureRecord, gh, linkedPullRequests, predicateEnv, refreshFailureRecord, relatedLines, reproEnv, rerouteCause, routeDocument, rerouteScope, trustedAuthor, untrustedData, REROUTE_NOTICE } from './lib.mjs';
 import { quote } from './triage-gate.mjs';
 import { completedAfter, TOOLS_LANE } from './decide.mjs';
 import { candidateWidth, poolWidth, predicateSlots } from '../reduce-finding/concurrency.mjs';
@@ -371,7 +371,7 @@ export function issueEffects({ here, args, result, repos, trunk, transformer, re
     fs.mkdirSync(dir, { recursive: true });
     const title = `${finding.check.replace(/_/g, ' ')}: ${publicId() ? `finding ${finding.signature} on ${publicId()}` : finding.subject}`.slice(0, 120);
     fs.writeFileSync(path.join(dir, 'issue.md'), body);
-    const record = divergenceRecord(finding, result.url);
+    const record = failureRecord(finding, result.url);
     const posted = publish(finding.signature, body, facts);
     const file = path.join(dir, publicId() ? 'issue-facts.md' : 'issue.md');
     if (publicId() || record) fs.writeFileSync(file, record ? `${posted}\n\n${record.marker}\n` : posted);
@@ -381,10 +381,10 @@ export function issueEffects({ here, args, result, repos, trunk, transformer, re
     log(`filed ${url}`);
     return { status: 'tracked', issue_url: url, number: Number(url.split('/').pop()), filed: true, ...extra };
   }
-  function reconcileDivergence(record, duplicates, survivor, issue, reroutedFrom, commentsOf) {
+  function reconcileFailureRecord(record, duplicates, survivor, issue, reroutedFrom, commentsOf) {
     if (dryRun) return;
     if (issue) {
-      const body = refreshDivergenceRecord(issue.body, record);
+      const body = refreshFailureRecord(issue.body, record);
       if (body !== issue.body) {
         const file = path.join(args.work, `divergence-${issue.number}.md`);
         fs.writeFileSync(file, body);
@@ -404,5 +404,5 @@ export function issueEffects({ here, args, result, repos, trunk, transformer, re
       run('issue', 'close', duplicate.url, '--comment', `The import loop tracks this finding at ${survivor}. Closing this duplicate.`, '--reason', 'not planned');
     }
   }
-  return { reroute, servedBy, reduceAndFile, acceptanceRepro, fileIssue, unresolvedRoute, reconcileDivergence };
+  return { reroute, servedBy, reduceAndFile, acceptanceRepro, fileIssue, unresolvedRoute, reconcileFailureRecord };
 }

@@ -54,7 +54,7 @@ test( 'release publication keeps immutable assets and blueprints separate from t
 		readFile( path.join( root, 'docs/playground/publication-contract.md' ), 'utf8' ),
 	] );
 	assert.match( workflow, /workflow_dispatch:/ );
-	assert.match( workflow, /RELEASE_TAG: \$\{\{ github\.event\.release\.tag_name \|\| inputs\.release_tag \}\}/ );
+	assert.match( workflow, /RELEASE_TAG: \$\{\{ inputs\.release_tag \}\}/ );
 	assert.match( workflow, /PHP_WASM_ZSTD_ASSET_BASE_URL: https:\/\/automattic\.github\.io\/static-site-importer\/playground\/extensions\/\$\{\{ env\.RELEASE_TAG \}\}/ );
 	assert.match( workflow, /playground\/extensions\/\$RELEASE_TAG/ );
 	assert.match( workflow, /playground\/extensions\/latest/ );

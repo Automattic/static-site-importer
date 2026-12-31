@@ -38,6 +38,18 @@ test('each scorer failure class names its own subject and owner', () => {
   ]) assert.deepEqual(parityFailureClass(text), { subject, owner_repo: 'blocks-engine' });
 });
 
+test('a frame the source shows and the import does not is a blocker, owned by the layer that lost it', () => {
+  const missing = 'embed missing: source shows 320x240 at (0,900) from maps.example.com';
+  const size = 'embed size differs: source 1440x450 at (0,1700) from maps.example.com, copy 1440x150 at (0,1700)';
+  const uncaptured = 'captured embed missing: live page shows 1440x450 at (0,1700) from maps.example.com, the capture does not';
+  const reports = parityCellReports(cell([score([missing, size, uncaptured])]));
+  assert.deepEqual(reports.map((r) => [r.stage ?? 'materialization', r.check ?? 'visual_parity', r.owner_repo, r.subject, r.evidence.failures]), [
+    ['materialization', 'visual_parity', 'blocks-engine', 'embed_missing', [missing]],
+    ['materialization', 'visual_parity', 'blocks-engine', 'embed_size', [size]],
+    ['capture', 'capture_visual_parity', 'data-liberation-agent', 'embed_missing', [uncaptured]],
+  ]);
+});
+
 test('a class the table has not seen still gets its own stable subject', () => {
   const first = parityFailureClass('widget 3 colors differ from source');
   const same = parityFailureClass('widget 9 colors differ from source');

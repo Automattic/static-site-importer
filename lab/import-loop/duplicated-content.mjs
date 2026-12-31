@@ -27,44 +27,76 @@ export const imageSource = (src) => {
   return pathname.replace(/-(?:\d+x\d+|scaled)(\.[a-z0-9]+)$/i, '$1');
 };
 
-const BLOCK = /<!--\s+(\/)?wp:([a-z0-9_-]+(?:\/[a-z0-9_-]+)?)(?:\s+\{[^]*?\})?\s*(\/)?-->/g;
+const BLOCK = /<!--\s+(\/)?wp:([a-z0-9_-]+(?:\/[a-z0-9_-]+)?)(?:\s+(\{[^]*?\}))?\s*(\/)?-->/g;
 const SKIP = /<(script|style|noscript|template)\b[\s\S]*?<\/\1>/gi;
+
+// Blocks that print what they hold once per post or product.
+export const LOOPS = new Set(['core/post-template', 'woocommerce/product-template']);
+
+// The inline SVG a block prints in place of its <img>, by the image's key.
+export function drawingOf(json, key) {
+  if (!json?.includes('"blocksEngineInlineSvg"')) return null;
+  try {
+    const { svg, src } = JSON.parse(json).metadata.blocksEngineInlineSvg;
+    return imageSource(src) === key ? svg : null;
+  } catch { return null; }
+}
+
+// `places` are the blocks whose whole text, inner blocks included, is stored:
+// `{ key, own, inner, ...occurrence }`, with the text the block holds itself
+// and those of the blocks right inside it. A page shows the words of a repeated
+// text run also where several blocks hold a part of them each, such as the
+// entries of a list beside a select of the same choices. Those are listed as
+// `spread` copies, so that every rendered copy has its stored one.
+export function spreadCopies(occurrences, places) {
+  const repeated = new Set(repeatedKeys(occurrences.filter(({ kind }) => kind === 'text')).map(({ key }) => key));
+  return places.filter(({ key, own, inner }) => repeated.has(key) && own !== key && !inner.includes(key)).map(({ own: _own, inner: _inner, ...place }) => ({ ...place, spread: true }));
+}
 
 // Text runs and images in saved post content, in document order. A text run is
 // the text a block holds itself (not its inner blocks'), one per block; an
-// image is each <img> a block holds. Each records its block path.
+// image is each <img> a block holds. Each records its block path, and the loop
+// that repeats it.
 export function contentOccurrences(markup) {
   const out = [];
   const stack = [];
-  const own = (frame) => frame.html.join('');
+  const places = [];
+  const plain = (html) => normalizeText(html.replace(SKIP, ' ').replace(/<[^>]+>/g, ' '));
   const close = (frame) => {
     const path = [...stack.map((f) => f.name), frame.name].join(' > ');
-    const html = own(frame).replace(SKIP, ' ');
-    const text = normalizeText(html.replace(/<[^>]+>/g, ' '));
-    if (text.length >= MIN_TEXT) out.push({ kind: 'text', key: compact(text), text, block_path: path, order: frame.order });
+    const loop = stack.findLast((f) => LOOPS.has(f.name));
+    const at = { block_path: path, order: frame.order, ...(loop ? { loop: loop.order } : {}) };
+    const html = frame.html.join('').replace(SKIP, ' ');
+    const text = plain(html), whole = plain(frame.whole.join(''));
+    if (text.length >= MIN_TEXT) out.push({ kind: 'text', key: compact(text), text, ...at });
+    if (whole.length >= MIN_TEXT) places.push({ kind: 'text', key: compact(whole), text: whole, ...at, own: compact(text), inner: frame.inner });
+    stack.at(-1)?.whole.push(frame.whole.join(''));
+    stack.at(-1)?.inner.push(compact(whole));
     for (const [, src] of html.matchAll(/<img\b[^>]*?\ssrc\s*=\s*["']([^"']+)["']/gi)) {
       const key = imageSource(src);
-      if (key) out.push({ kind: 'image', key, block_path: path, order: frame.order });
+      const drawing = drawingOf(frame.json, key);
+      if (key) out.push({ kind: 'image', key, ...at, ...(drawing ? { drawing } : {}) });
     }
   };
   let at = 0, order = 0;
   const text = String(markup || '');
+  const frame = (name, json) => ({ name, json, html: [], whole: [], inner: [], order: order++ });
   for (const m of text.matchAll(BLOCK)) {
-    if (stack.length) stack[stack.length - 1].html.push(text.slice(at, m.index));
+    if (stack.length) for (const list of [stack.at(-1).html, stack.at(-1).whole]) list.push(text.slice(at, m.index));
     at = m.index + m[0].length;
-    const [, closing, rawName, selfClosing] = m;
+    const [, closing, rawName, json, selfClosing] = m;
     const name = rawName.includes('/') ? rawName : `core/${rawName}`;
     if (closing) {
       // Unbalanced markup: close back to the matching opener.
       const index = stack.map((f) => f.name).lastIndexOf(name);
       if (index < 0) continue;
       while (stack.length > index) close(stack.pop());
-    } else if (selfClosing) close({ name, html: [], order: order++ });
-    else stack.push({ name, html: [], order: order++ });
+    } else if (selfClosing) close(frame(name, json));
+    else stack.push(frame(name, json));
   }
   while (stack.length) close(stack.pop());
   // Document order is the order blocks opened.
-  return out.sort((a, b) => a.order - b.order).map(({ order: _, ...o }) => o);
+  return [...out, ...spreadCopies(out, places)].sort((a, b) => a.order - b.order).map(({ order: _, ...o }) => o);
 }
 
 // The keys saved more than once: only these need rendering.
@@ -76,69 +108,105 @@ export function repeatedKeys(occurrences) {
 
 // Runs in the frontend page: for each key, whether each rendered copy inside
 // the post content shows, in document order. Text matches the deepest element
-// whose normalized text is the key; an image matches by upload source.
-// `wholePage` reads the template around the post content too, and counts a copy
-// a scroll animation has yet to fade in as shown.
-export function sampleVisibility({ keys, wholePage = false }) {
+// whose normalized text is the key; an image matches by upload source, or by
+// the drawing the page prints in its place: `drawings` are the stored ones,
+// `{ key, drawing }` in document order. What a closed <details> holds shows
+// where its title does: a press opens it. `loops` tells which printed post or
+// product each copy sits in, and `unclear` that the copies cannot be told from
+// another image's. `wholePage` reads the template around the post content too,
+// and counts a copy a scroll animation has yet to fade in as shown.
+export function sampleVisibility({ keys, wholePage = false, drawings = [] }) {
   const root = wholePage ? document.body : document.querySelector('.wp-block-post-content, .entry-content') || document.querySelector('main') || document.body;
   const norm = (s) => String(s || '').replace(/\s+/g, '').toLowerCase();
   const source = (src) => { try { return new URL(src, location.href).pathname.replace(/-(?:\d+x\d+|scaled)(\.[a-z0-9]+)$/i, '$1'); } catch { return null; } };
-  const shows = (el) => {
+  const drawn = (el) => {
     if (typeof el.checkVisibility === 'function' && !el.checkVisibility({ checkOpacity: !wholePage, checkVisibilityCSS: true })) return false;
     const rect = el.getBoundingClientRect();
     return rect.width > 0 && rect.height > 0;
   };
+  const shows = (el) => {
+    const closed = [];
+    for (let at = el; at && at !== root; at = at.parentElement) if (at.matches('details:not([open])') && !at.querySelector(':scope > summary')?.contains(el)) closed.push([at, at.getAttribute('name')]);
+    // Opening one of a named set would close another.
+    for (const [details] of closed) { details.removeAttribute('name'); details.open = true; }
+    const shown = drawn(el);
+    for (const [details, name] of closed) { details.open = false; if (name !== null) details.setAttribute('name', name); }
+    return shown;
+  };
   const wanted = new Set(keys.filter((k) => k.kind === 'text').map((k) => k.key));
   const elements = [...root.querySelectorAll('*')];
-  const texts = new Map();
+  const texts = new Map(), images = new Map(), unclear = new Set();
+  const add = (map, key, el) => { if (!map.has(key)) map.set(key, []); map.get(key).push(el); };
   for (const el of elements) {
     if (/^(SCRIPT|STYLE|NOSCRIPT|TEMPLATE)$/.test(el.tagName)) continue;
     const t = norm(el.textContent);
     if (!wanted.has(t)) continue;
     // Deepest: no child element carries the same text.
     if ([...el.children].some((c) => norm(c.textContent) === t)) continue;
-    if (!texts.has(t)) texts.set(t, []);
-    texts.get(t).push(el);
+    add(texts, t, el);
   }
-  const images = new Map();
+  const shapeOf = (svg) => [svg.getAttribute('viewBox'), ...[...svg.querySelectorAll('*')].map((el) => [el.localName, ...['d', 'points', 'x', 'y', 'x1', 'y1', 'x2', 'y2', 'cx', 'cy', 'r', 'rx', 'ry', 'width', 'height', 'transform'].map((name) => el.getAttribute(name) ?? '')].join())].join(';');
+  const stored = new Map(), printed = new Map();
+  for (const { key, drawing } of drawings) {
+    const svg = new DOMParser().parseFromString(drawing, 'text/html').querySelector('svg');
+    if (svg) add(stored, shapeOf(svg), key);
+  }
+  for (const svg of stored.size ? root.querySelectorAll('svg') : []) add(printed, shapeOf(svg), svg);
+  for (const [shape, holders] of stored) {
+    const found = printed.get(shape) || [], one = holders.every((key) => key === holders[0]);
+    // Images of one shape, such as an icon in two colors, are told apart by their order.
+    if (one || found.length === holders.length) found.forEach((svg, i) => add(images, one ? holders[0] : holders[i], svg));
+    else holders.forEach((key) => unclear.add(key));
+  }
   for (const img of root.querySelectorAll('img')) {
-    const key = source(img.getAttribute('src'));
-    if (!key) continue;
-    if (!images.has(key)) images.set(key, []);
-    images.get(key).push(img);
+    // What the saved markup names, unless the page shows another file of it.
+    const named = source(img.src), key = keys.some((k) => k.kind === 'image' && k.key === named) ? named : source(img.currentSrc || img.src);
+    if (key) add(images, key, img);
   }
-  const marker = 'data-blocks-engine-capture-device-only';
+  for (const list of images.values()) list.sort((a, b) => (a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING ? -1 : 1));
+  const marker = 'data-blocks-engine-capture-device-only', printedItems = [...root.querySelectorAll('.wp-block-post, .wc-block-product')];
   return keys.map(({ kind, key }) => {
     const matches = (kind === 'text' ? texts : images).get(key) || [];
     const deviceOnly = matches.map((el) => {
       const marked = el.closest(`[${marker}]`);
       return marked && marked !== root && root.contains(marked) ? marked.getAttribute(marker) : null;
     });
-    return { kind, key, visible: matches.map(shows), deviceOnly };
+    const loops = matches.map((el) => printedItems.indexOf(el.closest('.wp-block-post, .wc-block-product')));
+    return { kind, key, visible: matches.map(shows), deviceOnly, loops, ...(kind === 'image' && unclear.has(key) ? { unclear: true } : {}) };
   });
 }
 
+// For each saved copy, the places of its rendered ones in a sample's match, or
+// null when their numbers do not tell. A loop prints the copies stored in its
+// template once per post, so each post it prints has to show all of them.
+export function renderedCopies(saved, match) {
+  if (!match || match.unclear) return null;
+  if (match.visible.length === saved.length) return saved.map((_, i) => [i]);
+  const items = [...Map.groupBy(match.visible.keys(), (i) => match.loops?.[i] ?? -1)];
+  if (!items.length || saved[0].loop == null || saved.some(({ loop }) => loop !== saved[0].loop) || items.some(([item, copies]) => item < 0 || copies.length !== saved.length)) return null;
+  return saved.map((_, i) => items.map(([, copies]) => copies[i]));
+}
+
 // Compare device × width samples, not just widths: profiles can share a
-// width. Only match copies by document order when every count agrees.
+// width. Only match copies by document order when every count agrees
+// (renderedCopies).
 export function duplicatedContent(occurrences, samples) {
   const duplicates = [], unmeasured = [];
   const ordered = [...samples].sort((a, b) => a.width - b.width);
   for (const { kind, key } of repeatedKeys(occurrences)) {
     const saved = occurrences.filter((o) => o.kind === kind && o.key === key);
     const per = ordered.map(({ matches }) => matches.find((s) => s.kind === kind && s.key === key));
-    const mismatches = ordered.flatMap(({ width, device }, i) => {
-      const rendered_count = per[i]?.visible.length ?? 0;
-      return rendered_count === saved.length ? [] : [{ width, device, rendered_count }];
-    });
+    const places = per.map((match) => renderedCopies(saved, match));
+    const mismatches = ordered.flatMap(({ width, device }, i) => (places[i] ? [] : [{ width, device, rendered_count: per[i]?.visible.length ?? 0 }]));
     if (!ordered.length || mismatches.length) {
       unmeasured.push({ kind, key, saved_count: saved.length, mismatches });
       continue;
     }
-    const visible = saved.map((_, i) => ordered.filter((_, j) => per[j].visible[i]));
+    const visible = saved.map((_, i) => ordered.filter((_, j) => places[j][i].some((at) => per[j].visible[at])));
     const paired = visible.map((a, i) => a.length > 0 && visible.some((b, j) => i !== j && b.length > 0 && !a.some((view) => b.includes(view))));
     if (!paired.some(Boolean)) continue;
     const copies = saved.map((o, i) => {
-      const marker = paired[i] && per.find((sample) => sample.deviceOnly?.[i])?.deviceOnly[i];
+      const marker = paired[i] && per.flatMap((sample, j) => places[j][i].map((at) => sample.deviceOnly?.[at])).find(Boolean);
       return {
         block_path: o.block_path,
         visible_widths: [...new Set(visible[i].map(({ width }) => width))],
@@ -176,12 +244,12 @@ export async function duplicatedContentOnPage(browser, url, postContent, widths,
   const occurrences = contentOccurrences(postContent);
   const keys = repeatedKeys(occurrences);
   if (!keys.length) return { duplicates: [], unmeasured: [] };
-  const samples = [];
+  const samples = [], drawings = occurrences.filter(({ drawing }) => drawing).map(({ key, drawing }) => ({ key, drawing }));
   for (const width of widths) for (const { device, context } of deviceViews(width, referenceEntries)) {
     const page = await browser.newPage({ ...context, serviceWorkers: 'block' });
     try {
       await page.goto(url, { waitUntil: 'load', timeout: NAVIGATION_TIMEOUT_MS });
-      samples.push({ width, device, matches: await page.evaluate(sampleVisibility, { keys }) });
+      samples.push({ width, device, matches: await page.evaluate(sampleVisibility, { keys, drawings }) });
     } finally { await page.close(); }
   }
   return duplicatedContent(occurrences, samples);
