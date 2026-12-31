@@ -48,6 +48,9 @@ final class Static_Site_Importer_Form_Presentation_Descriptor {
 			if ( is_array( $row['control'] ?? null ) && Static_Site_Importer_Form_Presentation::has_sibling_combinator_margin( $row['control']['provenance'] ?? null ) ) {
 				$roles[ $row['index'] ]['sibling_stacked_margin'] = true;
 			}
+			if ( 'none' === strtolower( trim( (string) ( $row['control']['styles']['appearance'] ?? '' ) ) ) ) {
+				$roles[ $row['index'] ]['no_native_appearance'] = true;
+			}
 		}
 		foreach ( $graph['control_containers'] ?? array() as $container ) {
 			if ( is_array( $container ) && is_int( $container['index'] ?? null ) ) {

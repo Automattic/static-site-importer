@@ -293,6 +293,10 @@
         },
         "titleCovered": {
           "type": "boolean"
+        },
+        "header": {
+          "type": "boolean",
+          "description": "Whether the page shows a header element, or links to at least two other pages of the site in its first 200 pixels."
         }
       }
     }

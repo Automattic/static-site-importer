@@ -130,7 +130,7 @@ test('corpus-pr shares one pinned install and reports retained diagnostics only 
   esac`);
   script('git', `case "$*" in
     *'rev-parse --show-prefix HEAD') printf 'php-transformer/\\n${head}\\n' ;;
-    *'rev-parse FETCH_HEAD'|*'rev-parse HEAD') echo '${trunk}' ;;
+    *'rev-parse refs/import-loop/corpus/trunk'|*'rev-parse refs/import-loop/corpus/main'|*'rev-parse HEAD'|*'log --date-order '*) echo '${trunk}' ;;
     *' fetch '*|'clone '*) exit 0 ;;
     *) exit 1 ;;
   esac`);
@@ -157,7 +157,7 @@ test('corpus-pr shares one pinned install and reports retained diagnostics only 
   assert.equal(path.dirname(kept), replayDir);
   // While it replayed, the run claimed every tree it used, so a pass scored
   // meanwhile could not expire one (retain.mjs); its claims end with it.
-  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(root, 'claims.json'), 'utf8')).paths, [`trunk-${trunk.slice(0, 12)}`, path.basename(replayDir), `heads/blocks-engine-1-${head.slice(0, 8)}-own-on-${trunk.slice(0, 8)}`]);
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(root, 'claims.json'), 'utf8')).paths.sort(), [`heads/blocks-engine-1-${head.slice(0, 8)}-own-on-${trunk.slice(0, 8)}`, path.basename(replayDir), `trunk-${trunk.slice(0, 12)}`]);
   assert.deepEqual(fs.readdirSync(path.join(runs, 'corpus-pr', '.claims')), []);
   const [install, ...compares] = calls();
   assert.match(install, /^install /);
@@ -179,6 +179,117 @@ test('corpus-pr shares one pinned install and reports retained diagnostics only 
   for (const passed of ['agency', 'bolt-lumen']) assert.equal(fs.existsSync(path.join(kept, passed)), false, result.stderr);
 });
 
+test('fresh client corpus fails new and missing cells, not shared or flaky cells, and reuses its base', async t => {
+  const { clientCorpus, clientStatus } = await import('../client-corpus.mjs');
+  const { root, write } = fixture(t);
+  const sites = path.join(root, 'sites');
+  for (const site of ['devices', 'pages', 'responsive']) write(path.join(sites, site, 'index.html'), site);
+  const calls = [];
+  let mode = 'regression';
+  const measure = async ({ side, site }) => {
+    calls.push(`${side}:${site}`);
+    const routes = site === 'pages' && !(side === 'head' && mode === 'lost') ? ['/', '/second/'] : ['/'];
+    const score = (again = false) => routes.flatMap(route => [390, 768, 1440].flatMap(width => {
+      if (width === 768 && mode === 'unmeasured' && site === 'devices' && side === 'head') return [];
+      const pass = !(width === 390 && (site === 'responsive' || (site === 'devices' && side === 'head' && !(again || mode === 'fixed'))));
+      return { route, width, verified: true, pass, scores: [{ state: 'baseline', profile: 'desktop', pass }] };
+    }));
+    return { routes, cells: score(), compare: async () => score(mode === 'flaky') };
+  };
+  const options = { sites, cache: root, out: root, baseCommit: 'base', release: 'v1', prepare: async side => side, measure };
+  const first = await clientCorpus(options);
+  assert.deepEqual(first.regressed, [{ site: 'devices', cells: ['/@390'] }]);
+  assert.deepEqual(first.preexisting, [{ site: 'responsive', cells: ['/@390'] }]);
+  assert.match(clientStatus(first).description, /^client: worse on devices.*\/@390/);
+  assert.equal(clientStatus(first).state, 'failure');
+  mode = 'lost';
+  assert.ok((await clientCorpus(options)).regressed.find(r => r.site === 'pages').cells.includes('/second/ (lost page)'));
+  mode = 'unmeasured';
+  assert.ok((await clientCorpus(options)).regressed.find(r => r.site === 'devices').cells.includes('/@768'));
+  mode = 'flaky';
+  const flaky = await clientCorpus(options);
+  assert.deepEqual(flaky.flaky, [{ site: 'devices', cells: ['/@390'] }]);
+  assert.equal(clientStatus(flaky).state, 'success');
+  assert.equal(calls.filter(call => call.startsWith('base:')).length, 3);
+  write(path.join(sites, 'pages', 'index.html'), 'changed');
+  mode = 'fixed';
+  assert.match(clientStatus(await clientCorpus(options)).description, /^client: no regression on 3 sites/);
+  assert.equal(calls.filter(call => call.startsWith('base:')).length, 4);
+});
+
+test('fresh client corpus serves the fixtures, imports the export, and compares without resume', async t => {
+  const { root, env, script, write } = fixture(t);
+  const sites = path.join(root, 'sites');
+  write(path.join(sites, 'local', 'index.html'), 'fixture content');
+  const base = path.join(root, 'base.tgz'), head = path.join(root, 'head.tgz');
+  for (const pkg of [base, head]) fs.writeFileSync(pkg, 'stand-in package');
+  script('npm', `modules="$3/node_modules"
+    mkdir -p "$modules/.bin" "$modules/playwright" "$modules/playwright-core"
+    cp "$CLIENT_FIXTURE" "$modules/.bin/data-liberation"
+    echo '{}' > "$modules/playwright/package.json"
+    echo 'exports.chromium = { launch: async () => ({ close() {} }) };' > "$modules/playwright/index.js"
+    echo '{}' > "$modules/playwright-core/package.json"
+    touch "$modules/playwright-core/cli.js"`);
+  fs.writeFileSync(env.CLIENT_FIXTURE, `
+    const fs = require('node:fs'), path = require('node:path');
+    const [mode, capture, ...args] = process.argv.slice(2);
+    (async () => {
+      if (capture === '--help') return;
+      if (mode !== 'compare') {
+        const all = [capture, ...args], flag = key => all[all.indexOf(key) + 1];
+        if (all.includes('--resume') || flag('--trusted-origin') !== mode || !(await (await fetch(mode)).text()).includes('fixture content')) throw Error('not a fresh local capture');
+        const dir = path.join(flag('--output'), 'fixture');
+        fs.mkdirSync(dir, { recursive: true });
+        fs.writeFileSync(path.join(dir, 'capture-receipt.json'), JSON.stringify({ producer: { package: flag('--producer-package') }, routes: [{ path: 'website/index.html' }] }));
+        fs.writeFileSync(path.join(dir, 'fidelity-reference.json'), '{}');
+        return;
+      }
+      const stage = args.includes('--candidate') ? 'materialization' : 'capture';
+      const report = path.join(capture, 'compare', stage);
+      fs.mkdirSync(report, { recursive: true });
+      const head = capture.includes('/head-local/');
+      const scores = [390, 768, 1440].map(viewport => ({ viewport, route: '/', profile: 'desktop', state: 'baseline', pass: !head || stage === 'capture' || viewport !== 390 }));
+      fs.writeFileSync(path.join(report, 'report.json'), JSON.stringify({ scores }));
+    })().catch(error => { console.error(error); process.exitCode = 2; });`);
+  const server = createServer((_req, res) => res.end('<html></html>'));
+  server.listen(0, '127.0.0.1');
+  t.after(() => server.close());
+  await once(server, 'listening');
+  script('bash', `case "$1" in
+    */reimport.sh) test -z "$2"; test -f "$3/capture-receipt.json"; test ! -e "$3/.loop-upload-input"; echo "$3" >> "$CALLS"; echo http://127.0.0.1:${server.address().port} ;;
+    *) exec /bin/bash "$@" ;;
+  esac`);
+  const { stdout } = await promisify(execFile)(process.execPath, ['--input-type=module', '-e', `
+    import { clientCorpus, clientStatus } from ${JSON.stringify(path.join(loop, 'client-corpus.mjs'))};
+    const [out, sites, base, head] = process.argv.slice(1);
+    const outcome = await clientCorpus({ sites, cache: out, out, base, head, baseCommit: 'base', release: 'v1' });
+    console.log(JSON.stringify(clientStatus(outcome)));`, root, sites, base, head], { env, timeout: 15_000 });
+  assert.deepEqual(JSON.parse(stdout), { state: 'failure', description: 'client: worse on local (1); materialization:/@390' });
+  assert.equal(fs.readFileSync(env.CALLS, 'utf8').trim().split('\n').length, 2);
+});
+
+test('corpus-pr passes a trusted client PR without package changes unreplayed', async t => {
+  const { runCorpusPr, CONTEXT } = await import('../corpus-pr.mjs');
+  const { root } = fixture(t);
+  const repo = { github: 'Automattic/data-liberation-agent', branch: 'main', candidate: { slot: 'client', paths: ['.'] } };
+  const pr = { number: 1, headRefOid: 'a'.repeat(40), url: 'https://github.com/Automattic/data-liberation-agent/pull/1',
+    author: { login: 'fixture' }, isCrossRepository: false, headRepositoryOwner: { login: 'Automattic' }, files: [{ path: '.github/ISSUE_TEMPLATE/bug.yml' }] };
+  const status = [];
+  const result = await runCorpusPr(['--corpus', root, '--runs', root, '--measure', 'pull-requests'], {
+    allowlist: ['fixture'], checkClient: () => assert.fail('unreplayed'),
+    setup: () => ({ repos: { 'data-liberation-agent': repo }, work: root, claims: { hold: dir => dir }, trunk: 'b'.repeat(40), tip: () => assert.fail('no tree needed'),
+      prepare: (out) => ({ release: 'v1', triage: { reimport: { ssi_zip: path.join(out, 'importer.zip') } } }) }),
+    github: (...args) => {
+      if (args[0] === 'pr') return JSON.stringify([pr, { ...pr, author: { login: 'outsider' } }]);
+      if (args[1].endsWith('/statuses?per_page=100')) return '[]';
+      status.push(args);
+    },
+  });
+  assert.equal(result.pending, 0);
+  assert.deepEqual(result.measured, []);
+  assert.deepEqual(status, [['api', `repos/${repo.github}/statuses/${pr.headRefOid}`, '-f', 'state=success', '-f', `context=${CONTEXT}`, '-f', 'description=client: changes no package files; nothing to replay']]);
+});
+
 test('corpus-pr measures a waiting tools head before three transformer heads', t => {
   const { root, env, script, run } = fixture(t);
   const corpus = path.join(root, 'corpus'), runs = path.join(root, 'runs');
@@ -193,6 +304,7 @@ test('corpus-pr measures a waiting tools head before three transformer heads', t
     'api --hostname github.com user --jq .login') echo fixture ;;
     'pr list -R Automattic/blocks-engine '*) echo '${JSON.stringify(transformers)}' ;;
     'pr list -R Automattic/static-site-importer '*) echo '${JSON.stringify([tools])}' ;;
+    'pr list -R Automattic/data-liberation-agent '*) echo '[]' ;;
     'api '*'/statuses?per_page=100') echo '[]' ;;
     'api repos/Automattic/blocks-engine/commits/'*) echo '{"commit":{"committer":{"date":"2026-01-01T00:00:00Z"}}}' ;;
     'api repos/Automattic/static-site-importer/commits/'*) echo '{"commit":{"committer":{"date":"2026-01-02T00:00:00Z"}}}' ;;
@@ -201,7 +313,7 @@ test('corpus-pr measures a waiting tools head before three transformer heads', t
     *) exit 1 ;;
   esac`);
   script('git', `case "$*" in
-    *'rev-parse FETCH_HEAD') echo '${'e'.repeat(40)}' ;;
+    *'rev-parse refs/import-loop/corpus/trunk'|*'rev-parse refs/import-loop/corpus/main'|*'log --date-order '*) echo '${'e'.repeat(40)}' ;;
     *' fetch '*|'clone '*) exit 0 ;;
     *) exit 1 ;;
   esac`);
@@ -376,11 +488,12 @@ test('a worked site joins the corpus from its pass and reports a lost icon under
   const url = 'https://quillmere-bakery.test/', runs = path.join(root, 'runs'), corpus = path.join(root, 'corpus');
   const pass = path.join(runs, 'site-p3'), capture = path.join(pass, 'source', 'quillmere-bakery.test');
   const layouts = [['news/'], ['gallery/'], ['shop/'], ['team/'], ['contact/'], ['draft/']];
-  const pages = ['recipes/', 'recipes/rye/', 'recipes/oat/', ...layouts.flat().reverse(), ''], routes = pages.map((page) => `/${page}`);
-  const receipted = { ...receipt, title: 'Quillmere Bakery', source: { url }, entrypoint: 'website/index.html',
-    routes: pages.map((page) => ({ url: url + page, path: `website/${page}index.html` })) };
+  const pages = ['recipes/', 'recipes/rye/', 'recipes/oat/', 'café/', ...layouts.flat().reverse(), ''], routes = pages.map((page) => `/${page}`);
+  const receipted = { ...receipt, schema: 'blocks-engine-capture/capture-receipt/v1', title: 'Quillmere Bakery', source: { url }, websiteRoot: 'website', entrypoint: 'website/index.html',
+    reports: ['capture-receipt.json'], routes: pages.map((page) => ({ url: url + encodeURI(page), path: `website/${page}index.html` })) };
   write(path.join(capture, 'capture-receipt.json'), receipted);
-  write(path.join(capture, 'fidelity-reference.json'), {});
+  const reference = { entries: routes.flatMap(route => [390, 768, 1440].map(viewport => ({ route, viewport, profile: 'desktop', state: 'baseline' }))) };
+  write(path.join(capture, 'fidelity-reference.json'), reference);
   // The largest layout wins even though its representative lacks one width;
   // among singletons the capture's order breaks the tie at the cutoff.
   write(path.join(capture, 'template-groups.json'), { groups: [
@@ -391,8 +504,16 @@ test('a worked site joins the corpus from its pass and reports a lost icon under
   ] });
   for (const page of pages) {
     fs.mkdirSync(path.join(capture, 'website', page), { recursive: true });
-    fs.writeFileSync(path.join(capture, 'website', page, 'index.html'), '<title>Quillmere Bakery</title>');
+    fs.writeFileSync(path.join(capture, 'website', page, 'index.html'), '<!doctype html><title>Quillmere Bakery</title><link rel="stylesheet" href="/site.css"><!--#include virtual="/parts/header.html" --><main><a href="/contact/?from=menu#hours">Hours</a></main>');
   }
+  const menu = 'href=\\&quot;/café/index.html?from=menu&amp;lang=en#hours\\&quot;';
+  fs.appendFileSync(path.join(capture, 'website/index.html'), `<nav data-menu="&lt;a ${menu}&gt;Café&lt;/a&gt; &lt;a href=&quot;/news/index.html&quot;&gt;News&lt;/a&gt;"><a href="tel:+15550100">Call</a><a href=/contact/>Hours</a></nav>`);
+  const banner = { links: [{ href: '/contact/index.html' }, { href: '/news/index.html' }] };
+  write(path.join(capture, 'website/consent-banner.json'), banner);
+  fs.mkdirSync(path.join(capture, 'website/parts'));
+  fs.writeFileSync(path.join(capture, 'website/parts/header.html'), '<header><a href="/news/">News</a></header>');
+  fs.writeFileSync(path.join(capture, 'website/site.css'), 'header { background-image: url(./icon.svg) }');
+  fs.writeFileSync(path.join(capture, 'website/icon.svg'), '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1 1"><path d="M0 0h1v1z"/></svg>');
   const { fileDigest } = await import('../evaluation-cache.mjs');
   const digest = fileDigest(path.join(capture, 'capture-receipt.json'));
   const evaluated = { url, site: path.join(pass, 'site'), capture_digest: digest, findings: [],
@@ -412,17 +533,20 @@ test('a worked site joins the corpus from its pass and reports a lost icon under
 
   const explicit = [...selected, '/contact/'];
   const add = (...args) => corpusCli('add', '--corpus', corpus, '--pass', pass, ...args);
-  assert.equal(JSON.parse((await add('--routes', explicit.join(','))).stdout).pages, 7);
+  assert.deepEqual(JSON.parse((await add('--routes', explicit.join(','))).stdout), { site: id, status: 'replaced', pages: 7, layouts_uncovered: 0 });
   assert.deepEqual(readSite().routes, explicit);
 
   write(`${pass}-eval/findings.json`, { ...evaluated, visual: evaluated.visual.filter(({ route }) => route !== '/') });
   assert.equal(JSON.parse((await add()).stdout).layouts_uncovered, 3);
   assert.deepEqual(readSite().routes, [...selected.slice(1), '/contact/']);
   write(`${pass}-eval/findings.json`, evaluated);
-  await add();
-  // The corpus owns its copy: the pass's capture expires.
-  fs.rmSync(runs, { recursive: true });
-
+  assert.equal(JSON.parse((await add()).stdout).status, 'replaced');
+  assert.equal(fileDigest(path.join(capture, 'capture-receipt.json')), digest);
+  assert.ok(fs.existsSync(path.join(capture, 'website/contact/index.html')));
+  const passEntry = fs.readFileSync(path.join(capture, 'website/index.html'), 'utf8');
+  assert.match(passEntry, /href="\/contact\//);
+  assert.ok(passEntry.includes(menu));
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(capture, 'website/consent-banner.json'), 'utf8')), banner);
   // The imported page, by transformer; the client scores the icons it finds.
   // Its own process: recording a baseline blocks this one.
   const server = spawn(process.execPath, ['-e', `const server = require('node:http').createServer((req, res) => res.end('<html>' + (req.url === '/head/recipes/oat/' ? '' : '<i class="icon"></i>') + '</html>'));
@@ -431,7 +555,12 @@ test('a worked site joins the corpus from its pass and reports a lost icon under
   const [port] = await once(server.stdout, 'data');
   const origin = `http://127.0.0.1:${String(port).trim()}`;
   fs.writeFileSync(`${env.CLIENT_FIXTURE}.bundle`, `import fs from 'node:fs';
-export async function checkFidelity({ candidateUrl, routes, widths }) {
+export async function checkFidelity({ directory, candidateUrl, routes, widths }) {
+  const reference = JSON.parse(fs.readFileSync(directory + '/fidelity-reference.json'));
+  for (const route of routes) for (const viewport of widths) {
+    if (!reference.entries.some(entry => entry.route === route && entry.viewport === viewport)) throw Error('missing frozen cell');
+  }
+  if (!fs.existsSync(directory + '/website/contact/index.html')) throw Error('frozen capture was pruned');
   fs.appendFileSync(process.env.CALLS + '.args', JSON.stringify({ routes, widths }) + '\\n');
   const scores = [];
   for (const route of routes) {
@@ -444,7 +573,22 @@ export async function checkFidelity({ candidateUrl, routes, widths }) {
     */ssi-release.sh) touch "$2"; echo v1.0.0 ;;
     */reimport.sh)
       mkdir -p "$4/.studio-import"
-      echo '{"schema":"static-site-importer/import-cli-receipt/v1","response":{"artifact_run":{"progress":{"page_count":${pages.length}},"phase_timings":{"compile_pages_seconds":0.1}}}}' > "$4/.studio-import/receipt.log"
+      pages=$(find "$3/website" -name index.html | wc -l)
+      echo '{"schema":"static-site-importer/import-cli-receipt/v1","response":{"artifact_run":{"progress":{"page_count":'"$pages"'},"phase_timings":{"compile_pages_seconds":0.1}}}}' > "$4/.studio-import/receipt.log"
+      test -f "$3/website/parts/header.html"
+      test -f "$3/website/site.css"
+      test -f "$3/website/icon.svg"
+      if [[ "$pages" == 6 ]]; then
+        diff -u <(printf '%s\\n' ${selected.map(route => `'${route.slice(1)}index.html'`).sort().join(' ')}) <(cd "$3/website" && find . -name index.html | cut -c3- | sort)
+        grep -Fq 'href="${url}contact/?from=menu#hours"' "$3/website/index.html"
+        grep -Fq 'href=\\&quot;${url}caf%C3%A9/?from=menu&amp;lang=en#hours\\&quot;' "$3/website/index.html"
+        grep -Fq 'href=${url}contact/>' "$3/website/index.html"
+        grep -Fq 'href=&quot;/news/index.html&quot;' "$3/website/index.html"
+        grep -Fq 'href="tel:+15550100"' "$3/website/index.html"
+        grep -Fq 'href="/news/"' "$3/website/parts/header.html"
+        jq -e '.links == [{"href":"${url}contact/"},{"href":"/news/index.html"}]' "$3/website/consent-banner.json" > /dev/null
+        jq -e '.routes | length == 6' "$3/capture-receipt.json" > /dev/null
+      fi
       echo '{"instructions":30,"php":"8.4.0 sha256:a"}' > "$4/.studio-import/instructions.json"
       if [[ -f "$2/refuse" ]]; then echo "cannot import ${url}recipes/oat/ of Quillmere Bakery" >&2; exit 1; fi
       echo "${origin}/$(basename "$2")/" ;;
@@ -467,6 +611,10 @@ export async function checkFidelity({ candidateUrl, routes, widths }) {
   const [same, lost, broken] = heads.map(({ verdict }) => corpusStatus(verdict, summary.sites));
 
   assert.deepEqual(summary.sites, [id], JSON.stringify(summary));
+  const recorded = JSON.parse(fs.readFileSync(path.join(summary.baseline, `${id}.json`), 'utf8'));
+  assert.equal(recorded.metrics.import.pages, selected.length);
+  assert.equal(recorded.client_package, pkg);
+  assert.equal(fileDigest(path.join(home, 'capture', 'capture-receipt.json')), digest);
   assert.deepEqual(same, { state: 'success', description: 'no regression on 1 corpus sites' });
   assert.equal(lost.state, 'failure');
   assert.match(lost.description, new RegExp(`^worse on ${id} \\(3\\)`));
@@ -482,14 +630,17 @@ export async function checkFidelity({ candidateUrl, routes, widths }) {
   assert.ok(!published.includes(url) && !published.includes(new URL(url).hostname));
 
   // Other routes make the baseline stale: it is recorded again, not compared.
-  const site = JSON.parse(fs.readFileSync(path.join(home, 'site.json'), 'utf8'));
-  write(path.join(home, 'site.json'), { ...site, routes: ['/'] });
+  assert.deepEqual(JSON.parse((await add('--routes', '/')).stdout), { site: id, status: 'replaced', pages: 1, layouts_uncovered: 0 });
+  // The corpus owns its copy: the pass's capture expires.
+  fs.rmSync(runs, { recursive: true });
   assert.equal(corpusRefutation([{ body: note }], 'b'.repeat(40), corpus), null);
   heads.splice(1);
   heads[0].verdict = { failing: [], reasons: [] };
   await check();
   assert.deepEqual(heads[0].verdict.failing, []);
-  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(summary.baseline, `${id}.json`), 'utf8')).cells.map((cell) => cell.route), ['/', '/', '/']);
+  const replaced = JSON.parse(fs.readFileSync(path.join(summary.baseline, `${id}.json`), 'utf8'));
+  assert.deepEqual(replaced.cells.map((cell) => cell.route), ['/', '/', '/']);
+  assert.equal(replaced.metrics.import.pages, 1);
 
   // A site added after the trunk's recording has no baseline there yet.
   fs.rmSync(path.join(summary.baseline, `${id}.json`));

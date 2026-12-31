@@ -17,23 +17,14 @@
 // phpcs:ignoreFile -- Standalone CLI smoke using filesystem and output without WordPress.
 require_once __DIR__ . '/fixtures/core-html-api.php';
 
-if ( ! defined( 'ABSPATH' ) ) {
-	define( 'ABSPATH', dirname( __DIR__ ) . '/' );
+// Real KSES for the generated companion renderer, without booting a site.
+$wp_root = require __DIR__ . '/fixtures/wordpress-core-root.php';
+define( 'ABSPATH', $wp_root . '/' );
+define( 'WPINC', 'wp-includes' );
+foreach ( array( 'plugin.php', 'compat.php', 'utf8.php', 'formatting.php', 'functions.php', 'kses.php', 'class-wp-error.php', 'load.php' ) as $file ) {
+	require_once $wp_root . '/wp-includes/' . $file;
 }
-if ( ! class_exists( 'WP_Error' ) ) {
-	class WP_Error {
-		public function __construct( private string $code = '', private string $message = '', private mixed $data = null ) {}
-		public function get_error_code(): string { return $this->code; }
-		public function get_error_message(): string { return $this->message; }
-		public function get_error_data(): mixed { return $this->data; }
-	}
-}
-if ( ! function_exists( 'is_wp_error' ) ) {
-	function is_wp_error( mixed $value ): bool { return $value instanceof WP_Error; }
-}
-if ( ! function_exists( 'wp_mkdir_p' ) ) {
-	function wp_mkdir_p( string $dir ): bool { return is_dir( $dir ) || mkdir( $dir, 0777, true ); }
-}
+add_filter( 'pre_option', static fn( $value, $name ) => 'blog_charset' === $name ? 'UTF-8' : ( $GLOBALS['ssi_test_options'][ $name ] ?? '' ), 10, 2 );
 require_once __DIR__ . '/fixtures/form-seeder-cli-stubs.php';
 require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-content-policy.php';
 require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-client-script-policy.php';
@@ -154,6 +145,103 @@ foreach ( array( '<linearGradient id="brand"', '<stop offset="1" stop-color="#30
 	$assert( str_contains( $sanitized_logo, $shape ), 'clean-logo-sanitization-keeps:' . $shape );
 }
 $assert( $sanitized_logo === Static_Site_Importer_Svg_Sanitizer::sanitized( $sanitized_logo ), 'sanitization-is-idempotent' );
+
+// A drop shadow is artwork: without its effect the filter is empty and the shape is not painted.
+$shadow = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 90"><defs><filter id="s"><feDropShadow in="SourceGraphic" dx="2" dy="4" stdDeviation="3" flood-color="#123" flood-opacity="0.4" result="r"/></filter></defs><rect x="20" y="20" width="120" height="50" fill="#c63" filter="url(#s)"/></svg>';
+$shadow_result = Static_Site_Importer_Svg_Sanitizer::sanitize( $shadow );
+$assert( ! $shadow_result['removed'] && $shadow === $shadow_result['svg'], 'drop-shadow-survives-unchanged' );
+$hostile_shadow = '<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"><filter id="s"><feDropShadow dx="2" flood-color="url(https://example.test/a)" style="flood-color:url(https://example.test/b)" href="https://example.test/c" xlink:href="javascript:window.ran=1" onload="window.ran=2" class="kept"><script>window.ran=3</script><foreignObject/><animate attributeName="href" to="javascript:window.ran=4"/></feDropShadow><feImage href="https://example.test/d"/></filter></svg>';
+$assert( '<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"><filter id="s"><feDropShadow dx="2" class="kept"/></filter></svg>' === Static_Site_Importer_Svg_Sanitizer::sanitized( $hostile_shadow ), 'drop-shadow-carries-nothing-active' );
+$assert( ! $active( (string) Static_Site_Importer_Inert_Asset_Policy::published_bytes( $hostile_shadow, 'assets/shadow.svg' ) ), 'published-drop-shadow-carries-nothing-active' );
+
+// Curved text, inline pictures and placed copies use the same vocabulary in
+// the generated renderer and in standalone SVG files (#4723).
+require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-companion-plugin.php';
+$descriptor = Static_Site_Importer_Companion_Plugin::scaffold(
+	array(
+		'schema'           => Static_Site_Importer_Companion_Plugin::PAYLOAD_SCHEMA,
+		'site_slug'        => 'drawing-regression',
+		'runtime_features' => array(),
+		'blocks'           => array(
+			array(
+				'name'       => 'artwork',
+				'renderer'   => 'blocks-engine/svg-artwork/v1',
+				'block_json' => array(
+					'apiVersion' => 3,
+					'name'       => 'ssi-drawing-regression/artwork',
+					'attributes' => array( 'svg' => array( 'type' => 'string' ) ),
+				),
+			),
+		),
+	)
+);
+$renderer = $descriptor['files']['ssi-drawing-regression/blocks/artwork/render.php'] ?? '';
+$assert( '' !== $renderer, 'drawing-renderer-scaffolded' );
+$render_svg = static function ( string $svg ) use ( $renderer ): string {
+	$attributes = array( 'svg' => $svg );
+	ob_start();
+	eval( '?>' . $renderer );
+	return (string) ob_get_clean();
+};
+$wrap_svg = static fn( string $drawing ): string => '<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"><path id="ring" d="M0 0H10"/>' . $drawing . '</svg>';
+$font = 'font-family="serif" font-size="12" font-weight="700" font-style="italic" letter-spacing="3" text-anchor="middle"';
+$box = 'x="100" y="10" width="60" height="60"';
+$raster = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jg1sAAAAASUVORK5CYII=';
+$artwork = array(
+	'curve'            => '<text><textPath href="#ring" startOffset="25%" text-anchor="middle">Curve</textPath></text>',
+	'rotated-text'     => '<text transform="rotate(-30)">Road</text>',
+	'picture'          => '<image href="mark.png"/>',
+	'moved-copy'       => '<use href="#ring" x="100"/>',
+	'group-font'       => '<g font-size="12" font-weight="700" letter-spacing="3"><text>SEA</text></g>',
+	'outline'          => '<text stroke="#ff0" stroke-width="4" paint-order="stroke">Outlined</text>',
+	'legacy-curve'     => '<text><textPath xlink:href="#ring" startOffset="50%">Curve</textPath></text>',
+	'transforms'       => '<text transform="translate(2)"><tspan transform="rotate(10)">Label</tspan></text><use href="#ring" transform="translate(3)"/>',
+	'fonts'            => "<g $font><text $font><tspan $font>Label</tspan></text></g>",
+	'geometry'         => "<use href=\"#ring\" $box/><image href=\"../mark.webp\" $box/>",
+	'inline-raster'    => '<image href="' . $raster . '"/>',
+	'legacy-picture'   => '<image xlink:href="/wp-content/uploads/mark.jpg"/>',
+	'whole-drawing'    => '<text transform="rotate(-30)" stroke="gold" paint-order="stroke"><textPath startOffset="25%" href="#ring">HELLO</textPath></text><image href="mark.png"/><use href="#ring" x="100"/>',
+);
+foreach ( $artwork as $label => $drawing ) {
+	$svg = $wrap_svg( $drawing );
+	$inline = $render_svg( $svg );
+	// The renderer already canonicalizes xlink:href to href for SVG references.
+	$assert( str_replace( 'xlink:href=', 'href=', $svg ) === str_replace( ' />', '/>', $inline ), 'inline-drawing:' . $label );
+	$assert( $svg === Static_Site_Importer_Svg_Sanitizer::inert_document( $svg )['svg'], 'file-drawing:' . $label );
+	$assert( $svg === Static_Site_Importer_Inert_Asset_Policy::published_bytes( $svg, 'assets/drawing.svg' ), 'published-file-drawing:' . $label );
+}
+// Use core's existing self-closing spacing so this checks exact renderer bytes.
+$unchanged = str_replace( '/>', ' />', $wrap_svg( '<text x="4" fill="red"><tspan x="4">Plain</tspan></text><use href="#ring"/>' ) );
+$assert( $unchanged === $render_svg( $unchanged ), 'inline-working-drawing-keeps-exact-bytes' );
+$assert( $unchanged === Static_Site_Importer_Svg_Sanitizer::inert_document( $unchanged )['svg'], 'file-working-drawing-keeps-exact-bytes' );
+$unsafe_artwork = array(
+	'outside-image'     => array( '<image width="2" href="https://other.example/x.png"/>', 'other.example' ),
+	'network-image'     => array( '<image xlink:href="//other.example/x.png"/>', 'other.example' ),
+	'non-raster-data'   => array( '<image href="data:image/svg+xml;base64,PHN2Zy8+"/>', 'PHN2Zy8+' ),
+	'outside-use'       => array( '<use href="https://other.example/x.svg#ring"/>', 'other.example' ),
+	'outside-text-path' => array( '<text><textPath href="other.svg#ring">Text</textPath></text>', 'other.svg' ),
+	'outside-legacy-path' => array( '<text><textPath xlink:href="https://other.example/x.svg#ring">Text</textPath></text>', 'other.example' ),
+	'absent-text-path'  => array( '<text><textPath href="#missing">Text</textPath></text>', '#missing' ),
+	'handler'           => array( '<text><textPath href="#ring" onclick="bad()">Text</textPath></text>', 'onclick' ),
+	'script-element'    => array( '<image href="mark.png"/><script>bad()</script>', 'bad()' ),
+	'foreign-object'    => array( '<foreignObject><image href="other.png"/></foreignObject>', 'other.png' ),
+	'misplaced-offset'  => array( '<rect startOffset="10%"/>', 'startOffset' ),
+);
+foreach ( array( 'image', 'use', 'textPath' ) as $element ) {
+	foreach ( array( 'href', 'xlink:href' ) as $attribute ) {
+		$unsafe_artwork[ "$element-$attribute-script-scheme" ] = array( "<$element $attribute=\" &#x6a;ava&#x09;script&#58;bad()\"/>", 'bad()' );
+	}
+}
+foreach ( $unsafe_artwork as $label => [ $drawing, $forbidden ] ) {
+	$svg = $wrap_svg( $drawing );
+	foreach ( array( 'inline' => $render_svg( $svg ), 'file' => Static_Site_Importer_Svg_Sanitizer::inert_document( $svg )['svg'], 'published-file' => Static_Site_Importer_Inert_Asset_Policy::published_bytes( $svg, 'assets/drawing.svg' ) ) as $mode => $output ) {
+		$assert( is_string( $output ) && str_contains( $output, 'id="ring"' ) && ! str_contains( $output, $forbidden ) && ! $active( $output ), "$mode-drawing-rejects:$label" );
+	}
+}
+
+$styled = $wrap_svg( '<text><textPath href="#ring" style="fill:url(https://other.example/paint.svg#p)">Text</textPath></text>' );
+$assert( ! str_contains( $render_svg( $styled ), 'other.example' ), 'inline-drawing-still-filters-style-urls' );
+$assert( ! str_contains( (string) Static_Site_Importer_Svg_Sanitizer::inert_document( $styled )['svg'], 'other.example' ), 'file-drawing-still-filters-style-urls' );
 
 // 4. Capture records that name a sanitized SVG's source bytes follow the sanitized file.
 $records = array(
@@ -303,18 +391,12 @@ $untouched  = Static_Site_Importer_Client_Script_Policy::apply(
 );
 $assert( isset( $untouched['artifact']['files'][0]['payload_reference'] ) && ! isset( $untouched['artifact']['files'][0]['content'] ), 'script-free-reference-backed-html-keeps-reference' );
 
-// 8. A captured frame document keeps its scripts only when Blocks Engine isolates it.
+// 8. A captured frame document keeps its scripts because Blocks Engine isolates it.
 $framed      = "<!doctype html>\r\n<script>window.count=100</script><p>\xE9</p>";
 $framed_hash = hash( 'sha256', $framed );
 $framed_path = 'website/embedded-documents/' . $framed_hash . '.html';
 $other_path  = 'website/embedded-documents/' . str_repeat( '0', 64 ) . '.html';
 $apply       = static fn( array $file ): array => Static_Site_Importer_Client_Script_Policy::apply( array( 'files' => array( $file ) ), array(), $reader_for( array( 'framed' => $framed ) ) );
-$contract    = 'Automattic\\BlocksEngine\\PhpTransformer\\Contract\\EmbeddedDocument';
-if ( ! class_exists( $contract ) ) {
-	$unsupported = $apply( array( 'path' => $framed_path, 'content' => $framed ) );
-	$assert( ! str_contains( $unsupported['artifact']['files'][0]['content'], '<script' ), 'frame-document-filtered-without-engine-isolation' );
-	eval( 'namespace Automattic\\BlocksEngine\\PhpTransformer\\Contract; final class EmbeddedDocument { public const TARGET_MIME = "text/plain"; }' );
-}
 $assert( ! Static_Site_Importer_Request_Bundle::is_read_source( substr( $framed_path, 8 ) ), 'frame-document-budgeted-as-opaque-media' );
 $assert( Static_Site_Importer_Request_Bundle::is_read_source( 'index.html' ), 'page-budgeted-as-a-read-source' );
 $inline = array( 'path' => $framed_path, 'content' => $framed );

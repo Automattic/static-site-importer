@@ -264,14 +264,52 @@ $use_policy(
 $verify_omission( $drive( $input() ), 'worker' );
 $assert( 3 === $worker_calls, 'worker: every page, including the omitted one, is compiled by its own worker' );
 
-// Public CLI coordinator with a real child that never exits. Other shards
-// publish real receipts before their lightweight child exits.
 class WP_CLI {
 	public static function get_runner(): object { return (object) array( 'config' => array() ); }
 	public static function warning( string $message ): void {}
 }
-$GLOBALS['ssi_omitted_filters']['static_site_importer_direct_artifact_compiler'] = array();
+// A PHP exception escapes the real compiler, unlike a representability omission.
+$throw_line = 0;
+$crash_page = static function ( string $path ) use ( &$throw_line ): void {
+	if ( 'website/pricing.html' === $path ) {
+		$throw_line = __LINE__ + 1;
+		json_encode( "\xff", JSON_THROW_ON_ERROR );
+	}
+};
+$GLOBALS['ssi_omitted_filters']['static_site_importer_direct_artifact_compiler'] = array(
+	static fn (): object => new \Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler( beforeDocumentTransform: $crash_page ),
+);
+$crash_command = static function ( array $command, string $import_id, array $page_ids ) use ( $assert ): array {
+	$published = Static_Site_Importer_Direct_Artifact_Import::compile_worker( $import_id, $page_ids );
+	if ( ! is_wp_error( $published ) ) {
+		return array( PHP_BINARY, '-r', 'exit(0);' );
+	}
+	$assert( 'static_site_importer_direct_artifact_worker_failed' === $published->get_error_code(), 'crash: worker error code stays stable' );
+	return array( PHP_BINARY, '-r', 'fwrite(STDERR, $argv[1]); exit(1);', 'Error: ' . $published->get_error_message() . str_repeat( ' detail', 60 ) );
+};
 $use_policy( array() );
+add_filter( 'static_site_importer_cli_compile_worker_command', $crash_command );
+try {
+	$crash = Static_Site_Importer_Import_Command::run_host( $input(), 'static_site_importer_cli_import' );
+} finally {
+	remove_filter( 'static_site_importer_cli_compile_worker_command', $crash_command );
+}
+$crash_error = $crash['response']['error'] ?? array();
+$assert( 'static_site_importer_direct_artifact_worker_process_failed' === ( $crash_error['code'] ?? '' ) && str_contains( $crash_error['message'] ?? '', 'exited with status 1' ), 'crash: parent reports a failed worker' );
+$crash_message = $crash_error['message'] ?? '';
+$call_sites = basename( __FILE__ ) . ':' . $throw_line . ' <- ArtifactPageCompiler.php:';
+$assert( str_contains( $crash_message, 'website/pricing.html' ) && str_contains( $crash_message, 'JsonException at ' . $call_sites ) && str_contains( $crash_message, 'Malformed UTF-8' ), 'crash: parent reports the page, exception and first two PHP call sites even with long stderr' );
+$assert( ! str_contains( $crash_message, __DIR__ ) && strlen( $crash_message ) < 400, 'crash: parent message is bounded and shows only the PHP filename' );
+$serial_crash = $drive( $input() );
+$serial_error = $serial_crash['error'] ?? array();
+$serial_message = $serial_error['message'] ?? '';
+$assert( 'static_site_importer_direct_artifact_phase_failed' === ( $serial_error['code'] ?? '' ) && str_contains( $serial_message, 'website/pricing.html' ) && str_contains( $serial_message, 'JsonException at ' . $call_sites ) && str_contains( $serial_message, 'Malformed UTF-8' ) && ! str_contains( $serial_message, __DIR__ ), 'crash: in-process failure preserves the same context and its original error code' );
+$serial_failure = $serial_error['data']['artifact_run']['failures'][0] ?? array();
+$assert( 'JsonException' === ( $serial_failure['exception_class'] ?? '' ) && 4 === count( $serial_failure['diagnostics'][0]['exception_locations'] ?? array() ), 'crash: in-process failure records the exception class and full call-site chain' );
+
+// Public CLI coordinator with a real child that never exits. Other shards
+// publish real receipts before their lightweight child exits.
+$GLOBALS['ssi_omitted_filters']['static_site_importer_direct_artifact_compiler'] = array();
 $sleep_command = static function ( array $command, string $import_id, array $page_ids ): array {
 	if ( in_array( 'website/pricing.html', $page_ids, true ) ) {
 		return array( PHP_BINARY, '-r', 'fwrite(STDERR, "stuck pricing fixture\\n"); sleep(60);' );
@@ -285,7 +323,7 @@ $sleep_command = static function ( array $command, string $import_id, array $pag
 add_filter( 'static_site_importer_cli_compile_worker_command', $sleep_command );
 $started = microtime( true );
 $request = $input();
-$request['import_deadline_seconds'] = 43;
+$request['import_deadline_seconds'] = 23;
 try {
 	$stalled = Static_Site_Importer_Import_Command::run_host( $request, 'static_site_importer_cli_import' );
 } finally {
@@ -383,7 +421,7 @@ $use_policy( array(
 	'compile_shard_pages' => 2,
 	'compile_fanout' => array( 'Static_Site_Importer_Compile_Workers', 'fanout' ),
 	'compile_workers' => 2,
-	'import_deadline_seconds' => 52,
+	'import_deadline_seconds' => 24,
 ) );
 $partial_command = static function ( array $command, string $import_id, array $page_ids ): array {
 	$published = Static_Site_Importer_Direct_Artifact_Import::compile_worker( $import_id, array_slice( $page_ids, 0, 1 ) );

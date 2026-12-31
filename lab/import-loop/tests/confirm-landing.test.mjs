@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { stageGateTools } from '../lib.mjs';
+import { headDir, stageGateTools } from '../lib.mjs';
 
 const loop = new URL('../', import.meta.url);
 const repos = JSON.parse(fs.readFileSync(new URL('repos.json', loop)));
@@ -112,6 +112,7 @@ test('confirm lands confirmed Cook PRs and records partial ship results', (t) =>
   for (const [flag, value] of [['--required-check', 'import-loop/corpus'], ['--notification-transport', 'test.transport'], ['--notification-route', 'test-route']]) {
     assert.equal(batch[batch.indexOf(flag) + 1], value);
   }
+  assert.equal(batch[batch.indexOf('--timeout-seconds') + 1], '3000');
   const atShip = JSON.parse(fs.readFileSync(path.join(root, 'landings-at-ship.json')));
   assert.deepEqual(atShip.map(({ repo, pr, head }) => [repo, pr, head]).sort(), [1, 2, 3, 4].map((n) => [github, pr(n), head(n)]));
   assert.deepEqual(fs.readdirSync(path.join(root, 'landings')), [], 'confirm clears its landings once ship returns');
@@ -125,6 +126,77 @@ test('confirm lands confirmed Cook PRs and records partial ship results', (t) =>
   assert.equal(output.landing[2].reason, 'Rebase onto the PR base');
   assert.equal(output.landing[3].reason, 'repair budget exhausted');
   assert.deepEqual(output.landing.slice(0, 4).map(({ timed_out }) => timed_out), [false, true, true, false]);
+});
+
+test('confirm ships a client head without posting its corpus status, but posts the transformer verdict', (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'loop-confirm-corpus-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  for (const repo of Object.values(repos)) execFileSync('git', ['init', '-q', path.join(root, 'clones', repo.github.split('/')[1])]);
+  const work = path.join(root, 'confirm'), corpus = path.join(root, 'corpus');
+  const trunk = 'a'.repeat(40), release = 'v1.0.0';
+  const bases = { 'blocks-engine': trunk, 'data-liberation-agent': 'b'.repeat(40), 'static-site-importer': release };
+  const pulls = ['data-liberation-agent', 'blocks-engine'].map((repo, i) => {
+    const number = i + 1, github = repos[repo].github;
+    return { repo, github, number, url: `https://github.com/${github}/pull/${number}`, headRefOid: head(number),
+      headRefName: `fix-issue-${number}-loop`, mergeable: 'MERGEABLE', author: { login: 'loop-author' }, isCrossRepository: false,
+      headRepositoryOwner: { login: github.split('/')[0] } };
+  });
+  const tracked = pulls.map((pr) => {
+    const dir = headDir(pr, pr, { base: bases[pr.repo], work });
+    // The pass already prepared and measured these exact heads.
+    fs.mkdirSync(dir, { recursive: true });
+    if (repos[pr.repo].candidate.slot === 'client') fs.writeFileSync(`${dir}-own-tests`, '');
+    const cells = [{ route: '/', width: 390, exit: 'pass' }];
+    return { signature: `finding-${pr.number}`, issue_url: pr.url.replace('/pull/', '/issues/'), repo: pr.repo, cells,
+      head_check: { pr: pr.url, head: pr.headRefOid, cells, collateral: { exit: 0, report: [] } } };
+  });
+  const triage = path.join(root, 'triage.json');
+  fs.writeFileSync(triage, JSON.stringify({ tracked, trunk, bases, transformer: path.join(root, 'transformer'), reimport: { capture: root } }));
+  const log = path.join(root, 'calls.jsonl');
+  const fake = (name, source) => fs.writeFileSync(path.join(root, name), `#!${process.execPath}\n${source}`, { mode: 0o755 });
+  fake('gh', `
+    const a = process.argv.slice(2), pulls = ${JSON.stringify(pulls)};
+    if (a[0] === 'api' && a.includes('user')) console.log('loop-author');
+    else if (a[0] === 'pr' && a[1] === 'list') console.log(JSON.stringify(pulls.filter(pr => a.includes(pr.github))));
+    else if (a[0] === 'pr' && a[1] === 'view') console.log(JSON.stringify(pulls.find(pr => pr.url === a[2])));
+    else if (a[0] === 'api' && a[1].includes('/statuses/')) require('node:fs').appendFileSync(${JSON.stringify(log)}, JSON.stringify(a) + '\\n');
+    else throw Error(a.join(' '));
+  `);
+  fake('homeboy', `
+    const a = process.argv.slice(2), pr = a.at(-1);
+    if (a[1] === 'history') console.log(JSON.stringify({ data: { entries: [{ pr_url: pr, outcome: 'published', cook_id: 'cook-' + pr.split('/').at(-1) }] } }));
+    else if (a[1] === 'ship') {
+      require('node:fs').appendFileSync(${JSON.stringify(log)}, JSON.stringify(a) + '\\n');
+      console.log(JSON.stringify({ data: { children: [] } }));
+    } else throw Error(a.join(' '));
+  `);
+  // Supply the corpus subprocess reports without running a browser or WordPress.
+  fake('node', `
+    const [file, mode, ...args] = process.argv.slice(2);
+    if (!file.endsWith('/corpus.mjs')) throw Error(file);
+    if (mode === 'record') {
+      const fs = require('node:fs'), baseline = args[args.indexOf('--baseline') + 1];
+      fs.mkdirSync(baseline, { recursive: true });
+      fs.writeFileSync(baseline + '/fixture.json', '{}');
+    } else if (mode !== 'replay') throw Error(mode);
+    console.log(JSON.stringify({ sites: [{ site: 'fixture' }] }));
+  `);
+  const run = spawnSync(process.execPath, [fileURLToPath(new URL('confirm.mjs', loop)), '--triage', triage,
+    '--blocks-engine', path.join(root, 'clones', 'blocks-engine'), '--work', work, '--corpus', corpus, '--merge', '1'],
+  { env: { ...process.env, PATH: `${root}${path.delimiter}${process.env.PATH}`, HOMEBOY_STEP_OUTPUT: path.join(root, 'step.json') }, encoding: 'utf8', timeout: 15_000 });
+  assert.equal(run.status, 0, run.stderr);
+  const output = JSON.parse(fs.readFileSync(path.join(work, 'confirm.json')));
+  assert.deepEqual(output.confirmed.map(({ pr }) => pr), pulls.map(({ url }) => url));
+  const calls = fs.readFileSync(log, 'utf8').trim().split('\n').map(JSON.parse);
+  const [client, transformer] = pulls;
+  assert.deepEqual(calls.filter(([command]) => command === 'api'), [[
+    'api', `repos/${transformer.github}/statuses/${transformer.headRefOid}`, '-f', 'state=success',
+    '-f', 'context=import-loop/corpus', '-f', 'description=no regression on 1 corpus sites',
+  ]]);
+  const ship = calls.find((a) => a[1] === 'ship');
+  assert.equal(ship[ship.indexOf('--required-check') + 1], 'import-loop/corpus');
+  assert.equal(ship[ship.indexOf('--timeout-seconds') + 1], '6300');
+  assert.ok(ship.includes(`cook-1=${client.url}`));
 });
 
 // SSI#3668: the loop runs confirm from triage's staged gate-tools copy, which is

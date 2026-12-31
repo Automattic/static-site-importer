@@ -8,6 +8,7 @@ import { spawn } from 'node:child_process';
 import { parseArgs } from 'node:util';
 import { captureRoutes } from './checks.mjs';
 import { addCorpusSite, corpusSites, publicReport } from './corpus-sites.mjs';
+import { copyCorpusImport, corpusImportReceipt } from './corpus-import.mjs';
 import { WIDTHS, compareInvocation, visualCells } from './visual.mjs';
 import { assertClientBrowser, clientCommand, installClient } from './playwright.mjs';
 import { logSourceObservations, sourceObservationsFor } from './source-observations.mjs';
@@ -18,12 +19,20 @@ import { captureProvenance } from './provenance.mjs';
 import { STUDIO_WP, deleteSite, stopSite, useWordPress, wordpressVersion } from './studio.mjs';
 import { privateGateEnv } from './gate-env.mjs';
 import { isEntry } from './entry.mjs';
-import { UPLOAD_FILES } from './upload.mjs';
+import { UPLOAD_FILES, UPLOAD_MARKER } from './upload.mjs';
 import { uploadId } from './public-text.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const json = file => JSON.parse(fs.readFileSync(file, 'utf8'));
-const save = (file, value) => fs.writeFileSync(file, JSON.stringify(value, null, 2) + '\n');
+function save(file, value) {
+  // A replay can read the old baseline while another cadence records its
+  // replacement. Publish the JSON whole without locking the replay.
+  const partial = `${file}.${crypto.randomUUID()}.tmp`;
+  try {
+    fs.writeFileSync(partial, JSON.stringify(value, null, 2) + '\n');
+    fs.renameSync(partial, file);
+  } finally { fs.rmSync(partial, { force: true }); }
+}
 // Why reimport.sh refused a site. A site it would not serve (left in
 // maintenance mode) is named by that reason, so the replay records the site as
 // unmeasured rather than scoring the Maintenance screen as failed cells.
@@ -78,7 +87,11 @@ async function checked(command, args, env, timeout) {
 // or refusal stops matching if either changes.
 export function captureIdentity(capture, routes) {
   const hash = crypto.createHash('sha256').update(fs.readFileSync(path.join(capture, 'capture-receipt.json')));
-  if (routes) hash.update('\0').update(JSON.stringify(routes));
+  if (routes) {
+    hash.update('\0').update(JSON.stringify(routes));
+    // A baseline of the old full import cannot measure a scoped import.
+    if (!fs.existsSync(path.join(capture, UPLOAD_MARKER))) hash.update('\0scoped-import-v1');
+  }
   return `sha256:${hash.digest('hex')}`;
 }
 // Whether a baseline was recorded from this capture. A baseline recorded
@@ -205,7 +218,13 @@ export async function replayCorpus(mode, args, evaluate) {
       // no-box-tree withholds box-tree evidence from the import only: the
       // compare still proves the frozen reference from the full capture.
       let input = capture;
-      if (args.variant && !uploadId(known[site].url)) {
+      const isUpload = Boolean(uploadId(known[site].url));
+      const withoutTrees = Boolean(args.variant && !isUpload);
+      const importReceipt = selection && !isUpload && corpusImportReceipt(capture, selection);
+      if (importReceipt) {
+        input = path.join(dir, 'import-capture');
+        copyCorpusImport(capture, input, importReceipt, selection, { withoutTrees });
+      } else if (withoutTrees) {
         input = path.join(dir, 'import-capture');
         fs.cpSync(capture, input, { recursive: true });
         removeTrees(input);

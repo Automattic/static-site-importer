@@ -31,6 +31,7 @@ import { decide } from './decide.mjs';
 import { studioInstallCommand, wordpressVersion } from './studio.mjs';
 import { quote } from './triage-gate.mjs';
 import { promptComments } from './prompt-comments.mjs';
+import { agentTestRule } from './agent-gate.mjs';
 import { contentRule, namingRule, publicId } from './public-text.mjs';
 
 export const frozenRoot = (runs, slug) => path.join(path.resolve(runs), `${slug.replace(/-s\d+$/, '')}-import-failed`);
@@ -152,7 +153,7 @@ export function importFailedPrompt({ item, failure, frozen, comments = [], desig
     `- The frozen failing inputs import and the site serves with your change. The repro gate checks exactly that and Cook runs it before your change can be published: it puts your own change (your difference from the newest trunk commit your branch contains) on \`${base}\`, the commit the failing import ran for this repository, and merges your whole branch only when that does not apply alone (a conflict there fails it), lays ${item.repo === 'blocks-engine' ? 'its `php-transformer` into the frozen Static Site Importer release in place of the transformer' : 'its sources over the frozen Static Site Importer release (`SSI_SOURCE`), on the frozen Blocks Engine transformer'}, and re-imports the frozen capture with \`lab/import-loop/gates/reimport.sh\`. It fails on your base, which still has the defect.`,
     `- Run it yourself before you finish. Its inputs are the declared provider evidence under the same ids; a directory input arrives as a \`.tgz\` archive: extract it into a scratch directory under \`$TMPDIR\` and use that directory. From your worktree root, set \`IMPORT_LOOP_GATE\` (import-failed-gate), \`IMPORT_LOOP_TOOLS\` (import-loop-tools), \`IMPORT_LOOP_CAPTURE\` (capture), \`IMPORT_LOOP_SSI_ZIP\` (ssi-zip), \`IMPORT_LOOP_TRANSFORMER\` (transformer) and \`IMPORT_LOOP_STUDIO_CLI\` (install it with \`${studioInstallCommand(studioInstall)}\` and set the variable to \`$TMPDIR/studio-cli\`), and run \`bash "$IMPORT_LOOP_GATE"\`. Cook's run of it decides.`,
     `- Frozen inputs: capture \`${frozen.inputs.capture.id?.slice(0, 12) ?? '?'}\` (client ${frozen.inputs.capture.client ?? '?'}), Static Site Importer ${frozen.inputs.importer.id ?? '?'}, Blocks Engine \`${frozen.inputs.transformer.id?.slice(0, 12) ?? '?'}\`.`,
-    '- One focused regression test that fails before the fix and passes after, through the public interface.',
+    agentTestRule,
     ...namingRule(),
     ...contentRule(),
   ].join('\n');

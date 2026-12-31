@@ -14,6 +14,8 @@ final class Static_Site_Importer_Product_Presentation {
 		'quantity-button'  => 'form.cart .quantity .wc-block-components-quantity-selector__button',
 		'quantity-minus'   => 'form.cart .quantity .wc-block-components-quantity-selector__button--minus',
 		'quantity-plus'    => 'form.cart .quantity .wc-block-components-quantity-selector__button--plus',
+		'quantity-limit'   => 'form.cart .quantity .wc-block-components-quantity-selector__button--minus:disabled',
+		'quantity-stop'    => 'form.cart .quantity',
 		'quantity-icons'   => 'form.cart .quantity .wc-block-components-quantity-selector__button',
 		'minus-icon'       => 'form.cart .quantity .wc-block-components-quantity-selector__button--minus::before',
 		'plus-icon'        => 'form.cart .quantity .wc-block-components-quantity-selector__button--plus::before',
@@ -151,6 +153,11 @@ final class Static_Site_Importer_Product_Presentation {
 			// Woo's floor for the number gives way to the source's width.
 			if ( 'quantity' === $role && ( isset( $stepper['styles']['width'] ) || self::stepper_fits_members( $stepper ) ) ) {
 				$styles['min_width'] ??= '0';
+			}
+			// Woo names its own font for the number. A field that inherits shows
+			// the font around it, which its caption reports.
+			if ( 'quantity' === $role && 'inherit' === ( $styles['font'] ?? '' ) ) {
+				$styles['font_family'] ??= $label['font_family'] ?? 'inherit';
 			}
 			$purchase[ $role ] = $styles;
 			$indexes[ $role ]  = $index;
@@ -853,6 +860,8 @@ final class Static_Site_Importer_Product_Presentation {
 		}
 		$flanks  = array();
 		$borders = array();
+		$padding = array();
+		$colors  = array();
 		foreach ( array(
 			'quantity-minus' => 0,
 			'quantity-plus'  => 2,
@@ -867,6 +876,8 @@ final class Static_Site_Importer_Product_Presentation {
 			}
 			$styles           = is_array( $styles ) ? $styles : array();
 			$borders[ $slot ] = self::border_declarations( $styles );
+			$padding[ $slot ] = array_filter( $styles, static fn( $property ): bool => str_starts_with( (string) $property, 'padding' ), ARRAY_FILTER_USE_KEY );
+			$colors[ $slot ]  = array_filter( array( 'color' => $styles['color'] ?? '' ) );
 			$flanks          += $styles;
 		}
 		// Joined buttons each drop the border the field already draws, so one
@@ -877,13 +888,47 @@ final class Static_Site_Importer_Product_Presentation {
 			$frame['border']         = '0';
 			$rules['quantity-frame'] = self::frame_declarations( $frame );
 		}
+		// Icons can stand off the outer edge only, so each button keeps its own side.
+		$own_padding = $padding['quantity-minus'] !== $padding['quantity-plus'];
+		if ( $own_padding ) {
+			$flanks = array_diff_key( $flanks, $padding['quantity-minus'], $padding['quantity-plus'] );
+		}
 		$flanks  = self::glyph_metrics( $entity, $stepper, $flanks );
 		$buttons = self::button_declarations( $own_borders ? array_filter( $flanks, static fn( $property ): bool => ! str_starts_with( (string) $property, 'border' ), ARRAY_FILTER_USE_KEY ) : $flanks );
 		if ( '' !== $buttons ) {
 			$rules['quantity-button'] = $buttons;
 		}
-		$rules = $own_borders ? array_merge( $rules, array_filter( $borders ) ) : $rules;
-		return array_merge( $rules, self::stepper_icon_rules( $entity['presentation_graph']['visual_parts'] ?? array(), $stepper ) );
+		$icons = self::stepper_icon_rules( $entity['presentation_graph']['visual_parts'] ?? array(), $stepper );
+		// An icon drawn in the text color takes the button's color.
+		$tinted = $icons && str_contains( $icons['minus-icon'], 'background:currentColor' ) && str_contains( $icons['plus-icon'], 'background:currentColor' );
+		if ( $tinted && true === ( $entity['controls'][ $stepper['members'][0]['index'] ]['disabled'] ?? null ) ) {
+			// The capture shows the start value, where the source disables "fewer".
+			// That color belongs to the limit; above it both buttons look alike.
+			$limit = self::flank_declarations( $colors['quantity-minus'] );
+			if ( '' !== $limit ) {
+				$rules['quantity-limit']  = $limit;
+				$rules['quantity-stop']   = self::STOP_AT_LIMIT;
+				$colors['quantity-minus'] = $colors['quantity-plus'];
+			}
+		}
+		foreach ( $borders as $slot => $border ) {
+			$own = ( $own_borders ? $border : '' ) . self::flank_declarations( ( $own_padding ? $padding[ $slot ] : array() ) + ( $tinted ? $colors[ $slot ] : array() ) );
+			if ( '' !== $own ) {
+				$rules[ $slot ] = $own;
+			}
+		}
+		return array_merge( $rules, $icons );
+	}
+
+	/** Tells the page script that "fewer" is disabled at the minimum. */
+	private const STOP_AT_LIMIT = '--ssi-stop-at-limit:1 !important;';
+
+	/** What one stepper button does not share with the other. Woo dims its buttons; a source color is final. */
+	private static function flank_declarations( array $styles ): string {
+		$styles = array_combine( array_map( static fn( $key ) => str_replace( '-', '_', (string) $key ), array_keys( $styles ) ), $styles );
+		$css    = self::border_declarations( $styles ) . self::declarations( array_filter( $styles, static fn( $property ): bool => str_starts_with( $property, 'padding' ), ARRAY_FILTER_USE_KEY ) );
+		$color  = self::declarations( array_intersect_key( $styles, array( 'color' => true ) ) );
+		return $css . ( '' === $color ? '' : $color . 'opacity:1 !important;' );
 	}
 
 	/** Only the border of one button. */
@@ -998,6 +1043,11 @@ final class Static_Site_Importer_Product_Presentation {
 			} elseif ( 'layout:product-summary' === $slot ) {
 				$rule = $scope . ' + *{' . $declarations . '}';
 			}
+			if ( self::is_device( $media ) ) {
+				// The device the visitor was given, as the theme's own device rules name it.
+				$css .= 'html[data-blocks-engine-capture-selected-document="' . substr( $media, 7 ) . '"] ' . $rule;
+				continue;
+			}
 			$css .= '' === $media ? $rule : '@media ' . $media . '{' . $rule . '}';
 		}
 		return array(
@@ -1085,6 +1135,12 @@ final class Static_Site_Importer_Product_Presentation {
 							$patches[ $query ] = array_merge( $patches[ $query ] ?? array(), $patch );
 						}
 					}
+					// The space another captured device gives a control the source shares between them.
+					foreach ( $fact['devices'][ $member ] ?? array() as $device => $patch ) {
+						if ( is_array( $patch ) && self::is_device( 'device:' . $device ) ) {
+							$patches[ 'device:' . $device ] = $patch;
+						}
+					}
 					foreach ( $patches as $query => $patch ) {
 						$margins = array_filter(
 							array(
@@ -1164,19 +1220,24 @@ final class Static_Site_Importer_Product_Presentation {
 			if ( ! is_array( $row ) || ! is_int( $row['index'] ?? null ) || ! is_array( $row['styles'] ?? null ) || str_starts_with( (string) ( $row['styles']['flex_direction'] ?? '' ), 'column' ) ) {
 				continue;
 			}
-			$items = array();
+			$items   = array();
+			$devices = array();
 			foreach ( $row['members'] ?? array() as $member ) {
 				if ( is_int( $member['index'] ?? null ) && is_array( $member['styles'] ?? null ) ) {
 					$items[ $member['index'] ] = $member['styles'];
+					if ( is_array( $member['devices'] ?? null ) ) {
+						$devices[ $member['index'] ] = $member['devices'];
+					}
 				}
 			}
 			if ( isset( $items[ $indexes['quantity'] ], $items[ $indexes['submit'] ] ) && ( ! $nearest || count( $items ) < count( $nearest['items'] ) ) ) {
 				$nearest = array(
-					'index'  => $row['index'],
-					'styles' => $row['styles'],
-					'items'  => $items,
-					'order'  => array( $indexes['quantity'], $indexes['submit'] ),
-					'flow'   => $row['flow'] ?? null,
+					'index'   => $row['index'],
+					'styles'  => $row['styles'],
+					'items'   => $items,
+					'devices' => $devices,
+					'order'   => array( $indexes['quantity'], $indexes['submit'] ),
+					'flow'    => $row['flow'] ?? null,
 				);
 			}
 		}
@@ -1326,7 +1387,8 @@ final class Static_Site_Importer_Product_Presentation {
 					$box['objectFit'] = $fit;
 				}
 				if ( $ratio || ( str_ends_with( $box['width'], 'px' ) && str_ends_with( $box['height'], 'px' ) ) ) {
-					$boxes[] = $box;
+					$devices = self::device_boxes( $block );
+					$boxes[] = $devices ? $box + array( 'devices' => $devices ) : $box;
 				}
 			}
 			foreach ( $block['innerBlocks'] ?? array() as $child ) {
@@ -1369,6 +1431,34 @@ final class Static_Site_Importer_Product_Presentation {
 			'gap'          => self::length( $root['gap'] ?? $node['attrs']['style']['spacing']['blockGap'] ?? '' ),
 			'thumbnailGap' => $thumbnail_gap,
 		);
+	}
+
+	/**
+	 * The boxes other captured devices give a photo the source shares between them.
+	 *
+	 * @param array $block Parsed image block.
+	 * @return array<string, array{width: string, height: string}> Boxes by device.
+	 */
+	private static function device_boxes( array $block ): array {
+		$evidence = $block['attrs']['metadata']['blocksEngineImageSelection']['deviceInline'] ?? '';
+		$styles   = is_string( $evidence ) ? json_decode( $evidence, true ) : null;
+		$boxes    = array();
+		foreach ( is_array( $styles ) ? $styles : array() as $device => $style ) {
+			$css = is_string( $style ) ? self::inline_styles( '<img style="' . htmlspecialchars( $style, ENT_QUOTES, 'UTF-8' ) . '">' ) : array();
+			$box = array(
+				'width'  => self::absolute_length( $css['width'] ?? '' ),
+				'height' => self::absolute_length( $css['height'] ?? '' ),
+			);
+			if ( '' !== $box['width'] && '' !== $box['height'] && self::is_device( 'device:' . $device ) ) {
+				$boxes[ $device ] = $box;
+			}
+		}
+		return $boxes;
+	}
+
+	/** Whether a rule condition names a captured device rather than a media query. */
+	private static function is_device( string $condition ): bool {
+		return 1 === preg_match( '/^device:[a-z][a-z0-9_-]{0,63}$/D', $condition );
 	}
 
 	/** Gallery-only property allowlist; shared by capture and receipt validation. */
@@ -1500,6 +1590,15 @@ final class Static_Site_Importer_Product_Presentation {
 		if ( true === ( $gallery['reset_outer_margin'] ?? false ) ) {
 			$styles['gallery']['margin'] = '0';
 		}
+		foreach ( $ratio ? array() : ( $gallery['main']['devices'] ?? array() ) as $device => $box ) {
+			$styles[ 'viewport@device:' . $device ] = array(
+				'width'      => $box['width'],
+				'height'     => $box['height'],
+				'max_width'  => '100%',
+				'flex-basis' => $side ? $box['width'] : '',
+			);
+			$styles[ 'image@device:' . $device ]    = array( 'height' => $box['height'] );
+		}
 		return array_merge( $wrapper, array_map( array( self::class, 'gallery_declarations' ), $styles ), $plan );
 	}
 
@@ -1624,7 +1723,8 @@ final class Static_Site_Importer_Product_Presentation {
 			list( $base_slot, $media ) = array_pad( explode( '@', $slot, 2 ), 2, '' );
 			$is_conditional            = 'pinned' === $base_slot || ( '' !== $media && 1 === preg_match( '/^(?:variation:\d+|quantity|quantity-frame|quantity-caption|submit|submit-layer)$/D', $base_slot ) );
 			$is_gallery                = in_array( $base_slot, array( 'gallery', 'viewport', 'image', 'thumbs', 'thumb', 'thumbimg' ), true );
-			if ( '' !== $media && ( ! ( $is_gallery || $is_conditional || in_array( $base_slot, array( 'layout:purchase-row', 'layout:simple-row', 'layout:quantity-row', 'layout:quantity-box', 'layout:purchase-button' ), true ) ) || '' === self::media_query(
+			$is_device                 = self::is_device( $media ) && in_array( $base_slot, array( 'viewport', 'image', 'layout:quantity-row', 'layout:quantity-box', 'layout:purchase-button' ), true );
+			if ( '' !== $media && ! $is_device && ( ! ( $is_gallery || $is_conditional || in_array( $base_slot, array( 'layout:purchase-row', 'layout:simple-row', 'layout:quantity-row', 'layout:quantity-box', 'layout:purchase-button' ), true ) ) || '' === self::media_query(
 				array(
 					'kind'  => 'media',
 					'query' => $media,
@@ -1641,7 +1741,7 @@ final class Static_Site_Importer_Product_Presentation {
 				continue;
 			}
 			$is_layout = str_starts_with( $slot, 'layout:' ) && isset( self::LAYOUT_SELECTORS[ substr( $base_slot, 7 ) ] );
-			if ( ! is_string( $css ) || ( ! $is_gallery && ! $is_layout && ! $is_conditional && ! preg_match( '/^(?:variation:\d+|quantity|quantity-frame|quantity-button|quantity-minus|quantity-plus|quantity-caption|submit|submit-host|submit-layer)$/D', $slot ) ) ) {
+			if ( ! is_string( $css ) || ( ! $is_gallery && ! $is_layout && ! $is_conditional && ! preg_match( '/^(?:variation:\d+|quantity|quantity-frame|quantity-button|quantity-minus|quantity-plus|quantity-limit|quantity-stop|quantity-caption|submit|submit-host|submit-layer)$/D', $slot ) ) ) {
 				return null;
 			}
 			$styles = array();
@@ -1676,8 +1776,12 @@ final class Static_Site_Importer_Product_Presentation {
 				$frames[ $slot ] = self::button_declarations( $styles );
 				continue;
 			}
-			if ( 'quantity-minus' === $slot || 'quantity-plus' === $slot ) {
-				$frames[ $slot ] = self::border_declarations( $styles );
+			if ( in_array( $slot, array( 'quantity-minus', 'quantity-plus', 'quantity-limit' ), true ) ) {
+				$frames[ $slot ] = self::flank_declarations( $styles );
+				continue;
+			}
+			if ( 'quantity-stop' === $slot ) {
+				$frames[ $slot ] = self::STOP_AT_LIMIT;
 				continue;
 			}
 			if ( 'submit-host' === $slot ) {

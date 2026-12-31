@@ -150,6 +150,29 @@ test('labels are sampled with headings, paragraphs and figure images', async (t)
   }
 });
 
+// Jetpack's editor shows the caption of a checkbox or radio group as a
+// `<label>`; its front end prints it as the fieldset's `<legend>`. A caption the
+// front end lost, or shows in another color, is still reported.
+test('a choice group caption matches the legend its fieldset publishes', async (t) => {
+  let browser;
+  try { browser = await (await import('playwright')).chromium.launch(); } catch (error) { t.skip(`chromium unavailable: ${error.message.split('\n')[0]}`); return; }
+  try {
+    const page = await browser.newPage();
+    const sample = async (html) => {
+      await page.setContent(`<main>${html}</main>`);
+      return page.locator('main').evaluate(sampleCanvas);
+    };
+    const editor = await sample('<div><div><label>Toppings</label></div><div><p>Olives</p></div></div>');
+    const group = (caption) => `<fieldset>${caption}<label><input type="checkbox">Olives</label></fieldset>`;
+    const missing = async (caption) => canvasParityMismatches(editor, await sample(group(caption))).map((e) => e.text);
+    assert.deepEqual(await missing('<legend>Toppings</legend>'), []);
+    assert.deepEqual(await missing('<legend style="color: rgb(1, 2, 3)">Toppings</legend>'), ['Toppings']);
+    assert.deepEqual(await missing(''), ['Toppings']);
+  } finally {
+    await browser.close();
+  }
+});
+
 // A Jetpack required field: the editor renders the marker beside the label,
 // the front end inside it. Both read "Email*", so they match. A label that
 // shares its parent with its control keeps its own text, so a caption only
@@ -226,6 +249,29 @@ test('a textless editor paragraph, such as the post-excerpt read-more slot, is n
   assert.deepEqual(canvasParityMismatches([excerpt, svg], frontend), [svg]);
   assert.deepEqual(canvasParityMismatches([moreText, el('Only in the editor')], frontend), [el('Only in the editor')]);
   assert.equal(canvasParityMismatches([], frontend).length, 1);
+});
+
+// A page that sets no body font shows the browser's default on the front end,
+// while a plugin's editor stylesheet can give the canvas body another font. An
+// image paints neither, so it is the same image. Text does paint its font.
+test('an image matches whatever font it inherits, and text does not', async (t) => {
+  let browser;
+  try { browser = await (await import('playwright')).chromium.launch(); } catch (error) { t.skip(`chromium unavailable: ${error.message.split('\n')[0]}`); return; }
+  try {
+    const page = await browser.newPage();
+    const sample = async (body, style = '') => {
+      await page.setContent(`<style>${style}</style><main>${body}</main>`);
+      return page.locator('main').evaluate(sampleCanvas);
+    };
+    const pluginStyle = ':where(body){font-family:Verdana,sans-serif}';
+    const image = '<figure class="wp-block-image"><img alt="" width="120" height="40" src="data:image/gif;base64,R0lGODlhAQABAAAAACw="></figure>';
+    assert.deepEqual(canvasParityMismatches(await sample(image, pluginStyle), await sample(image)), []);
+    const text = '<p>Opening hours</p>';
+    assert.deepEqual(canvasParityMismatches(await sample(image + text, pluginStyle), await sample(image + text)).map((e) => e.tag), ['P']);
+    assert.deepEqual(canvasParityMismatches(await sample(image + text), await sample(text)).map((e) => e.tag), ['IMG'], 'an image the front end lacks is still missing');
+  } finally {
+    await browser.close();
+  }
 });
 
 // Blocks Engine keeps a named SVG whose text needs a page web font as a

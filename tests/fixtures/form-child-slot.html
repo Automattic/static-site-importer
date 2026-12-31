@@ -1,0 +1,12 @@
+<!doctype html>
+<html><head><title>Rate us</title><style>
+.card { display: flex; position: relative; min-height: 400px; }
+.backdrop { position: absolute; inset: 0; }
+.paint { position: absolute; inset: 0; background: #763c1d; }
+.rows { display: flex; flex-direction: column; gap: 12px; }
+.rows input, .rows textarea { width: 100%; }
+.fields { display: flex; flex-direction: column; flex-grow: 1; width: 100%; }
+</style></head><body><main>
+<form class="card" method="post"><div class="backdrop"><div class="paint"></div></div>
+<div class="fields"><div class="rows"><label for="name">Name</label><input id="name" name="name" type="text"><label for="note">Note</label><textarea id="note" name="note"></textarea></div><footer><button>Send</button></footer></div></form>
+</main></body></html>

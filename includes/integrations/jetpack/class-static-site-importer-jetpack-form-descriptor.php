@@ -283,7 +283,7 @@ final class Static_Site_Importer_Jetpack_Form_Descriptor {
 					// The editor's dropdown chrome is its toggle, the select wrapper
 					// itself, which keeps its own chevron unless the source paints
 					// an arrow: the nested-select suffix and the `appearance` reset
-					// are front-end-only. A `<select>`
+					// are front-end-only. A `<select>` with its native look
 					// keeps a normal line height whatever the author states
 					// (`font: inherit` included); the toggle is not a select, so it
 					// is told so after the source facts.
@@ -291,8 +291,10 @@ final class Static_Site_Importer_Jetpack_Form_Descriptor {
 						'retarget'     => array( $inner_suffix, '' ),
 						'unset_resets' => array( 'appearance' ),
 						'placeholder'  => self::EDITOR_PLACEHOLDER_RESETS,
-						'forced'       => array( 'line-height' => 'normal' ),
 					);
+					if ( ! isset( $roles['no_native_appearance'] ) ) {
+						$destination['editor']['forced'] = array( 'line-height' => 'normal' );
+					}
 				}
 				// Jetpack renders a text-like control inside its field wrapper,
 				// which stands where the source control stood. The wrapper is the
@@ -582,12 +584,16 @@ final class Static_Site_Importer_Jetpack_Form_Descriptor {
 		$label_box   = array(
 			'split'      => array(
 				'prefixes'   => array( 'margin', 'padding' ),
-				'properties' => array( 'width', 'max_width', 'min_width', 'box_sizing' ),
+				'properties' => array( 'display', 'width', 'max_width', 'min_width', 'box_sizing' ),
 				'resets'     => array( 'display' => 'block' ),
 			),
 			'retarget'   => array( '', ' > label' ),
+			// The front-end `<label>` holds its text, its required marker and the
+			// source's `::before` and `::after` on one line. In the editor those
+			// stand beside the text element, so a block there would push each one
+			// onto a line of its own and make the field taller.
 			'add_resets' => array(
-				'display' => 'block',
+				'display' => 'inline',
 				'margin'  => '0',
 				'padding' => '0',
 			),

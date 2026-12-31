@@ -269,6 +269,19 @@ $assert( array( 'core/paragraph', 'core/post-title', 'core/paragraph', 'woocomme
 $title = $template['innerBlocks'][1]['attrs'] ?? array();
 $price = $template['innerBlocks'][3]['attrs'] ?? array();
 $assert( 3 === ( $title['level'] ?? 0 ) && 'card-title' === ( $title['className'] ?? '' ) && 'price' === ( $price['className'] ?? '' ), 'live-product-blocks-keep-the-source-classes', (string) wp_json_encode( array( $title, $price ) ) );
+// A name that links to the product in the source still does; plain text does not start to.
+$assert( ! isset( $title['isLink'] ), 'an-unlinked-name-stays-unlinked', (string) wp_json_encode( $title ) );
+foreach ( array(
+	'<a href="/products/alpha">Alpha</a>'         => true,
+	'<a class="more" href="/products/alpha"><strong>Alpha</strong></a>' => true,
+	'<a href="#details">Alpha</a>'                => false,
+	'New: <a href="/products/alpha">Alpha</a>'    => false,
+) as $name_html => $links ) {
+	$heading = parse_blocks( '<!-- wp:heading {"level":3} --><h3 class="wp-block-heading">' . $name_html . '</h3><!-- /wp:heading -->' )[0];
+	$bound   = Static_Site_Importer_Product_Field_Blocks::field( $heading, 'name', true );
+	$assert( $links === ( $bound['attrs']['isLink'] ?? false ), 'a-linked-card-name-opens-the-product', $name_html . ' ' . wp_json_encode( $bound['attrs'] ?? null ) );
+	$assert( ! isset( Static_Site_Importer_Product_Field_Blocks::field( $heading, 'name' )['attrs']['isLink'] ), 'the-product-page-title-does-not-link-to-itself', $name_html );
+}
 $field = $template['innerBlocks'][0]['attrs']['metadata'][ Static_Site_Importer_Product_Grid_Runtime::SLOT_KEY ] ?? array();
 $assert( 'field' === ( $field['role'] ?? '' ) && array( '11', '12' ) === array_map( 'strval', array_keys( $field['values'] ?? array() ) ) && str_contains( (string) ( $field['values'][12] ?? '' ), 'Shady' ), 'field-slot-carries-each-products-own-source-block', (string) wp_json_encode( $field ) );
 

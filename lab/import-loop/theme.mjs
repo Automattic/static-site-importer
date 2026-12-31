@@ -172,6 +172,9 @@ export function styleOwnership() {
       const cls = typeof at.className === 'string' ? at.className : '';
       const style = at.getAttribute?.('style') || '';
       if (prop === 'color' && (/\bhas-[\w-]*(text|link)-color\b|\bhas-text-color\b/.test(cls) || /(^|;)\s*color\s*:/i.test(style))) return true;
+      // Core's Highlight format colours a text run. The editor changes it
+      // there, and a link inside follows when it shows that colour.
+      if (prop === 'color' && at.matches('mark.has-inline-color') && getComputedStyle(at).color === getComputedStyle(n).color) return true;
       if (prop === 'font' && (/\bhas-[\w-]*font-family\b/.test(cls) || /font-family\s*:/i.test(style))) return true;
     }
     return false;

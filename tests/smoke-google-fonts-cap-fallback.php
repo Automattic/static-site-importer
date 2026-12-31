@@ -167,11 +167,11 @@ $producer_overlay = Static_Site_Importer_Font_Materializer::prepare_overlay(
 	array( 'writes' => array( $functions_php ) )
 );
 $assert( ! is_wp_error( $producer_overlay ), 'case 3: producer path still materializes (regression sentinel)' );
-$producer_diagnostic_failure = Static_Site_Importer_Font_Materializer::prepare_overlay(
+$producer_with_diagnostic = Static_Site_Importer_Font_Materializer::prepare_overlay(
 	array_merge( $producer_plan, array( 'webfont_contract' => array_merge( $producer_plan['webfont_contract'], array( 'diagnostics' => array( array( 'code' => 'webfont_import_unresolved' ) ) ) ) ) ),
 	array( 'writes' => array( $functions_php ) )
 );
-$assert( is_wp_error( $producer_diagnostic_failure ) && 'static_site_importer_font_materialization_producer_diagnostic' === $producer_diagnostic_failure->get_error_code(), 'case 3: required producer diagnostics still gate materialization' );
+$assert( ! is_wp_error( $producer_with_diagnostic ) && $producer_overlay['writes'] === $producer_with_diagnostic['writes'] && 'webfont_import_unresolved' === ( $producer_with_diagnostic['diagnostics'][0]['reason_code'] ?? '' ), 'case 3: a producer warning is reported without changing the available font writes' );
 
 // Case 4: with no Google @import to keep, the faces are dropped with a font_face_unavailable finding; the import continues.
 $GLOBALS['ssi_cap_response'] = function () { return new WP_Error( 'unexpected_request' ); };

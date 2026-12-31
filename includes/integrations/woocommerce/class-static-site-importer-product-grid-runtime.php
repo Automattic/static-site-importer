@@ -36,6 +36,11 @@ final class Static_Site_Importer_Product_Grid_Runtime {
 	/** Metadata on a native cart opener. */
 	public const CART_LINK_KEY = 'staticSiteImporterCartLink';
 
+	/** Stand-ins for the current product's address, title and main image in a share link's query. */
+	public const SHARE_URL   = 'ssi-product-url';
+	public const SHARE_TITLE = 'ssi-product-title';
+	public const SHARE_IMAGE = 'ssi-product-image';
+
 	/** Persistent source badge templates for AJAX requests. */
 	public const CART_BADGES_OPTION = 'static_site_importer_cart_badges';
 
@@ -48,8 +53,17 @@ final class Static_Site_Importer_Product_Grid_Runtime {
 	/** Class scoping the imported card image link. */
 	public const CARD_CLASS = 'ssi-item-template-card';
 
+	/** Class of a live description that takes the place of one captured text block. */
+	public const DESCRIPTION_CLASS = 'ssi-live-description';
+
+	/** Declared before any stylesheet, so a source that layers its own rules still wins over these layers. */
+	public const LAYER_ORDER = '@layer woocommerce,ssi-live-description;';
+
 	/** Block attributes an owner's design edit changes; none of them holds product data. */
 	private const DESIGN_ATTRIBUTES = array( 'className', 'align', 'textAlign', 'textColor', 'backgroundColor', 'gradient', 'borderColor', 'fontSize', 'fontFamily', 'style', 'layout' );
+
+	/** Attachment size that holds a file the source cut the photo to, named by both its sides. */
+	public const CUT_PHOTO_SIZE = '/^ssi-source-\d+x\d+$/D';
 
 	/** Image block attributes that name the picture or its size. */
 	private const PICTURE_ATTRIBUTES = array( 'id', 'sizeSlug', 'width', 'height', 'aspectRatio', 'scale' );
@@ -76,15 +90,20 @@ final class Static_Site_Importer_Product_Grid_Runtime {
 		add_filter( 'woocommerce_add_to_cart_fragments', array( self::class, 'cart_fragments' ) );
 		add_filter( 'woocommerce_empty_price_html', array( self::class, 'price_label' ), 10, 2 );
 		add_filter( 'render_block_woocommerce/add-to-cart-form', array( self::class, 'render_bound_layout' ), 20, 2 );
+		add_filter( 'render_block_woocommerce/product-image-gallery', array( self::class, 'photo_sizes' ), 20, 2 );
+		add_filter( 'render_block_woocommerce/product-image', array( self::class, 'card_photo_files' ), 20, 2 );
 		add_filter( 'render_block_woocommerce/cart', array( self::class, 'render_device_view' ), 20, 2 );
 		add_filter( 'render_block_woocommerce/checkout', array( self::class, 'render_device_view' ), 20, 2 );
 		add_filter( 'post_class', array( self::class, 'item_classes' ), 10, 2 );
 		// WooCommerce's gallery block turns zoom on at the default priority.
 		add_filter( 'woocommerce_single_product_zoom_enabled', array( self::class, 'photo_zoom' ), 20 );
+		add_filter( 'render_block_woocommerce/product-image-gallery', array( self::class, 'rest_drawn_picture' ) );
 		add_filter( 'woocommerce_get_price_html', array( self::class, 'price_affixes' ), 10, 2 );
 		add_action( 'wp_enqueue_scripts', array( self::class, 'enqueue_layout' ), 20 );
 		add_filter( 'page_template_hierarchy', array( self::class, 'imported_store_page_templates' ), 20 );
 		add_action( 'enqueue_block_assets', array( self::class, 'enqueue_editor_layout' ) );
+		add_action( 'enqueue_block_editor_assets', array( self::class, 'enqueue_editor_script' ) );
+		add_action( 'rest_api_init', array( self::class, 'register_slot_route' ) );
 	}
 
 	/**
@@ -389,6 +408,77 @@ final class Static_Site_Importer_Product_Grid_Runtime {
 	}
 
 	/**
+	 * Name the width the imported frame shows a photo at. WooCommerce names the
+	 * width of its own image size, and the browser then picks a file for that.
+	 */
+	public static function photo_sizes( string $content, array $block ): string {
+		$width = $block['attrs']['metadata']['staticSiteImporterFieldPresentation']['photoWidth'] ?? 0;
+		if ( ! is_int( $width ) || $width <= 0 ) {
+			return $content;
+		}
+		$tags = new WP_HTML_Tag_Processor( $content );
+		while ( $tags->next_tag( array( 'tag_name' => 'IMG' ) ) ) {
+			$sizes = $tags->get_attribute( 'sizes' );
+			if ( is_string( $sizes ) && null !== $tags->get_attribute( 'data-large_image' ) ) {
+				$tags->set_attribute( 'sizes', ( str_starts_with( $sizes, 'auto' ) ? 'auto, ' : '' ) . sprintf( '(max-width: %1$dpx) 100vw, %1$dpx', $width ) );
+			}
+		}
+		return $tags->get_updated_html();
+	}
+
+	/**
+	 * Offer the browser the files the source cut a photo to for its cards.
+	 *
+	 * WordPress lists only files of the photo's own shape. A card that fills a
+	 * frame of another shape cuts the photo itself, so the source's cut files
+	 * show the same picture there. A photo without such files, or a frame the
+	 * owner gave another shape, stays as WooCommerce prints it.
+	 *
+	 * @param string $content Rendered block.
+	 * @param array  $block   Parsed block.
+	 */
+	public static function card_photo_files( string $content, array $block ): string {
+		$attrs = $block['attrs'] ?? array();
+		$shape = $attrs['metadata']['staticSiteImporterFieldPresentation']['photoShape'] ?? '';
+		$frame = $attrs['style']['dimensions']['aspectRatio'] ?? $attrs['aspectRatio'] ?? $shape;
+		$sized = array( (string) ( $attrs['width'] ?? '' ), (string) ( $attrs['height'] ?? '' ) );
+		if ( preg_match( '/^[\d.]+px$/D', $sized[0] ) && preg_match( '/^[\d.]+px$/D', $sized[1] ) ) {
+			$frame = (float) $sized[0] . '/' . (float) $sized[1];
+		}
+		$tags = new WP_HTML_Tag_Processor( $content );
+		if ( '' === $shape || 'cover' !== ( $attrs['scale'] ?? 'cover' ) || ! is_string( $frame ) || ! preg_match( '~^\s*([\d.]+)\s*(?:/\s*([\d.]+)\s*)?$~D', $frame, $sides )
+			|| (float) $sides[1] <= 0 || (float) ( $sides[2] ?? 1 ) <= 0 || ! $tags->next_tag( array( 'tag_name' => 'IMG' ) ) ) {
+			return $content;
+		}
+		$ratio    = (float) $sides[1] / (float) ( $sides[2] ?? 1 );
+		$id       = (int) $tags->get_attribute( 'data-image-id' );
+		$metadata = $id > 0 ? wp_get_attachment_metadata( $id ) : false;
+		$url      = $id > 0 ? wp_get_attachment_url( $id ) : false;
+		$folder   = is_string( $url ) ? dirname( $url ) . '/' : '';
+		$files    = array();
+		foreach ( ! empty( $metadata['sizes'] ) && '' !== $folder ? $metadata['sizes'] : array() as $name => $size ) {
+			// A pixel of rounding is no other shape.
+			if ( preg_match( self::CUT_PHOTO_SIZE, (string) $name ) && abs( $size['width'] / $ratio - $size['height'] ) <= 1 ) {
+				$files[ (int) $size['width'] ] = $folder . $size['file'] . ' ' . (int) $size['width'] . 'w';
+			}
+		}
+		if ( ! $files ) {
+			return $content;
+		}
+		$width  = (int) $tags->get_attribute( 'width' );
+		$listed = $tags->get_attribute( 'srcset' );
+		$listed = is_string( $listed ) && '' !== $listed ? $listed : $tags->get_attribute( 'src' ) . ' ' . $width . 'w';
+		foreach ( explode( ', ', $listed ) as $candidate ) {
+			$files += array( (int) substr( (string) strrchr( $candidate, ' ' ), 1 ) => $candidate );
+		}
+		$tags->set_attribute( 'srcset', implode( ', ', $files ) );
+		if ( ! is_string( $tags->get_attribute( 'sizes' ) ) ) {
+			$tags->set_attribute( 'sizes', ( 'lazy' === $tags->get_attribute( 'loading' ) ? 'auto, ' : '' ) . sprintf( '(max-width: %1$dpx) 100vw, %1$dpx', $width ) );
+		}
+		return $tags->get_updated_html();
+	}
+
+	/**
 	 * Repeat the native purchase button for a source that pins a copy of it to
 	 * the screen. The copy sits in the same form, so it buys the same product
 	 * with the chosen quantity, and WooCommerce enables or disables both.
@@ -567,7 +657,7 @@ final class Static_Site_Importer_Product_Grid_Runtime {
 	 * @param array<string,mixed> $block Parsed block.
 	 */
 	public static function render_slot( string $content, array $block ): string {
-		$content = self::render_text_marker( self::render_cart_link( $content, $block ), $block );
+		$content = self::render_share_links( self::render_text_marker( self::render_cart_link( $content, $block ), $block ) );
 		$slot    = $block['attrs']['metadata'][ self::SLOT_KEY ] ?? null;
 		if ( ! is_array( $slot ) ) {
 			return $content;
@@ -618,6 +708,45 @@ final class Static_Site_Importer_Product_Grid_Runtime {
 			}
 		}
 		return $content;
+	}
+
+	/**
+	 * Fill a share link's stand-ins with the current product. Without a product
+	 * there is nothing to share, so the link keeps its content but does not link.
+	 */
+	private static function render_share_links( string $content ): string {
+		if ( ! str_contains( $content, self::SHARE_URL ) ) {
+			return $content;
+		}
+		$product = function_exists( 'wc_get_product' ) ? wc_get_product( get_the_ID() ) : null;
+		$values  = array();
+		if ( $product instanceof WC_Product ) {
+			$values = array(
+				self::SHARE_URL   => rawurlencode( $product->get_permalink() ),
+				self::SHARE_TITLE => rawurlencode( html_entity_decode( wp_strip_all_tags( $product->get_name() ), ENT_QUOTES | ENT_HTML5, 'UTF-8' ) ),
+				self::SHARE_IMAGE => rawurlencode( (string) wp_get_attachment_image_url( (int) $product->get_image_id(), 'full' ) ),
+			);
+		}
+		$tags = new WP_HTML_Tag_Processor( $content );
+		while ( $tags->next_tag( array( 'tag_name' => 'a' ) ) ) {
+			$href = $tags->get_attribute( 'href' );
+			if ( ! is_string( $href ) || ! str_contains( $href, self::SHARE_URL ) ) {
+				continue;
+			}
+			if ( ! $values ) {
+				foreach ( array( 'href', 'target', 'rel' ) as $attribute ) {
+					$tags->remove_attribute( $attribute );
+				}
+				continue;
+			}
+			if ( '' === $values[ self::SHARE_IMAGE ] ) {
+				// A product without an image shares none, rather than an empty address.
+				$href = (string) preg_replace( '/&[^&#]*' . self::SHARE_IMAGE . '[^&#]*|(?<=\?)[^&#]*' . self::SHARE_IMAGE . '[^&#]*&/', '', $href );
+			}
+			// The tag processor escapes the attribute, so the URL is only sanitized here.
+			$tags->set_attribute( 'href', esc_url_raw( strtr( $href, $values ) ) );
+		}
+		return $tags->get_updated_html();
 	}
 
 	/**
@@ -964,6 +1093,259 @@ final class Static_Site_Importer_Product_Grid_Runtime {
 		);
 	}
 
+	/** Serve the editor what the page prints in a template slot for one product. */
+	public static function register_slot_route(): void {
+		register_rest_route(
+			'static-site-importer/v1',
+			'/item-slots',
+			array(
+				'methods'             => 'POST',
+				'callback'            => array( self::class, 'preview_slots' ),
+				'permission_callback' => static fn(): bool => current_user_can( 'edit_posts' ),
+				'args'                => array(
+					'items' => array(
+						'type'     => 'array',
+						'required' => true,
+						'items'    => array(
+							'type'       => 'object',
+							'properties' => array(
+								'block'   => array(
+									'type'     => 'string',
+									'required' => true,
+								),
+								'product' => array(
+									'type'     => 'integer',
+									'required' => true,
+								),
+							),
+						),
+					),
+				),
+			)
+		);
+	}
+
+	/**
+	 * Render each requested slot as the loop does for its product.
+	 *
+	 * @param WP_REST_Request $request Request with `items`, each a serialized block and a product id.
+	 * @return array<int,string|null> Markup per item, null for a product the user cannot read.
+	 */
+	public static function preview_slots( WP_REST_Request $request ): array {
+		$printed = array();
+		foreach ( $request['items'] as $item ) {
+			$product = get_post( (int) $item['product'] );
+			if ( ! $product instanceof WP_Post || 'product' !== $product->post_type || ! current_user_can( 'read_post', $product->ID ) ) {
+				$printed[] = null;
+				continue;
+			}
+			$GLOBALS['post'] = $product; // phpcs:ignore WordPress.WP.GlobalVariablesOverride.Prohibited -- Reset below; the slot fills from the loop's current product.
+			setup_postdata( $product );
+			$printed[] = do_blocks( $item['block'] );
+		}
+		wp_reset_postdata();
+		return $printed;
+	}
+
+	/** Load the script that shows imported product loops in the editor as the page prints them. */
+	public static function enqueue_editor_script(): void {
+		$handle = 'static-site-importer-product-grid-editor';
+		wp_register_script( $handle, false, array( 'wp-api-fetch', 'wp-block-editor', 'wp-blocks', 'wp-data', 'wp-element', 'wp-hooks' ), '1', array( 'in_footer' => true ) );
+		wp_enqueue_script( $handle );
+		wp_add_inline_script( $handle, self::editor_script() );
+	}
+
+	/**
+	 * The editor repeats a product loop's saved blocks for every product, so a
+	 * slot would show the template product's value on each card. Ask the server
+	 * for the other products' values. A selected slot shows its own blocks, so
+	 * the template stays editable from any card.
+	 *
+	 * WooCommerce prints a product picture's size on the page and leaves it out
+	 * in the editor, where the source's framing rules (`attr(width)`) then do
+	 * not apply. Nor does the editor know the source's own files of a card's
+	 * photo: its picture takes the size and files the page prints for it.
+	 *
+	 * The page prints no pagination for a list that fits on one page, where the
+	 * editor draws an example of seven. A page of fewer products than it can hold
+	 * is the only one. The block shows once it is selected, in the list view.
+	 */
+	public static function editor_script(): string {
+		$slot_key   = (string) wp_json_encode( self::SLOT_KEY );
+		$card_class = (string) wp_json_encode( self::CARD_CLASS );
+		return <<<JS
+( function ( wp ) {
+	var el = wp.element.createElement, name = 'static-site-importer/product-grid', known = {}, waiting = [];
+	function send() {
+		var batch = waiting;
+		waiting = [];
+		wp.apiFetch( { path: '/static-site-importer/v1/item-slots', method: 'POST', data: { items: batch.map( function ( one ) {
+			return { block: one.block, product: one.product };
+		} ) } } ).then( function ( printed ) {
+			batch.forEach( function ( one, i ) { one.resolve( printed[ i ] ); } );
+		}, function () {
+			batch.forEach( function ( one ) { delete known[ one.key ]; one.resolve( null ); } );
+		} );
+	}
+	function printedSlot( block, product ) {
+		var key = product + ' ' + block;
+		return known[ key ] = known[ key ] || new Promise( function ( resolve ) {
+			if ( ! waiting.length ) {
+				setTimeout( send, 50 );
+			}
+			waiting.push( { key: key, block: block, product: product, resolve: resolve } );
+		} );
+	}
+	function Printed( props ) {
+		var holder = document.createElement( 'template' );
+		holder.innerHTML = props.html;
+		var root = holder.content.firstElementChild;
+		var ref = wp.element.useCallback( function ( node ) {
+			if ( node && root ) {
+				Array.from( root.attributes ).forEach( function ( one ) {
+					if ( 'style' === one.name || ! node.hasAttribute( one.name ) ) {
+						node.setAttribute( one.name, one.value );
+					}
+				} );
+			}
+		}, [ props.html ] );
+		var block = wp.blockEditor.useBlockProps( { ref: ref, className: root ? root.className : '', onClickCapture: function ( event ) {
+			if ( event.target.closest( 'a' ) ) {
+				event.preventDefault();
+			}
+		} } );
+		return root ? el( root.localName, Object.assign( block, { dangerouslySetInnerHTML: { __html: root.innerHTML } } ) ) : null;
+	}
+	function OtherProduct( props ) {
+		var id = props.edit.clientId, product = props.edit.context.postId;
+		var state = wp.data.useSelect( function ( select ) {
+			var store = select( 'core/block-editor' );
+			return { block: store.getBlock( id ), selected: props.edit.isSelected || store.hasSelectedInnerBlock( id, true ) };
+		}, [ id, props.edit.isSelected ] );
+		var saved = state.block ? wp.blocks.serialize( state.block ) : '';
+		var answer = wp.element.useState( null );
+		wp.element.useEffect( function () {
+			var current = true;
+			if ( saved ) {
+				printedSlot( saved, product ).then( function ( html ) {
+					if ( current ) {
+						answer[ 1 ]( html );
+					}
+				} );
+			}
+			return function () { current = false; };
+		}, [ saved, product ] );
+		return state.selected || 'string' !== typeof answer[ 0 ] ? el( props.BlockEdit, props.edit ) : el( Printed, { html: answer[ 0 ] } );
+	}
+	function Pagination( props ) {
+		var id = props.edit.clientId, frame = document.querySelector( 'iframe[name="editor-canvas"]' );
+		var list = wp.data.useSelect( function ( select ) {
+			return select( 'core/block-editor' ).getBlockParentsByBlockName( id, 'woocommerce/product-collection', true )[ 0 ];
+		}, [ id ] );
+		// The card being edited stands beside its own hidden preview.
+		var rule = '[data-block="' + list + '"]:not(:has(li.wc-block-product:nth-child(' + Number( props.edit.context.query.perPage ) + ' of :not([style*="display: none"])))) [data-block="' + id + '"]:not(.is-selected,.has-child-selected){display:none}';
+		return el( wp.element.Fragment, null, el( props.BlockEdit, props.edit ), list ? wp.element.createPortal( el( 'style', null, rule ), ( frame && frame.contentDocument || document ).head ) : null );
+	}
+	var pictures = {}, printedOn = [ 'width', 'height', 'loading', 'sizes', 'srcset' ];
+	// Page and editor can name two sizes of one photo.
+	function photo( url ) {
+		return url.replace( /(-\d+x\d+)+(?=\.\w+$)/, '' );
+	}
+	// WooCommerce has loaded the whole photo by now, and a browser prefers a
+	// larger file it already holds: offer none larger than the page would use.
+	function filesUpTo( width, srcset ) {
+		var density = window.devicePixelRatio || 1, files = srcset.split( ', ' ).map( function ( one ) {
+			return { text: one, width: parseInt( one.slice( one.lastIndexOf( ' ' ) + 1 ), 10 ) };
+		} ).sort( function ( a, b ) { return a.width - b.width; } );
+		var at = files.findIndex( function ( one ) { return one.width >= width * density; } );
+		if ( ! width || at < 0 ) {
+			return srcset;
+		}
+		if ( density > 1 && at > 0 && width * density < Math.sqrt( files[ at - 1 ].width * files[ at ].width ) ) {
+			at--;
+		}
+		return files.slice( 0, at + 1 ).map( function ( one ) { return one.text; } ).join( ', ' );
+	}
+	var watched = new WeakSet();
+	function asPrinted( image, id ) {
+		var printed = pictures[ id + ' ' + photo( image.src ) ];
+		if ( ! printed ) {
+			return false;
+		}
+		if ( ! watched.has( image ) ) {
+			watched.add( image );
+			new ResizeObserver( function () { asPrinted( image, id ); } ).observe( image );
+		}
+		printedOn.forEach( function ( one ) {
+			var value = 'srcset' === one && printed[ one ] ? filesUpTo( image.clientWidth, printed[ one ] ) : printed[ one ];
+			if ( null !== value && value !== image.getAttribute( one ) ) {
+				image.setAttribute( one, value );
+			}
+		} );
+		return true;
+	}
+	function CardPhoto( props ) {
+		var id = props.edit.clientId, product = props.edit.context.postId;
+		var saved = wp.data.useSelect( function ( select ) {
+			var block = select( 'core/block-editor' ).getBlock( id );
+			return block ? wp.blocks.serialize( block ) : '';
+		}, [ id ] );
+		wp.element.useEffect( function () {
+			var current = true;
+			if ( saved ) {
+				printedSlot( saved, product ).then( function ( html ) {
+					var holder = document.createElement( 'template' ), frame = document.querySelector( 'iframe[name="editor-canvas"]' );
+					holder.innerHTML = html || '';
+					var image = holder.content.querySelector( 'img' );
+					if ( ! current || ! image ) {
+						return;
+					}
+					pictures[ id + ' ' + photo( image.src ) ] = Object.fromEntries( printedOn.map( function ( one ) { return [ one, image.getAttribute( one ) ]; } ) );
+					( frame && frame.contentDocument || document ).querySelectorAll( '[data-block="' + id + '"] img' ).forEach( function ( shown ) { asPrinted( shown, id ); } );
+				} );
+			}
+			return function () { current = false; };
+		}, [ saved, product ] );
+		return el( props.BlockEdit, props.edit );
+	}
+	wp.hooks.addFilter( 'blocks.registerBlockType', name, function ( settings, type ) {
+		var uses = settings.usesContext || [];
+		return 0 !== type.indexOf( 'core/' ) || uses.includes( 'postId' ) ? settings : Object.assign( {}, settings, { usesContext: uses.concat( 'postId' ) } );
+	} );
+	var sized = new WeakSet();
+	function printSize( event, id ) {
+		var image = event.target;
+		if ( 'img' === image.localName && asPrinted( image, id ) ) {
+			return;
+		}
+		if ( 'img' === image.localName && image.naturalWidth && ( sized.has( image ) || ! image.hasAttribute( 'width' ) ) ) {
+			sized.add( image );
+			image.setAttribute( 'width', image.naturalWidth );
+			image.setAttribute( 'height', image.naturalHeight );
+		}
+	}
+	wp.hooks.addFilter( 'editor.BlockListBlock', name, function ( BlockListBlock ) {
+		return function ( props ) {
+			var card = 'woocommerce/product-image' === props.name && ( props.attributes.className || '' ).split( ' ' ).includes( {$card_class} );
+			return el( BlockListBlock, card ? Object.assign( {}, props, { wrapperProps: Object.assign( {}, props.wrapperProps, { onLoadCapture: function ( event ) { printSize( event, props.clientId ); } } ) } ) : props );
+		};
+	} );
+	wp.hooks.addFilter( 'editor.BlockEdit', name, function ( BlockEdit ) {
+		return function ( props ) {
+			var slot = ( props.attributes.metadata || {} )[ {$slot_key} ], product = ( props.context || {} ).postId;
+			if ( 'core/query-pagination' === props.name && ( props.context.query || {} ).perPage && ! props.context.query.inherit ) {
+				return el( Pagination, { BlockEdit: BlockEdit, edit: props } );
+			}
+			if ( 'woocommerce/product-image' === props.name && product && ( ( props.attributes.metadata || {} ).staticSiteImporterFieldPresentation || {} ).photoShape ) {
+				return el( CardPhoto, { BlockEdit: BlockEdit, edit: props } );
+			}
+			return slot && product && slot.template && slot.template.product_id !== product ? el( OtherProduct, { BlockEdit: BlockEdit, edit: props } ) : el( BlockEdit, props );
+		};
+	} );
+} )( window.wp );
+JS;
+	}
+
 	/** Attach a plan item class when Woo constructs its native product box. */
 	public static function item_classes( array $classes, array $requested ): array {
 		$block = class_exists( 'WP_Block_Supports' ) ? WP_Block_Supports::$block_to_render : null;
@@ -983,10 +1365,39 @@ final class Static_Site_Importer_Product_Grid_Runtime {
 		return $enabled && array() !== self::product_ids_with( '_static_site_importer_source_route', 1 ) ? false : $enabled;
 	}
 
-	/** Boxless editor-only scaffolding; the plan styles the native wrappers. */
+	/**
+	 * A shop draws a stand-in, an inline SVG, for a product without a photo. The
+	 * import keeps it as the product's picture, but there is no larger photo to
+	 * open: it takes no press until the owner adds one.
+	 */
+	public static function rest_drawn_picture( mixed $content ): mixed {
+		$product = function_exists( 'wc_get_product' ) ? wc_get_product( get_the_ID() ) : null;
+		if ( ! is_string( $content ) || ! is_object( $product ) ) {
+			return $content;
+		}
+		$pictures = array_filter( array_merge( array( (int) $product->get_image_id() ), array_map( 'intval', $product->get_gallery_image_ids() ) ) );
+		foreach ( $pictures as $id ) {
+			if ( ! preg_match( '~(?:^|/)materialized-svg/~', (string) get_post_meta( $id, '_static_site_importer_source_image', true ) ) ) {
+				return $content;
+			}
+		}
+		$tags = new WP_HTML_Tag_Processor( $content );
+		if ( ! $pictures || ! $tags->next_tag() ) {
+			return $content;
+		}
+		$tags->set_attribute( 'inert', true );
+		return $tags->get_updated_html();
+	}
+
+	/**
+	 * Boxless editor-only scaffolding; the plan styles the native wrappers. A
+	 * list layout that is itself a block is the source's own container, whose
+	 * grid lays the cards out. WooCommerce renders the selected card twice and
+	 * hides the copy inline; the copy stays hidden.
+	 */
 	public static function editor_layout_css(): string {
-		return '.block-editor-block-list__layout:has(>.blocks-engine-collection-items-transport),'
-			. '.blocks-engine-collection-items-transport>li.wc-block-product{display:contents!important;}';
+		return '.block-editor-block-list__layout:not(.block-editor-block-list__block):has(>.blocks-engine-collection-items-transport),'
+			. '.blocks-engine-collection-items-transport>li.wc-block-product:not([style*="display: none"]){display:contents!important;}';
 	}
 
 	/** Apply the editor-only rules inside the canvas. */
@@ -1040,6 +1451,7 @@ final class Static_Site_Importer_Product_Grid_Runtime {
 		if ( function_exists( 'is_product' ) && is_product() ) {
 			wp_register_script( $handle, false, array(), '1', array( 'in_footer' => true ) );
 			wp_add_inline_script( $handle, self::gallery_height_script() );
+			wp_add_inline_script( $handle, self::quantity_limit_script() );
 			wp_enqueue_script( $handle );
 		}
 	}
@@ -1096,6 +1508,27 @@ JS
 			. ')(' . wp_json_encode( $selector ) . ');';
 	}
 
+	/** Disable "fewer" at the minimum where the source does; WooCommerce leaves it enabled. */
+	public static function quantity_limit_script(): string {
+		return <<<'JS'
+(function () {
+	document.querySelectorAll('form.cart .quantity').forEach(stepper => {
+		const amount = stepper.querySelector('input.qty');
+		const fewer = stepper.querySelector('.wc-block-components-quantity-selector__button--minus');
+		if (!amount || !fewer || getComputedStyle(stepper).getPropertyValue('--ssi-stop-at-limit').trim() !== '1') return;
+
+		const update = () => { fewer.disabled = amount.min !== '' && Number(amount.value) <= Number(amount.min); };
+		update();
+		amount.addEventListener('input', update);
+		amount.addEventListener('change', update);
+		// WooCommerce changes the value after the press, and the limits with the variation.
+		stepper.addEventListener('click', () => setTimeout(update));
+		new MutationObserver(update).observe(amount, { attributes: true, attributeFilter: ['min', 'value'] });
+	});
+})();
+JS;
+	}
+
 	/** Only pass frame height to an in-flow photo authored to fill it. */
 	public static function gallery_height_script(): string {
 		return <<<'JS'
@@ -1138,7 +1571,7 @@ JS;
 	 * wherever they set a property, and every WooCommerce rule still applies
 	 * where the source says nothing (store notice, select2, cart tables).
 	 * A source that layers its own rules must still win, and later layers beat
-	 * earlier ones, so the WooCommerce layer is declared before any stylesheet.
+	 * earlier ones, so the layers here are declared before any stylesheet.
 	 * Surfaces WooCommerce renders itself keep the plain stylesheets.
 	 */
 	public static function layer_store_styles(): void {
@@ -1150,7 +1583,7 @@ JS;
 		$order   = 'static-site-importer-woocommerce-order';
 		wp_register_style( $order, false, array(), '1' );
 		wp_enqueue_style( $order );
-		wp_add_inline_style( $order, '@layer woocommerce;' );
+		wp_add_inline_style( $order, self::LAYER_ORDER );
 		$styles->queue = array_values( array_unique( array_merge( array( $order ), $styles->queue ) ) );
 		foreach ( $handles as $handle ) {
 			$style = $styles->registered[ $handle ] ?? null;
@@ -1240,7 +1673,15 @@ JS;
 	 * a browser resets it on form controls, which can select another font face.
 	 */
 	public static function layout_css(): string {
-		return ':where(button,input,select,textarea){font-stretch:inherit;}.ssi-purchase-quantity{display:contents;}.ssi-purchase-quantity-label{display:block;}.ssi-pinned-resting{visibility:hidden;}'
+		// WordPress prints the description as paragraphs inside a wrapper that
+		// carries the captured text's classes. The wrapper keeps that text's
+		// outer space (the browser's own unless the source sets one), and the
+		// line breaks between the paragraphs are markup, not text to draw.
+		$description = str_repeat( '.' . self::DESCRIPTION_CLASS, 3 );
+		return '@layer ssi-live-description{.' . self::DESCRIPTION_CLASS . '{margin-block:1em;}}'
+			. $description . '{white-space-collapse:collapse;}'
+			. $description . '>:first-child{margin-block-start:0;}' . $description . '>:last-child{margin-block-end:0;}'
+			. ':where(button,input,select,textarea){font-stretch:inherit;}.ssi-purchase-quantity{display:contents;}.ssi-purchase-quantity-label{display:block;}.ssi-pinned-resting{visibility:hidden;}'
 			. '.' . self::CARD_CLASS . '.' . self::CARD_CLASS . '.wc-block-components-product-image > a{display:block;width:100%;height:100%;}';
 	}
 }

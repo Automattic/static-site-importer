@@ -25,6 +25,9 @@
     },
     "wp_version": {
       "default": ""
+    },
+    "measure": {
+      "default": ""
     }
   },
   "env": {
@@ -85,7 +88,9 @@
           "--budget-minutes",
           "{{inputs.budget_minutes}}",
           "--wp-version",
-          "{{inputs.wp_version}}"
+          "{{inputs.wp_version}}",
+          "--measure",
+          "{{inputs.measure}}"
         ],
         "cwd": "{{steps.tools.output/dir}}"
       },

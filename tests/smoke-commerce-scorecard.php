@@ -311,6 +311,26 @@ foreach ( $offer_cases as $case => [ $document, $markup, $ui_kinds, $owned_field
 	$assert( $owned_fields === $checks['content_ownership']['measured']['by_field'], $case . ': content_ownership ' . json_encode( $checks['content_ownership']['measured'] ) );
 }
 
+// A page can share its name with a product it sells: its heading is the page's
+// own title. The product's own captured page, a page with another address, a
+// product card and any other text stay reported.
+$heading     = '<!-- wp:heading --><h2 class="wp-block-heading">Aretes colgantes de mariposa dorados</h2><!-- /wp:heading -->';
+$card        = '<!-- wp:group --><div class="wp-block-group"><!-- wp:image --><figure class="wp-block-image"><img src="a.webp" alt=""/></figure><!-- /wp:image -->' . $heading . $paragraph( '€ 15,00' ) . '</div><!-- /wp:group -->';
+$named       = array( 'name' => 1 );
+$title_cases = array(
+	'the heading of a page with that name'     => array( 'pages/website/' . $slug . '/index.html', $heading, array() ),
+	'the heading of a page file with that name' => array( 'pages/' . $slug . '.html', $heading, array() ),
+	'the heading of the product\'s own page'   => array( 'pages/website/products/' . $slug . '/index.html', $heading, $named ),
+	'the heading of a page with another name'  => array( 'pages/website/services/index.html', $heading, $named ),
+	'the heading of a template with that name' => array( 'templates/' . $slug . '.html', $heading, $named ),
+	'a paragraph on a page with that name'     => array( 'pages/website/' . $slug . '/index.html', $paragraph( 'Aretes colgantes de mariposa dorados' ), $named ),
+	'a product card on a page with that name'  => array( 'pages/website/' . $slug . '/index.html', $card, array( 'name' => 1, 'price' => 1 ) ),
+);
+foreach ( $title_cases as $case => [ $document, $markup, $owned_fields ] ) {
+	$owned = $scan( '', array( 'documents' => array( $document => $markup ) ) )['content_ownership'];
+	$assert( $owned_fields === $owned['measured']['by_field'], $case . ': content_ownership ' . json_encode( $owned['measured'] ) );
+}
+
 $routes = array(
 	array( 'source' => '/products/' . $slug, 'kind' => 'product', 'label' => $slug, 'expected' => '/product/' . $slug . '/' ),
 	array( 'source' => '/collections/aretes', 'kind' => 'collection', 'label' => '/collections/aretes', 'expected' => '/product-category/aretes/' ),

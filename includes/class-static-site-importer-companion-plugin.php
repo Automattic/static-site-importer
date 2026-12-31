@@ -1218,7 +1218,15 @@ JS;
 	 * @return string
 	 */
 	private static function safe_markup_boundary(): string {
-		return <<<'PHP'
+		// Bake the shared choices into the template: the generated companion
+		// plugin must work without Static Site Importer installed.
+		$drawing_policy = array(
+			'attributes'   => Static_Site_Importer_Svg_Sanitizer::DRAWING_ATTRIBUTES,
+			'local_raster' => Static_Site_Importer_Svg_Sanitizer::LOCAL_RASTER_URL,
+			'data_raster'  => Static_Site_Importer_Svg_Sanitizer::RASTER_DATA_URL,
+		);
+		$policy_literal = var_export( $drawing_policy, true ); // phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_var_export -- Emit trusted constants as generated PHP.
+		return '$drawing_policy = ' . $policy_literal . ";\n" . <<<'PHP'
 // Comments carry no content; consecutive empty placeholders can make core's
 // filter_block_content() corrupt closing tags before KSES sanitizes the markup.
 $content = preg_replace( '/<!--[\s\S]*?-->/', '', $content ) ?? '';
@@ -1332,17 +1340,32 @@ $content = $rewrite_attribute(
 $content = preg_match( '#<svg\b[^>]*>(?:[^<]++|<(?!/svg\s*>|svg\b))*+<svg\b#i', $content ) ? ( preg_replace( '#<svg\b[^>]*>.*</svg\s*>#is', '', $content ) ?? '' ) : $content;
 $content = preg_replace( '#<svg\b[^>]*/\s*>#is', '', $content ) ?? '';
 $content = preg_replace( '#<svg\b[^>]*>(?:[^<]++|<(?!/svg\s*>))*+$#i', '', $content ) ?? '';
+$svg_references = array();
+$svg_reference_salt = null;
+// Match full attribute values so a quoted string cannot supply an ID or URL.
+$svg_tag_pattern = '#<([a-z][a-z0-9:-]*)((?:"[^"]*"|\'[^\']*\'|[^"\'>]++)*)>#i';
+$svg_attr_pattern = '/\s+([^\s"\'>\/=]+)(?:\s*=\s*("[^"]*"|\'[^\']*\'|[^\s"\'>]+))?/';
+$svg_attr_value = static function ( array $attribute ): string {
+	$value = $attribute[2] ?? '';
+	return str_starts_with( $value, '"' ) || str_starts_with( $value, "'" ) ? substr( $value, 1, -1 ) : $value;
+};
 $content = preg_replace_callback(
 	'#<svg\b[^>]*>.*?</svg\s*>#is',
-	static function ( array $match ) use ( $safe_url ): string {
+	static function ( array $match ) use ( $safe_url, $drawing_policy, $svg_tag_pattern, $svg_attr_pattern, $svg_attr_value, &$svg_references, &$svg_reference_salt ): string {
 		$svg = $match[0];
 		$ids = array();
-		if ( preg_match_all( '/\bid\s*=\s*(?:"([^"\s]+)"|\'([^\'\s]+)\'|([^\s>]+))/i', $svg, $id_matches ) ) {
-			foreach ( $id_matches[1] as $index => $double_quoted ) {
-				$id = '' !== $double_quoted ? $double_quoted : ( '' !== $id_matches[2][ $index ] ? $id_matches[2][ $index ] : $id_matches[3][ $index ] );
-				if ( preg_match( '/^[A-Za-z_][A-Za-z0-9_.:-]*$/', $id ) ) {
+		preg_match_all( $svg_tag_pattern, $svg, $tags, PREG_SET_ORDER );
+		foreach ( $tags as $tag ) {
+			preg_match_all( $svg_attr_pattern, $tag[2], $attributes, PREG_SET_ORDER );
+			foreach ( $attributes as $attribute ) {
+				if ( 'id' !== strtolower( $attribute[1] ) ) {
+					continue;
+				}
+				$id = $svg_attr_value( $attribute );
+				if ( preg_match( '/\A[A-Za-z_][A-Za-z0-9_.:-]*\z/', $id ) ) {
 					$ids[ $id ] = true;
 				}
+				break;
 			}
 		}
 		$svg = preg_replace_callback(
@@ -1357,15 +1380,34 @@ $content = preg_replace_callback(
 		// except a link: an SVG <a> (an area map region) keeps its safe page
 		// destination, written as href whichever spelling the source used.
 		$svg = preg_replace_callback(
-			'#<([a-z][a-z0-9:-]*)\b((?:"[^"]*"|\'[^\']*\'|[^>])*)>#i',
-			static function ( array $tag ) use ( $ids, $safe_url ): string {
-				$link = 0 === strcasecmp( $tag[1], 'a' );
+			$svg_tag_pattern,
+			static function ( array $tag ) use ( $ids, $safe_url, $drawing_policy, $svg_attr_pattern, $svg_attr_value, &$svg_references, &$svg_reference_salt ): string {
+				$name = strtolower( $tag[1] );
 				return '<' . $tag[1] . ( preg_replace_callback(
-					'/\s+(?:href|xlink:href)\s*=\s*(?:"([^"]*)"|\'([^\']*)\'|([^\s>]+))/i',
-					static function ( array $href_match ) use ( $ids, $safe_url, $link ): string {
-						$reference = '' !== ( $href_match[1] ?? '' ) ? $href_match[1] : ( '' !== ( $href_match[2] ?? '' ) ? $href_match[2] : ( $href_match[3] ?? '' ) );
-						$fragment  = str_starts_with( $reference, '#' ) && isset( $ids[ substr( $reference, 1 ) ] );
-						return $fragment || ( $link && ! str_starts_with( $reference, '#' ) && $safe_url( $reference ) ) ? ' href="' . esc_attr( $reference ) . '"' : '';
+					$svg_attr_pattern,
+					static function ( array $attribute ) use ( $ids, $safe_url, $name, $drawing_policy, $svg_attr_value, &$svg_references, &$svg_reference_salt ): string {
+						if ( ! in_array( strtolower( $attribute[1] ), array( 'href', 'xlink:href' ), true ) ) {
+							return $attribute[0];
+						}
+						$reference = $svg_attr_value( $attribute );
+						if ( 'image' === $name ) {
+							$url = html_entity_decode( $reference, ENT_QUOTES | ENT_HTML5, 'UTF-8' );
+							if ( ! preg_match( $drawing_policy['local_raster'], $url ) && ! preg_match( $drawing_policy['data_raster'], $url ) ) {
+								return '';
+							}
+						}
+						$fragment = str_starts_with( $reference, '#' ) && isset( $ids[ substr( $reference, 1 ) ] );
+						if ( $fragment && in_array( $name, array( 'textpath', 'use' ), true ) ) {
+							$url = $reference;
+						}
+						if ( isset( $url ) ) {
+							// Authored markup must not be able to reuse another drawing's token.
+							$svg_reference_salt ??= random_bytes( 16 );
+							$token = '/ssi-svg-reference-' . hash( 'sha256', $svg_reference_salt . $name . ':' . $url ) . '.invalid';
+							$svg_references[ $name ][ $token ] = $url;
+							return ' href="' . $token . '"';
+						}
+						return $fragment || ( 'a' === $name && ! str_starts_with( $reference, '#' ) && $safe_url( $reference ) ) ? ' href="' . esc_attr( $reference ) . '"' : '';
 					},
 					$tag[2]
 				) ?? '' ) . '>';
@@ -1711,13 +1753,19 @@ $svg_filter_names = array(
 	'feMorphology', 'feOffset', 'fePointLight', 'feSpecularLighting', 'feSpotLight', 'feTile', 'feTurbulence',
 );
 $svg_filters = array_fill_keys( array_map( 'strtolower', $svg_filter_names ), $svg_filter_attributes );
+$svg_drawing = array();
+foreach ( $drawing_policy['attributes'] as $element => $names ) {
+	$svg_drawing[ $element ] = array_merge( 'g' === $element ? $svg_paint : $svg_global, array_fill_keys( $names, true ) );
+}
+$svg_drawing['text'] += array( 'fill' => true, 'x' => true, 'y' => true );
+$svg_drawing['tspan'] += array( 'dx' => true, 'dy' => true, 'fill' => true, 'x' => true, 'y' => true );
 $safe_style_css = static function ( array $properties ): array {
 	return array_values( array_unique( array_merge( $properties, array( 'box-sizing', 'font-kerning', 'inset', 'overflow-x', 'overflow-y', 'text-decoration-line', 'text-decoration-style', 'text-decoration-thickness', 'text-shadow', 'transition' ) ) ) );
 };
 add_filter( 'safe_style_css', $safe_style_css );
 $output = wp_kses(
 	$content,
-	array_merge( $svg_filters, array(
+	array_merge( $svg_filters, $svg_drawing, array(
 		'main' => $flow, 'article' => $flow, 'aside' => $flow, 'section' => $flow, 'header' => $flow,
 		'footer' => $flow, 'nav' => $flow, 'div' => $flow, 'span' => $global, 'p' => $flow,
 		'h1' => $flow, 'h2' => $flow, 'h3' => $flow, 'h4' => $flow, 'h5' => $flow, 'h6' => $flow,
@@ -1740,11 +1788,10 @@ $output = wp_kses(
 		'video' => array_merge( $global, array( 'autoplay' => true, 'controls' => true, 'height' => true, 'loop' => true, 'muted' => true, 'playsinline' => true, 'poster' => true, 'preload' => true, 'src' => true, 'width' => true ) ),
 		'audio' => array_merge( $global, array( 'autoplay' => true, 'controls' => true, 'loop' => true, 'muted' => true, 'preload' => true, 'src' => true ) ),
 		'svg' => array_merge( $svg_global, array( 'fill' => true, 'focusable' => true, 'height' => true, 'preserveaspectratio' => true, 'stroke' => true, 'viewbox' => true, 'width' => true, 'xmlns' => true, 'xmlns:xlink' => true ) ),
-		'defs' => $svg_global, 'symbol' => array_merge( $svg_global, array( 'viewbox' => true ) ), 'lineargradient' => array_merge( $svg_gradient, array( 'x1' => true, 'x2' => true, 'y1' => true, 'y2' => true ) ), 'radialgradient' => array_merge( $svg_gradient, array( 'cx' => true, 'cy' => true, 'fr' => true, 'fx' => true, 'fy' => true, 'r' => true ) ), 'stop' => array_merge( $svg_global, array( 'offset' => true, 'stop-color' => true, 'stop-opacity' => true ) ), 'clippath' => array_merge( $svg_global, array( 'clippathunits' => true, 'transform' => true ) ), 'mask' => array_merge( $svg_global, array( 'height' => true, 'maskcontentunits' => true, 'maskunits' => true, 'width' => true, 'x' => true, 'y' => true ) ), 'use' => array_merge( $svg_global, array( 'href' => true, 'xlink:href' => true ) ),
+		'defs' => $svg_global, 'symbol' => array_merge( $svg_global, array( 'viewbox' => true ) ), 'lineargradient' => array_merge( $svg_gradient, array( 'x1' => true, 'x2' => true, 'y1' => true, 'y2' => true ) ), 'radialgradient' => array_merge( $svg_gradient, array( 'cx' => true, 'cy' => true, 'fr' => true, 'fx' => true, 'fy' => true, 'r' => true ) ), 'stop' => array_merge( $svg_global, array( 'offset' => true, 'stop-color' => true, 'stop-opacity' => true ) ), 'clippath' => array_merge( $svg_global, array( 'clippathunits' => true, 'transform' => true ) ), 'mask' => array_merge( $svg_global, array( 'height' => true, 'maskcontentunits' => true, 'maskunits' => true, 'width' => true, 'x' => true, 'y' => true ) ),
 		'pattern' => array_merge( $svg_global, array( 'height' => true, 'href' => true, 'patterncontentunits' => true, 'patterntransform' => true, 'patternunits' => true, 'preserveaspectratio' => true, 'viewbox' => true, 'width' => true, 'x' => true, 'y' => true ) ),
 		'marker' => array_merge( $svg_global, array( 'markerheight' => true, 'markerunits' => true, 'markerwidth' => true, 'orient' => true, 'preserveaspectratio' => true, 'refx' => true, 'refy' => true, 'viewbox' => true ) ),
 		'filter' => array_merge( $svg_global, array( 'color-interpolation-filters' => true, 'filterunits' => true, 'height' => true, 'primitiveunits' => true, 'width' => true, 'x' => true, 'y' => true ) ),
-		'g' => $svg_paint,
 		'path' => array_merge( $svg_paint, array( 'd' => true ) ),
 		'circle' => array_merge( $svg_paint, array( 'cx' => true, 'cy' => true, 'r' => true ) ),
 		'ellipse' => array_merge( $svg_paint, array( 'cx' => true, 'cy' => true, 'rx' => true, 'ry' => true ) ),
@@ -1752,8 +1799,7 @@ $output = wp_kses(
 		'polygon' => array_merge( $svg_paint, array( 'points' => true ) ),
 		'polyline' => array_merge( $svg_paint, array( 'points' => true ) ),
 		'rect' => array_merge( $svg_paint, array( 'height' => true, 'rx' => true, 'ry' => true, 'width' => true, 'x' => true, 'y' => true ) ),
-		'text' => array_merge( $svg_global, array( 'fill' => true, 'font-family' => true, 'font-size' => true, 'font-weight' => true, 'letter-spacing' => true, 'text-anchor' => true, 'x' => true, 'y' => true ) ),
-		'tspan' => array_merge( $svg_global, array( 'dx' => true, 'dy' => true, 'fill' => true, 'x' => true, 'y' => true ) ), 'title' => $svg_global, 'desc' => $svg_global,
+		'title' => $svg_global, 'desc' => $svg_global,
 	) )
 );
 remove_filter( 'safe_style_css', $safe_style_css );
@@ -1773,10 +1819,34 @@ foreach ( $data_images as $placeholder => $data_image ) {
 	$output = str_replace( 'src="' . $placeholder . '"', 'src="' . esc_attr( $data_image ) . '"', $output );
 	$output = str_replace( "src='" . $placeholder . "'", "src='" . esc_attr( $data_image ) . "'", $output );
 }
+// Restore only references approved inside an SVG. In particular, never
+// enable the data: protocol for other attributes.
+$output = preg_replace_callback(
+	$svg_tag_pattern,
+	static function ( array $tag ) use ( $svg_references, $svg_attr_pattern, $svg_attr_value ): string {
+		$element = strtolower( $tag[1] );
+		if ( ! in_array( $element, array( 'image', 'textpath', 'use' ), true ) ) {
+			return $tag[0];
+		}
+		$attributes = preg_replace_callback(
+			$svg_attr_pattern,
+			static function ( array $attribute ) use ( $svg_references, $element, $svg_attr_value ): string {
+				if ( ! in_array( strtolower( $attribute[1] ), array( 'href', 'xlink:href' ), true ) ) {
+					return $attribute[0];
+				}
+				$url = $svg_references[ $element ][ $svg_attr_value( $attribute ) ] ?? null;
+				return null === $url ? '' : ' href="' . esc_attr( $url ) . '"';
+			},
+			$tag[2]
+		) ?? '';
+		return '<' . $tag[1] . $attributes . '>';
+	},
+	$output
+) ?? '';
 // Restore SVG's case-sensitive names after KSES (including closing tags),
 // without rewriting attribute values that happen to contain the same words.
 $svg_case_names = array_merge( $svg_filter_names, array(
-	'viewBox', 'preserveAspectRatio', 'filterUnits', 'primitiveUnits', 'stdDeviation',
+	'viewBox', 'preserveAspectRatio', 'textPath', 'startOffset', 'filterUnits', 'primitiveUnits', 'stdDeviation',
 	'baseFrequency', 'diffuseConstant', 'edgeMode', 'kernelMatrix', 'kernelUnitLength',
 	'limitingConeAngle', 'numOctaves', 'pointsAtX', 'pointsAtY', 'pointsAtZ', 'preserveAlpha',
 	'specularConstant', 'specularExponent', 'stitchTiles', 'surfaceScale', 'tableValues',
@@ -1784,7 +1854,7 @@ $svg_case_names = array_merge( $svg_filter_names, array(
 ) );
 $svg_case_map = array_combine( array_map( 'strtolower', $svg_case_names ), $svg_case_names );
 $output = preg_replace_callback(
-	'#</?(?:svg|filter|fe[a-z]+)\b[^>]*>#i',
+	'#</?(?:svg|filter|fe[a-z]+|textpath|image)(?=[\s/>])(?:"[^"]*"|\'[^\']*\'|[^>])*>#i',
 	static function ( array $match ) use ( $svg_case_map ): string {
 		return preg_replace_callback(
 			'/([<\/\s])([a-z][a-z0-9-]*)(?=[\s\/>]|\s*=)|"[^"]*"|\'[^\']*\'/i',
@@ -1832,7 +1902,8 @@ PHP;
 	 * @return string
 	 */
 	private static function sanitize_slug( string $value ): string {
-		return Static_Site_Importer_Site_Identity::sanitize_slug( $value );
+		// Theme slugs keep a lone underscore; a companion slug joins words with dashes only.
+		return strtr( Static_Site_Importer_Site_Identity::sanitize_slug( $value ), '_', '-' );
 	}
 
 	/**

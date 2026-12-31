@@ -391,13 +391,20 @@ $assert( '<main><h1>Bakery</h1><p>Fresh bread.</p></main>' === $large_html, 'lar
 // The class a dropped script gave the root at startup stays, so rules that need it still apply (blocks-engine#10443).
 foreach (
 	array(
-		'added at startup'      => array( '<html lang="en">', "document.documentElement.classList.add('js'); const b=1;", '<html class="js" lang="en">' ),
-		'beside its own class'  => array( '<html class="wide" lang="en">', 'const f=()=>{go()};document.documentElement.classList.add("js","ready")', '<html class="wide js ready" lang="en">' ),
+		'added at startup'      => array( '<html lang="en">', "document.documentElement.classList.add('js'); const b=1;", '<html class="js" data-blocks-engine-capture-script-class="js" lang="en">' ),
+		'beside its own class'  => array( '<html class="wide" lang="en">', 'const f=()=>{go()};document.documentElement.classList.add("js","ready")', '<html class="wide js ready" data-blocks-engine-capture-script-class="js ready" lang="en">' ),
 		'already there'         => array( '<html class="js">', "document.documentElement.classList.add('js')", '<html class="js">' ),
 		'added later'           => array( '<html lang="en">', "b.onclick=()=>{\ndocument.documentElement.classList.add('menu-open')}", '<html lang="en">' ),
-		'added on a condition'  => array( '<html lang="en">', "if(dark)document.documentElement.classList.add('dark')", '<html lang="en">' ),
-	) as $case_label => list( $root_tag, $script_body, $expected_tag )
+		'on the body'           => array( '<html lang="en">', "document.body.classList.add('enhanced')", '<html lang="en">', '<body class="enhanced">' ),
+		'taken away again'      => array( '<html lang="en">', "document.body.classList.add('loading');\nonload=()=>document.body.classList.remove('loading')", '<html lang="en">' ),
+		'added on a condition'  => array( '<html lang="en">', "if(dark)\ndocument.documentElement.classList.add('dark')", '<html lang="en">' ),
+		'quoted and commented' => array( '<html lang="en">', "const text = \";document.documentElement.classList.add('fake');\"; /* document.body.className='fake'; */", '<html lang="en">' ),
+		'IIFE not invoked'      => array( '<html lang="en">', "(() => { document.documentElement.classList.add('fake'); });", '<html lang="en">' ),
+		'body class assignment' => array( '<html lang="en">', "document.body.classList.add('old'); document.body.className = 'new ready';", '<html lang="en">', '<body class="new ready">' ),
+		'add after load handler' => array( '<html lang="en">', "onload=()=>document.body.classList.remove('old'); document.body.classList.add('ready');", '<html lang="en">', '<body class="ready">' ),
+	) as $case_label => $root_case
 ) {
+	list( $root_tag, $script_body, $expected_tag ) = $root_case;
 	$root_result = Static_Site_Importer_Client_Script_Policy::apply(
 		array(
 			'files' => array(
@@ -410,8 +417,181 @@ foreach (
 		),
 		array()
 	);
-	$assert( $expected_tag . '<head></head><body><p>Hi</p></body></html>' === ( $root_result['artifact']['files'][0]['content'] ?? '' ), 'startup-root-class: ' . $case_label );
+	$assert( $expected_tag . '<head></head>' . ( $root_case[3] ?? '<body>' ) . '<p>Hi</p></body></html>' === ( $root_result['artifact']['files'][0]['content'] ?? '' ), 'startup-root-class: ' . $case_label );
 }
+
+// A rule that only hides the page's text while `<body>` has a startup class goes, and any other rule stays (#4631).
+$startup_pages = static function ( array $pages, string $linked = '' ): array {
+	$files = array();
+	foreach ( $pages as $index => list( $css, $body, $script ) ) {
+		$files[] = array(
+			'path'    => 'website/' . $index . '.html',
+			'content' => '<html><head><link rel="stylesheet" href="site.css"><style>' . $css . '</style></head><body>' . $body . '<script>' . $script . '</script></body></html>',
+		);
+	}
+	$files[] = array(
+		'path'    => 'website/site.css',
+		'content' => $linked,
+	);
+	$results = array();
+	foreach ( Static_Site_Importer_Client_Script_Policy::apply( array( 'files' => $files ), array() )['artifact']['files'] as $file ) {
+		preg_match( '~<(html[^>]*)>.*<style>(.*)</style>.*<(body[^>]*)>~s', (string) $file['content'], $found );
+		$results[] = $found ? array( trim( ( 'html' === $found[1] ? '' : $found[1] ) . ' ' . ( 'body' === $found[3] ? '' : $found[3] ) ), $found[2] ) : (string) $file['content'];
+	}
+	return $results;
+};
+$startup_menu = '<header><nav id="n"><a href="#a">Menu</a></nav><button aria-controls="n">Open</button></header>';
+$startup_main = '<main><h1>Cafe</h1><section class="answer"><p>Yes, cash is fine.</p></section></main>';
+$startup_tabs = '<main><h1>Cafe</h1><p class="panel on">Soup</p><p class="panel">Steak</p></main>';
+$startup_over = '<div class="over"><p>Search the menu</p></div>' . $startup_main;
+$startup_pics = '<main><p>Hi</p><img class="day" src="a.png" alt="Day"><img class="night" src="b.png" alt="Night"></main>';
+$startup_body = "document.body.classList.add('js');";
+foreach (
+	array(
+		'answers'                                  => array( '.js .answer{display:none}.js .open .answer{display:block}', '.js .open .answer{display:block}' ),
+		'answers by their height'                  => array( '.js .answer{max-height:0;overflow:hidden;transition:max-height .3s}.js .open .answer{max-height:200px}', '.js .open .answer{max-height:200px}' ),
+		'all tab panels but one'                   => array( '.js .panel{display:none}.js .panel.on{display:block}', '.js .panel.on{display:block}', $startup_tabs ),
+		'a section until it scrolls into view'     => array( '.js .answer{visibility:hidden}.js .answer.in{visibility:visible}', '.js .answer.in{visibility:visible}' ),
+		'a section in a list with a menu'          => array( '.js nav,.js .answer{display:none}', '.js nav{display:none}', $startup_menu . $startup_main ),
+	) as $case_label => $startup_case
+) {
+	$startup_result = $startup_pages( array( array( $startup_case[0], $startup_case[2] ?? $startup_main, $startup_case[3] ?? $startup_body ) ) );
+	$assert( array( 'body class="js"', $startup_case[1] ) === $startup_result[0], 'startup-class: hides ' . $case_label );
+}
+foreach (
+	array(
+		'a menu'                              => array( '.js nav{display:none}', $startup_menu . $startup_main ),
+		'links outside the main part'         => array( '.js .answer{display:none}', '<div class="answer"><a href="#a">Visit</a></div><main><h1>Cafe</h1></main>' ),
+		'an icon in a button'                 => array( '.js .icon{display:none}', '<main><h1>Cafe</h1><button><span class="icon">+</span>More</button></main>' ),
+		'a tab panel the import converts'     => array( '.js .panel{display:none}', '<main><h1>Cafe</h1><div class="panel" role="tabpanel">Soup</div></main>' ),
+		'a popup'                             => array( '.over{position:fixed;inset:0}.over{background:#fff}.js .over{display:none}', $startup_over ),
+		'a panel laid over the page'          => array( '.over{position:absolute;inset:0;background:#fff}.js .over{display:none}', $startup_over ),
+		'a wrapper around a dialog'           => array( '.js .answer{display:none}.js .answer div{position:fixed;inset:0}', '<main><h1>Cafe</h1><div class="answer"><p>Hi</p><div role="dialog">Open daily</div></div></main>' ),
+		'a dialog with a drawn backdrop'      => array( '.answer::before{content:"";position:fixed;inset:0}.js .answer{display:none}' ),
+		'a dialog over pictures'              => array( '.js .panel{display:none}.panel div{position:fixed;inset:0}', '<header><h1>Art</h1></header><main><img src="a.jpg" alt="Sea"><div class="panel"><div role="dialog"><img src="a.jpg" alt="Sea"><button>Close</button></div></div></main>' ),
+		'slides stacked by their start'       => array( '.answer{grid-row-start:1;grid-column-start:1}.js .answer{display:none}' ),
+		'a caption in a stacked slide'        => array( 'section{grid-area:1/1}.js p{display:none}' ),
+		'nothing, for want of overflow'       => array( '.js .answer{max-height:0}' ),
+		'a section stacked on another'        => array( '.answer{grid-area:1/1}.js .answer{display:none}' ),
+		'a section a pointer shows'           => array( '.js .answer{display:none}.js main:hover .answer{display:block}' ),
+		'a section on phones only'            => array( '@media(max-width:600px){.js .answer{display:none}}' ),
+		'what is hidden without it too'       => array( '.answer{display:none}.js .answer{display:none}.js .answer.on{display:block}' ),
+		'slides it also lays out'             => array( '.slide{display:none}.js .slide{display:grid;visibility:hidden}.js .slide.on{visibility:visible}', '<main><h1>News</h1><p class="slide on">Today</p><p class="slide">Later</p></main>' ),
+		'one text for another'                => array( '.spin{display:none}.js .answer{display:none}.js .spin{display:block}', '<main><h1>Cafe</h1><p class="spin">Loading</p><p class="answer">Yes</p></main>' ),
+		'one picture for another'             => array( '.js{color:#fff}.night,.js .day{display:none}.js .night{display:block}', $startup_pics ),
+		'nothing, and shows the page'         => array( 'body{visibility:hidden}body.js{visibility:visible;overflow:hidden}' ),
+		'nothing, and fixes an opening'       => array( '.intro{display:none}.js .intro{display:grid;position:fixed;inset:0;background:#fff}', '<main><div class="intro"><h1>Cafe</h1></div><p>Visit us</p></main>' ),
+		'nothing, and shows it by a variable' => array( '.js{--v:block}main{display:var(--v,none)}' ),
+	) as $case_label => $startup_case
+) {
+	$assert( array( 'body class="js"', $startup_case[0] ) === $startup_pages( array( array( $startup_case[0], $startup_case[1] ?? $startup_main, $startup_body ) ) )[0], 'startup-class: stays when it hides ' . $case_label );
+}
+// #4661: keep the initial dark theme, but not a class that blanks the page. Use the same rule on both roots.
+foreach ( array( 'documentElement' => 'html', 'body' => 'body' ) as $target => $tag ) {
+	$root             = 'document.' . $target;
+	$dark_script      = $root . ".classList.add('dark');";
+	$dark_tag         = 'html' === $tag ? 'html class="dark" data-blocks-engine-capture-script-class="dark"' : 'body class="dark"';
+	$dark_css         = 'html' === $tag ? '.dark body{background:#111;color:#eee}' : 'body.dark{background:#111;color:#eee}';
+	$dark_body        = '<main><h1>Cafe</h1><p>Open every day.</p><button type="button" id="t">Theme</button></main>';
+	$loading_body     = '<main><h1>Cafe</h1><p>Open every day.</p></main>';
+	$loading_script   = $root . ".classList.add('loading');";
+	$loading_css      = '.loading main{visibility:hidden}';
+	foreach (
+		array(
+			'theme button'            => array( $dark_css, $dark_body, $dark_script . "document.getElementById('t').onclick=()=>" . $root . ".classList.toggle('dark');", $dark_tag ),
+			'unrelated remove'        => array( $dark_css, $dark_body, $dark_script . "document.querySelector('main').classList.remove('dark');", $dark_tag ),
+			'conditional remove'      => array( $dark_css, $dark_body, $dark_script . "if (light) {" . $root . ".classList.remove('dark');}", $dark_tag ),
+			'loading clears on load'  => array( $loading_css, $loading_body, $loading_script . "window.addEventListener('load',()=>{" . $root . ".className=''});", '' ),
+			'loading never clears'    => array( $loading_css, $loading_body, $loading_script, '' ),
+			'loading fades'           => array( '.loading main{opacity:0;transition:opacity .3s}', $loading_body, $loading_script, '' ),
+			'loading hides the root'  => array( $tag . '.loading{display:none;background:#111}', $loading_body, $loading_script, '' ),
+			'loading collapses main'  => array( 'main{overflow:hidden}.loading main{height:0}', $loading_body, $loading_script, '' ),
+			'hiding rule overridden'  => array( '.dark main{display:none;color:inherit}.dark main{display:block}' . $dark_css, $dark_body, $dark_script, $dark_tag ),
+			'theme removed at startup' => array( $dark_css, $dark_body, $dark_script . $root . ".classList.remove('dark');", '' ),
+			'theme cleared at startup' => array( $dark_css, $dark_body, $dark_script . $root . ".className='';", '' ),
+			'theme added back'        => array( $dark_css, $dark_body, $dark_script . $root . ".classList.remove('dark');" . $dark_script, $dark_tag ),
+		) as $label => $case
+	) {
+		$assert( array( $case[3], $case[0] ) === $startup_pages( array( array_slice( $case, 0, 3 ) ) )[0], 'startup class on ' . $tag . ': ' . $label );
+	}
+	$linked = $startup_pages( array( array( '', $loading_body, $loading_script ) ), $loading_css );
+	$assert( array( array( '', '' ), $loading_css ) === $linked, 'startup class on ' . $tag . ': linked stylesheet hides main' );
+}
+
+// #4724: only artifact-local script bytes supply classes. The CSS still switches the phone menu layout.
+$phone_css  = '.burger{display:none}@media(max-width:860px){.on nav{display:none;position:absolute}nav.open{display:grid}.on .burger{display:grid}}';
+$phone_body = '<header><a href="#one">Brand</a><nav id="menu"><a href="#one">One</a><a href="#two">Two</a></nav><button class="burger" aria-controls="menu">Menu</button></header><main><section id="one"><h1>One</h1></section><section id="two"><h2>Two</h2></section></main>';
+foreach (
+	array(
+		'inline control'          => array( 'documentElement', '', '', false, 'inline' ),
+		'end of body'             => array( 'documentElement', '', '', false, '../site.js?v=1' ),
+		'classic head'            => array( 'documentElement', '', 'head', false, '../site.js' ),
+		'deferred head'           => array( 'body', ' defer', 'head', true, '../site.js' ),
+		'module head'             => array( 'documentElement', ' type="module"', 'head', true, '../site.js', true ),
+		'IIFE add'                => array( 'body', '', '', false, '../site.js', true ),
+		'body assignment'         => array( 'body', '', '', true, '../site.js', true ),
+		'missing file'            => array( 'body', '', '', false, 'missing.js' ),
+		'root relative'           => array( 'documentElement', '', '', false, '/site.js' ),
+		'same origin URL'         => array( 'documentElement', '', '', false, 'https://cafe.example/site.js', false, false, 'https://cafe.example/site.js' ),
+		'foreign script URL'      => array( 'documentElement', '', '', false, 'https://cdn.example/site.js', false, false, 'https://cdn.example/site.js' ),
+		'foreign protocol relative URL' => array( 'documentElement', '', '', false, '//cdn.example/site.js', false, false, 'https://cdn.example/site.js' ),
+		'localized foreign file'  => array( 'documentElement', '', '', false, '../site.js', false, false, 'https://cdn.example/site.js' ),
+		'non-JavaScript type'      => array( 'documentElement', ' type="application/json"', '', false, '../site.js' ),
+		'loading removed again'   => array( 'body', '', '', false, '../site.js', false, true ),
+	) as $label => $case
+) {
+	list( $target, $attributes, $placement, $assignment, $src ) = $case;
+	$root = 'document.' . $target;
+	$code = $root . ( $assignment ? ".className = 'on';" : ".classList.add('on');" );
+	if ( ! empty( $case[5] ) ) {
+		$code = '(() => {' . $code . '})();';
+	}
+	$code  .= "const b=document.querySelector('.burger'),n=document.querySelector('nav');b.onclick=()=>{const o=n.classList.toggle('open');b.setAttribute('aria-expanded',o)};";
+	$code  .= empty( $case[6] ) ? '' : $root . ".classList.add('loading');" . $root . ".classList.remove('loading');";
+	$script = 'inline' === $src ? '<script>' . $code . '</script>' : '<script src="' . $src . '"' . $attributes . '></script>';
+	$head   = '<head><link rel="stylesheet" href="../style.css">' . ( 'head' === $placement ? $script : '' ) . '</head>';
+	$result = Static_Site_Importer_Client_Script_Policy::apply(
+		array(
+			'provenance' => array( 'source_url' => 'https://cafe.example/pages/index.html' ),
+			'files'      => array(
+				array( 'path' => 'website/pages/index.html', 'content' => '<html>' . $head . '<body>' . $phone_body . ( '' === $placement ? $script : '' ) . '</body></html>' ),
+				array( 'path' => 'website/site.js', 'content' => $code, 'source_url' => $case[7] ?? '' ),
+				array( 'path' => 'website/style.css', 'content' => $phone_css ),
+			),
+		),
+		array()
+	);
+	$files = $result['artifact']['files'];
+	$keep  = ! in_array( $label, array( 'missing file', 'foreign script URL', 'foreign protocol relative URL', 'localized foreign file', 'non-JavaScript type' ), true );
+	$html  = $keep && 'documentElement' === $target ? '<html class="on" data-blocks-engine-capture-script-class="on">' : '<html>';
+	$body  = $keep && 'body' === $target ? '<body class="on">' : '<body>';
+	$assert( $html . '<head><link rel="stylesheet" href="../style.css"></head>' . $body . $phone_body . '</body></html>' === $files[0]['content'], 'phone menu startup: ' . $label );
+	$assert( array( 'website/pages/index.html', 'website/style.css' ) === array_column( $files, 'path' ) && $phone_css === $files[1]['content'], 'phone menu assets stay inert: ' . $label );
+}
+
+$startup_hide = '.js .answer{display:none}';
+$startup_root = "document.documentElement.classList.add('js');";
+$assert( array( 'html class="js" data-blocks-engine-capture-script-class="js"', $startup_hide ) === $startup_pages( array( array( $startup_hide, $startup_main, $startup_root ) ) )[0], 'startup-class: rules for a class on the html tag stay' );
+$assert( array( '', $startup_hide ) === $startup_pages( array( array( $startup_hide, $startup_main, $startup_body . "onload=()=>document.body.classList.toggle('js',false)" ) ) )[0], 'startup-class: a class a script takes away is not kept' );
+$startup_page = array( '', $startup_main, $startup_body );
+$assert( '.js nav{display:none}' === $startup_pages( array( $startup_page ), '.js nav{display:none}' . $startup_hide )[1], 'startup-class: a rule goes from a linked stylesheet' );
+$assert( $startup_hide === $startup_pages( array( $startup_page, array( '.answer{position:fixed}', $startup_main, $startup_body ) ), $startup_hide )[2], 'startup-class: a shared rule stays when another page needs it' );
+$assert( $startup_hide === $startup_pages( array( $startup_page, array( '', '</body><body class="js">' . $startup_main, '' ) ), $startup_hide )[2], 'startup-class: a shared rule stays when another page has the class itself' );
+$assert( $startup_hide === $startup_pages( array( $startup_page, array( '.answer{position:fixed}', $startup_main, $startup_root ) ), $startup_hide )[2], 'startup-class: a shared rule stays when another page has the class on its html tag' );
+$assert( 'body class="js"' === $startup_pages( array( array( '', $startup_main, $startup_body . "function f(){w.document.write('<body>'+a+'</body>')}" ) ) )[0][0], 'startup-class: the page keeps the class when a script writes another page' );
+
+$startup_quoted = Static_Site_Importer_Client_Script_Policy::apply(
+	array(
+		'files' => array(
+			array(
+				'path'    => 'website/index.html',
+				'content' => '<html title="<body ><script>go()</script>"><body><p>Hi</p><script>' . $startup_body . '</script></body></html>',
+			),
+		),
+	),
+	array()
+)['artifact']['files'][0]['content'];
+$assert( array() === \Automattic\BlocksEngine\PhpTransformer\Support\HtmlTagScanner::scan( (string) $startup_quoted, 'script' ), 'startup-class: a page with a long title' );
 
 if ( $failures ) {
 	fwrite( STDERR, implode( PHP_EOL, $failures ) . PHP_EOL );

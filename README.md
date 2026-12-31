@@ -12,7 +12,7 @@ Static Site Importer (SSI) is a WordPress plugin. It takes pasted HTML, website 
 - PHP 8.3 or later.
 - Composer dependencies. Release ZIPs bundle them; for a checkout, run `composer install`.
 
-Install a [release ZIP](https://github.com/Automattic/static-site-importer/releases) like any plugin, or try it with no install in the Playground demo above. SSI requires `automattic/blocks-engine-php-transformer` with a stable caret range; the committed lockfile pins the exact release.
+Install a [release ZIP](https://github.com/Automattic/static-site-importer/releases) like any plugin, or try it with no install in the Playground demo above. SSI requires `automattic/blocks-engine-php-transformer` (any stable release below 1.0); the committed lockfile pins the exact release.
 
 ## Import surfaces
 
@@ -71,7 +71,7 @@ Most improvements start with a real site that imports badly. The [import loop](d
 7. Fix it with a failing test.
 8. Confirm the fix on every route.
 
-A coding agent can run any step. [Homeboy](https://github.com/Extra-Chill/homeboy) can run the whole loop unattended. The acceptance bar has three parts: no fallback blocks, visual parity, and native blocks that edit without validation errors.
+A coding agent can run any step. [Homeboy](https://github.com/Extra-Chill/homeboy) can run the whole loop unattended; see [where Homeboy fits](docs/architecture/stack.md#where-homeboy-fits). The acceptance bar has three parts: no fallback blocks, visual parity, and native blocks that edit without validation errors.
 
 ## Architecture
 

@@ -8,6 +8,60 @@
 defined( 'ABSPATH' ) || exit;
 
 final class Static_Site_Importer_Product_Layout {
+	/** Wrappers a frame may carry. */
+	private const FRAME_WRAPPERS = array( 'core/group', 'core/columns', 'core/column', 'core/buttons', 'woocommerce/single-product' );
+
+	/** Blocks that read the current product or the site when they render. */
+	private const LIVE_BLOCKS = array( 'core/template-part', 'core/navigation', 'core/breadcrumbs', 'core/post-title', 'core/post-content', 'core/post-excerpt', 'core/post-terms', 'woocommerce/breadcrumbs', 'woocommerce/store-notices', 'woocommerce/product-image-gallery', 'woocommerce/product-price', 'woocommerce/product-rating', 'woocommerce/product-sku', 'woocommerce/product-details', 'woocommerce/add-to-cart-form' );
+
+	/** Fields each drawing of the page needs before other products can use it. */
+	private const FRAME_FIELDS = array( 'core/post-title', 'woocommerce/product-price', 'woocommerce/product-image-gallery', 'woocommerce/add-to-cart-form' );
+
+	/**
+	 * Give a captured product page the place where WooCommerce answers a
+	 * purchase: without it, "Add to cart" adds the product and says nothing.
+	 * WooCommerce prints a message once, so one block above everything a screen
+	 * size draws on its own serves them all: at the top of the page's main
+	 * region, or else of the block that holds every purchase form.
+	 */
+	public static function with_store_notices( string $markup ): string {
+		if ( ! str_contains( $markup, 'wp:woocommerce/add-to-cart-form' ) || str_contains( $markup, 'wp:woocommerce/store-notices' ) ) {
+			return $markup;
+		}
+		return serialize_blocks( self::place_store_notices( parse_blocks( $markup ) ) );
+	}
+
+	private static function place_store_notices( array $blocks ): array {
+		$notices = parse_blocks( '<!-- wp:woocommerce/store-notices /-->' )[0];
+		$blocks  = array_values( $blocks );
+		$forms   = array();
+		foreach ( $blocks as $index => $block ) {
+			if ( self::count_field( array( $block ), 'woocommerce/add-to-cart-form' ) ) {
+				$forms[] = (int) $index;
+			}
+		}
+		$block = $blocks[ $forms[0] ];
+		// A bound form is recorded with the product block around it: keep both as they are.
+		if ( 1 < count( $forms ) || in_array( $block['blockName'], array( 'woocommerce/single-product', 'woocommerce/add-to-cart-form' ), true ) ) {
+			array_splice( $blocks, $forms[0], 0, array( $notices ) );
+			return $blocks;
+		}
+		$placed = 'main' === ( $block['attrs']['tagName'] ?? '' ) ? array_merge( array( $notices ), $block['innerBlocks'] ) : self::place_store_notices( $block['innerBlocks'] );
+		// One child more than before: its slot goes where the child did.
+		$at    = 0;
+		$count = count( $block['innerBlocks'] );
+		while ( $at < $count && $placed[ $at ] === $block['innerBlocks'][ $at ] ) {
+			++$at;
+		}
+		if ( count( $placed ) > $count ) {
+			$slots = array_keys( $block['innerContent'], null, true );
+			array_splice( $block['innerContent'], (int) $slots[ $at ], 0, array( null ) );
+		}
+		$block['innerBlocks'] = $placed;
+		$blocks[ $forms[0] ]  = $block;
+		return $blocks;
+	}
+
 	/** Captured breadcrumb labels resolve by route. Only the remaining document is shared. */
 	public static function without_trail( string $markup ): string {
 		return preg_replace_callback(
@@ -75,6 +129,171 @@ final class Static_Site_Importer_Product_Layout {
 		return $header . $common . $footer;
 	}
 
+	/**
+	 * Keep a captured page's wrappers and live fields, without its fixed text,
+	 * images and links, for products the capture never visited. A page can be
+	 * drawn once per screen size; each drawing needs the title, price, photo
+	 * and purchase form. Several captured pages must leave the same frame.
+	 *
+	 * @param string[] $documents Served product documents.
+	 * @param callable $neutral   Whether text names none of the captured products.
+	 */
+	public static function live_frame( array $documents, callable $neutral ): ?string {
+		$frames = array();
+		foreach ( $documents as $markup ) {
+			$markup = self::without_trail( $markup );
+			if ( str_contains( $markup, '"productId"' ) ) {
+				return null;
+			}
+			$blocks  = parse_blocks( $markup );
+			$gallery = self::gallery_wrappers( $blocks );
+			$blocks  = self::frame_blocks( $blocks, $gallery, $neutral );
+			if ( null === $blocks ) {
+				return null;
+			}
+			$frame = serialize_blocks( $blocks );
+			if ( ! self::count_field( $blocks, 'woocommerce/add-to-cart-form' ) || ! $neutral( $frame ) ) {
+				return null;
+			}
+			$frames[ $frame ] = true;
+		}
+		return 1 === count( $frames ) ? (string) array_key_first( $frames ) : null;
+	}
+
+	/** Reduce every drawing of the page; null when one cannot serve another product. */
+	private static function frame_blocks( array $blocks, array $gallery, callable $neutral, bool $drawing = false ): ?array {
+		$kept = array();
+		foreach ( $blocks as $block ) {
+			$inside = $drawing;
+			if ( ! $drawing && 1 === self::count_field( array( $block ), 'woocommerce/add-to-cart-form' ) ) {
+				// The outermost block with one purchase form is one drawing.
+				if ( ! self::count_field( array( $block ), 'woocommerce/product-image-gallery' ) ) {
+					$block = self::place_gallery( $block, $gallery );
+				}
+				if ( ! self::has_frame_fields( $block ) ) {
+					return null;
+				}
+				$inside = true;
+			}
+			$name = $block['blockName'];
+			if ( null === $name && '' === trim( $block['innerHTML'] ) ) {
+				$kept[] = $block;
+				continue;
+			}
+			if ( in_array( $name, self::LIVE_BLOCKS, true ) ) {
+				if ( '' === trim( $block['innerHTML'] ) && ! $block['innerBlocks'] && ( 'core/navigation' !== $name || self::is_shared_menu( $block, $neutral ) ) ) {
+					$kept[] = $block;
+				}
+				continue;
+			}
+			$dialog = isset( $block['attrs']['metadata']['blocksEngineDialog'] );
+			if ( $dialog || ! self::is_frame_wrapper( $name ) ) {
+				// Without the block around its purchase form, a drawing would go missing.
+				if ( ! $dialog && ! $drawing && self::count_field( array( $block ), 'woocommerce/add-to-cart-form' ) ) {
+					return null;
+				}
+				continue;
+			}
+			$children = self::frame_blocks( $block['innerBlocks'], $gallery, $neutral, $inside );
+			if ( null === $children ) {
+				return null;
+			}
+			// An empty wrapper is spacing; one emptied here only held fixed content.
+			if ( $block['innerBlocks'] && ! $children ) {
+				continue;
+			}
+			// phpcs:ignore WordPress.WP.AlternativeFunctions.strip_tags_strip_tags -- Standalone producer consumers have no wp_strip_all_tags().
+			if ( '' !== trim( strip_tags( $block['innerHTML'] ) ) || preg_match( '/url\s*\(|wordpress-site-plan|"bindings"|\s(?:href|src|srcset)=/i', $block['innerHTML'] . wp_json_encode( $block['attrs'] ) ) ) {
+				return null;
+			}
+			$block['innerContent'] = array_merge( array( $block['innerContent'][0] ?? '' ), array_fill( 0, count( $children ), null ), $block['innerBlocks'] ? array( end( $block['innerContent'] ) ) : array() );
+			$block['innerBlocks']  = $children;
+			if ( $inside && ! $drawing && ! self::has_frame_fields( $block ) ) {
+				return null;
+			}
+			$kept[] = $block;
+		}
+		return $kept;
+	}
+
+	/** Blocks Engine folds a run of plain wrappers into one `layout-shell` block, named per site. */
+	private static function is_frame_wrapper( ?string $name ): bool {
+		return in_array( $name, self::FRAME_WRAPPERS, true ) || str_ends_with( (string) $name, '/layout-shell' );
+	}
+
+	private static function has_frame_fields( array $block ): bool {
+		foreach ( self::FRAME_FIELDS as $field ) {
+			if ( ! self::count_field( array( $block ), $field ) ) {
+				return false;
+			}
+		}
+		return true;
+	}
+
+	/** A saved menu is shared unless it names a captured product, as a product trail does. */
+	private static function is_shared_menu( array $block, callable $neutral ): bool {
+		$menu = function_exists( 'get_post_field' ) ? get_post_field( 'post_content', (int) ( $block['attrs']['ref'] ?? 0 ) ) : '';
+		return is_string( $menu ) && '' !== $menu && $neutral( $menu );
+	}
+
+	private static function count_field( array $blocks, string $name ): int {
+		$count = 0;
+		foreach ( $blocks as $block ) {
+			$count += (int) ( $name === $block['blockName'] ) + self::count_field( $block['innerBlocks'], $name );
+		}
+		return $count;
+	}
+
+	/** Wrappers around the live gallery that hold no other field, innermost first. */
+	private static function gallery_wrappers( array $blocks ): array {
+		foreach ( $blocks as $block ) {
+			if ( ! self::count_field( array( $block ), 'woocommerce/product-image-gallery' ) ) {
+				continue;
+			}
+			$wrappers = self::gallery_wrappers( $block['innerBlocks'] );
+			if ( self::is_gallery_wrapper( $block ) ) {
+				$wrappers[] = $block;
+			}
+			return $wrappers;
+		}
+		return array();
+	}
+
+	private static function is_gallery_wrapper( array $block ): bool {
+		if ( ! in_array( $block['blockName'], self::FRAME_WRAPPERS, true ) || '' === (string) ( $block['attrs']['className'] ?? '' ) ) {
+			return false;
+		}
+		foreach ( array_diff( self::LIVE_BLOCKS, array( 'woocommerce/product-image-gallery' ) ) as $field ) {
+			if ( self::count_field( array( $block ), $field ) ) {
+				return false;
+			}
+		}
+		return true;
+	}
+
+	/** A drawing with a fixed picture takes the live gallery at the wrapper both drawings share. */
+	private static function place_gallery( array $drawing, array $wrappers ): array {
+		foreach ( $wrappers as $wrapper ) {
+			$places = 0;
+			$placed = self::swap_wrapper( $drawing, $wrapper, $places );
+			if ( 1 === $places ) {
+				return $placed;
+			}
+		}
+		return $drawing;
+	}
+
+	private static function swap_wrapper( array $block, array $wrapper, int &$places ): array {
+		if ( $block['blockName'] === $wrapper['blockName'] && ( $block['attrs']['className'] ?? '' ) === $wrapper['attrs']['className'] && self::is_gallery_wrapper( $block ) ) {
+			++$places;
+			return $wrapper;
+		}
+		foreach ( $block['innerBlocks'] as $index => $child ) {
+			$block['innerBlocks'][ $index ] = self::swap_wrapper( $child, $wrapper, $places );
+		}
+		return $block;
+	}
+
 	/** A single gallery can sit inside a Group that owns its responsive placement. */
 	private static function gallery_markup( array $block ): ?string {
 		$wrapped = 'core/group' === $block['blockName'];
@@ -82,6 +301,8 @@ final class Static_Site_Importer_Product_Layout {
 			return null;
 		}
 		$gallery = $wrapped ? $block['innerBlocks'][0] : $block;
+		// The photo width of one captured frame is no part of the shared one.
+		unset( $gallery['attrs']['metadata'] );
 		if ( 'woocommerce/product-image-gallery' !== $gallery['blockName'] || $gallery['innerBlocks'] || '' !== $gallery['innerHTML'] || array_diff( array_keys( $gallery['attrs'] ), array( 'className' ) ) ) {
 			return null;
 		}

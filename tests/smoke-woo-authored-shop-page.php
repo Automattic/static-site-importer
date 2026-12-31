@@ -1,7 +1,7 @@
 <?php
 /**
  * Run in a disposable WordPress + WooCommerce runtime with SSI inactive.
- * STATIC_SITE_IMPORTER_WP_CLI="studio wp --path /path/to/site" node tools/run-test-manifest.mjs --all
+ * node tools/run-wordpress-runtime-test.mjs tests/smoke-woo-authored-shop-page.php
  *
  * @package StaticSiteImporter
  */

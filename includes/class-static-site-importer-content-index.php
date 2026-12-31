@@ -127,10 +127,10 @@ final class Static_Site_Importer_Content_Index {
 			if ( is_string( $post['title'] ?? null ) ) {
 				$declared['title'] = trim( $post['title'] );
 			}
-			if ( is_array( $post['terms'] ?? null ) ) {
-				$terms = array_values( array_filter( $post['terms'], static fn( mixed $term ): bool => is_string( $term ) && '' !== trim( $term ) ) );
+			foreach ( array( 'terms', 'categories' ) as $key ) {
+				$terms = array_values( array_filter( is_array( $post[ $key ] ?? null ) ? $post[ $key ] : array(), static fn( mixed $term ): bool => is_string( $term ) && '' !== trim( $term ) ) );
 				if ( array() !== $terms ) {
-					$declared['terms'] = array_slice( $terms, 0, self::MAX_TERMS );
+					$declared[ $key ] = array_slice( $terms, 0, self::MAX_TERMS );
 				}
 			}
 			$metadata = array( 'post_type' => $post['kind'] );
@@ -165,9 +165,11 @@ final class Static_Site_Importer_Content_Index {
 		$shop_routes     = array();
 		$listing_files   = array();
 		foreach ( $index['posts'] ?? array() as $post ) {
-			foreach ( is_array( $post ) && is_array( $post['terms'] ?? null ) ? $post['terms'] : array() as $label ) {
-				if ( is_string( $label ) ) {
-					$post_terms[ strtolower( trim( $label ) ) ] = true;
+			foreach ( array( 'terms', 'categories' ) as $field ) {
+				foreach ( is_array( $post ) && is_array( $post[ $field ] ?? null ) ? $post[ $field ] : array() as $label ) {
+					if ( is_string( $label ) ) {
+						$post_terms[ strtolower( trim( $label ) ) ] = true;
+					}
 				}
 			}
 		}
@@ -209,7 +211,10 @@ final class Static_Site_Importer_Content_Index {
 				unset( $kept[ $position ] );
 				continue;
 			}
-			$owner = $term_archives[ $key ] ?? null;
+			// A category and a tag of one name are two terms.
+			$category = 'category' === ( $term['taxonomy'] ?? null );
+			$key      = ( $category ? 'category:' : 'tag:' ) . $key;
+			$owner    = $term_archives[ $key ] ?? null;
 			if ( null !== $owner && $name !== $owner['name'] && $position !== $owner['position'] ) {
 				// Case-variant names identify the same term. Keep one archive
 				// capture, and bind every spelling and file alias to that capture.
@@ -232,7 +237,7 @@ final class Static_Site_Importer_Content_Index {
 				'path'     => (string) $kept[ $position ]['path'],
 			);
 			// The exporter marks an archive it generated for a term the source never rendered.
-			$archive  = array( 'name' => $name ) + ( true === ( $term['generated'] ?? null ) ? array( 'generated' => true ) : array() );
+			$archive  = array( 'name' => $name ) + ( $category ? array( 'taxonomy' => 'category' ) : array() ) + ( true === ( $term['generated'] ?? null ) ? array( 'generated' => true ) : array() );
 			$metadata = array( 'declared_content' => array( 'term_archive' => $archive ) );
 			if ( '' !== $route ) {
 				$metadata['route_path'] = $route;

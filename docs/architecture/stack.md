@@ -12,9 +12,24 @@ Static Site Importer is the WordPress materialization layer for static website i
 The conversion stack is split by responsibility:
 
 - **Static Site Importer** owns WordPress intake, safety checks, page/theme creation, asset placement, import reports, quality gates, and intentional block or classic theme materialization.
-- **Blocks Engine PHP transformer** owns the generic `ArtifactCompiler`, its diagnostics, and the `source_reports.wordpress_site_plan` v2 output. SSI materializes that plan into WordPress and returns the receipt and import report.
+- **Blocks Engine PHP transformer** owns the generic `ArtifactCompiler`, its diagnostics, and the `source_reports.wordpress_site_plan` v3 output. SSI materializes that plan into WordPress and returns the receipt and import report.
 
 - **Data Liberation Agent** (or another capture producer) owns capture: which routes, documents, assets and evidence exist in a website artifact.
+
+## Where Homeboy fits
+
+[Homeboy](https://github.com/Extra-Chill/homeboy) is the project's automation tool. It is not part of the plugin or of the conversion stack: an import never calls it, and the plugin ships none of it.
+
+| Area | Homeboy does | This repository or its tools decide |
+|---|---|---|
+| CI | Runs the lint and test gates on every pull request. | Which tests exist (`test-manifest.json`) and what they assert. |
+| Releases | Versions, changelog, tags and the release ZIP, from `homeboy.json`. | When dependencies move, and the import gate a release must pass. |
+| [Fixture matrix](../lab/fixture-matrix.md) | Installs the rig, places the run locally or on a Lab runner, and stores its results. | The fixtures' checks, thresholds and what counts as solved. |
+| [Import loop](../lab/import-loop-reference.md#automating-the-loop-with-homeboy) | Can run the whole loop unattended, with coding agents making the fixes. | What is measured, which repository owns a finding, and whether a fix is accepted. |
+
+WP Codebox, not Homeboy, creates the disposable WordPress sites for the matrix.
+
+**You don't need Homeboy** to use the plugin, run `npm test`, work through the import loop by hand with released packages, or [run the matrix script directly](../lab/fixture-matrix.md#running-the-bench-script-directly). **You need it** to run the lint gate locally, build a development package, use the matrix wrapper, run the unattended loop, or release.
 
 ## Dependency direction
 
@@ -28,7 +43,7 @@ Static Site Importer -> Blocks Engine PHP transformer
 
 SSI import reports record `blocks_engine.transformer` provenance and `blocks_engine.wordpress_site_plan`; they do not project compiled-site or materialization-plan v1 payloads. Blocks Engine schemas are the active wire contract; SSI should not call lower-level converter packages directly or re-derive semantic page-route intent when the transformer supplies it.
 
-SSI requires `automattic/blocks-engine-php-transformer` from Packagist with a stable caret range. The committed Composer lockfile records the exact version and immutable source reference used in SSI releases; the Figma transformer (`automattic/blocks-engine-figma-transformer`) uses an exact archive tag. At runtime SSI loads the transformer from `vendor/` and compiles with `new ArtifactCompiler()->compile()`. Theme export still calls `blocks_engine_php_transformer_convert_format()`.
+SSI requires `automattic/blocks-engine-php-transformer` from Packagist, in any stable release below 1.0. The committed Composer lockfile records the exact version and immutable source reference used in SSI releases; the Figma transformer (`automattic/blocks-engine-figma-transformer`) uses an exact archive tag. At runtime SSI loads the transformer from `vendor/` and compiles with `new ArtifactCompiler()->compile()`. Theme export still calls `blocks_engine_php_transformer_convert_format()`.
 
 ## Canonical site plans
 

@@ -67,7 +67,7 @@ class WC_Product {
 	}
 	/** Featured image, or no image. */
 	public function get_image_id(): int {
-		return in_array( $this->id, array( 13, 14 ), true ) ? 0 : $this->id * 10;
+		return $GLOBALS['card_photo'] ?? ( in_array( $this->id, array( 13, 14 ), true ) ? 0 : $this->id * 10 );
 	}
 	/** Gallery ordered after the featured image. */
 	public function get_gallery_image_ids(): array {
@@ -96,7 +96,7 @@ function wp_get_attachment_image_sizes( int $id, mixed $size ): string {
 }
 /** Attachment alt fixture. */
 function get_post_meta( int $id, string $key, bool $single ): string {
-	return 'Beta image ' . $id;
+	return '_static_site_importer_source_image' === $key ? ( $GLOBALS['ssi_test_source_images'][ $id ] ?? '' ) : 'Beta image ' . $id;
 }
 /** Woo placeholder fixture. */
 function wc_placeholder_img_src(): string {
@@ -106,7 +106,7 @@ function wc_placeholder_img_src(): string {
 /** Seeded post fixture. */
 class WP_Post {
 	/** Post identity. */
-	public function __construct( public int $ID ) {} // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- Core property name.
+	public function __construct( public int $ID, public string $post_type = 'product' ) {} // phpcs:ignore WordPress.NamingConventions.ValidVariableName.VariableNotSnakeCase -- Core property name.
 }
 /** Seeded product resolution. */
 function get_page_by_path( string $slug, mixed $output, string $type ): ?WP_Post {
@@ -158,6 +158,33 @@ $assert   = static function ( bool $condition, string $label ) use ( &$failures 
 };
 $assert( 11 === $slot['template']['product_id'], 'materializer records actual template product' );
 $assert( '/images/alpha.jpg' === $slot['template']['images'][0]['src'] && 'Alpha & Item' === $slot['template']['name'], 'marker stores source values' );
+// The editor asks for the slot as the page prints it for each other product.
+/** Post lookup: 40 is a page, 41 a product the user may not read. */
+function get_post( int $id ): ?WP_Post {
+	return 99 === $id ? null : new WP_Post( $id, 40 === $id ? 'page' : 'product' );
+}
+/** Capability stub. */
+function current_user_can( string $capability, int $id = 0 ): bool {
+	return 'read_post' === $capability && 41 !== $id;
+}
+/** Loop setup stub. */
+function setup_postdata( WP_Post $item ): void {
+	$GLOBALS['ssi_current_product'] = $item->ID;
+}
+/** Loop reset stub. */
+function wp_reset_postdata(): void {
+	$GLOBALS['ssi_current_product'] = 11;
+}
+/** Request stub. */
+class WP_REST_Request extends ArrayObject {}
+$asked   = static fn( int $product ): array => array( 'block' => serialize_block( $node ), 'product' => $product );
+$fill    = array( Static_Site_Importer_Product_Grid_Runtime::class, 'render_slot' );
+add_filter( 'pre_render_block', $fill, 20, 2 );
+$printed = Static_Site_Importer_Product_Grid_Runtime::preview_slots( new WP_REST_Request( array( 'items' => array_map( $asked, array( 12, 40, 41, 99, 14 ) ) ) ) );
+remove_filter( 'pre_render_block', $fill, 20 );
+$assert( array( false, true, true, true, false ) === array_map( 'is_null', $printed ), 'only products the user may read are printed' );
+$assert( str_contains( (string) $printed[0], '/products/beta/' ) && str_contains( (string) $printed[0], '/images/beta-120.jpg' ) && str_contains( (string) $printed[4], '/images/beta-141.jpg' ), 'each slot is printed for its own product' );
+$assert( 11 === get_the_ID(), 'the loop is reset' );
 // The template need not be the first captured product in the catalog.
 $later_markup = str_replace( array( 'Alpha', 'alpha' ), array( 'Later', 'later' ), $markup );
 $card_method  = new ReflectionMethod( Static_Site_Importer_Woo_Product_Grid_Materializer::class, 'card_markup' );
@@ -359,6 +386,22 @@ foreach ( array( 'wrapper', 'image', 'native' ) as $crop_source ) {
 	$single = Static_Site_Importer_Product_Field_Blocks::field( parse_blocks( $image )[0], 'image' );
 	$assert( 'woocommerce/product-image-gallery' === $single['blockName'], 'single-product gallery mapping unchanged' );
 }
+// A card that fills its frame names the one shape the source cut its photos to.
+/** Attachment sizes fixture. */
+function wp_get_attachment_metadata( int $id ): array {
+	return array( 'sizes' => $GLOBALS['card_photo_sizes'] ?? array() ); }
+$GLOBALS['card_photo'] = 31;
+foreach ( array(
+	'one shape'    => array( array( 'ssi-source-275x275' => array( 275, 275 ), 'ssi-source-560x561' => array( 560, 561 ), 'medium' => array( 300, 200 ), 'ssi-source-498' => array( 498, 495 ) ), '275/275' ),
+	'two shapes'   => array( array( 'ssi-source-275x275' => array( 275, 275 ), 'ssi-source-400x200' => array( 400, 200 ) ), null ),
+	'no cut files' => array( array( 'medium' => array( 300, 200 ) ), null ),
+) as $case => list( $photo_files, $expected_shape ) ) {
+	$GLOBALS['card_photo_sizes'] = array_map( static fn( array $sides ): array => array( 'width' => $sides[0], 'height' => $sides[1] ), $photo_files );
+
+	$cut_card = parse_blocks( Static_Site_Importer_Woo_Product_Grid_Materializer::binding_block_markup( $grid, array( 'status' => 'mapped' ) ) )[0]['innerBlocks'][0]['innerBlocks'][0]['innerBlocks'][0]['innerBlocks'][0]['attrs'] ?? array();
+	$assert( 'cover' === ( $cut_card['scale'] ?? '' ) && ( $cut_card['metadata']['staticSiteImporterFieldPresentation']['photoShape'] ?? null ) === $expected_shape, 'cut card photo, ' . $case . ' ' . json_encode( $cut_card ) );
+}
+unset( $GLOBALS['card_photo'] );
 // Card images padded to one canvas keep that shape when WooCommerce draws the
 // product's own, differently shaped image. Images of different shapes, a single
 // card, and an image with its own height state no shared shape.
@@ -485,6 +528,25 @@ foreach ( array( array( array( 7 ), false ), array( array(), true ) ) as list( $
 	$GLOBALS['ssi_test_imported_products'] = $imported;
 	if ( apply_filters( 'woocommerce_single_product_zoom_enabled', true ) !== $zoom ) {
 		fwrite( STDERR, 'FAIL: hover zoom with imported products ' . wp_json_encode( $imported ) . ".\n" );
+		exit( 1 );
+	}
+}
+
+// A drawing that stands in for a missing photo has no larger view to open. One
+// real photo, or a picture the owner chose, brings the gallery back.
+$gallery = '<div class="wp-block-woocommerce-product-image-gallery"><a href="/images/beta-120.svg"><img src="/images/beta-120.svg"></a></div>';
+$drawing = 'website/assets/materialized-svg/inline-svg-0a1b.svg';
+foreach ( array(
+	'only drawings'          => array( 12, array( 120 => $drawing, 121 => $drawing ), true ),
+	'a drawing and a photo'  => array( 12, array( 120 => $drawing, 121 => 'website/media/mug.jpg' ), false ),
+	'an owner\'s own picture' => array( 12, array( 121 => $drawing ), false ),
+	'no picture'             => array( 13, array(), false ),
+) as $case => list( $id, $sources, $rests ) ) {
+	$GLOBALS['ssi_current_product']    = $id;
+	$GLOBALS['ssi_test_source_images'] = $sources;
+	$rendered                          = apply_filters( 'render_block_woocommerce/product-image-gallery', $gallery, array( 'attrs' => array() ) );
+	if ( ( $rests ? str_replace( '<div ', '<div inert ', $gallery ) : $gallery ) !== $rendered ) {
+		fwrite( STDERR, "FAIL: gallery of a product with {$case}: {$rendered}\n" );
 		exit( 1 );
 	}
 }

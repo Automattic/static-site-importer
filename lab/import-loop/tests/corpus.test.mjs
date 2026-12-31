@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { execFileSync } from 'node:child_process';
 import { captureIdentity, compareCells } from '../corpus.mjs';
 
 const cell = (failures = [], verified = true) => ({ route: '/', width: 390, verified, pass: verified && !failures.length, scores: [{ state: 'default', profile: 'desktop', pass: !failures.length, failures }] });
@@ -62,6 +63,7 @@ test('a corpus replay posts failure for regressions, error when unmeasured, succ
   assert.deepEqual(corpusStatus({ failing: [{ corpus: [{ site: 'bizcasual', cells: ['/@390', '/@768'] }] }], reasons: [] }, sites), { state: 'failure', description: 'worse on bizcasual (2)' });
   assert.equal(corpusStatus({ failing: [], reasons: ['corpus replay could not measure: x'] }, sites).state, 'error');
   assert.deepEqual(corpusStatus({ failing: [], reasons: [] }, sites), { state: 'success', description: 'no regression on 2 corpus sites' });
+  assert.deepEqual(corpusStatus({ failing: [], reasons: [] }, []), { state: 'error', description: 'No corpus sites were measured.' });
 });
 
 test('an unmeasured corpus replay leaves the pull request pending, not failed', async () => {
@@ -115,6 +117,11 @@ async function fixtureCheck(replays) {
 }
 const report = (regressions) => ({ sites: [{ site: 'agency', regressions: [] }, { site: 'sdnunca', regressions }] });
 
+test('a replay with no sites cannot pass on the strength of a recorded baseline', async () => {
+  const { status } = await fixtureCheck([{ sites: [] }]);
+  assert.deepEqual(status, { state: 'error', description: 'No corpus sites were measured.' });
+});
+
 test('a cell that regresses once and not on recheck is flaky, and the head passes', async () => {
   const { status, calls } = await fixtureCheck([report(['/@390']), { sites: [{ site: 'sdnunca', regressions: [] }] }, { sites: [{ site: 'sdnunca', regressions: [] }] }]);
   assert.deepEqual(status, { state: 'success', description: 'no regression on 2 corpus sites (1 flaky: sdnunca)' });
@@ -158,20 +165,215 @@ test('a baseline that measures no site errors every head and is announced once, 
   } finally { fs.rmSync(root, { recursive: true, force: true }); }
 });
 
-test('corpus-pr defers either kind of head without letting the queue jump ahead', async () => {
-  const { admitHeads } = await import('../corpus-pr.mjs');
+function releaseRepo(t) {
+  const clone = fs.mkdtempSync(path.join(os.tmpdir(), 'ssi-corpus-release-'));
+  t.after(() => fs.rmSync(clone, { recursive: true, force: true }));
+  const git = (...args) => execFileSync('git', ['-C', clone, ...args], { encoding: 'utf8' }).trim();
+  git('init', '-qb', 'trunk');
+  git('config', 'user.name', 'Corpus fixture');
+  git('config', 'user.email', 'corpus@example.test');
+  git('config', 'commit.gpgsign', 'false');
+  const commit = (file, value) => {
+    fs.mkdirSync(path.dirname(path.join(clone, file)), { recursive: true });
+    fs.writeFileSync(path.join(clone, file), value);
+    git('add', file);
+    git('commit', '-qm', value);
+    return git('rev-parse', 'HEAD');
+  };
+  return { clone, git, commit };
+}
+
+test('corpus-pr selects the newest open release request from the last 50 trunk commits', async (t) => {
+  const { selectReleaseRequest, CONTEXT } = await import('../corpus-pr.mjs');
+  const { clone, git, commit } = releaseRepo(t);
+  const outsideWindow = commit('README', 'old');
+  for (let i = 0; i < 46; i++) commit('README', `filler ${i}`);
+  const older = commit('README', 'older');
+  const newer = commit('README', 'newer');
+  const finished = commit('README', 'finished');
+  const trunk = commit('README', 'ordinary');
+  git('switch', '-qc', 'off-trunk');
+  const offTrunk = commit('README', 'not on trunk');
+  const requested = { context: CONTEXT, state: 'pending', description: 'release: measure this commit' };
+  for (const [open, expected] of [
+    [[[older, [requested]], [newer, [{ ...requested, context: 'other' }, requested]]], [newer, older]],
+    [[[older, [requested]]], [older]],
+    [[], []],
+  ]) {
+    const statuses = new Map([
+      [outsideWindow, [requested]], [offTrunk, [requested]],
+      [finished, [{ ...requested, state: 'success' }, requested]],
+      [trunk, [{ ...requested, description: 'replaying the frozen capture corpus' }, requested]],
+      ...open,
+    ]);
+    const [winner, ...superseded] = expected;
+    const read = [], posted = [];
+    const selected = selectReleaseRequest(clone, trunk, (sha) => { read.push(sha); return statuses.get(sha) || []; }, (...status) => posted.push(status));
+    assert.equal(selected, winner);
+    assert.deepEqual(posted, superseded.map((sha) => [sha, 'error', 'superseded by a newer release request']));
+    assert.equal(read.length, 50);
+    assert.equal(read[0], trunk);
+    assert.ok(!read.includes(offTrunk) && !read.includes(outsideWindow));
+  }
+});
+
+test('corpus-pr splits the release and pull request cadences', async (t) => {
+  const { runCorpusPr, CONTEXT } = await import('../corpus-pr.mjs');
+  const { clone, commit, git } = releaseRepo(t);
+  const superseded = commit('README', 'superseded release');
+  git('tag', 'php-transformer-v1.0.0');
+  git('remote', 'add', 'origin', clone);
+  const older = commit('README', 'older release');
+  const trunk = commit('README', 'new release');
+  const docs = commit('README', 'docs pull request');
+  const repo = { github: 'Automattic/blocks-engine', branch: 'trunk', candidate: { slot: 'transformer', paths: ['php-transformer'] } };
+  for (const [measure, requests, extraArgs, expected] of [
+    ['releases', true, ['--budget-minutes=0'], ['setup', 'scan', 'supersede', 'prepare']],
+    ['releases', true, ['--budget-minutes=0', '--dry-run'], ['setup', 'scan', 'prepare']],
+    ['releases', true, [], ['setup', 'scan', 'supersede', 'prepare', 'release-pending', 'release-success']],
+    ['releases', false, [], ['setup', 'scan']],
+    ['pull-requests', true, [], ['setup', 'prepare', 'list', 'pr-status', 'pr-status', 'pr-status', 'pr-status', 'pr-status', 'docs-success']],
+    ['pull-requests', 'arriving', [], ['setup', 'prepare', 'list', 'pr-status', 'pr-status', 'pr-status', 'pr-status', 'pr-status']],
+    ['unknown', true, [], []],
+  ]) {
+    const calls = [];
+    let docsReads = 0;
+    const setup = () => {
+      calls.push('setup');
+      return {
+        repos: { 'blocks-engine': repo }, trunk, clone: () => clone,
+        tip: () => { assert.equal(measure, 'pull-requests'); return trunk; },
+        work: clone, claims: { hold: (dir) => dir },
+        prepare: (replayOut, { withTrunk }) => {
+          assert.equal(withTrunk, measure === 'pull-requests');
+          calls.push('prepare');
+          const zip = path.join(replayOut, 'static-site-importer.zip');
+          fs.writeFileSync(zip, 'test importer zip');
+          return { release: 'v1.0.0', triage: { reimport: { ssi_zip: zip } } };
+        },
+      };
+    };
+    const github = (...args) => {
+      if (args[0] === 'pr') {
+        calls.push('list');
+        return JSON.stringify([trunk, older, superseded, docs].map((headRefOid) => ({ headRefOid, url: headRefOid, files: [], author: { login: 'github-actions[bot]' }, isCrossRepository: false, headRepositoryOwner: { login: 'Automattic' } })));
+      }
+      if (args[1].includes('/commits/')) {
+        const sha = args[1].split('/')[4];
+        if (measure === 'pull-requests') calls.push('pr-status');
+        else if (sha === trunk) calls.push('scan');
+        if (sha === superseded) return JSON.stringify([{ context: CONTEXT, state: 'error', description: 'superseded by a newer release request' }]);
+        const requested = sha === docs ? ++docsReads > 1 && requests === 'arriving' : requests;
+        return JSON.stringify(requested ? [{ context: CONTEXT, state: 'pending', description: 'release: measure' }] : []);
+      }
+      if (measure === 'pull-requests') {
+        assert.equal(args[1], `repos/${repo.github}/statuses/${docs}`);
+        assert.ok(args.includes('state=success'));
+        calls.push('docs-success');
+        return;
+      }
+      if (args[1] === `repos/${repo.github}/statuses/${older}`) {
+        assert.ok(args.includes('description=superseded by a newer release request'));
+        calls.push('supersede');
+      } else {
+        assert.equal(args[1], `repos/${repo.github}/statuses/${trunk}`);
+        if (args.includes('state=pending')) {
+          assert.ok(args.some((arg) => arg.startsWith('description=release:')));
+          calls.push('release-pending');
+        } else {
+          assert.ok(args.includes('state=success'));
+          assert.ok(args.includes('description=changes no transformer path; nothing to replay'));
+          calls.push('release-success');
+        }
+      }
+    };
+    const run = () => runCorpusPr(['--corpus', clone, '--runs', clone, '--measure', measure, ...extraArgs], { setup, github, allowlist: ['github-actions[bot]'] });
+    if (measure === 'unknown') await assert.rejects(run, /--measure must be releases or pull-requests/);
+    else {
+      const result = await run();
+      assert.equal(result.pending, measure === 'releases' && requests ? 1 : 0);
+      assert.deepEqual(result.measured.map(({ state }) => state), expected.includes('release-success') ? ['success'] : []);
+      assert.equal(result.deferred.length, result.pending - result.measured.length);
+      assert.ok(!fs.readdirSync(clone).some((name) => name.startsWith('replay-')));
+    }
+    assert.deepEqual(calls, expected, measure);
+  }
+});
+
+test('a release compares with its latest ancestor release, also on recheck after trunk advances', async (t) => {
+  const { prepareReleaseHead } = await import('../corpus-pr.mjs');
+  const { prepareCorpusCheck, corpusStatus } = await import('../corpus-check.mjs');
+  const { clone, commit, git } = releaseRepo(t);
+  const file = 'php-transformer/example.php';
+  commit(file, 'first release');
+  git('tag', 'php-transformer-v1.9.0');
+  const base = commit(file, 'last release');
+  git('tag', '-am', 'Last release', 'php-transformer-v1.10.0');
+  const docs = commit('README', 'docs only');
+  const candidate = commit(file, 'requested change');
+  const trunk = commit(file, 'later change');
+  git('tag', 'php-transformer-v1.11.0');
+  git('switch', '-qc', 'off-trunk', base);
+  commit(file, 'not on trunk');
+  git('tag', 'php-transformer-v1.12.0');
+  const repo = { github: 'Automattic/blocks-engine', candidate: { paths: ['php-transformer'] } };
+  const triage = { trunk, bases: { 'static-site-importer': 'v2.0.0' }, transformer: '/trunk/php-transformer', reimport: { ssi_zip: '/importer.zip' } };
+  const work = path.join(clone, 'work');
+  const scratch = path.join(work, 'replay');
+  const claims = { hold: (dir) => dir };
+  for (const [sha, expectedChange] of [[base, false], [docs, false], [candidate, true], [trunk, false]]) {
+    const head = { repo, pr: { headRefOid: sha }, key: sha, releaseRequest: true, verdict: { failing: [], reasons: [] } };
+    const releaseTriage = prepareReleaseHead(head, { clone, work, claims, triage, scratch });
+    assert.equal(Boolean(releaseTriage), expectedChange);
+    if (!releaseTriage) continue;
+    assert.equal(releaseTriage.trunk, base);
+    assert.equal(releaseTriage.bases, triage.bases);
+    assert.equal(releaseTriage.reimport, triage.reimport);
+    const corpus = path.join(clone, 'corpus');
+    fs.mkdirSync(corpus);
+    const summary = { heads: [] }, calls = [];
+    const check = prepareCorpusCheck({ corpus, sites: 'agency', triage: releaseTriage, summary, log: () => {}, runCorpus: (mode, args) => {
+      const source = fs.readFileSync(path.join(args[args.indexOf('--blocks-engine') + 1], 'example.php'), 'utf8');
+      calls.push([mode, source]);
+      if (mode === 'record') {
+        const dir = args[args.indexOf('--baseline') + 1];
+        fs.mkdirSync(dir, { recursive: true });
+        fs.writeFileSync(path.join(dir, 'agency.json'), '{}');
+      }
+      return { sites: [{ site: 'agency', regressions: mode === 'record' ? [] : source === 'last release' ? ['/@768'] : ['/@390', '/@768'] }] };
+    } });
+    await check([head], 1);
+    assert.deepEqual(calls, [['record', 'last release'], ['replay', 'requested change'], ['replay', 'requested change'], ['replay', 'last release']]);
+    assert.deepEqual(corpusStatus(head.verdict, summary.sites, 'the last release'), { state: 'failure', description: 'worse on agency (1) (1 pre-existing on the last release: agency)' });
+  }
+});
+
+test('corpus-pr runs solo heads alone and never jumps the queue', async () => {
+  const { admitHeads, orderPending } = await import('../corpus-pr.mjs');
+  const repo = { github: 'Automattic/blocks-engine' };
+  const shipping = { repo, pr: { headRefOid: 'shipping' } };
+  const other = { repo, pr: { headRefOid: 'other' } };
+  const request = { repo, pr: { headRefOid: 'release' }, releaseRequest: true };
+  const releaseQueue = orderPending([shipping, other, request], [{ repo: repo.github, head: 'shipping' }]);
+  assert.deepEqual(releaseQueue, [request, shipping, other]);
   const minutes = (n) => n * 60_000;
-  const tools = { tools: true }, transformer = {}, importer = {};
+  const tools = { tools: true }, client = { client: true }, transformer = {}, importer = {};
   for (const [queue, budget, started, firstDeferred] of [
     [[tools, transformer, importer], 44, [[tools]], 1],
     [[transformer, importer, tools], 49, [[transformer, importer]], 2],
     [[transformer, tools, importer], 80, [[transformer], [tools], [importer]], 3],
+    [[transformer, client, importer], 66, [[transformer], [client], [importer]], 3],
+    [[client, transformer], 5, [], 0],
+    [releaseQueue, 29, [], 0],
+    [releaseQueue, 59, [[request]], 1],
+    [releaseQueue, 60, [[request], [shipping, other]], 3],
   ]) {
     let clock = 0;
     const calls = [];
     const deferred = await admitHeads(queue, {
       deadline: minutes(budget), toolsMs: minutes(20), productMs: minutes(30), concurrency: 2, now: () => clock,
       measureTools: async (head) => { calls.push([head]); clock += minutes(15); },
+      measureClient: async (head) => { calls.push([head]); clock += minutes(6); },
       measureProduct: async (heads) => { calls.push(heads); clock += minutes(30); },
     });
     assert.deepEqual(calls, started);
@@ -226,6 +428,28 @@ test('corpus-pr replays a head a confirm is shipping first, then the longest wai
     clearLandings(records);
     assert.deepEqual(order(waitingLandings(runs)), ['b', 'c', 'a']);
   } finally { fs.rmSync(runs, { recursive: true, force: true }); }
+});
+
+test('corpus-pr orders landings, ready heads and drafts by waiting time within each group', async () => {
+  const { orderPending } = await import('../corpus-pr.mjs');
+  const head = (id, day, isDraft, tools = false) => ({
+    repo: { github: tools ? 'Automattic/static-site-importer' : 'Automattic/blocks-engine' },
+    pr: { headRefOid: id.repeat(40), isDraft }, tools,
+    waitingSince: `2026-01-0${day}T00:00:00Z`,
+  });
+  const landing = head('a', 4, true);
+  const ready = head('b', 3, false, true);
+  const olderDraft = head('c', 1, true);
+  const newerDraft = head('d', 2, true, true);
+  const landings = [{ repo: landing.repo.github, head: landing.pr.headRefOid }];
+  for (const { label, pending, expected } of [
+    { label: 'draft landing before a ready tools head and an older draft', pending: [olderDraft, ready, landing], expected: [landing, ready, olderDraft] },
+    { label: 'ready landing before an older ready head', pending: [olderDraft, ready, { ...landing, pr: { ...landing.pr, isDraft: false } }], expected: [landing, ready, olderDraft] },
+    { label: 'drafts alone go oldest first', pending: [newerDraft, olderDraft], expected: [olderDraft, newerDraft] },
+    { label: 'newly ready head keeps its waiting time', pending: [ready, newerDraft, { ...olderDraft, pr: { ...olderDraft.pr, isDraft: false } }], expected: [olderDraft, ready, newerDraft] },
+  ]) {
+    assert.deepEqual(orderPending(pending, landings).map(({ pr }) => pr.headRefOid), expected.map(({ pr }) => pr.headRefOid), label);
+  }
 });
 
 // SSI#3657: heads replayed concurrently get the same verdicts, statuses and

@@ -47,7 +47,7 @@ require_once __DIR__ . '/support/plain-text-sanitizer.inc';
 require_once dirname( __DIR__ ) . '/vendor/autoload.php';
 require_once __DIR__ . '/fixtures/core-block-parser.php';
 ssi_test_require_core_block_parser( require __DIR__ . '/fixtures/wordpress-core-root.php' );
-require_once __DIR__ . '/fixtures/core-html-api.php';
+require_once __DIR__ . '/fixtures/core-html-api-attribute-stubs.php';
 require_once __DIR__ . '/fixtures/integration-modules.php';
 foreach ( array( 'entity-materializer-registry', 'whole-page-handoff', 'source-route', 'site-plan-persistence', 'form-fallback-contract', 'import-report', 'diagnostic-projection', 'report-diagnostics', 'quality-gates' ) as $file ) {
 	require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-' . $file . '.php';
@@ -149,11 +149,43 @@ $assert( $id === $state['source_ids'][ $row['source_path'] ], 'Product is the pa
 $assert( in_array( 'products/mug', get_post_meta( $id, Static_Site_Importer_Source_Route::META_KEY ), true ), 'Source route becomes a redirect alias.' );
 $template = $state['theme_dir'] . '/templates/single-product.html';
 $bound_markup = Static_Site_Importer_Product_Field_Blocks::bind_document( $bound_markup, $row );
+// WooCommerce answers "Add to cart" beside the purchase form.
+$assert( 1 === substr_count( file_get_contents( $template ), '<!-- wp:woocommerce/store-notices /-->' ), 'The product page has one place for WooCommerce messages.' );
+$bound_markup = str_replace( '<!-- wp:woocommerce/single-product', '<!-- wp:woocommerce/store-notices /--><!-- wp:woocommerce/single-product', $bound_markup );
 $expected_template = str_replace( '<!-- wp:post-content /-->', $bound_markup, $route_template );
 $assert( $expected_template === file_get_contents( $template ), 'Product single template keeps header/footer parts and frame around the final page document, replacing post-content.' );
 $assert( $expected_template === Static_Site_Importer_Site_Plan_Persistence::served_document( $state, $state['ordered_pages'][0] ), 'Served-document proof reads the composed template.' );
 $assert( empty( $state['resolved']['writes'] ) && ! is_file( $state['theme_dir'] . '/templates/page-mug.html' ), 'Unused page-specific route template is not left in the theme or pending writes.' );
 $assert( $route_template === $state['rollback']['files'][ $state['theme_dir'] . '/templates/page-mug.html' ]['content'], 'Removed route template participates in rollback.' );
+// A plan can assign the page a template named after its whole route. Another
+// page with the product's slug must not keep that template alive.
+$assigned_case = static function ( array $others ) use ( $media_pages, $report, $route_template ): array {
+	$write = static fn( string $kind, string $target, string $data ): array => array( 'kind' => $kind, 'target_path' => $target, 'payload' => array( 'encoding' => 'utf8', 'data' => $data ) );
+	$page  = $media_pages[0];
+	$page['slug'] = 'mug';
+	$page['metadata']['post_meta']['_wp_page_template'] = 'page-products-mug';
+	$assigned = array(
+		'resolved' => array( 'writes' => array(
+			$write( 'theme_template', 'templates/page-products-mug.html', $route_template ),
+			$write( 'theme_json', 'theme.json', '{"settings":{},"customTemplates":[{"name":"page-products-mug","title":"Mug","postTypes":["page"]},{"name":"page-other","title":"Other","postTypes":["page"]}]}' ),
+		) ),
+		'args' => array( 'whole_page_provider_results' => $report['whole_page_results'] ),
+		'ordered_pages' => array_merge( array( $page ), $others ), 'diagnostics' => array(), 'source_route_aliases' => array(),
+		'applied' => array( 'runtime_declarations' => array( 'entity_bindings' => array() ) ),
+		'theme_dir' => sys_get_temp_dir() . '/ssi-product-assigned-' . uniqid(),
+	);
+	wp_mkdir_p( $assigned['theme_dir'] . '/templates' );
+	$written = Static_Site_Importer_Template_Writer::write_whole_page_template( $assigned, (int) $report['products'][0]['id'], $page['source_path'], $assigned['ordered_pages'][0] );
+	return array( $written, array_column( $assigned['resolved']['writes'], 'payload', 'target_path' ) );
+};
+$namesake = array( 'source_path' => 'website/mug/index.html', 'slug' => 'mug', 'metadata' => array( 'post_meta' => array( '_wp_page_template' => 'default' ) ) );
+list( $written, $writes ) = $assigned_case( array( $namesake ) );
+$assert( is_string( $written ) && str_contains( $written, 'route-frame' ), 'The product template keeps the frame of the page\'s assigned template.' );
+$assert( ! isset( $writes['templates/page-products-mug.html'] ), 'The assigned page template is dropped once its page is a product.' );
+$assert( array( 'page-other' ) === array_column( json_decode( $writes['theme.json']['data'], true )['customTemplates'], 'name' ) && str_contains( $writes['theme.json']['data'], '"settings":{}' ), 'The editor no longer offers the dropped page template.' );
+$sharing = array( 'source_path' => 'website/story/index.html', 'slug' => 'story', 'metadata' => array( 'post_meta' => array( '_wp_page_template' => 'page-products-mug' ) ) );
+list( , $writes ) = $assigned_case( array( $sharing ) );
+$assert( isset( $writes['templates/page-products-mug.html'] ) && 2 === count( json_decode( $writes['theme.json']['data'], true )['customTemplates'] ), 'A template another page uses stays.' );
 $completed_binding = $state['applied']['runtime_declarations']['entity_bindings'][0];
 $quality_report = Static_Site_Importer_Import_Report::from_array( array(
 	'quality' => array( 'fallback_count' => 1 ),
@@ -187,6 +219,24 @@ $assert( false === $state['rollback']['files'][ $template ]['exists'], 'Template
 $assert( 'publish' === $state['rollback']['posts'][10]['post']['post_status'], 'Rollback retains the captured page publication state.' );
 $binding = Static_Site_Importer_Woo_Product_Seeder::binding_block_markup( array( 'entity_kind' => 'add_to_cart_form' ), array( 'id' => $id ) );
 $assert( str_contains( $binding, '"productId":' . $id ) && str_contains( $binding, 'woocommerce/add-to-cart-form' ), 'Bound form explicitly retains Woo product context.' );
+// A page drawn once per screen size prints a message above every drawing, inside
+// its main region when it has one. Nothing else in the document changes.
+$notices  = '<!-- wp:woocommerce/store-notices /-->';
+$purchase = '<!-- wp:woocommerce/single-product --><div class="wp-block-woocommerce-single-product"><!-- wp:woocommerce/add-to-cart-form /--></div><!-- /wp:woocommerce/single-product -->';
+$box      = static fn( string $name, string $body, string $tag = 'div' ) => '<!-- wp:group {"tagName":"' . $tag . '","className":"' . $name . '"} --><' . $tag . ' class="wp-block-group ' . $name . '">' . $body . '</' . $tag . '><!-- /wp:group -->';
+$drawings = $box( 'phone', $purchase ) . "\n" . $box( 'desk', $purchase );
+foreach ( array(
+	'main region'       => array( $box( 'shell', $box( 'top', '' ) . $box( 'body', '%s' . $box( 'frame', $drawings ), 'main' ) ) ),
+	'no main region'    => array( $box( 'shell', $box( 'top', '' ) . $box( 'frame', '%s' . $drawings ) ) ),
+	'top-level drawing' => array( $box( 'top', '' ) . '%s' . $drawings ),
+	'one form'          => array( $box( 'details', $box( 'copy', '' ) . '%s' . $purchase ) ),
+	'its own messages'  => array( $box( 'details', $notices . $purchase ) ),
+	'nothing to buy'    => array( $box( 'details', '', 'main' ) ),
+) as $case => $fixture ) {
+	$served = Static_Site_Importer_Product_Layout::with_store_notices( str_replace( '%s', '', $fixture[0] ) );
+	$assert( str_replace( '%s', $notices, $fixture[0] ) === $served, 'Store messages, ' . $case . ': ' . $served );
+	$assert( $served === Static_Site_Importer_Product_Layout::with_store_notices( $served ), 'Store messages, ' . $case . ': placed once' );
+}
 // Data matching is independent of source platform hooks; unsupported fields survive.
 foreach ( array(
 	'description' => array( '<!-- wp:paragraph {"className":"copy","style":{"color":{"text":"#123456"}}} --><p>A sturdy mug.</p><!-- /wp:paragraph -->', 'wp:post-content' ),
@@ -198,6 +248,12 @@ foreach ( array(
 	$assert( str_contains( $converted, $fixture[1] ), $case . ': data-backed field converts' );
 	if ( 'description' === $case ) { $assert( str_contains( $converted, 'copy' ) && str_contains( $converted, '#123456' ), 'Presentation survives conversion' ); }
 }
+// A button around the product's photo cannot hold the live gallery's own links.
+// Its box stays; a button around another picture stays a button.
+$button = static fn( string $src ) => '<!-- wp:group {"className":"frame","metadata":{"blocksEngineControlBox":{"type":"button","tabindex":"-1","class":"frame","style":"width:100%"},"blocksEngineControlTagName":"button"}} --><div class="wp-block-group frame"><!-- wp:image --><figure><img src="' . $src . '" /></figure><!-- /wp:image --></div><!-- /wp:group -->';
+$converted = parse_blocks( Static_Site_Importer_Product_Field_Blocks::bind_document( $button( 'https://example.org/mug.jpg' ) . $button( 'https://example.org/logo.jpg' ), $row + array( 'image' => 'https://example.org/mug.jpg' ) ) );
+$assert( array( 'blocksEngineControlBox' => array( 'class' => 'frame', 'style' => 'width:100%' ) ) === $converted[0]['attrs']['metadata'] && str_contains( serialize_block( $converted[0] ), 'wp:woocommerce/product-image-gallery' ), 'The live gallery stands in the button\'s box, not in a button: ' . serialize_blocks( $converted ) );
+$assert( 'button' === $converted[1]['attrs']['metadata']['blocksEngineControlTagName'], 'A button around another picture stays a button.' );
 // Slides and thumbnails may repeat the complete image set, but only one
 // smallest complete block becomes the live gallery; partial sets stay source.
 $image = static fn( string $src ) => '<!-- wp:image --><figure><img src="' . $src . '" /></figure><!-- /wp:image -->';

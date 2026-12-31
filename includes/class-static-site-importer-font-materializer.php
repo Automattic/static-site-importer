@@ -6,6 +6,7 @@
  */
 
 require_once __DIR__ . '/class-static-site-importer-url-fetcher.php';
+require_once __DIR__ . '/class-static-site-importer-inert-asset-policy.php';
 
 final class Static_Site_Importer_Font_Materializer {
 	private const PLAN_SCHEMA      = 'blocks-engine/php-transformer/font-materialization-plan/v1';
@@ -176,16 +177,27 @@ final class Static_Site_Importer_Font_Materializer {
 		}
 		if ( 'blocks-engine/webfont-materialization/v1' !== (string) ( $contract['schema'] ?? '' ) ) {
 			$diagnostics[] = self::diagnostic( 'producer_contract_invalid' );
-			return new WP_Error( 'static_site_importer_font_materialization_producer_contract_invalid', '', $diagnostics );
+			return new WP_Error( 'static_site_importer_font_materialization_producer_contract_invalid', 'The web font contract has an unsupported schema.', $diagnostics );
 		}
-		$required = 'required' === (string) ( $contract['browser_readiness']['state'] ?? '' );
+		// Readiness applies to declared receipts, not to sources the producer could not resolve.
 		foreach ( $contract['diagnostics'] ?? array() as $diagnostic ) {
-			if ( is_array( $diagnostic ) && '' !== (string) ( $diagnostic['code'] ?? '' ) ) {
-				$diagnostics[] = self::diagnostic( 'producer_' . (string) $diagnostic['code'] );
-				if ( $required ) {
-					return new WP_Error( 'static_site_importer_font_materialization_producer_diagnostic', '', $diagnostics );
-				}
+			if ( ! is_array( $diagnostic ) || ! is_string( $diagnostic['code'] ?? null ) || '' === trim( $diagnostic['code'] ) ) {
+				continue;
 			}
+			$reason        = $diagnostic['code'];
+			$details       = array_intersect_key( $diagnostic, array_flip( array( 'family', 'style', 'weight', 'import_ref' ) ) );
+			$subject       = self::face_label( $details, 'a web font source' );
+			$diagnostics[] = array(
+				'code'        => 'font_producer_source_unavailable',
+				'type'        => 'font_producer_source_unavailable',
+				'severity'    => 'warning',
+				'stage'       => 'font_materialization',
+				'reason_code' => $reason,
+				'source_path' => (string) ( $diagnostic['source_path'] ?? '' ),
+				'selector'    => (string) ( $diagnostic['selector'] ?? '' ),
+				'details'     => $details,
+				'message'     => sprintf( 'Could not materialize %1$s (%2$s).', $subject, $reason ),
+			);
 		}
 		$faces = $contract['faces'] ?? array();
 		if ( ! is_array( $faces ) || empty( $faces ) ) {
@@ -198,6 +210,10 @@ final class Static_Site_Importer_Font_Materializer {
 		}
 		$imports = array();
 		foreach ( $contract['imports'] ?? array() as $import ) {
+			// These sources have no declared faces and must not be fetched.
+			if ( is_array( $import ) && in_array( $import['state'] ?? null, array( 'unresolved', 'unsupported' ), true ) ) {
+				continue;
+			}
 			$source    = is_array( $import ) && is_array( $import['source'] ?? null ) ? $import['source'] : array();
 			$provider  = is_array( $import ) ? (string) ( $import['provider'] ?? '' ) : '';
 			$is_google = 'google_fonts' === $provider && 'css' === ( $source['format'] ?? '' ) && is_string( $source['url'] ?? null ) && self::is_google_stylesheet_url( $source['url'] );
@@ -231,6 +247,7 @@ final class Static_Site_Importer_Font_Materializer {
 			$receipts[ $receipt['face_id'] ] = $receipt;
 		}
 		$receipt_ids_by_face = array_map( static fn( array $receipt ): string => $receipt['id'], $receipts );
+		$required            = 'required' === ( $contract['browser_readiness']['state'] ?? null );
 		$required_ids        = $contract['browser_readiness']['required_receipt_ids'] ?? null;
 		if ( ! $required || ! is_array( $required_ids ) || ! array_is_list( $required_ids ) || array_column( $receipt_rows, 'id' ) !== $required_ids ) {
 			$diagnostics[] = self::diagnostic( 'producer_readiness_receipts_invalid' );
@@ -452,7 +469,7 @@ final class Static_Site_Importer_Font_Materializer {
 						$stylesheet_cache[ $url ] = array( 'unavailable' => self::response_too_large( $response ) ? 'producer_stylesheet_too_large' : 'producer_stylesheet_fetch_failed' );
 					} elseif ( ! self::expected_digest_matches( (string) ( $import['expected_digest'] ?? '' ), $stylesheet ) ) {
 						$diagnostics[] = self::diagnostic( 'producer_stylesheet_digest_mismatch' );
-						return new WP_Error( 'static_site_importer_font_materialization_producer_stylesheet_digest_mismatch', '', $diagnostics );
+						return new WP_Error( 'static_site_importer_font_materialization_producer_stylesheet_digest_mismatch', 'The downloaded font stylesheet does not match its declared hash.', $diagnostics );
 					} else {
 						$stylesheet_cache[ $url ] = array(
 							'css'             => $stylesheet,
@@ -489,7 +506,7 @@ final class Static_Site_Importer_Font_Materializer {
 						}
 						if ( '' !== (string) ( $face['expected_sha256'] ?? '' ) && ! hash_equals( strtolower( (string) $face['expected_sha256'] ), $asset['observed_sha256'] ) ) {
 							$diagnostics[] = self::diagnostic( 'producer_font_digest_mismatch' );
-							return new WP_Error( 'static_site_importer_font_materialization_producer_font_digest_mismatch', '', $diagnostics );
+							return new WP_Error( 'static_site_importer_font_materialization_producer_font_digest_mismatch', 'The downloaded web font does not match its declared hash.', $diagnostics );
 						}
 						$face_writes[ $asset['target_path'] ] = self::write( $asset['target_path'], $asset['payload'], $source_url, 'base64' );
 						$rewritten                            = str_replace( $source_url, '../fonts/' . basename( $asset['target_path'] ), $rewritten );
@@ -510,6 +527,8 @@ final class Static_Site_Importer_Font_Materializer {
 						'url'     => $failed_url,
 						'face_id' => $face['id'],
 						'family'  => $face['family'],
+						'weight'  => $face['weight'],
+						'style'   => $face['style'],
 					)
 				);
 				continue;
@@ -590,6 +609,13 @@ final class Static_Site_Importer_Font_Materializer {
 				return new WP_Error( 'static_site_importer_font_materialization_svg_consumer_failed', '', $diagnostics );
 			}
 			$output = self::embed_svg_font_faces( $input, implode( "\n", array_values( array_unique( $faces ) ) ) );
+			if ( $output !== $input ) {
+				// The receipt binds the bytes the theme write publishes, and that write publishes only inert SVG.
+				$output = Static_Site_Importer_Inert_Asset_Policy::published_bytes( $output, $consumer['write']['target_path'] );
+				if ( is_wp_error( $output ) ) {
+					return $output;
+				}
+			}
 			if ( $output === $input || ! str_contains( $output, 'data:font/' ) ) {
 				$diagnostics[] = self::diagnostic( 'producer_svg_consumer_embedding_failed' );
 				return new WP_Error( 'static_site_importer_font_materialization_svg_consumer_failed', '', $diagnostics );
@@ -678,7 +704,7 @@ final class Static_Site_Importer_Font_Materializer {
 	private static function download_font_asset( string $url, int &$total, array &$diagnostics, float $deadline, string $expected_sha256 = '' ) {
 		$parts = wp_parse_url( $url );
 		$path  = is_array( $parts ) ? strtolower( (string) ( $parts['path'] ?? '' ) ) : '';
-		if ( ! is_array( $parts ) || 'https' !== strtolower( (string) ( $parts['scheme'] ?? '' ) ) || empty( $parts['host'] ) || ( isset( $parts['port'] ) && 443 !== (int) $parts['port'] ) || isset( $parts['user'] ) || isset( $parts['pass'] ) || ! preg_match( '/\.woff2?$/', $path ) ) {
+		if ( ! is_array( $parts ) || 'https' !== strtolower( (string) ( $parts['scheme'] ?? '' ) ) || empty( $parts['host'] ) || ( isset( $parts['port'] ) && 443 !== (int) $parts['port'] ) || isset( $parts['user'] ) || isset( $parts['pass'] ) || ! self::names_web_font( $parts ) ) {
 			return 'producer_font_url_invalid';
 		}
 		$response = self::request( $url, self::FONT_LIMIT, $deadline );
@@ -686,13 +712,16 @@ final class Static_Site_Importer_Font_Materializer {
 		if ( is_wp_error( $response ) || 200 !== $response['metadata']['status_code'] || '' === $payload || strlen( $payload ) > self::FONT_LIMIT || self::TOTAL_FONT_LIMIT < $total + strlen( $payload ) ) {
 			return 'producer_font_fetch_failed';
 		}
+		$format = self::font_format( $path, $payload );
+		if ( '' === $format ) {
+			return 'producer_font_url_invalid';
+		}
 		$total += strlen( $payload );
 		$hash   = hash( 'sha256', $payload );
 		if ( '' !== $expected_sha256 && ! hash_equals( strtolower( $expected_sha256 ), $hash ) ) {
 			$diagnostics[] = self::diagnostic( 'producer_font_digest_mismatch' );
-			return new WP_Error( 'static_site_importer_font_materialization_producer_font_digest_mismatch', '', $diagnostics );
+			return new WP_Error( 'static_site_importer_font_materialization_producer_font_digest_mismatch', 'The downloaded web font does not match its declared hash.', $diagnostics );
 		}
-		$format = str_ends_with( $path, '.woff2' ) ? 'woff2' : 'woff';
 		return array(
 			'target_path'     => 'assets/fonts/' . $hash . '.' . $format,
 			'payload'         => $payload,
@@ -700,6 +729,30 @@ final class Static_Site_Importer_Font_Materializer {
 			'expected_sha256' => $expected_sha256,
 			'observed_sha256' => $hash,
 		);
+	}
+
+	/**
+	 * Whether a URL names a WOFF or WOFF2 file.
+	 *
+	 * Google Fonts answers some requests for the same stylesheet with
+	 * `/l/font?kit=...` sources, which carry no file extension.
+	 *
+	 * @param array<string,mixed> $parts Parsed URL.
+	 */
+	private static function names_web_font( array $parts ): bool {
+		$path = strtolower( (string) ( $parts['path'] ?? '' ) );
+		return 1 === preg_match( '/\.woff2?$/', $path ) || ( '/l/font' === $path && 'fonts.gstatic.com' === strtolower( (string) ( $parts['host'] ?? '' ) ) );
+	}
+
+	/** The format a font path names, or its file signature when the path names none. */
+	private static function font_format( string $path, string $payload ): string {
+		if ( preg_match( '/\.(woff2?)$/', $path, $match ) ) {
+			return $match[1];
+		}
+		return array(
+			'wOF2' => 'woff2',
+			'wOFF' => 'woff',
+		)[ substr( $payload, 0, 4 ) ] ?? '';
 	}
 
 	/** Return public receipt evidence without carrying the downloaded binary payload. */
@@ -986,7 +1039,7 @@ final class Static_Site_Importer_Font_Materializer {
 				$current_source_url = $url;
 				$parts              = wp_parse_url( $url );
 				$path               = is_array( $parts ) ? strtolower( (string) ( $parts['path'] ?? '' ) ) : '';
-				if ( ! is_array( $parts ) || 'https' !== strtolower( (string) ( $parts['scheme'] ?? '' ) ) || 'fonts.gstatic.com' !== strtolower( (string) ( $parts['host'] ?? '' ) ) || ( isset( $parts['port'] ) && 443 !== (int) $parts['port'] ) || isset( $parts['user'] ) || isset( $parts['pass'] ) || ! preg_match( '/\.woff2?$/', $path ) ) {
+				if ( ! is_array( $parts ) || 'https' !== strtolower( (string) ( $parts['scheme'] ?? '' ) ) || 'fonts.gstatic.com' !== strtolower( (string) ( $parts['host'] ?? '' ) ) || ( isset( $parts['port'] ) && 443 !== (int) $parts['port'] ) || isset( $parts['user'] ) || isset( $parts['pass'] ) || ! self::names_web_font( $parts ) ) {
 					$diagnostics[] = self::diagnostic( 'untrusted_font_url' );
 					return array(
 						'state'          => 'preserved',
@@ -1055,8 +1108,17 @@ final class Static_Site_Importer_Font_Materializer {
 					$payloads[ $url ] = $payload;
 					$payload_bytes   += $observed;
 				}
-				$mime      = str_ends_with( $path, '.woff2' ) ? 'font/woff2' : 'font/woff';
-				$rewritten = str_replace( $url, 'data:' . $mime . ';base64,' . base64_encode( $payloads[ $url ] ), $rewritten ); // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_encode -- Encodes a fetched font asset for a CSS data URL.
+				$format = self::font_format( $path, $payloads[ $url ] );
+				if ( '' === $format ) {
+					$diagnostics[] = self::diagnostic( 'untrusted_font_url' );
+					return array(
+						'state'          => 'preserved',
+						'reason'         => 'untrusted_font_url',
+						'observed_bytes' => strlen( $payloads[ $url ] ),
+						'url'            => $url,
+					);
+				}
+				$rewritten = str_replace( $url, 'data:font/' . $format . ';base64,' . base64_encode( $payloads[ $url ] ), $rewritten ); // phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_encode -- Encodes a fetched font asset for a CSS data URL.
 			}
 			$embedded[] = $rewritten;
 		}
@@ -1326,8 +1388,8 @@ final class Static_Site_Importer_Font_Materializer {
 	 * @return array<string,mixed>
 	 */
 	private static function face_unavailable( string $reason, string $resolution, array $details ): array {
-		$subject = isset( $details['family'] ) ? (string) $details['family'] : implode( ', ', array_map( 'strval', (array) ( $details['families'] ?? array() ) ) );
-		$subject = '' === $subject ? 'a web font' : $subject;
+		$families = implode( ', ', array_map( 'strval', (array) ( $details['families'] ?? array() ) ) );
+		$subject  = self::face_label( $details, '' === $families ? 'a web font' : $families );
 
 		return array(
 			'code'        => 'font_face_unavailable',
@@ -1343,6 +1405,28 @@ final class Static_Site_Importer_Font_Materializer {
 				? sprintf( 'The font face for %1$s was unavailable (%2$s) and was dropped; the theme uses its fallback font.', $subject, $reason )
 				: sprintf( 'The font face for %1$s was unavailable (%2$s); the remote stylesheet import is kept instead of a local copy.', $subject, $reason ),
 		);
+	}
+
+	/**
+	 * Give a face its available descriptors without inventing any for a source-only diagnostic.
+	 *
+	 * @param array<string,mixed> $details  Known face descriptors.
+	 * @param string              $fallback Label when no family is known.
+	 */
+	private static function face_label( array $details, string $fallback ): string {
+		$family      = is_string( $details['family'] ?? null ) ? trim( $details['family'] ) : '';
+		$descriptors = array();
+		if ( is_string( $details['style'] ?? null ) && '' !== $details['style'] ) {
+			$descriptors[] = $details['style'];
+		}
+		$weight = $details['weight'] ?? null;
+		if ( self::valid_weight( $weight ) ) {
+			$weight = 'range' === $weight['kind'] ? $weight['min'] . '–' . $weight['max'] : $weight['value'];
+		}
+		if ( is_int( $weight ) || ( is_string( $weight ) && '' !== $weight ) ) {
+			$descriptors[] = 'weight ' . $weight;
+		}
+		return ( '' === $family ? $fallback : $family ) . ( empty( $descriptors ) ? '' : ' (' . implode( ', ', $descriptors ) . ')' );
 	}
 
 	/** @return array{type:string,source:string,reason:string} */

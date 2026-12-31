@@ -23,6 +23,14 @@ if ( ! class_exists( 'Static_Site_Importer_Box_Tree_Binding' ) ) {
 	require_once __DIR__ . '/class-static-site-importer-box-tree-binding.php';
 }
 
+if ( ! class_exists( 'Static_Site_Importer_Startup_Classes' ) ) {
+	require_once __DIR__ . '/class-static-site-importer-startup-classes.php';
+}
+
+if ( ! class_exists( 'Static_Site_Importer_Startup_Script' ) ) {
+	require_once __DIR__ . '/class-static-site-importer-startup-script.php';
+}
+
 if ( ! class_exists( 'Static_Site_Importer_Embedded_Document' ) ) {
 	require_once __DIR__ . '/class-static-site-importer-embedded-document.php';
 }
@@ -55,6 +63,7 @@ class Static_Site_Importer_Client_Script_Policy {
 		$files          = isset( $artifact['files'] ) && is_array( $artifact['files'] ) ? $artifact['files'] : array();
 		$filtered       = array();
 		$rewrites       = array();
+		$startup        = $preserve ? array() : self::startup( $files, $payload_reader, $artifact['provenance']['source_url'] ?? null );
 
 		foreach ( $files as $file ) {
 			if ( ! is_array( $file ) ) {
@@ -95,11 +104,20 @@ class Static_Site_Importer_Client_Script_Policy {
 					$file['metadata']                    = is_array( $file['metadata'] ?? null ) ? $file['metadata'] : array();
 					$file['metadata']['structured_data'] = $structured_data;
 				}
-				$content = self::filter_html( $source, $path, $preserve, $report );
+				$content = self::filter_html( $startup['html'][ $path ] ?? $source, $path, $preserve, $report );
+				$plain   = $content;
+				foreach ( $startup['classes'][ $path ] ?? array() as $root => $names ) {
+					$content = self::with_root_classes( $content, $root, $names );
+				}
+				if ( $content !== $plain ) {
+					$content = self::filter_html( $content, $path, $preserve, clone $report );
+				}
 				if ( ! $preserve && ( ! $referenced || $content !== $source ) ) {
 					$file              = $referenced ? self::with_text_payload( $file, $content ) : self::with_file_content( $file, $content );
 					$rewrites[ $path ] = array( hash( 'sha256', $source ), hash( 'sha256', $content ) );
 				}
+			} elseif ( isset( $startup['css'][ $path ] ) ) {
+				$file = self::is_reference_backed( $file ) ? self::with_text_payload( $file, $startup['css'][ $path ] ) : self::with_file_content( $file, $startup['css'][ $path ] );
 			}
 			$filtered[] = $file;
 		}
@@ -401,11 +419,10 @@ class Static_Site_Importer_Client_Script_Policy {
 	}
 
 	private static function filter_html( string $html, string $path, bool $preserve, Static_Site_Importer_Client_Script_Policy_Report $report ): string {
-		$empty_ids    = null;
-		$root_classes = array();
-		$html         = self::replace_scripts(
+		$empty_ids = null;
+		$html      = self::replace_scripts(
 			$html,
-			static function ( array $matches ) use ( $html, &$empty_ids, &$root_classes, $path, $preserve, $report ): string {
+			static function ( array $matches ) use ( $html, &$empty_ids, $path, $preserve, $report ): string {
 				$attributes = $matches[1];
 				$source     = self::attribute( $attributes, 'src' );
 				$type       = strtolower( trim( (string) self::attribute( $attributes, 'type' ) ) );
@@ -435,14 +452,10 @@ class Static_Site_Importer_Client_Script_Policy {
 						$row['content_targets'] = array_map( static fn( string $id ): string => '#' . $id, $targets );
 					}
 				}
-				if ( null === $source && 'data' !== $row['class'] ) {
-					array_push( $root_classes, ...self::startup_root_classes( $matches[2] ) );
-				}
 				self::record( $report, 'data' === $row['class'] ? 'quarantined' : 'dropped', $row );
 				return '';
 			}
 		);
-		$html         = self::with_root_classes( $html, $root_classes );
 		return (string) preg_replace_callback(
 			'#<link\b([^>]*)/?>#is',
 			static function ( array $matches ) use ( $path, $preserve, $report ): string {
@@ -470,37 +483,227 @@ class Static_Site_Importer_Client_Script_Policy {
 	}
 
 	/**
-	 * Classes an inline script adds to the document root as soon as it runs.
+	 * Classes the dropped startup scripts leave on each page, and the pages and stylesheets that change with them.
 	 *
-	 * A page marks its root this way so its stylesheet applies only when scripts run (`.js nav{display:none}`).
-	 * Every visitor of the source had the class, so it belongs to the page once its script is gone. A class added
-	 * inside a function, condition or event handler is a later state and is left out.
-	 *
-	 * @return list<string>
+	 * @param array<int|string,mixed> $files          Artifact files.
+	 * @param object|null             $payload_reader Payload reader.
+	 * @param mixed                   $source_url     Artifact source URL, if known.
+	 * @return array{classes:array<string,array<string,list<string>>>,css:array<string,string>,html:array<string,string>}
 	 */
-	private static function startup_root_classes( string $script ): array {
-		if ( strlen( $script ) > 262144 || ! str_contains( $script, 'documentElement' ) ) {
-			return array();
-		}
-		$code = (string) preg_replace( '~/\*.*?\*/~s', '', $script );
-		if ( ! preg_match_all( '~(?:^|[;}\n])\s*document\.documentElement\.classList\.add\(\s*((?:["\'][\w-]+["\']\s*,?\s*)+)\)~', $code, $calls, PREG_OFFSET_CAPTURE ) ) {
-			return array();
-		}
+	private static function startup( array $files, ?object $payload_reader, $source_url ): array {
 		$classes = array();
-		foreach ( $calls[1] as $call ) {
-			$before = substr( $code, 0, $call[1] );
-			if ( substr_count( $before, '{' ) !== substr_count( $before, '}' ) || substr_count( $before, '(' ) !== substr_count( $before, ')' ) + 1 ) {
+		$pages   = array();
+		$sheets  = array();
+		$marked  = array();
+		$scripts = array();
+		$urls    = array();
+		foreach ( $files as $file ) {
+			if ( is_array( $file ) && is_string( $file['path'] ?? null ) && self::is_script_file( $file ) ) {
+				$scripts[ $file['path'] ] = $file;
+				if ( is_string( $file['source_url'] ?? null ) ) {
+					$urls[ $file['source_url'] ] = $file['path'];
+				}
+			}
+		}
+		$script_changes = array();
+		foreach ( $files as $file ) {
+			if ( ! is_array( $file ) || ! is_string( $file['path'] ?? null ) || ! self::is_html_file( $file ) ) {
 				continue;
 			}
-			preg_match_all( '~[\w-]+~', $call[0], $names );
-			array_push( $classes, ...$names[0] );
+			$content = (string) ( self::is_reference_backed( $file ) ? self::referenced_content( $file, $payload_reader ) : self::file_content( $file ) );
+			$url     = $file['source_url'] ?? $source_url;
+			$added   = self::startup_root_classes( $content, $file['path'], is_string( $url ) ? $url : '', $scripts, $urls, $script_changes, $payload_reader );
+			if ( $added && ! self::is_isolated_document( $file, $payload_reader ) ) {
+				$classes[ $file['path'] ] = $added;
+				$pages[ $file['path'] ]   = $content;
+			}
+			if ( 1 === preg_match( '~<(?:html|body)\b[^>]*\sclass\b~i', $content ) ) {
+				$marked[] = $content;
+			}
 		}
-		return $classes;
+		foreach ( $pages ? $files : array() as $file ) {
+			if ( is_array( $file ) && is_string( $file['path'] ?? null ) && ( str_ends_with( strtolower( $file['path'] ), '.css' ) || str_contains( strtolower( (string) ( $file['mime_type'] ?? '' ) ), 'text/css' ) ) ) {
+				$sheets[ $file['path'] ] = (string) ( self::is_reference_backed( $file ) ? self::referenced_content( $file, $payload_reader ) : self::file_content( $file ) );
+			}
+		}
+		$body_pages = array();
+		foreach ( $pages as $path => $html ) {
+			$linked           = self::startup_stylesheets( $html, $path, $sheets );
+			$classes[ $path ] = Static_Site_Importer_Startup_Classes::visible( $html, $classes[ $path ], $linked );
+			if ( isset( $classes[ $path ]['html'] ) ) {
+				$marked[] = self::with_root_classes( $html, 'html', $classes[ $path ]['html'] );
+			}
+			if ( isset( $classes[ $path ]['body'] ) ) {
+				$body_pages[ $path ] = array(
+					'html'    => $html,
+					'classes' => $classes[ $path ]['body'],
+				);
+			}
+		}
+		return array( 'classes' => $classes ) + Static_Site_Importer_Startup_Classes::resolve( $body_pages, $sheets, $marked );
+	}
+
+	/**
+	 * @param string               $html   Page markup.
+	 * @param string               $path   Page artifact path.
+	 * @param array<string,string> $sheets Stylesheet bytes by artifact path.
+	 * @return array<int,string> Stylesheet bytes keyed by the position of each link.
+	 */
+	private static function startup_stylesheets( string $html, string $path, array $sheets ): array {
+		$linked = array();
+		foreach ( HtmlTagScanner::scan( $html, 'link' ) as $link ) {
+			$attributes = HtmlTagScanner::attributes( $link['tag'] );
+			$relations  = preg_split( '/\s+/', strtolower( trim( $attributes['rel'] ?? '' ) ) );
+			$media      = strtolower( trim( $attributes['media'] ?? '' ) );
+			$href       = $attributes['href'] ?? null;
+			if ( ! empty( $link['inert'] ) || false === $relations || ! in_array( 'stylesheet', $relations, true ) || in_array( 'alternate', $relations, true ) || null === $href || 'not all' === $media || preg_match( '/^(?:only\s+)?print\b/i', $media ) ) {
+				continue;
+			}
+			$resolved = self::startup_asset_path( $path, $href, $sheets );
+			if ( null !== $resolved && isset( $sheets[ $resolved ] ) ) {
+				$linked[ $link['offset'] ] = $sheets[ $resolved ];
+			}
+		}
+		return $linked;
+	}
+
+	/**
+	 * Classes left by literal startup writes, before checking the page's styles.
+	 *
+	 * @param string                        $html           Page markup.
+	 * @param string                        $path           Page artifact path.
+	 * @param string                        $url            Page source URL if available.
+	 * @param array<string,array>            $scripts        Declared script files by artifact path.
+	 * @param array<string,string>           $urls           Script paths by recorded source URL.
+	 * @param array<string,array>            $script_changes Cached analysis of referenced scripts.
+	 * @param object|null                   $payload_reader Verified payload reader.
+	 * @return array<string,list<string>> Classes by root tag name.
+	 */
+	private static function startup_root_classes( string $html, string $path, string $url, array $scripts, array $urls, array &$script_changes, ?object $payload_reader ): array {
+		$classes = array();
+		$defer   = array();
+		$ready   = array();
+		$base    = '';
+		foreach ( HtmlTagScanner::scan( $html, 'base' ) as $tag ) {
+			$href = HtmlTagScanner::attributes( $tag['tag'] )['href'] ?? null;
+			if ( empty( $tag['inert'] ) && null !== $href ) {
+				$base = trim( $href );
+				break;
+			}
+		}
+		foreach ( HtmlTagScanner::scan( $html, 'script' ) as $script ) {
+			$attributes = HtmlTagScanner::attributes( $script['tag'] );
+			$type       = strtolower( trim( $attributes['type'] ?? '' ) );
+			if ( ! empty( $script['inert'] ) || ( '' !== $type && 'module' !== $type && ! preg_match( '~^(?:text|application)/(?:x-)?(?:java|ecma)script$~', $type ) ) ) {
+				continue;
+			}
+			$src = $attributes['src'] ?? null;
+			if ( null === $src ) {
+				if ( self::is_generated_device_selection_script( $script['attributes'], $script['content'] ) ) {
+					continue;
+				}
+				$changes = Static_Site_Importer_Startup_Script::changes( $script['content'] );
+			} else {
+				$src   = trim( $src );
+				$src   = str_starts_with( $src, '//' ) ? ( self::startup_url_parts( $url )['scheme'] ?? '' ) . ':' . $src : $src;
+				$asset = preg_match( '~^https?://~i', $src ) ? ( $urls[ explode( '#', $src, 2 )[0] ] ?? null ) : null;
+				// A relative src under an explicit base is not necessarily an artifact path.
+				if ( null === $asset && in_array( $base, array( '', './', '.' ), true ) ) {
+					$asset = self::startup_asset_path( $path, $src, $scripts );
+				}
+				if ( null === $asset || ! self::local_script_source( $scripts[ $asset ], $url ) ) {
+					continue;
+				}
+				if ( ! isset( $script_changes[ $asset ] ) ) {
+					$file                     = $scripts[ $asset ];
+					$code                     = self::is_reference_backed( $file ) ? self::referenced_content( $file, $payload_reader ) : self::file_content( $file );
+					$script_changes[ $asset ] = Static_Site_Importer_Startup_Script::changes( $code ?? '' );
+				}
+				$changes = $script_changes[ $asset ];
+			}
+			if ( 'module' === $type || ( null !== $src && isset( $attributes['defer'] ) ) ) {
+				$defer[] = $changes;
+			} else {
+				self::apply_startup_writes( $classes, $changes['immediate'] );
+				$ready[] = $changes['ready'];
+			}
+		}
+		foreach ( $defer as $changes ) {
+			self::apply_startup_writes( $classes, $changes['immediate'] );
+			$ready[] = $changes['ready'];
+		}
+		foreach ( $ready as $writes ) {
+			self::apply_startup_writes( $classes, $writes, true );
+		}
+		// Do not fabricate a root tag for an HTML fragment.
+		return array_filter( $classes, static fn( array $names, string $root ): bool => $names && 1 === preg_match( '~<' . $root . '\b[^>]*>~i', $html ), ARRAY_FILTER_USE_BOTH );
+	}
+
+	/** Resolve only to a declared file. Captures commonly store site-root URLs under website/. */
+	private static function startup_asset_path( string $path, string $reference, array $files ): ?string {
+		$reference = trim( $reference );
+		if ( str_contains( $reference, '\\' ) || preg_match( '/[\x00-\x1f]/', $reference ) ) {
+			return null;
+		}
+		$resolved = self::resolve_artifact_path( $path, $reference );
+		if ( null !== $resolved && str_starts_with( $path, 'website/' ) && str_starts_with( $reference, '/' ) && isset( $files[ 'website/' . $resolved ] ) ) {
+			return 'website/' . $resolved;
+		}
+		return null !== $resolved && isset( $files[ $resolved ] ) ? $resolved : null;
+	}
+
+	/** Parse a source URL, including in standalone imports without WordPress loaded. */
+	private static function startup_url_parts( string $url ): array {
+		$parts = function_exists( 'wp_parse_url' ) ? wp_parse_url( $url ) : parse_url( $url ); // phpcs:ignore WordPress.WP.AlternativeFunctions.parse_url_parse_url -- Standalone imports run without WordPress URL helpers.
+		return is_array( $parts ) ? $parts : array();
+	}
+
+	/** A localized foreign asset is still foreign when the capture records its source. */
+	private static function local_script_source( array $file, string $url ): bool {
+		$source = $file['source_url'] ?? '';
+		if ( ! is_string( $source ) || '' === $source ) {
+			return true;
+		}
+		$origin = static function ( string $value ): ?array {
+			$parts  = self::startup_url_parts( $value );
+			$scheme = strtolower( $parts['scheme'] ?? '' );
+			return isset( $parts['host'] ) && in_array( $scheme, array( 'http', 'https' ), true ) ? array( $scheme, strtolower( $parts['host'] ), $parts['port'] ?? ( 'https' === $scheme ? 443 : 80 ) ) : null;
+		};
+		$page   = $origin( $url );
+		return null !== $page && $page === $origin( $source );
+	}
+
+	/**
+	 * @param array<string,list<string>>              $classes      Script-supplied classes, by root.
+	 * @param list<array{string,string,list<string>}> $writes       Recognized writes.
+	 * @param bool                                   $cleanup_only Whether to model only removal of startup classes.
+	 */
+	private static function apply_startup_writes( array &$classes, array $writes, bool $cleanup_only = false ): void {
+		foreach ( $writes as list( $root, $op, $names ) ) {
+			$before = $classes[ $root ] ?? array();
+			switch ( $op ) {
+				case 'set':
+					$after = $names;
+					break;
+				case 'remove':
+					$after = array_diff( $before, $names );
+					break;
+				case 'toggle':
+					$after = in_array( $names[0], $before, true ) ? array_diff( $before, $names ) : $before;
+					break;
+				case 'replace':
+					$after = in_array( $names[0], $before, true ) ? array_merge( array_diff( $before, array( $names[0] ) ), array( $names[1] ) ) : $before;
+					break;
+				default:
+					$after = array_merge( $before, $names );
+			}
+			$classes[ $root ] = array_values( array_unique( $cleanup_only ? array_intersect( $before, $after ) : $after ) );
+		}
 	}
 
 	/** @param list<string> $classes */
-	private static function with_root_classes( string $html, array $classes ): string {
-		if ( array() === $classes || ! preg_match( '~<html\b([^>]*)>~i', $html, $root, PREG_OFFSET_CAPTURE ) ) {
+	private static function with_root_classes( string $html, string $tag_name, array $classes ): string {
+		if ( array() === $classes || ! preg_match( '~<' . $tag_name . '\b([^>]*)>~i', $html, $root, PREG_OFFSET_CAPTURE ) ) {
 			return $html;
 		}
 		$own     = (string) self::attribute( $root[1][0], 'class' );
@@ -510,7 +713,9 @@ class Static_Site_Importer_Client_Script_Policy {
 			return $html;
 		}
 		$rest = (string) preg_replace( '~\sclass\s*=\s*(?:"[^"]*"|\'[^\']*\'|[^\s"\'>]+)~i', '', $root[1][0], 1 );
-		$tag  = '<html class="' . htmlspecialchars( trim( $own . ' ' . implode( ' ', $added ) ), ENT_QUOTES, 'UTF-8' ) . '"' . $rest . '>';
+		// Blocks Engine reads which classes of the document root only this script set.
+		$named = 'html' === $tag_name ? ' ' . Static_Site_Importer_Capture_Evidence::SCRIPT_CLASS . '="' . htmlspecialchars( implode( ' ', $added ), ENT_QUOTES, 'UTF-8' ) . '"' : '';
+		$tag   = '<' . $tag_name . ' class="' . htmlspecialchars( trim( $own . ' ' . implode( ' ', $added ) ), ENT_QUOTES, 'UTF-8' ) . '"' . $named . $rest . '>';
 		return substr_replace( $html, $tag, $root[0][1], strlen( $root[0][0] ) );
 	}
 

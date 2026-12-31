@@ -17,7 +17,7 @@ import { decide, destination, pendingFix, recordedError, toolsFinding, headPlan,
 import { cookOutcomes, passToolsCommit, stoppedCook, previousRefutations, readJson, scoreboards, unimprovedMerges } from './triage-history.mjs';
 import { blockerMeasures, improvedSignatures, newlyMeasuredOnly, verticalShifts } from './progress.mjs';
 import { cookGateEffects, exportEngine } from './triage-gate.mjs';
-import { agentGateText, agentSessionText, gateMinutes } from './agent-gate.mjs';
+import { agentGateText, agentSessionText, agentTestRule, gateMinutes } from './agent-gate.mjs';
 import { replayTarget } from './performance-replay.mjs';
 import { issueEffects, evidenceText, cookChoices, designChoices, toolsChoices } from './triage-issues.mjs';
 import { toolsHead, toolsGateCommand } from './gates/tools.mjs';
@@ -379,7 +379,7 @@ function queueCook({ item, finding, pr, comments, shared = [], health = { failed
     ] : repo?.predicate_root ? ['- The issue\'s predicate exits non-zero on the reduced page with your change.'] : [
       `- The acceptance gate rebuilds only the materializer, so it cannot run this repository's code: the acceptance gate records that and exits zero. The next pass imports the site through the released importer and measures this fix there. Done is the focused regression test below and the tests nearest your change; declare the task complete when they pass. CI runs the repository's suite on the pull request.`,
     ]),
-    '- One focused regression test that fails before the fix and passes after, through the public interface.',
+    agentTestRule,
     ...namingRule(),
     ...contentRule(),
     `- ${agentSessionText}`,
@@ -533,7 +533,6 @@ async function finish({ finding, facts, owned, route, histories, pullRequestsFor
   const recordIssue = !route.reroute ? route.issue
     : entry.tracks_existing && /^https:/.test(entry.issue_url) ? { url: entry.issue_url, number: entry.number, state: 'open', repository: { name: route.repo } } : null;
   const prs = pullRequestsFor(recordIssue);
-  const pr = prs[0];
   const context = histories.get(recordIssue?.url) ?? readHistory(recordIssue, prs);
   // Active decisions travel with the finding; attempts and open PRs stay with
   // the destination issue. A served decision is also a new fact on that issue.
@@ -566,15 +565,25 @@ async function finish({ finding, facts, owned, route, histories, pullRequestsFor
       if (past.get(candidate.url)?.head === candidate.headRefOid && !corpusRefusal(candidate) && corpusRefusalChanged(candidate, null)) past.delete(candidate.url);
     }
   }
-  Object.assign(facts, { pr, previous: past?.get(pr?.url), recordHistory: context.history, path: route.path,
+  Object.assign(facts, { recordHistory: context.history, path: route.path,
     ...stoppedCook(outcomes.get(recordIssue?.url), stopContext, facts.history.rerouted && facts.routingAt), unreproduced: unreproduced.has(item.signature) });
+  evidence[item.signature] = { bases: facts.bases, measuredOwner: facts.measuredOwner };
+  const planned = { ...context, comments, finding, facts, item, route, recordIssue, past, prs };
+  planHead(planned);
+  return planned;
+}
+
+function planHead(context) {
+  const { finding, facts, item, prs, past } = context;
+  const pr = prs[0];
+  Object.assign(facts, { pr, previous: past?.get(pr?.url) });
   const checkable = Boolean(repos[item.repo]?.candidate && item.cells?.length);
   // Confirm owns the whole-site re-import for bounded performance findings.
-  const measurement = headPlan(finding, facts, prs, past, checkable && !boundedTarget(item));
+  const measurement = item.awaiting_release ? { skipped: [] } : headPlan(finding, facts, prs, past, checkable && !boundedTarget(item));
   if (measurement.skipped.length) skippedHeads[item.signature] = measurement.skipped;
+  else delete skippedHeads[item.signature];
   if (item.status === 'tracked') item.open_pr = pr?.url || null;
-  evidence[item.signature] = { bases: facts.bases, measuredOwner: facts.measuredOwner };
-  return { ...context, comments, finding, facts, item, route, pr, prs, checkable, measurement };
+  Object.assign(context, { pr, checkable, measurement });
 }
 
 async function measureHead(context) {
@@ -613,8 +622,36 @@ tracked.push(...contexts.filter(({ item }) => item.status === 'tracked').map(({ 
 untracked.push(...contexts.filter(({ item }) => item.status !== 'tracked').map(({ item }) => item));
 if (!replay) {
   stageTools();
-  await checkHeads(contexts.filter(({ measurement }) => measurement.measure === 'product')
-    .map(({ item, pr }) => ({ item, pr, at: headAt(item) })));
+  const pollInterval = Number(args['pr-poll-interval-ms'] ?? 60_000);
+  const stopped = new Map(), pendingFixes = new Map();
+  let batch = contexts;
+  while (batch.length) {
+    const changes = await checkHeads(batch.filter(({ measurement }) => measurement.measure === 'product')
+      .map(({ item, pr }) => ({ item, pr, at: headAt(item) })), undefined, { pollInterval });
+    if (!changes.size) break;
+    for (const [url, state] of changes) stopped.set(url, state);
+    batch = [];
+    for (const context of contexts) {
+      const { pr, item, finding, facts, recordIssue, route } = context;
+      const ended = context.prs.filter((pull) => stopped.has(pull.url));
+      if (!ended.length) continue;
+      context.prs = context.prs.filter((pull) => !stopped.has(pull.url));
+      for (const pull of ended) {
+        const state = stopped.get(pull.url);
+        if (state.state !== 'MERGED' || !recordIssue || item.status !== 'tracked') continue;
+        if (!pendingFixes.has(pull.url)) pendingFixes.set(pull.url, unreleasedFix(recordIssue, bases, clones, { mergedPull: { ...state, url: pull.url, repo: item.repo } }));
+        const pending = pendingFixes.get(pull.url);
+        if (!pending) continue;
+        Object.assign(item, awaitingReleaseRecord(finding, recordIssue, pending));
+        context.route = { ...route, issue: recordIssue, record: 'awaiting_release' };
+        facts.unreleased[recordIssue.url] = pending;
+        context.prs = [];
+        break;
+      }
+      planHead(context);
+      if (context.pr !== pr && context.measurement.measure === 'product') batch.push(context);
+    }
+  }
 }
 const scheduled = new Set();
 // Tools repairs take the pass's Cooks first: they are few, and each lets later

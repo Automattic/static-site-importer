@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { execFile, spawnSync } from 'node:child_process';
+import { promisify } from 'node:util';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -35,6 +36,24 @@ esac
   const calls = () => fs.readFileSync(log, 'utf8').trim().split('\n');
   return { dir, live, gone, run, calls };
 }
+
+test('parallel creates reserve separate Studio port blocks and honor overrides', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'studio-ports-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const bin = path.join(dir, 'studio');
+  fs.writeFileSync(bin, '#!/bin/sh\n[ "$2" != create ] || printf "%s\\n" "${STUDIO_BASE_PORT-unset}"\n', { mode: 0o755 });
+  const env = { ...process.env, IMPORT_LOOP_STUDIO: bin };
+  delete env.STUDIO_BASE_PORT;
+  const base = async (home, extra) => (await promisify(execFile)('bash', [studioSh, 'site', 'create', '--no-start'], {
+    env: { ...env, IMPORT_LOOP_STUDIO_HOME: path.join(dir, home), ...extra }, timeout: 35_000,
+  })).stdout.trim();
+  const [a, b, again] = await Promise.all([base('a'), base('b'), base('a')]);
+  for (const port of [a, b]) assert.ok(Number(port) >= 10000 && Number(port) + 499 <= 32767, port);
+  assert.ok(Math.abs(a - b) >= 500, `overlapping blocks at ${a} and ${b}`);
+  assert.equal(again, a);
+  assert.equal(await base('a', { STUDIO_BASE_PORT: '23456' }), '23456');
+  assert.equal(await base('a'), a);
+});
 
 test('site create and site start reap registered sites whose directory is gone', async (t) => {
   for (const verb of ['create', 'start']) {

@@ -9,7 +9,7 @@
 # The served site has WordPress development mode off (development-mode-off.sh);
 # one that cannot be switched is refused as `development_mode_not_switched`.
 #
-# Usage: reimport.sh <php-transformer dir> <capture root> <site dir>
+# Usage: reimport.sh <php-transformer dir (empty uses the release)> <capture root> <site dir>
 # Env: SSI_ZIP (Static Site Importer release zip),
 #      SSI_SOURCE (optional: a candidate importer's sources, laid over the release's),
 #      IMPORT_LOOP_BASE_PLUGINS (optional: a base import's plugins.json, below),
@@ -30,15 +30,21 @@
 # The site runs the loop's pinned WordPress version (studio.sh passes it to
 # `site create --wp`), recorded in <site>/.studio-import/wordpress-version.
 set -euo pipefail
-transformer=$(cd "$1" && pwd); capture=$(cd "$2" && pwd -P); site=$3
+transformer=
+if [ -n "$1" ]; then transformer=$(cd "$1" && pwd); fi
+capture=$(cd "$2" && pwd -P); site=$3
 here=$(cd "$(dirname "$0")" && pwd)
 # Run as `bash`: a gate input need not keep the executable bit.
 studio() { bash "$here/../studio.sh" "$@"; }
 mkdir -p "$(dirname "$site")"; site="$(cd "$(dirname "$site")" && pwd)/$(basename "$site")"
 work=$(mktemp -d); trap 'chmod -R u+w "$work" 2>/dev/null; rm -rf "$work"' EXIT
 
-bash "$here/stage-importer.sh" "$transformer" "$work/zip"
-(cd "$work/zip" && zip -qr "$work/static-site-importer.zip" static-site-importer)
+if [ -n "$transformer" ]; then
+  bash "$here/stage-importer.sh" "$transformer" "$work/zip"
+  (cd "$work/zip" && zip -qr "$work/static-site-importer.zip" static-site-importer)
+else
+  cp "${SSI_ZIP:?}" "$work/static-site-importer.zip"
+fi
 
 # A gate input is a read-only snapshot: Studio imports a writable copy.
 input=$capture; name=
@@ -114,7 +120,15 @@ fi
 # Every site the loop checks comes through here: from now on it serves pages as
 # a visitor's site does. The import itself ran in the mode Studio set.
 bash "$here/../development-mode-off.sh" "$site" || { stop; exit 1; }
-studio site start --path "$site" --skip-browser --skip-log-details > /dev/null 2>&1 || true
+# The old HTTP readiness check could fail on WordPress error pages we still
+# needed to inspect. A port collision is different: the URL is not ours.
+if ! start_output=$(studio site start --path "$site" --skip-browser --skip-log-details 2>&1); then
+  if collision=$(grep -m 1 -F 'EADDRINUSE' <<< "$start_output"); then
+    stop
+    printf 'Error: gate transport failed: Studio could not start %s: %s\n' "$site" "$collision" >&2
+    exit 1
+  fi
+fi
 url=$(studio site status --path "$site" --format json 2> /dev/null | sed -n '/^{/,$p' | jq -r '.siteUrl // empty' || true)
 url=${url%/}
 # No URL is Studio's fault, not the import's: name it as Homeboy recognises an

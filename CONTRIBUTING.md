@@ -11,7 +11,7 @@ You need:
 - PHP 8.3 or later (CI runs 8.3, 8.4 and 8.5) and [Composer](https://getcomposer.org/);
 - Node 24 (CI's version) and npm;
 - Playwright Chromium for browser tests;
-- optionally the [Studio CLI](https://developer.wordpress.com/studio/) for the validation harness and the [import loop](docs/lab/import-loop.md), and Docker for disposable acceptance runners.
+- optionally the [Studio CLI](https://developer.wordpress.com/studio/) for the validation harness and the [import loop](docs/lab/import-loop.md), Docker for disposable acceptance runners, and [Homeboy](docs/architecture/stack.md#where-homeboy-fits) for the lint gate, development packages and the fixture-matrix wrapper.
 
 ```bash
 composer install
@@ -23,7 +23,9 @@ The plugin itself requires WordPress 7.1 or later. Runtime dependencies (the [Bl
 
 ### WordPress core fixture
 
-Standalone PHP tests need WordPress core's HTML API but never bootstrap a site or database. `bash tools/prepare-wordpress-core-fixture.sh` downloads WordPress **7.2-beta3**, pinned to WordPress/WordPress commit `716e0856735658fa5a5966a9640674bc72e5a5f0`, into `vendor/wordpress-core`. `npm test` runs it before the standalone PHP lane and sets `STATIC_SITE_IMPORTER_WP_ROOT` to that checkout, so isolated `HOME` directories do not change resolution. An explicit `STATIC_SITE_IMPORTER_WP_ROOT` is authoritative and fails if unavailable; tests are never skipped or weakened. When it is unset, the core HTML API fixture next uses `HOMEBOY_WORDPRESS_CORE_ROOT` before the vendored locations. An incomplete existing fixture directory is rejected rather than overwritten.
+Standalone PHP tests use WordPress core's PHP files without bootstrapping a site or database. `bash tools/prepare-wordpress-core-fixture.sh` uses Git to fetch the pinned WordPress **7.2-beta3** commit and check out only PHP files under `wp-includes` and `wp-admin/includes` into `vendor/wordpress-core`. The transfer was about 5 MB in a local measurement, rather than the roughly 65 MiB source archive. The fixture contains no Git metadata and is not a WordPress installation.
+
+`npm test` runs the script before the standalone PHP lane and sets `STATIC_SITE_IMPORTER_WP_ROOT` to the fixture, so isolated `HOME` directories do not change resolution. The script honors an explicit `STATIC_SITE_IMPORTER_WP_ROOT` and fails if it is unavailable. When it is unset, the core HTML API fixture next uses `HOMEBOY_WORDPRESS_CORE_ROOT` before the vendored locations. An incomplete existing fixture directory is rejected rather than overwritten.
 
 ### Development packages
 
@@ -45,14 +47,15 @@ The command resolves the requested ref once, archives `php-transformer/` and `fi
 |---|---|
 | `standalone-php` | `php <test>` against the core fixture; no WordPress site. |
 | `node` | `node --test <test>`. |
-| `wordpress-runtime` | `$STATIC_SITE_IMPORTER_WP_CLI eval-file <test>` in a real WordPress. |
+| `wordpress-runtime` | `node tools/run-wordpress-runtime-test.mjs <test>` in a disposable WordPress of its own. |
 | `browser-wp-codebox` | A browser against an imported theme (`STATIC_SITE_IMPORTER_THEME_DIR`). |
 | `operator-only` | A disposable runtime; listed with its command but never run by `npm test`. |
 
 | Command | What it does |
 |---|---|
 | `npm test` | Runs the fast `standalone-php` and `node` lanes; reports the others as skipped. |
-| `npm run test:all` | Runs every configured lane; `wordpress-runtime` and `browser-wp-codebox` run only when their environment variable is set, and `operator-only` commands are listed. |
+| `npm run test:all` | Runs every configured lane; `browser-wp-codebox` runs only when its environment variable is set, and `operator-only` commands are listed. |
+| `npm run test:wordpress-runtime` | Runs the `wordpress-runtime` lane, as CI does. A test with a `known_failure` (the issue that tracks it) is skipped. |
 | `npm run test:inventory` | Verifies every executable test is declared exactly once (or excluded with a reason) and that `standalone_php_test_paths` in `homeboy.json` is exactly the `standalone-php` projection of the manifest. |
 | `node tools/run-wordpress-runtime-test.mjs <test>` | Runs one `wordpress-runtime` test. |
 | `php tests/<smoke>.php` | Runs one PHP smoke directly. |
@@ -157,7 +160,7 @@ Releases are automated. Every merge to `main` runs `.github/workflows/release.ym
 
 - `homeboy.json` declares the component, the version target in `static-site-importer.php`, and the changelog target `docs/CHANGELOG.md`.
 - Do not hand-bump versions or edit `docs/CHANGELOG.md`; Homeboy writes both at release time from commits.
-- Every release run (each merge, hourly on a schedule, and on manual dispatch) first resolves and tests the newest published Blocks Engine release, so engine fixes reach WordPress.com without waiting for an SSI change. Moving to a new PHP transformer minor line requires an explicit caret range change; the Figma transformer uses an exact archive tag.
+- Every release run (each merge, hourly on a schedule, and on manual dispatch) first resolves and tests the newest published Blocks Engine release, so engine fixes reach WordPress.com without waiting for an SSI change. New minor versions of the PHP transformer come in the same way: `composer.json` accepts every stable release below 1.0. If a new release fails the tests of this run, the pins stay as they are and the run opens a pull request with the failure. The Figma transformer uses an exact archive tag.
 - PRs can keep merging during a release run. The run releases exactly the commit it tested and merges the release into `main`; commits that landed meanwhile ship in the next release.
 
 ## Contributing through the import loop

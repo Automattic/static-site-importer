@@ -13,6 +13,9 @@ export const AGENT_GATE_MAX_MINUTES = 20;
  */
 export const AGENT_SESSION_MINUTES = 120;
 
+// A fix can break the pages that already worked, so its test holds one of those too.
+export const agentTestRule = '- One focused regression test that fails before the fix and passes after, through the public interface. It covers the reduced case, and next to it a similar one that already works and must not change.';
+
 /** The time limit as the Cook prompt states it: the agent has no other way to know it. */
 export const agentSessionText = `Your session lasts at most ${AGENT_SESSION_MINUTES} minutes and is stopped then without a warning, before you can report anything. Run \`date\` first and again as you work. Get the smallest complete fix and its regression test into the worktree early. By ${AGENT_SESSION_MINUTES - 30} minutes stop looking for improvements, run the tests nearest your change, and finish; say in your report what you did not check.`;
 

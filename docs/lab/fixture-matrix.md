@@ -1,48 +1,27 @@
 # Fixture matrix
 
-The repo owns the Static Site Importer fixture matrix under `lab/`: `lab/bench/`, `lab/fixture-matrix/` and `lab/rigs/static-site-importer-fixture-matrix/`. It is the product-level development gate for importer quality against generated static-site artifacts and the Blocks Engine fixture corpus. SSI keeps only minimal matrix smoke fixtures under `tests/fixtures/fixture-matrix`; the canonical site corpus lives in Blocks Engine. `npm run test:fixture-matrix` runs the matrix's own unit tests.
+The fixture matrix imports every site in the Blocks Engine corpus into a disposable WordPress and checks the result: valid blocks, native editability and pixel parity with the source. It decides which fixtures count as solved, and CI uses it to stop a solved fixture from regressing.
 
-`static-site-importer-fixture-matrix` is a product-level fixture matrix for Static
-Site Importer quality checks. It keeps SSI-specific defaults, fixture discovery,
-expected artifact names, and diagnostic grouping in this package while invoking
-generic Homeboy/Homeboy Extensions primitives for WP Codebox recipe execution.
+To improve the importer from a real site instead, use the [import loop](import-loop.md).
 
-```bash
-homeboy rig check static-site-importer-fixture-matrix
-node lab/bench/static-site-fixture-matrix.bench.mjs \
-  --static-site-importer-path ~/Developer/static-site-importer \
-  --blocks-engine-php-transformer-path ~/Developer/blocks-engine \
-  --fixture-root ~/Developer/blocks-engine/fixtures/websites
-```
+## Who does what
 
-Generated/static artifact roots can be normalized into matrix fixtures first:
+| Part | Role in the matrix |
+|---|---|
+| Blocks Engine | Owns the corpus (`fixtures/websites`, `fixtures/solved`) and each fixture's `fixture.json`. |
+| Static Site Importer | Owns the matrix: fixture discovery, the WP Codebox recipe, the checks, how findings are grouped, and what counts as solved. The wrapper passes only when every selected fixture ran and passed. The code is in `lab/fixture-matrix/`, `lab/bench/`, `lab/rigs/` and `lab/solved-site/`. |
+| WP Codebox | Creates the disposable WordPress sites and runs the editor, browser and screenshot commands. |
+| Homeboy | Installs the rig, runs the workload locally or on a Lab runner, and stores the run and its artifacts. It never decides import quality, and it can report a pass for a run with failed fixtures; use the wrapper's result. |
 
-```bash
-node lab/fixture-matrix/artifact-intake-cli.mjs \
-  --artifact-root /path/to/generated-artifacts \
-  --fixture-root /tmp/ssi-fixtures \
-  --manifest /tmp/ssi-fixtures/intake.json
+See [Stack](../architecture/stack.md#where-homeboy-fits) for Homeboy's role in the rest of the project.
 
-node lab/bench/static-site-fixture-matrix.bench.mjs \
-  --artifact-root /path/to/generated-artifacts \
-  --output-directory /tmp/ssi-matrix \
-  --static-site-importer-path ~/Developer/static-site-importer
-```
+`npm run test:fixture-matrix` runs the matrix's own unit tests. SSI keeps one small smoke fixture in `tests/fixtures/fixture-matrix`.
 
-Add `--run` only in an approved non-local execution environment. The default
-command writes matrix, recipe, summary, result, and finding-packet artifacts
-without launching WP Codebox.
+## Running the matrix
 
-Use `--blocks-engine-php-transformer-path` to test a local Blocks Engine checkout
-without cutting a PHP transformer release first. The bench installs SSI's
-Composer dependencies through a temporary path repository and records the
-override in `cli-run.json` under `dependency_overrides`. The path may point at
-either the Blocks Engine repo root or the `php-transformer/` package directory.
-
-## Canonical Blocks Engine Matrix
-
-Use the operator wrapper for the release-free development loop against the
-canonical Blocks Engine fixture corpus (`blocks-engine/fixtures/websites`):
+Use the operator wrapper to test local checkouts against the Blocks Engine
+corpus, without cutting a release first. It defaults to `blocks-engine/fixtures`
+and runs both `websites/` (active) and `solved/`:
 
 ```bash
 node lab/fixture-matrix/run-fixture-matrix.mjs \
@@ -51,12 +30,10 @@ node lab/fixture-matrix/run-fixture-matrix.mjs \
   --blocks-engine ~/Developer/blocks-engine
 ```
 
-The wrapper composes the existing Homeboy surfaces rather than replacing the
-lower-level bench:
+The wrapper runs these Homeboy commands:
 
 - `homeboy rig install <checkout>/lab --id static-site-importer-fixture-matrix --reinstall`
-- `homeboy rig sync static-site-importer-fixture-matrix`
-- `homeboy bench --rig static-site-importer-fixture-matrix --profile fixture-matrix --iterations 1`
+- `homeboy workload run --kind bench --rig static-site-importer-fixture-matrix --extension nodejs --workload static-site-fixture-matrix --setting iterations=1 --setting warmup=0 --wait`
 
 It sets the SSI matrix bench environment for the canonical fixture root, Static
 Site Importer checkout, WP Codebox execution, and optional Blocks Engine PHP
@@ -71,8 +48,147 @@ to point at a different repo/package, or run a final release/bump proof with
 The fixture matrix is a deterministic transformer feedback gate, not a
 performance benchmark. The rig and wrapper run a single Homeboy bench iteration
 by default; use repeated runs only for explicitly separate performance work.
+The wrapper waits for the terminal workload result. Empty selections and results
+with zero, failed, or unexecuted fixtures print an operator summary and exit 1.
+A workload crash without a matrix result reports the failed phase and retry command.
+Homeboy's workload engine does not apply the rig's absolute fixture gates or
+inject the rig's WordPress provider environment. The wrapper evaluates fixture
+counts itself; make WP Codebox available on the execution host's `PATH` or
+pass a host-appropriate `--wp-codebox-bin`.
 
-### Derived Fixture Coverage
+### Output
+
+Output is a JSON operator summary with the run ID, fixture count, pass/fail
+counts, finding count, top buckets/kinds when present in Homeboy output, a
+`run_refs` block with ready-to-run `homeboy runs show <id>` / `homeboy runs
+artifacts <id>` commands, artifact URLs, and the structured Homeboy workload result
+file. Pass `--dry-run` to inspect the composed commands without running
+Lab/WP Codebox. Arguments after `--` are forwarded to the lower-level bench,
+for example:
+
+```bash
+node lab/fixture-matrix/run-fixture-matrix.mjs \
+  --runner homeboy-lab \
+  --static-site-importer ~/Developer/static-site-importer \
+  --blocks-engine ~/Developer/blocks-engine \
+  --batch-size 5 \
+  --run-id ssi-matrix-dev-$(date +%Y%m%d) \
+  -- --wordpress-version latest
+```
+
+### Local placement
+
+`homeboy workload run --kind bench` receives typed placement explicitly. To run the matrix on this
+machine against local checkouts, a local fixture root, and a local WP Codebox,
+pass `--local` to `lab/fixture-matrix/run-fixture-matrix.mjs`. The wrapper passes
+`--placement local` to the workload command. Rig installation remains local.
+Lab execution translates checkout paths into the remote workspace. The wrapper
+passes `--shared-state` as the `shared_state` workload setting and `--artifact-root`
+as the Homeboy persisted artifact root; explicit paths must be usable on the runner.
+
+```
+node lab/fixture-matrix/run-fixture-matrix.mjs \
+  --local \
+  --static-site-importer <ssi-checkout> \
+  --blocks-engine <blocks-engine-checkout> \
+  --fixture-root <dir-of-fixture-subdirs> \
+  --wp-codebox-bin <wp-codebox>/packages/cli/dist/index.js
+```
+
+`--runner local` is accepted as an alias for `--local`. The wrapper maps it to
+the same `--placement local` workload plan and does not pass `--runner local`
+through to Homeboy.
+
+### Lab offload
+
+To offload to the connected Lab runner, select the runner and omit `--local`:
+
+```
+node lab/fixture-matrix/run-fixture-matrix.mjs \
+  --runner homeboy-lab \
+  --static-site-importer <ssi-checkout> \
+  --blocks-engine <blocks-engine-checkout>
+```
+
+This passes `--runner homeboy-lab` to Homeboy, which implies Lab placement. Use `--lab-only`
+without `--local` when any Lab runner is acceptable; it passes `--placement lab`
+without a named runner.
+
+Use `--allow-local-fallback` when a Lab preference may fall back to the local
+machine. The wrapper passes
+`--placement lab-or-local`; it cannot be combined with `--runner`.
+
+### Default / auto routing
+
+With no `--local`, `--runner`, `--lab-only`, or `--allow-local-fallback`, the wrapper passes
+`--placement auto` to `homeboy workload run`. Homeboy selects the execution location
+from its command contract, controller pressure, and ready Lab capacity. If you
+need deterministic local execution, pass `--local`; if you need deterministic
+Lab execution, pass `--runner <id>` or `--lab-only`.
+
+Mutual-exclusion rules:
+
+- `--local` cannot be combined with `--runner <remote>`.
+- `--local` cannot be combined with `--lab-only`.
+- `--allow-local-fallback` selects `lab-or-local` placement and cannot be
+  combined with `--local`, `--lab-only` or `--runner`.
+- Pick exactly one explicit target for deterministic runs: local (`--local`) or
+  Lab (`--runner homeboy-lab` / `--lab-only`).
+
+Notes:
+- The `editor-validate-blocks` step (#1597) requires a wp-codebox build that
+  includes #1597. The build homeboy materializes at
+  `~/.cache/homeboy/wp-codebox/source` can lag upstream `main`; if it predates
+  #1597 the recipe is rejected at schema validation
+  (`steps[N].command must be equal to one of the allowed values`). Point
+  `--wp-codebox-bin` at a current-`main` build to unblock it.
+- The workload needs the SSI checkout and its hydrated dependencies. If the
+  checkout/worktree was removed, recreate it and install its dependencies before
+  running the matrix.
+- Fixture roots must contain real fixture subdirectories with `index.html`.
+    Symlinked fixture directories are excluded. Execution and promotion lanes fail
+    closed when selection is empty or coverage reports malformed/duplicate/omitted
+    fixtures; `--dry-run` instead prints the active and solved inventory with
+    bounded reasons and selected IDs. Copy fixtures in rather than symlinking.
+
+### Code freshness guard
+
+Before running, the wrapper resolves the git freshness of the override/source
+checkouts (`--blocks-engine` / `--blocks-engine-php-transformer-path` and
+`--static-site-importer`) relative to their upstream. The plan and operator
+summary include a `code_freshness` block (per path: `branch`, `upstream`,
+`behind`, `ahead`, `dirty`, `commit`, `status`) plus the resolved
+`transformer_commit` so findings are attributable to the exact code under test.
+
+If any override is **behind or diverged** vs upstream, the wrapper warns loudly
+and **refuses to run** (exit non-zero) — a stale transformer produces
+semantic-parity findings that may already be fixed upstream (phantom findings).
+Refresh the checkout to upstream, or pass `--allow-stale-override` to proceed
+anyway. `--dry-run` always prints the resolved freshness and whether it *would*
+block, without running. Fresh/clean (or ahead-only) checkouts proceed with no
+new friction.
+
+### Compare two runs
+
+Compare two fixture-matrix finding-packet artifacts without requiring Homeboy run
+state:
+
+```bash
+node lab/fixture-matrix/compare-finding-packets.mjs \
+  --base /path/to/main/finding-packets.json \
+  --candidate /path/to/candidate/finding-packets.json \
+  --base-label current-main \
+  --candidate-label candidate \
+  --top 20
+```
+
+The comparison reports signed count deltas by repair bucket, `group_key`, kind,
+fixture, candidate repo, and selector family. Positive deltas mean the candidate
+has more findings in that group; negative deltas mean fewer findings.
+
+## Fixtures
+
+### Coverage
 
 The matrix has no maintained fixture-count policy. `index.html` in a real
 fixture directory is the generic executable-fixture rule; an optional
@@ -95,222 +211,10 @@ attribution so it cannot overwrite shared artifact or result paths.
 the exact coverage inventory. `finding-packets.json` remains its legacy top-level
 array shape for existing repair-fanout consumers.
 
-## Three-Fig Fixture E2E
-
-Use `tools/run-fig-fixture-e2e.mjs` for the cross-stack proof that selected
-Figma fixtures can become working WordPress block themes without expanding the
-fixture corpus. The wrapper composes existing repo-owned surfaces:
-
-- Blocks Engine `figma-transformer/scripts/figma-fixture-matrix.php` transforms
-  each `.fig` into static HTML/CSS/assets.
-- SSI `lab/bench/static-site-fixture-matrix.bench.mjs --artifact-root ... --run`
-  imports those generated artifacts in WP Codebox and emits the standard matrix
-  result, editor-quality, visual-parity, and finding-packet artifacts.
-- `artifacts/fig-fixture-e2e/summary.json` aggregates pass/fail status with
-  thresholds for exactly three fixtures, zero transform failures, zero import
-  failures, zero Blocks Engine vector placeholders/missing assets, and a default
-  minimum native conversion rate of `1`.
-
-Example:
-
-```bash
-SSI_FIG_E2E_FIXTURES="/path/to/Fisiostetic.fig:/path/to/FSE Pilot Build Theme.fig:/path/to/Twenty Twenty-Five (Community).fig" \
-node tools/run-fig-fixture-e2e.mjs \
-  --blocks-engine /path/to/blocks-engine \
-  --static-site-importer /path/to/static-site-importer \
-  --output-directory /path/to/artifacts/fig-fixture-e2e \
-  --run
-```
-
-Without `--run`, the tool transforms the fixtures and writes the replayable
-recipe (`artifacts.matrix_recipe`) but imports nothing. The run passes when the
-transforms and the plan succeed, and `import_matrix.execution_status` is
-`not_requested`. A plan that errors or misses a fixture still fails.
-
-The summary keeps the two architecture links separate. Blocks Engine transform
-metrics are under `transform` and `metrics.transform_*`; SSI import/materialization
-metrics are under `import_matrix` and `metrics.import_matrix_*`. Use these fields
-for performance and quality regression gates instead of treating `.fig -> blocks`
-as one opaque operation.
-
-### Blocks Engine Acceptance Provider
-
-SSI owns the adapter from concrete three-Fig E2E artifacts to Blocks Engine's
-`blocks-engine/figma-wordpress-stage-evidence/v1` contract. It does not treat an
-aggregate matrix status as evidence. It validates and copies Blocks Engine's Figma-owned
-acceptance stage files, then combines them with SSI import/editor/fallback facts,
-a deployable `wordpress-site-plan` (v2 or v3), isolated WordPress identities, and the
-remaining downstream parity artifacts.
-
-Run the provider after a real E2E run, choosing the evaluator output directory
-up front so every reference is evaluator-relative:
-
-```bash
-node tools/fig-acceptance-provider.mjs \
-  --fig /path/to/Fisiostetic.fig \
-  --fixture-id fisiostetic \
-  --fixture-output /tmp/figma-wordpress-acceptance/fixtures/fisiostetic \
-  --transform-summary /path/to/artifacts/fig-fixture-e2e/figma-transform/summary.json \
-  --matrix-result /path/to/artifacts/fig-fixture-e2e/ssi-matrix/static-site-fixture-matrix-result.json \
-  --matrix-output /path/to/artifacts/fig-fixture-e2e/ssi-matrix \
-  --site-plan /path/to/fisiostetic-site-plan.json
-```
-
-For the canonical run, supply the full provider config documented in
-[`fig-acceptance-provider.md`](fig-acceptance-provider.md). The E2E command then
-writes the combined manifest and invokes the evaluator directly:
-
-```bash
-node tools/run-fig-fixture-e2e.mjs \
-  --blocks-engine /path/to/blocks-engine \
-  --fixture /path/to/a.fig --fixture /path/to/b.fig --fixture /path/to/c.fig \
-  --acceptance-config /path/to/acceptance-config.json \
-  --run
-```
-
-Reviewer-facing artifacts are under
-`/tmp/figma-wordpress-acceptance/fixtures/<fixture-id>/ssi-acceptance-provider/`:
-`stages/*.json` are the 13 contract records, `artifacts/` contains copied
-resolvable evidence, and `manifest-fragment.json` is the exact provider output.
-
-To compare a candidate run to a saved baseline summary, pass the previous
-`summary.json` and an allowed regression ratio:
-
-```bash
-node tools/run-fig-fixture-e2e.mjs \
-  --blocks-engine /path/to/blocks-engine \
-  --static-site-importer /path/to/static-site-importer \
-  --baseline-summary /path/to/baseline/summary.json \
-  --max-baseline-regression-ratio 0.10 \
-  --max-import-findings 0 \
-  --run
-```
-
-`baseline_comparison.deltas` reports signed deltas for stage durations and quality
-counters. When `--max-baseline-regression-ratio` is set, positive deltas above the
-budget fail the wrapper; leave it unset to collect comparison evidence without a
-hard performance gate.
-
-Pass fixture paths with repeated `--fixture <path>` arguments instead of
-`SSI_FIG_E2E_FIXTURES` when that is easier for shells/scripts. Use `--dry-run` to
-write `plan.json` and `summary.json` without running the transform/import steps.
-Use `--expected-fixture-count` only for exploratory work; the release proof
-defaults to the three named fixtures.
-
-Sample summary shape:
-
-```json
-{
-  "schema": "static-site-importer/fig-fixture-e2e-summary/v1",
-  "status": "passed",
-  "fixture_count": 3,
-  "expected_fixture_count": 3,
-  "metrics": {
-    "transform_duration_ms": 12345,
-    "import_matrix_duration_ms": 67890,
-    "total_duration_ms": 80235,
-    "transform_vector_placeholder_count": 0,
-    "transform_missing_asset_count": 0,
-    "import_matrix_finding_count": 0,
-    "import_matrix_min_native_conversion_rate": 1
-  },
-  "transform": {
-    "duration_ms": 12345,
-    "completed_fixture_count": 3,
-    "failed_fixture_count": 0,
-    "vector_placeholder_count": 0,
-    "missing_asset_count": 0
-  },
-  "import_matrix": {
-    "enabled": true,
-    "duration_ms": 67890,
-    "passed_fixture_count": 3,
-    "failed_fixture_count": 0,
-    "finding_count": 0,
-    "min_native_conversion_rate": 1
-  }
-}
-```
-
-Output is a JSON operator summary with the run ID, fixture count, pass/fail
-counts, finding count, top buckets/kinds when present in Homeboy output, a
-`run_refs` block with ready-to-run `homeboy runs show <id>` / `homeboy runs
-artifacts <id>` commands, artifact URLs, and the structured Homeboy bench output
-file. Pass `--dry-run` to inspect the composed commands without running
-Lab/WP Codebox. Arguments after `--` are forwarded to the lower-level bench,
-preserving the existing script options:
-
-### Runtime evidence readiness
-
-Each collected fixture includes `matrix_evidence` with the Composer-installed
-`automattic/blocks-engine-php-transformer` package, version, and reference used
-by that candidate runtime. It also includes a bounded (50 assets) projection of
-the compiler materialization plan. Each asset records its path/source, role/kind,
-type/placement, `defer`/`async`, and payload presence, SHA-256, and byte count;
-payload source is never retained in the matrix output.
-
-`summary.matrix_evidence_readiness` aggregates the fixture states. `verified`
-means provenance and a current materialization plan were captured. Incomplete
-outputs are explicitly `runtime_evidence_incomplete` (with the missing fields
-listed), so they cannot be read as evidence of current released transformer
-behavior. A dry, unexecuted matrix is `not_captured`.
-
-Every matrix run also writes `visual-parity-evidence-report.json` and
-`visual-parity-evidence-report.md`. These artifacts make the staged-output proof
-less hand-wavy by reporting, per fixture, whether the generated site artifact,
-staged source HTML, imported WordPress browser snapshot, visual-compare evidence,
-screenshot refs, viewport/mobile evidence, live-WP parity, missing assets, and
-native/core HTML block counts are present. The report is a deterministic evidence
-coverage and risk summary; it complements screenshot/pixel diff evidence but does
-not replace it.
-
-### Code freshness guard
-
-Before running, the wrapper resolves the git freshness of the override/source
-checkouts (`--blocks-engine` / `--blocks-engine-php-transformer-path` and
-`--static-site-importer`) relative to their upstream. The plan and operator
-summary include a `code_freshness` block (per path: `branch`, `upstream`,
-`behind`, `ahead`, `dirty`, `commit`, `status`) plus the resolved
-`transformer_commit` so findings are attributable to the exact code under test.
-
-If any override is **behind or diverged** vs upstream, the wrapper warns loudly
-and **refuses to run** (exit non-zero) — a stale transformer produces
-semantic-parity findings that may already be fixed upstream (phantom findings).
-Refresh the checkout to upstream, or pass `--allow-stale-override` to proceed
-anyway. `--dry-run` always prints the resolved freshness and whether it *would*
-block, without running. Fresh/clean (or ahead-only) checkouts proceed with no
-new friction.
-
-```bash
-node lab/fixture-matrix/run-fixture-matrix.mjs \
-  --runner homeboy-lab \
-  --static-site-importer ~/Developer/static-site-importer \
-  --blocks-engine ~/Developer/blocks-engine \
-  --batch-size 5 \
-  --run-id ssi-matrix-dev-$(date +%Y%m%d) \
-  -- --wordpress-version latest
-```
-
-Compare two fixture-matrix finding-packet artifacts without requiring Homeboy run
-state:
-
-```bash
-node lab/fixture-matrix/compare-finding-packets.mjs \
-  --base /path/to/main/finding-packets.json \
-  --candidate /path/to/candidate/finding-packets.json \
-  --base-label current-main \
-  --candidate-label candidate \
-  --top 20
-```
-
-The comparison reports signed count deltas by repair bucket, `group_key`, kind,
-fixture, candidate repo, and selector family. Positive deltas mean the candidate
-has more findings in that group; negative deltas mean fewer findings.
-
-## Fixture Manifests (taxonomy / budgets)
+### Manifests (taxonomy and budgets)
 
 Each fixture directory carries a `fixture.json` manifest authored alongside the
-fixture (owned by the corpus repo, `blocks-engine/fixtures/websites`). The
+fixture (owned by the corpus repo, Blocks Engine). The
 manifest is the **sole source of truth** for a fixture's taxonomy — there is no
 runtime classification heuristic and no directory-name fallback.
 
@@ -381,15 +285,7 @@ complexity is less than or equal to the integer. Filters intersect. When either
 complexity filter is active, fixtures without an authored `complexity` value are
 excluded; the matrix never infers complexity from directory names or HTML.
 
-Suggested corpus migration for `blocks-engine/fixtures/websites`: add or update
-`fixture.json` files incrementally as the corpus owner. Start by renaming authored
-`class` keys to `fixture_class` while leaving the legacy alias support in SSI,
-then add `capabilities`, `risk_profile`, and any `quality_budgets` only where a
-human knows the fixture intent. Fixtures without reviewed metadata should remain
-unknown and appear in `manifest_coverage.unknown_fixture_ids`; do not backfill
-truth from directory names or HTML heuristics.
-
-## Solved Fixture Corpus and Promotion
+## Solved fixtures and promotion
 
 The Blocks Engine fixture corpus has a lifecycle:
 
@@ -403,9 +299,7 @@ to `<blocks-engine>/fixtures` and discovers fixtures from both `websites/` and
 ["websites", "solved"]` so the split is visible in artifacts.
 
 Promote a fixture to `fixtures/solved/` only after a matrix run grades it
-`solved_candidate`:
-
-Use the target lane while iterating, then the target-plus-solved promotion lane
+`solved_candidate`. Use the target lane while iterating, then the target-plus-solved promotion lane
 before promotion:
 
 ```bash
@@ -446,30 +340,9 @@ complete solved corpus. The replayable plan and operator summary identify this
 lane as `fixtures-solved-only/v1` and include active, solved, and selected corpus
 counts plus the full coverage inventory so CI artifacts prove the exact selection.
 
-### Editor Presentation Evidence
+### Promote
 
-New matrix runs emit `static-site-importer/editor-presentation-evidence/v3`.
-Its `expected_identities_complete` field records whether the expected generated
-stylesheet identities came from the complete Blocks Engine editor-presentation
-asset contract. SSI compares those identities without reconstructing route policy.
-A declared asset-count mismatch, upstream truncation marker, local evidence bound,
-or missing stylesheet coverage prevents promotion.
-
-The v3 evidence also requires an idle editor canvas without onboarding modals and
-matched frontend/editor content rendering at equivalent canvas widths. It does not
-require exact whole-window pixel equality because Gutenberg chrome and selection
-affordances differ. It fails closed for major editor-content geometry drift,
-unreadable or hidden content, unresolved assets, or missing comparison artifacts.
-Legacy stylesheet-only evidence is insufficient; rerun the matrix to produce v3
-evidence.
-
-The solved-candidate gate also proves persisted Gutenberg editability. After
-visual parity capture, it inserts a fixture-specific paragraph through
-`wordpress.editor-actions`, saves with `core/editor.savePost`, reloads the editor,
-and captures the reloaded state. A required runtime assertion verifies the marker
-in the persisted front-page `post_content`, then `wp.blocks.validateBlock` runs
-again against the post-save document. Any action, persistence, reload, or
-post-save block-validity failure fails the fixture.
+After the promotion lane passes and a human has reviewed the evidence, move the fixture:
 
 ```bash
 node lab/solved-site/promote-solved-fixture.mjs \
@@ -494,173 +367,34 @@ coverage gap also carries `missing_identity_count` and up to five
 `missing_identities`. The row's `raw_status` and `status` separate a demotion after
 conversion (`passed`, then `failed`) from a conversion failure.
 
-## Generic Invocation
+### Editor presentation evidence
 
-## Existing Runtime Review
+New matrix runs emit `static-site-importer/editor-presentation-evidence/v3`.
+Its `expected_identities_complete` field records whether the expected generated
+stylesheet identities came from the complete Blocks Engine editor-presentation
+asset contract. SSI compares those identities without reconstructing route policy.
+A declared asset-count mismatch, upstream truncation marker, local evidence bound,
+or missing stylesheet coverage prevents promotion.
 
-`npm run review:existing-runtime -- ...` reviews one explicitly supplied running
-WordPress candidate. It is a thin Playwright adapter over the matrix's shared PNG
-comparison primitive; it does not create a fixture, invoke Homeboy or WP Codebox,
-or modify the supplied candidate post. The required Studio authentication provider
-and editor user ID are named rather than inferred; credential-bearing origins and
-auto-login URLs are never written to artifacts.
+The v3 evidence also requires an idle editor canvas without onboarding modals and
+matched frontend/editor content rendering at equivalent canvas widths. It does not
+require exact whole-window pixel equality because Gutenberg chrome and selection
+affordances differ. It fails closed for major editor-content geometry drift,
+unreadable or hidden content, unresolved assets, or missing comparison artifacts.
+Legacy stylesheet-only evidence is insufficient; rerun the matrix to produce v3
+evidence.
 
-```bash
-npm run review:existing-runtime -- \
-  --source-origin https://example.com \
-  --candidate-origin http://localhost:8886 \
-  --route / \
-  --post-id 42 \
-  --post-type pages \
-  --editor-id 7 \
-  --auth-provider studio-auto-login \
-  --presentation-map /tmp/source-provider-presentation-map.json \
-  --output-directory /tmp/ssi-existing-runtime-review
-```
+The solved-candidate gate also proves persisted Gutenberg editability. After
+visual parity capture, it inserts a fixture-specific paragraph through
+`wordpress.editor-actions`, saves with `core/editor.savePost`, reloads the editor,
+and captures the reloaded state. A required runtime assertion verifies the marker
+in the persisted front-page `post_content`, then `wp.blocks.validateBlock` runs
+again against the post-save document. Any action, persistence, reload, or
+post-save block-validity failure fails the fixture.
 
-The result records the supplied origins, route, candidate post target, desktop and
-mobile source/candidate/diff screenshots and pixel metrics, and real Gutenberg
-`wp.blocks.validateBlock` results for REST-fetched persisted candidate content.
-It identifies the browser provider as Playwright, not WP Codebox. It creates a
-separate draft solely for edit/save/reload validation, verifies the reloaded REST
-content contains its marker, force-deletes and verifies deletion in `finally`, and
-then verifies the target content hash is unchanged. Any lifecycle cleanup failure,
-nonzero pixel mismatch, or screenshot dimension mismatch fails the review.
+## Gates and evidence
 
-### Semantic Editor Presentation
-
-The existing-runtime review also requires a separate presentation result. Visible
-block counts and valid save markup cannot satisfy it. An absent presentation map
-produces a failed result, rather than falling back to the old visibility check.
-
-Supply explicit source/frontend/editor selectors from the source and provider
-mapping. Each target must resolve uniquely inside its corresponding container.
-Containers establish comparable local coordinates and exclude WordPress chrome
-and the editor's document-title field. Example:
-
-```json
-{
-  "schema": "static-site-importer/editor-presentation-map/v1",
-  "targets": [
-    {
-      "id": "contact-form",
-      "role": "region",
-      "selectors": {
-        "source": "form#contact",
-        "frontend": ".contact-section form",
-        "editor": ".contact-section [data-type=\"jetpack/contact-form\"]"
-      },
-      "containers": {
-        "source": ".contact-section",
-        "frontend": ".contact-section",
-        "editor": ".contact-section"
-      }
-    }
-  ]
-}
-```
-
-Declare the hero, paragraphs, form, individual labels/controls, submit button,
-and other intended content as separate targets. Supported roles are `region`,
-`heading`, `text`, `label`, `field`, `submit`, `image`, and `indicator`.
-An optional indicator may be absent on the source; any unexpected visible match
-on another surface fails. Hidden indicator nodes do not count as visible markers.
-The map is capped at 128 targets and requires at least one content region for
-pixel comparison. Only indicators can be optional. The report states
-`coverage.scope: declared-targets`: passing a partial map is evidence only for
-that map, not proof of whole-site coverage. No fuzzy text/ordinal matching or
-implicit exclusions are used. Callers remain responsible for complete mapping.
-For labels, target the provider's label wrapper including its visible adornments,
-rather than only the nested editable text node. This is what exposes generated
-required markers. Field values are never recorded; target text is bounded to 4096
-characters, with overflow reported as missing evidence rather than truncated.
-
-For desktop and mobile browser sizes, the collector measures the real editor
-iframe's viewport and renders source/frontend at that width. It dismisses only
-the known Gutenberg welcome preference, fails on remaining visible dialogs, and
-waits for fonts, images, and stylesheet readiness. Background editor polling is
-not a readiness requirement. Geometry is relative to the declared container;
-text targets use rendered text bounds rather than unused inline/block width.
-Region screenshots use the existing shared PNG comparison primitive. Before capture,
-static/relative untransformed regions are temporarily positioned at integer raster
-origins, with their original inline styles restored afterward. Original geometry,
-aligned geometry, and offsets are retained. Geometry is compared before adjustment.
-Transformed or fixed/sticky regions fail as unsupported capture evidence. Oversized
-editor regions increase the bounded browser height before measurement; source and
-frontend use the same resulting iframe viewport. Regions still exceeding it fail
-as clipped evidence. This prevents subpixel raster noise and white iframe crop edges
-from being misclassified as theme defects. Text bounds union non-whitespace text
-ranges, preserving nested text and excluding invisible pre-wrap trailing spaces.
-Any pixel mismatch or dimension mismatch still fails, even if DOM measurements match.
-Map content regions rather than WordPress chrome. Idle selection is cleared before
-capture; selection-state screenshots retain normal editing affordances and use
-semantic measurements rather than requiring selection outlines to match the source.
-Geometry differences over one CSS pixel fail. Computed typography, colors,
-padding, borders, placeholder appearance, generated text, and whitespace-normalized
-visible text are compared exactly. This includes pseudo-element required markers.
-
-The collector also clicks mapped headings, labels, fields, and submit blocks,
-confirms their identity in Gutenberg's selection store, and remeasures presentation
-in each selected state. This establishes pointer selection and selected presentation;
-it does not prove every provider-specific field-setting workflow.
-
-Selecting a block is allowed to reveal authoring affordances, because that is what
-a block editor does: Jetpack Forms renders an in-flow "Add help text…" row inside a
-selected field, and a narrow viewport hands canvas height to the contextual block
-toolbar. Neither is an import defect, and neither may be waved through as tolerance.
-Before the first selection the resting canvas is marked, so any element that does not
-exist at rest is an affordance that selection introduced. Each selected measurement
-inventories those elements with their box sizes, takes them out of layout, measures,
-and restores them. With affordances neutralized, every mapped target still owes the
-source exact geometry, styles, and text, so a restyled label, a resized input, or a
-dropped stylesheet fails exactly as it does at rest — neutralization never touches an
-element that existed before selection. Canvas width must be unchanged; canvas height
-is recorded as chrome on the check rather than compared. A selected-state difference
-is reported in the top-level findings with its `selected_target`, so a failing check
-can never be summarized as a passing one.
-The existing isolated-draft save/reload check remains a separate result.
-Per-target screenshots, region diff images, selected block screenshots, canvas screenshots, mapping,
-browser version, actual viewport, raw measurements, matching coverage, and
-structured differences are retained in `existing-runtime-review.json` and PNGs.
-Missing, ambiguous, invisible, or incomplete evidence fails closed. Status strings
-alone cannot satisfy the final acceptance predicate; raw measurements are checked.
-
-The measurement regression runs against real Chromium documents and an iframe:
-
-```sh
-npx playwright install chromium
-node --test tests/editor-presentation-browser.test.mjs tools/run-existing-runtime-review.test.mjs
-```
-
-It deliberately introduces form-width, label-gap, button-width, font-weight, and
-required-marker defects while leaving the frontend correct. A dedicated browser
-CI job runs these regressions. This PR strengthens **existing-runtime review**;
-the WP Codebox fixture-matrix promotion provider retains its separate schema and
-does not automatically consume this Playwright evidence.
-
-The workload composes these generic surfaces:
-
-- Homeboy rig package discovery and `bench_workloads.nodejs` registration.
-- Repo-level `lab/fixture-matrix/wp-codebox/recipe.mjs` as a pass-through to Homeboy Extensions WP Codebox recipe execution when `--run` is explicitly provided.
-- WP Codebox CLI availability and executable discovery are upstream runtime contract requirements, not rig-level fallback checks.
-- WP Codebox `workspace-recipe/v1` steps using generic `wordpress.wp-cli`
-  commands.
-- WP Codebox `wordpress.editor-validate-blocks` command (#1597) for the
-  editor-side block validity step (see below). Requires a wp-codebox build that
-  includes #1597; older builds reject the recipe at schema validation.
-- WP Codebox `wordpress.visual-compare` command for the pixel visual-parity step
-  (see below).
-
-SSI-specific behavior remains here: plugin slug/defaults, fixture artifact
-packing, `static-site-importer validate-artifact` command construction,
-artifact expectations, and diagnostic-to-repair grouping.
-
-Use `--theme-materialization classic` on the operator wrapper, or set
-`SSI_FIXTURE_MATRIX_THEME_MATERIALIZATION=classic`, to run the same runtime and
-visual-parity evidence lane against SSI's managed classic-theme projection.
-`block` remains the default.
-
-## Editor Block Validity Gate
+### Editor block validity
 
 The PHP `validate-artifact` step proves blocks *serialize* (PHP
 `parse_blocks`/`serialize_blocks` round-trip). It does **not** run the editor's
@@ -695,7 +429,7 @@ step (the slowest per-site step, it launches a browser per fixture); the run
 still produces native-rate, loss-classes, pattern-families, and the rest of the
 findings — just no `validateBlock` editor-validity data.
 
-## Editor Chrome Probe
+### Editor chrome probe
 
 Per surface, the matrix also emits a `wordpress.editor-canvas-probe` step that
 probes the imported post's real editor canvas for visible placeholder and
@@ -732,7 +466,7 @@ belongs in WP Codebox; until such a contract lands there, this resolver keeps
 the generated recipes valid against the installed Codebox validator without
 weakening its schema or dropping chrome evidence.
 
-## Bounded Surface Coverage
+### Surface coverage
 
 Browser evidence defaults to the imported front page only. Multi-page evidence is
 opt-in with `--surface-coverage <n>` on the operator wrapper, or
@@ -747,15 +481,7 @@ map to the same route-derived ID, such as `about.html` and `about/index.html`,
 the later surface receives a stable suffix (`about--2`) for editor-open artifact
 prefixes and visual comparison names.
 
-Live caveat: the `editor-validate-blocks` step runs locally in WP Codebox today
-(see "Running the matrix locally" below) — a real local recipe-run executed the
-step and returned `validation_method: wp.blocks.validateBlock`,
-`blockTypesRegistered: 109`. The wiring and the finding-parsing/gating logic are
-unit-tested in `lab/fixture-matrix/tests/fixture-matrix.test.mjs`. The remaining enablement for a
-true imported-content assertion is targeting the imported post rather than a
-blank editor (gap documented above).
-
-## Pixel Visual Parity Gate
+### Pixel visual parity
 
 Structural, feature, and editor-block validity all run *without ever rendering a
 browser*. After each fixture's import step, `buildFixtureMatrixRecipe` appends a
@@ -856,131 +582,7 @@ the evidence to the requested viewport and missed below-the-fold regressions. Us
 WP Codebox supports `animatedMedia` through `matrix-json`; SSI forwards the
 optional animated-media policy to every front and secondary surface comparison.
 
-## Running the Matrix
-
-## Runtime Media Presentation Evidence
-
-`SSI_FIXTURE_MATRIX_RUNTIME_PRESENTATION_EVIDENCE=1` (or
-`--runtime-presentation-evidence true`) adds opt-in `wordpress.browser-probe`
-steps and one deterministic merge step before `static-site-importer validate-artifact`. The probe waits for explicit
-`networkidle` readiness and requests only the Blocks Engine v1 media observation
-shape: Chromium/version, viewport/DPR, source path and stable selector, normalized
-asset hash, intrinsic/rendered dimensions, transform matrix/origin, and nearest
-clipping bounds. Default static intake does not add this step or alter artifacts.
-
-Replay for one fixture:
-
-```sh
-SSI_FIXTURE_MATRIX_RUNTIME_PRESENTATION_EVIDENCE=1 \
-node lab/bench/static-site-fixture-matrix.bench.mjs --run \
-  --fixture-ids <id> --fixture-root <fixtures> \
-  --static-site-importer-path /Users/chubes/Developer/static-site-importer@feat-796-runtime-media-evidence
-```
-
-For fixture `<id>`, every selected surface is probed before the single merge:
-the front page uses
-`output-artifact=<id>/runtime-presentation-evidence.json`, and each secondary
-surface uses `output-artifact=<id>/runtime-presentation-evidence--<surface-id>.json`.
-Playground recipes declare the matching fixture- and surface-scoped
-`output-runtime-path=/wordpress/.../<id>/runtime-presentation-evidence[--<surface-id>].json`.
-Each observation records that surface's HTML entry path, such as `team.html`,
-as `element.source_path`.
-
-The merge confines every evidence path to the fixture directory under the
-declared runtime artifact root and accepts only typed Blocks Engine envelopes.
-It requires identical browser, viewport, and lifecycle provenance across every
-envelope; rejects duplicate `(source_path, selector)` observations; and fails
-explicitly if the aggregate exceeds Blocks Engine's 100-observation limit. It
-then atomically writes a sibling
-`<id>/artifact-with-runtime-presentation-evidence.json` containing the
-`runtime_presentation_evidence` field. Only then does `validate-artifact`
-compile that derived artifact. A missing output, malformed envelope,
-provenance mismatch, duplicate observation, aggregate limit, unavailable root,
-or boundary violation emits a structured
-`runtime_presentation_evidence_unavailable` diagnostic and fails before
-compilation rather than compiling without the requested input.
-
-The wrapper has three execution modes. Use `--dry-run` with any mode to inspect
-the composed Homeboy commands before running the matrix.
-
-### Local Placement
-
-`homeboy bench` receives typed placement explicitly. To run the matrix on this
-machine against local checkouts, a local fixture root, and a local WP Codebox,
-pass `--local` to `lab/fixture-matrix/run-fixture-matrix.mjs`. The wrapper passes
-`--placement local` to the bench command. Local setup commands remain local
-because `homeboy rig install` and `homeboy rig sync` do not support placement.
-Lab execution translates component/checkout paths into the remote workspace but forwards
-`--shared-state`/`--artifact-root` verbatim, so local-only paths fail on the
-runner (`Permission denied`).
-
-```
-node lab/fixture-matrix/run-fixture-matrix.mjs \
-  --local \
-  --static-site-importer <ssi-checkout> \
-  --blocks-engine <blocks-engine-checkout> \
-  --fixture-root <dir-of-fixture-subdirs> \
-  --wp-codebox-bin <wp-codebox>/packages/cli/dist/index.js
-```
-
-`--runner local` is accepted as an alias for `--local`. The wrapper maps it to
-the same `--placement local` bench plan and does not pass `--runner local`
-through to Homeboy.
-
-### Lab Offload
-
-To offload to the connected Lab runner, select the runner and omit `--local`:
-
-```
-node lab/fixture-matrix/run-fixture-matrix.mjs \
-  --runner homeboy-lab \
-  --static-site-importer <ssi-checkout> \
-  --blocks-engine <blocks-engine-checkout>
-```
-
-This passes `--placement lab --runner homeboy-lab` to Homeboy. Use `--lab-only`
-without `--local` when any Lab runner is acceptable; it passes `--placement lab`
-without a named runner.
-
-Use `--allow-local-fallback` when a Lab preference may fall back to the local
-machine. The wrapper passes `--placement lab-or-local` (and preserves a named
-`--runner` when supplied).
-
-### Default / Auto Routing
-
-With no `--local`, `--runner`, `--lab-only`, or `--allow-local-fallback`, the wrapper passes
-`--placement auto` to `homeboy bench`. Homeboy selects the execution location
-from its command contract, controller pressure, and ready Lab capacity. If you
-need deterministic local execution, pass `--local`; if you need deterministic
-Lab execution, pass `--runner <id>` or `--lab-only`.
-
-Mutual-exclusion rules:
-
-- `--local` cannot be combined with `--runner <remote>`.
-- `--local` cannot be combined with `--lab-only`.
-- `--allow-local-fallback` selects `lab-or-local` placement and cannot be
-  combined with `--local` or `--lab-only`.
-- Pick exactly one explicit target for deterministic runs: local (`--local`) or
-  Lab (`--runner homeboy-lab` / `--lab-only`).
-
-Notes:
-- The `editor-validate-blocks` step (#1597) requires a wp-codebox build that
-  includes #1597. The build homeboy materializes at
-  `~/.cache/homeboy/wp-codebox/source` can lag upstream `main`; if it predates
-  #1597 the recipe is rejected at schema validation
-  (`steps[N].command must be equal to one of the allowed values`). Point
-  `--wp-codebox-bin` at a current-`main` build to unblock it.
-- The rig `check` pipeline asserts the SSI checkout exists
-  (`<ssi>/static-site-importer.php`). If the checkout/worktree was removed (e.g.
-  by workspace hygiene), the bench fails with `rig.pipeline_failed` on the
-  `check` step — recreate the checkout before running.
-- Fixture roots must contain real fixture subdirectories with `index.html`.
-    Symlinked fixture directories are excluded. Execution and promotion lanes fail
-    closed when selection is empty or coverage reports malformed/duplicate/omitted
-    fixtures; `--dry-run` instead prints the active and solved inventory with
-    bounded reasons and selected IDs. Copy fixtures in rather than symlinking.
-
-## Editor-Quality Metrics
+### Editor quality metrics
 
 Beyond flagging editor-invalid blocks and losses, the matrix scores how *native
 and editable* each import is. `collectBlockComposition` surfaces the transformer's
@@ -1017,7 +619,99 @@ threshold earns an unacceptable `low_native_conversion` finding
 unacceptable losses. Default runs never emit it, so existing matrix behavior is
 unchanged.
 
-## Generated Artifact Intake Contract
+### Runtime evidence readiness
+
+Each collected fixture includes `matrix_evidence` with the Composer-installed
+`automattic/blocks-engine-php-transformer` package, version, and reference used
+by that candidate runtime. It also includes a bounded (50 assets) projection of
+the compiler materialization plan. Each asset records its path/source, role/kind,
+type/placement, `defer`/`async`, and payload presence, SHA-256, and byte count;
+payload source is never retained in the matrix output.
+
+`summary.matrix_evidence_readiness` aggregates the fixture states. `verified`
+means provenance and a current materialization plan were captured. Incomplete
+outputs are explicitly `runtime_evidence_incomplete` (with the missing fields
+listed), so they cannot be read as evidence of current released transformer
+behavior. A dry, unexecuted matrix is `not_captured`.
+
+Every matrix run also writes `visual-parity-evidence-report.json` and
+`visual-parity-evidence-report.md`. These artifacts make the staged-output proof
+less hand-wavy by reporting, per fixture, whether the generated site artifact,
+staged source HTML, imported WordPress browser snapshot, visual-compare evidence,
+screenshot refs, viewport/mobile evidence, live-WP parity, missing assets, and
+native/core HTML block counts are present. The report is a deterministic evidence
+coverage and risk summary; it complements screenshot/pixel diff evidence but does
+not replace it.
+
+### Runtime media presentation evidence
+
+`SSI_FIXTURE_MATRIX_RUNTIME_PRESENTATION_EVIDENCE=1` (or
+`--runtime-presentation-evidence true`) adds opt-in `wordpress.browser-probe`
+steps and one deterministic merge step before `static-site-importer validate-artifact`. The probe waits for explicit
+`networkidle` readiness and requests only the Blocks Engine v1 media observation
+shape: Chromium/version, viewport/DPR, source path and stable selector, normalized
+asset hash, intrinsic/rendered dimensions, transform matrix/origin, and nearest
+clipping bounds. Default static intake does not add this step or alter artifacts.
+
+Replay for one fixture:
+
+```sh
+SSI_FIXTURE_MATRIX_RUNTIME_PRESENTATION_EVIDENCE=1 \
+node lab/bench/static-site-fixture-matrix.bench.mjs --run \
+  --fixture-ids <id> --fixture-root <fixtures> \
+  --static-site-importer-path <ssi-checkout>
+```
+
+For fixture `<id>`, every selected surface is probed before the single merge:
+the front page uses
+`output-artifact=<id>/runtime-presentation-evidence.json`, and each secondary
+surface uses `output-artifact=<id>/runtime-presentation-evidence--<surface-id>.json`.
+Playground recipes declare the matching fixture- and surface-scoped
+`output-runtime-path=/wordpress/.../<id>/runtime-presentation-evidence[--<surface-id>].json`.
+Each observation records that surface's HTML entry path, such as `team.html`,
+as `element.source_path`.
+
+The merge confines every evidence path to the fixture directory under the
+declared runtime artifact root and accepts only typed Blocks Engine envelopes.
+It requires identical browser, viewport, and lifecycle provenance across every
+envelope; rejects duplicate `(source_path, selector)` observations; and fails
+explicitly if the aggregate exceeds Blocks Engine's 100-observation limit. It
+then atomically writes a sibling
+`<id>/artifact-with-runtime-presentation-evidence.json` containing the
+`runtime_presentation_evidence` field. Only then does `validate-artifact`
+compile that derived artifact. A missing output, malformed envelope,
+provenance mismatch, duplicate observation, aggregate limit, unavailable root,
+or boundary violation emits a structured
+`runtime_presentation_evidence_unavailable` diagnostic and fails before
+compilation rather than compiling without the requested input.
+
+## Running the bench script directly
+
+The bench script does not need Homeboy. By default it writes the matrix, recipe, summary, result and finding-packet artifacts without starting WP Codebox:
+
+```bash
+node lab/bench/static-site-fixture-matrix.bench.mjs \
+  --static-site-importer-path ~/Developer/static-site-importer \
+  --blocks-engine-php-transformer-path ~/Developer/blocks-engine \
+  --fixture-root ~/Developer/blocks-engine/fixtures
+```
+
+Add `--run` to import the fixtures in WP Codebox. It uses the `wp-codebox` on your `PATH`, or the one in `SSI_FIXTURE_MATRIX_WP_CODEBOX_BIN` or `--wp-codebox-bin`. Each concurrent sandbox uses about 3.3 GB of memory; `--concurrency` defaults to 2.
+
+`--blocks-engine-php-transformer-path` accepts the Blocks Engine repository root or its `php-transformer/` directory. The bench installs SSI's Composer dependencies through a temporary path repository and records the override in `cli-run.json` under `dependency_overrides`.
+
+To turn generated static sites into matrix fixtures first:
+
+```bash
+node lab/fixture-matrix/artifact-intake-cli.mjs \
+  --artifact-root /path/to/generated-artifacts \
+  --fixture-root /tmp/ssi-fixtures \
+  --manifest /tmp/ssi-fixtures/intake.json
+```
+
+The bench also accepts `--artifact-root` itself.
+
+### Generated artifact intake
 
 `--artifact-root` accepts any directory containing one or more generated static
 site artifacts. Discovery is structural, not fixture-specific:
@@ -1032,19 +726,155 @@ The bridge writes normal fixture directories under the requested fixture root,
 then the existing matrix path discovers them and writes `<fixture-id>/artifact.json`
 for SSI validation.
 
-## Orchestration Contract
+## Three-Fig fixture E2E
 
+Use `tools/run-fig-fixture-e2e.mjs` for the cross-stack proof that selected
+Figma fixtures can become working WordPress block themes without expanding the
+fixture corpus. The wrapper composes existing repo-owned surfaces:
 
-This rig does not require unmerged Static Site Importer support in Homeboy or
-Homeboy Extensions. It calls the current generic WP Codebox recipe execution
-surface and supplies all SSI policy from this package.
+- Blocks Engine `figma-transformer/scripts/figma-fixture-matrix.php` transforms
+  each `.fig` into static HTML/CSS/assets.
+- SSI `lab/bench/static-site-fixture-matrix.bench.mjs --artifact-root ... --run`
+  imports those generated artifacts in WP Codebox and emits the standard matrix
+  result, editor-quality, visual-parity, and finding-packet artifacts.
+- `artifacts/fig-fixture-e2e/summary.json` aggregates pass/fail status with
+  thresholds for exactly three fixtures, zero transform failures, zero import
+  failures, zero Blocks Engine vector placeholders/missing assets, and a default
+  minimum native conversion rate of `1`.
 
-### Required Current Interfaces
+Example:
 
-- `${package.root}/fixture-matrix/wp-codebox/recipe.mjs` (the rig package root is `lab/`) must expose `runWpCodeboxRecipe(options)` as a pass-through to the upstream Homeboy Extensions helper.
-- `runWpCodeboxRecipe(options)` must accept `recipeFile`, `artifactsDir`,
-  `outputFile`, and optional `wpCodeboxBin` without adding Rigs-owned watchdog,
-  dedupe, CLI-discovery, or fallback artifact behavior.
+```bash
+SSI_FIG_E2E_FIXTURES="/path/to/Fisiostetic.fig:/path/to/FSE Pilot Build Theme.fig:/path/to/Twenty Twenty-Five (Community).fig" \
+node tools/run-fig-fixture-e2e.mjs \
+  --blocks-engine /path/to/blocks-engine \
+  --static-site-importer /path/to/static-site-importer \
+  --output-directory /path/to/artifacts/fig-fixture-e2e \
+  --run
+```
+
+Without `--run`, the tool transforms the fixtures and writes the replayable
+recipe (`artifacts.matrix_recipe`) but imports nothing. The run passes when the
+transforms and the plan succeed, and `import_matrix.execution_status` is
+`not_requested`. A plan that errors or misses a fixture still fails.
+
+The summary keeps the two architecture links separate. Blocks Engine transform
+metrics are under `transform` and `metrics.transform_*`; SSI import/materialization
+metrics are under `import_matrix` and `metrics.import_matrix_*`. Use these fields
+for performance and quality regression gates instead of treating `.fig -> blocks`
+as one opaque operation.
+
+### Blocks Engine acceptance provider
+
+SSI owns the adapter from concrete three-Fig E2E artifacts to Blocks Engine's
+`blocks-engine/figma-wordpress-stage-evidence/v1` contract. It does not treat an
+aggregate matrix status as evidence. It validates and copies Blocks Engine's Figma-owned
+acceptance stage files, then combines them with SSI import/editor/fallback facts,
+a deployable `wordpress-site-plan` (v2 or v3), isolated WordPress identities, and the
+remaining downstream parity artifacts.
+
+Run the provider after a real E2E run, choosing the evaluator output directory
+up front so every reference is evaluator-relative:
+
+```bash
+node tools/fig-acceptance-provider.mjs \
+  --fig /path/to/Fisiostetic.fig \
+  --fixture-id fisiostetic \
+  --fixture-output /tmp/figma-wordpress-acceptance/fixtures/fisiostetic \
+  --transform-summary /path/to/artifacts/fig-fixture-e2e/figma-transform/summary.json \
+  --matrix-result /path/to/artifacts/fig-fixture-e2e/ssi-matrix/static-site-fixture-matrix-result.json \
+  --matrix-output /path/to/artifacts/fig-fixture-e2e/ssi-matrix \
+  --site-plan /path/to/fisiostetic-site-plan.json
+```
+
+For the canonical run, supply the full provider config documented in
+[`fig-acceptance-provider.md`](fig-acceptance-provider.md). The E2E command then
+writes the combined manifest and invokes the evaluator directly:
+
+```bash
+node tools/run-fig-fixture-e2e.mjs \
+  --blocks-engine /path/to/blocks-engine \
+  --fixture /path/to/a.fig --fixture /path/to/b.fig --fixture /path/to/c.fig \
+  --acceptance-config /path/to/acceptance-config.json \
+  --run
+```
+
+Reviewer-facing artifacts are under
+`/tmp/figma-wordpress-acceptance/fixtures/<fixture-id>/ssi-acceptance-provider/`:
+`stages/*.json` are the 13 contract records, `artifacts/` contains copied
+resolvable evidence, and `manifest-fragment.json` is the exact provider output.
+
+To compare a candidate run to a saved baseline summary, pass the previous
+`summary.json` and an allowed regression ratio:
+
+```bash
+node tools/run-fig-fixture-e2e.mjs \
+  --blocks-engine /path/to/blocks-engine \
+  --static-site-importer /path/to/static-site-importer \
+  --baseline-summary /path/to/baseline/summary.json \
+  --max-baseline-regression-ratio 0.10 \
+  --max-import-findings 0 \
+  --run
+```
+
+`baseline_comparison.deltas` reports signed deltas for stage durations and quality
+counters. When `--max-baseline-regression-ratio` is set, positive deltas above the
+budget fail the wrapper; leave it unset to collect comparison evidence without a
+hard performance gate.
+
+Pass fixture paths with repeated `--fixture <path>` arguments instead of
+`SSI_FIG_E2E_FIXTURES` when that is easier for shells/scripts. Use `--dry-run` to
+write `plan.json` and `summary.json` without running the transform/import steps.
+Use `--expected-fixture-count` only for exploratory work; the release proof
+defaults to the three named fixtures.
+
+Sample summary shape:
+
+```json
+{
+  "schema": "static-site-importer/fig-fixture-e2e-summary/v1",
+  "status": "passed",
+  "fixture_count": 3,
+  "expected_fixture_count": 3,
+  "metrics": {
+    "transform_duration_ms": 12345,
+    "import_matrix_duration_ms": 67890,
+    "total_duration_ms": 80235,
+    "transform_vector_placeholder_count": 0,
+    "transform_missing_asset_count": 0,
+    "import_matrix_finding_count": 0,
+    "import_matrix_min_native_conversion_rate": 1
+  },
+  "transform": {
+    "duration_ms": 12345,
+    "completed_fixture_count": 3,
+    "failed_fixture_count": 0,
+    "vector_placeholder_count": 0,
+    "missing_asset_count": 0
+  },
+  "import_matrix": {
+    "enabled": true,
+    "duration_ms": 67890,
+    "passed_fixture_count": 3,
+    "failed_fixture_count": 0,
+    "finding_count": 0,
+    "min_native_conversion_rate": 1
+  }
+}
+```
+
+## Implementation contract
+
+SSI owns the plugin defaults, fixture packing, the `static-site-importer validate-artifact` command, the expected artifacts and the grouping of findings. It uses these generic surfaces:
+
+- the Homeboy rig package in `lab/rigs/`, which registers the bench script under `bench_workloads.nodejs`;
+- WP Codebox `workspace-recipe/v1` recipes, with `wordpress.wp-cli` steps for imports, `wordpress.editor-validate-blocks` for [block validity](#editor-block-validity) and `wordpress.visual-compare` for [pixel parity](#pixel-visual-parity).
+
+Pass `--theme-materialization classic` to the wrapper, or set `SSI_FIXTURE_MATRIX_THEME_MATERIALIZATION=classic`, to run the same checks against the managed classic theme. `block` is the default.
+
+### Required interfaces
+
+- `lab/fixture-matrix/wp-codebox/recipe.mjs` exposes `runWpCodeboxRecipe(options)`, which takes `recipeFile`, `artifactsDir`, `outputFile` and an optional `wpCodeboxBin`. It runs `wp-codebox recipe-run`, or the helper named by `HOMEBOY_WP_CODEBOX_RECIPE_HELPER` when Homeboy's WordPress extension supplies one.
 - WP Codebox recipes must accept schema `wp-codebox/workspace-recipe/v1`.
 - WP Codebox workflow steps must support `command: "wordpress.wp-cli"` with an
   `args` entry containing a `command=...` WP-CLI string.
@@ -1052,7 +882,7 @@ surface and supplies all SSI policy from this package.
   `slug`, and `activate`, plus `mounts` entries with `source`, `target`, and
   `mode`.
 
-### SSI-Owned Inputs
+### Inputs
 
 - Fixture root discovery starts at `--fixture-root`, defaults to an `index.html`
   entrypoint, and descends two directory levels unless `--max-depth` is set.
@@ -1063,7 +893,7 @@ surface and supplies all SSI policy from this package.
 - The default activation file is
   `static-site-importer/static-site-importer.php`.
 
-### SSI-Owned Artifacts
+### Artifacts
 
 - `matrix.json`: discovered fixture matrix, including the deterministic active and
   solved coverage inventory (`selected`, `skipped`, `malformed`, and `duplicates`
@@ -1082,7 +912,7 @@ surface and supplies all SSI policy from this package.
   `cli-run.json` also retain this inventory for compatibility.
 - `cli-run.json`: command summary and runtime metadata.
 
-### Diagnostic Interpretation
+### Diagnostic interpretation
 
 The rig classifies SSI validation payloads into product repair groups here rather
 than in generic Homeboy layers:

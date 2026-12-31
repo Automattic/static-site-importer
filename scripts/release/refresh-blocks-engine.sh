@@ -35,7 +35,7 @@ dry_run() {
   fi
 }
 
-# Composer resolves the latest stable release within the declared caret range
+# Composer resolves the latest stable release within the declared range
 # without rewriting it. The lock points at the subtree mirror, not the monorepo.
 php_payload='{"release":{"component_id":"static-site-importer"},"dependency":{"package":"automattic/blocks-engine-php-transformer","version":"latest","expected_source":"https://github.com/Automattic/blocks-engine-php-transformer.git"}}'
 invoke "$(dry_run "${php_payload}")"

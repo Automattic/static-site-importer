@@ -810,7 +810,7 @@ $assert( ! empty( $prepare_overrun['success'] ) && array() === Static_Site_Impor
 
 // Request deadlines survive opaque continuations and fresh-runtime request files.
 unset( $_SERVER['argv'][0] ); // Exercise the slow in-process compiler, not receipt workers.
-foreach ( array( 'absent', 'retain', 62, '62', null, 0, -1, 'nope', false, array(), '', '1e999' ) as $deadline ) {
+foreach ( array( 'absent', 'retain', 68, '68', null, 0, -1, 'nope', false, array(), '', '1e999' ) as $deadline ) {
 	$slow_clock = 0.0;
 	$GLOBALS['ssi_direct_filters']['static_site_importer_direct_artifact_run_policy'] = $slow_policy( null );
 	$request = $input( 'plan' );
@@ -914,17 +914,75 @@ $assert( ! empty( $slow_apply['success'] ) && empty( $slow_apply['continuation']
 // The public apply path must budget for atomic compose, not just page compilation.
 $slow_clock   = 0.0;
 $slow_compose = true;
-$GLOBALS['ssi_direct_filters']['static_site_importer_direct_artifact_run_policy'] = $slow_policy( 62.0 );
+$GLOBALS['ssi_direct_filters']['static_site_importer_direct_artifact_run_policy'] = $slow_policy( 68.0 );
 $partial_site = $drive_apply( $input() );
 $applied = end( $GLOBALS['ssi_direct_compiled_results'] );
 $pages   = array_column( $applied['wordpress_site_plan']['pages'] ?? array(), 'source_path' );
 $omitted = Static_Site_Importer_Diagnostic_Loss_Classes::omitted_pages( $applied['wordpress_site_plan']['diagnostics'] ?? array() );
 $assert( ! empty( $partial_site['success'] ) && 2 === count( $pages ) && in_array( 'website/index.html', $pages, true ) && 1 === ( $partial_site['artifact_run']['work']['materializations'] ?? 0 ), 'slow compose: apply materializes a partial site with the entrypoint' );
 $assert( array( 'deadline' ) === array_column( $omitted, 'reason_code' ), 'slow compose: the skipped page has a deadline omission' );
-$assert( 44.0 === $slow_clock, 'slow compose: apply finishes at 44 seconds, before the 62-second import deadline' );
+$assert( 44.0 === $slow_clock, 'slow compose: apply finishes at 44 seconds, before the 68-second import deadline' );
 remove_filter( 'static_site_importer_direct_artifact_compiler', $slow_compiler );
 $GLOBALS['ssi_direct_mutations'] = $mutations_before_deadline;
 $GLOBALS['ssi_direct_filters']['static_site_importer_direct_artifact_run_policy'] = array();
+
+// Use real worker receipts with an injected wall clock. In the smaller run,
+// the first full queue hits its cutoff with two pages still waiting to start.
+foreach ( array( 200, 20 ) as $page_count ) {
+	$clock        = 0.0;
+	$budget       = 200 === $page_count ? 420.0 : 44.0;
+	$worker_calls = array();
+	$unstarted    = array();
+	$request      = $input( 'plan' );
+	for ( $page = 3; $page < $page_count; ++$page ) {
+		$request['source']['files'][] = array(
+			'path'    => 'website/page-' . $page . '.html',
+			'content' => '<main><h1>Page ' . $page . '</h1><p>Content.</p></main>',
+		);
+	}
+	$GLOBALS['ssi_direct_filters']['static_site_importer_direct_artifact_run_policy'] = array(
+		static function ( array $policy ) use ( &$clock, $budget, $page_count, &$worker_calls, &$unstarted ): array {
+			$policy['import_deadline_seconds']        = $budget;
+			$policy['max_invocation_seconds']         = $budget;
+			$policy['compile_batches_per_invocation'] = 1000;
+			$policy['compile_workers']                = 2;
+			$policy['compile_shard_pages']            = 1;
+			$policy['clock']                          = static function () use ( &$clock ): float { return $clock; };
+			$policy['compile_fanout']                 = static function ( string $import_id, array $shards, ?int $workers, array $bounds ) use ( &$clock, $page_count, &$worker_calls, &$unstarted ) {
+				$worker_calls[] = array_merge( ...$shards );
+				$stalled        = array();
+				foreach ( $shards as $index => $ids ) {
+					if ( 20 === $page_count && 3 === count( $worker_calls ) && count( $shards ) - 2 === $index ) {
+						$clock = $bounds['deadline'];
+					}
+					if ( $clock >= $bounds['deadline'] && ! in_array( $bounds['entry_id'], $ids, true ) ) {
+						$stalled[] = array( 'page_ids' => $ids, 'not_started' => true );
+						$unstarted = array_merge( $unstarted, $ids );
+						continue;
+					}
+					$result = Static_Site_Importer_Direct_Artifact_Import::compile_worker( $import_id, $ids );
+					if ( is_wp_error( $result ) ) {
+						return $result;
+					}
+					$clock += 200 === $page_count ? ( 1 === count( $worker_calls ) ? 20.0 : 0.7 ) : 0.5;
+				}
+				return array( 'stalled_workers' => $stalled );
+			};
+			return $policy;
+		},
+	);
+	$result = $drive_apply( $request );
+	$pages  = array_column( $result['plan']['pages'] ?? array(), 'source_path' );
+	$assert( ! empty( $result['success'] ) && array( 'website/index.html' ) === $worker_calls[0] && in_array( 'website/index.html', $pages, true ), 'deadline fanout: entrypoint is built first on its own' );
+	if ( 200 === $page_count ) {
+		$assert( 4 === count( $worker_calls[1] ?? array() ), 'deadline fanout: sample two waves before sizing the full queue' );
+		$assert( 200 === count( $pages ) && $clock + 12 + 0.5 * count( $pages ) < $budget, 'deadline fanout: a slow entrypoint does not prevent all 200 light pages from fitting' );
+	} else {
+		$assert( 2 === count( $unstarted ) && array( $unstarted[0] ) === ( $worker_calls[3] ?? array() ) && 19 === count( $pages ) && in_array( $unstarted[0], $pages, true ), 'deadline fanout: an unstarted page is retried when the refreshed plan fits it' );
+		$omitted = Static_Site_Importer_Diagnostic_Loss_Classes::omitted_pages( $result['plan']['diagnostics'] ?? array() );
+		$assert( array( $unstarted[1] ) === array_column( $omitted, 'source_path' ) && array( 'deadline' ) === array_column( $omitted, 'reason_code' ), 'deadline fanout: only the page that no longer fits is omitted' );
+	}
+}
 
 $successful_fanout_shards = array();
 $GLOBALS['ssi_direct_filters']['static_site_importer_direct_artifact_run_policy'] = array(
@@ -1492,8 +1550,9 @@ $worker_source = '#!' . PHP_BINARY . "\n<?php\n"
 	. '$pages = array_values(array_filter($argv, static fn($arg) => str_starts_with($arg, "--pages=")));' . "\n"
 	. '$decoded = json_decode(rawurldecode(substr($pages[0] ?? "", 8)), true);' . "\n"
 	. '$events = $decoded[0] ?? ""; $marker = $decoded[1] ?? "missing";' . "\n"
+	. '$retry = in_array("start:" . $marker, file_exists($events) ? file($events, FILE_IGNORE_NEW_LINES) : [], true);' . "\n"
 	. 'file_put_contents($events, "start:" . $marker . "\\n", FILE_APPEND | LOCK_EX);' . "\n"
-	. 'usleep(500000);' . "\n"
+	. 'usleep($retry ? 100000 : (int) ($decoded[2] ?? 500000));' . "\n"
 	. 'file_put_contents($events, "end:" . $marker . "\\n", FILE_APPEND | LOCK_EX);' . "\n"
 	. 'if ("fail" === $marker) { fwrite(STDERR, "worker failure\\n" . str_repeat("x", 15000) . "\\nPHP Fatal error:  Allowed memory size of 402653184 bytes exhausted in /srv/wp/blocks.php on line 12\\n"); fwrite(STDOUT, "worker output\\n" . str_repeat("y", 15000)); exit(2); }' . "\n"
 	. 'if ("kill" === $marker) { fwrite(STDERR, "Deprecated: Case statements followed by a semicolon (;) are deprecated, use a colon (:) instead in /srv/wp/promise.php on line 369\n"); exec("kill -9 " . getmypid()); sleep(5); exit(0); }' . "\n"
@@ -1549,6 +1608,47 @@ $assert( true === $oom_recovered && 1 === count( WP_CLI::$warnings ) && str_cont
 $assert( 'Fatal error: boom' === Static_Site_Importer_Compile_Workers::failure_cause( "Fatal error: boom\nDeprecated: noise on line 369\nPHP Notice:  more noise", '' ), 'deprecation and notice lines never win as the failure cause' );
 $assert( 'last words' === Static_Site_Importer_Compile_Workers::failure_cause( "Deprecated: noise", "last words" ), 'a stream holding only deprecations falls through to the next stream' );
 $assert( str_contains( static_site_importer_cli_invalid_step_message( (object) array( 'return_code' => 137, 'stderr' => "Deprecated: noise\nKilled" ) ), 'code 137 (killed by signal 9, likely out of memory) without a JSON response. Killed' ), 'a 137 fresh runtime must name the likely out-of-memory kill and drop deprecation noise' );
+// Synthetic free-memory readings exercise admission and the guard with real subprocesses.
+$mib = 1024 * 1024;
+foreach ( array(
+	'plenty of memory'  => array( 4096 * $mib, 3, 3, array() ),
+	'exactly for two'   => array( ( 2 * ( 384 + 32 ) + 256 ) * $mib, 2, 2, array() ), // Two worker budgets plus the system margin, with no extra RSS charge.
+	'memory for one'    => array( 512 * $mib, 3, 1, array() ),
+	'falling memory'    => array( 4096 * $mib, 3, 3, array( 'gamma', 'beta' ) ),
+	'last worker'      => array( 0, 1, 1, array() ),
+	'unreadable memory' => array( null, 3, 3, array() ),
+) as $scenario => list( $available, $workers, $overlap, $killed ) ) {
+	$memory_events = $test_root . '/worker-memory-' . str_replace( ' ', '-', $scenario ) . '.log';
+	$markers       = array_slice( array( 'alpha', 'beta', 'gamma' ), 0, $workers );
+	$shards        = array_map( static fn ( string $marker ): array => array( $memory_events, $marker, empty( $killed ) ? '200000' : '1800000' ), $markers );
+	$memory_probe  = static function () use ( $available, $killed, $memory_events, $mib ): ?int {
+		$events = file_exists( $memory_events ) ? file( $memory_events, FILE_IGNORE_NEW_LINES ) : array();
+		// Stay just below the system margin, well above the old guard floor.
+		return ! empty( $killed ) && in_array( 'start:gamma', $events, true ) ? 255 * $mib : $available;
+	};
+	WP_CLI::$warnings = array();
+	$bounds           = array( 'memory_probe' => $memory_probe );
+	if ( ! empty( $killed ) ) {
+		// Both guarded shards must reach serial retry even after the invocation's yield time.
+		$bounds['yield_at'] = microtime( true ) + 1.4;
+	}
+	$memory_result = Static_Site_Importer_Compile_Workers::fanout( str_repeat( 'f', 64 ), $shards, $workers, $bounds );
+	$memory_log    = file( $memory_events, FILE_IGNORE_NEW_LINES );
+	$first_end     = min( array_keys( array_filter( $memory_log, static fn ( string $event ): bool => str_starts_with( $event, 'end:' ) ) ) );
+	$assert( true === $memory_result && $overlap === $first_end, $scenario . ': expected all pages to finish with the specified overlap: ' . implode( ' ', $memory_log ) );
+	if ( 1 === $overlap && 1 < $workers ) {
+		$assert( array( 'start:alpha', 'end:alpha', 'start:beta', 'end:beta', 'start:gamma', 'end:gamma' ) === $memory_log, $scenario . ': waiting workers start in order, each after the previous one finishes' );
+	}
+	foreach ( $markers as $marker ) {
+		$attempts = array_keys( $memory_log, 'start:' . $marker, true );
+		$ends     = array_keys( $memory_log, 'end:' . $marker, true );
+		$retried  = in_array( $marker, $killed, true );
+		$assert( ( $retried ? 2 : 1 ) === count( $attempts ) && 1 === count( $ends ), $scenario . ': ' . $marker . ' compiles exactly once, with a retry only if killed' );
+		if ( $retried ) {
+			$assert( $attempts[1] > $first_end && $ends[0] > $attempts[1], $scenario . ': the killed worker compiles its page after its siblings exit' );
+		}
+	}
+}
 ini_set( 'memory_limit', $original_memory_limit );
 if ( null === $original_argv_zero ) {
 	unset( $_SERVER['argv'][0] );

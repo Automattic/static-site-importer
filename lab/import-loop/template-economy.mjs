@@ -33,21 +33,29 @@ function describe(block) {
   const shareable = name && !references.has(name) && (settings || children.length || block.innerHTML.trim())
     && (isRendered || showsHtml(html))
     && !(containers.has(name) && hasContent);
-  return { name, markup, html, children, isRendered, hasContent, shareable, shape: [name, attrs.layout?.type ?? '', attrs.tagName ?? '', children.filter((b) => b.name).map((b) => b.shape)] };
+  const hasInheritedQuery = (name === 'core/query' && attrs.query?.inherit === true)
+    || children.some((child) => child.hasInheritedQuery);
+  return { name, markup, html, children, isRendered, hasContent, shareable, hasInheritedQuery, shape: [name, attrs.layout?.type ?? '', attrs.tagName ?? '', children.filter((b) => b.name).map((b) => b.shape)] };
 }
 
-function collect(block, slug, chunks, queryIsUnit) {
+function collect(block, slug, chunks, respectQueryContext) {
   if (!block.name) return;
-  if (block.shareable) {
+  // An inherited Query Loop is part of the archive's listing, not standalone
+  // chrome. Keep it and its enclosing layout in the template, still visiting
+  // siblings to find markup that can be shared independently.
+  if (block.shareable && !(respectQueryContext && block.hasInheritedQuery)) {
     if (!chunks.has(block.markup)) chunks.set(block.markup, { block, owners: new Set(), bytes: Buffer.byteLength(block.markup) });
     chunks.get(block.markup).owners.add(slug);
   }
-  // The Query Loop can be shared as a unit. Its post template, pagination,
-  // empty state and their children need the surrounding query context.
-  if (!queryIsUnit || block.name !== 'core/query') for (const child of block.children) collect(child, slug, chunks, queryIsUnit);
+  // A self-contained Query Loop can be shared as a unit. Its post template,
+  // pagination, empty state and their children need the surrounding query.
+  if (!respectQueryContext || block.name !== 'core/query') for (const child of block.children) collect(child, slug, chunks, respectQueryContext);
 }
 
-function repeatedBytes(chunks) {
+// Model an unwrapped shared frame part using the engine's reference format.
+const referenceBytes = Buffer.byteLength('<!-- wp:template-part {"slug":"frame-chrome-2","tagName":"div","className":"blocks-engine-shell-transport"} /-->');
+
+function repeatedBytes(chunks, referenceCost = 0) {
   let bytes = 0;
   const covered = new Map();
   const cover = (block, owners) => {
@@ -60,7 +68,11 @@ function repeatedBytes(chunks) {
     .sort((a, b) => b.bytes - a.bytes || Buffer.compare(Buffer.from(a.block.markup), Buffer.from(b.block.markup)))) {
     const remaining = [...chunk.owners].filter((owner) => !covered.get(chunk.block.markup)?.has(owner));
     if (remaining.length < 2) continue;
-    bytes += chunk.bytes * (remaining.length - 1);
+    const repeated = chunk.bytes * (remaining.length - 1);
+    // Extraction stores one copy and adds one reference per owner. Require
+    // another reference's worth of savings to allow for final class renaming.
+    if (repeated <= (remaining.length + 1) * referenceCost) continue;
+    bytes += repeated;
     cover(chunk.block, remaining);
   }
   return bytes;
@@ -107,7 +119,7 @@ export function remeasureTemplateEconomy(site, slug, measured, threshold) {
       || customShapes.size !== measured?.distinct_custom_template_structures || customShapes.size !== threshold?.custom_templates_max
       || repeatedBytes(oldChunks) !== measured?.repeated_block_markup_bytes || threshold?.repeated_block_markup_bytes_max !== 0) return null;
     return {
-      measured: { ...measured, repeated_block_markup_bytes: repeatedBytes(shareableChunks) },
+      measured: { ...measured, repeated_block_markup_bytes: repeatedBytes(shareableChunks, referenceBytes) },
       pass_threshold: { ...threshold, custom_templates_max: variants.size },
     };
   } catch (error) {

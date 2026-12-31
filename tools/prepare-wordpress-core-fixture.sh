@@ -21,12 +21,45 @@ test ! -e "$destination" || { printf 'Existing fixture directory is incomplete: 
 test -d "$root/vendor" || { printf 'Run composer install first.\n' >&2; exit 2; }
 work="$(mktemp -d "$root/vendor/.wordpress-core-fixture.XXXXXX")"
 trap 'rm -rf "$work"' EXIT
-# The pinned source archive is over 60 MiB; a healthy download on a slow CI
-# connection can exceed three minutes. Bound stalls separately from total time
-# and suppress the progress meter so failures stay visible in gate logs.
-curl --fail --silent --show-error --location --retry 3 --connect-timeout 15 --speed-limit 1024 --speed-time 60 --max-time 900 "https://codeload.github.com/WordPress/WordPress/tar.gz/$revision" --output "$work/core.tar.gz"
-mkdir "$work/core"
-tar --extract --gzip --file "$work/core.tar.gz" --directory "$work/core" --strip-components=1
+(
+  # Ignore inherited Git configuration and repository state, including config
+  # injected through the environment. Only this temporary repo's config applies.
+  for variable in "${!GIT_@}"; do unset "$variable"; done
+  export GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null GIT_ATTR_NOSYSTEM=1
+  export GIT_TERMINAL_PROMPT=0
+  export GIT_HTTP_LOW_SPEED_LIMIT=1024 GIT_HTTP_LOW_SPEED_TIME=30
+
+  # Checkout lazily fetches the selected blobs. Cap both steps when timeout
+  # is available; otherwise Git's low-speed check still bounds stalled transfers.
+  # Do not retry: the next invocation starts fresh if provisioning fails.
+  bounded_git() {
+    local step="$1" status
+    local -a runner=(git)
+    shift
+    if command -v timeout >/dev/null 2>&1; then
+      runner=(timeout --kill-after=5s 120s git)
+    fi
+    "${runner[@]}" "$@" || {
+      status=$?
+      if [[ "${runner[0]}" == timeout && ( "$status" == 124 || "$status" == 137 ) ]]; then
+        printf 'WordPress fixture %s timed out after 120 seconds; check network access to GitHub and try again.\n' "$step" >&2
+      else
+        printf 'WordPress fixture %s failed (exit %s); check the Git error above.\n' "$step" "$status" >&2
+      fi
+      exit "$status"
+    }
+  }
+
+  mkdir "$work/core"
+  cd "$work/core"
+  git init --quiet --template=
+  git remote add origin https://github.com/WordPress/WordPress.git
+  # Fetch the commit and trees first; sparse checkout then asks only for PHP blobs.
+  bounded_git fetch fetch --quiet --depth=1 --filter=blob:none --no-tags origin "$revision"
+  git sparse-checkout set --no-cone '/wp-includes/**/*.php' '/wp-admin/includes/**/*.php'
+  bounded_git checkout -c core.attributesFile=/dev/null checkout --quiet --detach "$revision"
+)
+rm -rf "$work/core/.git"
 test -r "$work/core/wp-includes/html-api/class-wp-html-tag-processor.php"
 printf 'WordPress/WordPress %s %s\n' "$version" "$revision" > "$work/core/ssi-fixture-source.txt"
 mv "$work/core" "$destination"

@@ -59,12 +59,12 @@ test('template economy counts shareable markup and interchangeable custom templa
   const dir = path.join(site, 'wp-content/themes/orchard/templates');
   fs.mkdirSync(dir, { recursive: true });
   const paging = '<!-- wp:query-pagination --><!-- wp:query-pagination-next {"label":"More recipes"} /--><!-- /wp:query-pagination -->';
-  const empty = '<!-- wp:query-no-results --><!-- wp:paragraph --><p>No recipes yet.</p><!-- /wp:paragraph --><!-- /wp:query-no-results -->';
+  const empty = '<!-- wp:query-no-results --><!-- wp:paragraph --><p>No recipes yet. Check back after the next harvest for new ideas from the farm kitchen.</p><!-- /wp:paragraph --><!-- /wp:query-no-results -->';
   const template = (frame, postType) => `<!-- wp:template-part {"slug":"${frame}"} /-->
 <!-- wp:query {"query":{"postType":"${postType}"}} -->${paging}${empty}<!-- /wp:query -->`;
   const original = template('morning', 'breakfast');
   const alternate = template('evening', 'supper');
-  const shared = '<!-- wp:paragraph --><p>Ask about seasonal specials.</p><!-- /wp:paragraph -->';
+  const shared = `<!-- wp:paragraph --><p>${'Ask about seasonal specials at the farm stand. '.repeat(8)}</p><!-- /wp:paragraph -->`;
   const file = (name, markup) => fs.writeFileSync(path.join(dir, `${name}.html`), markup);
   const before = (bytes) => ({
     source_of_truth: { generated_theme: { slug: 'orchard' } },
@@ -105,6 +105,71 @@ test('template economy counts shareable markup and interchangeable custom templa
   assert.equal(identical.evidence.measured.repeated_block_markup_bytes, wholeQueryBytes);
   assert.equal(identical.evidence.pass_threshold.custom_templates_max, 1);
   assert.deepEqual(identical.evidence.measure, { value: wholeQueryBytes + 1, limit: 0 });
+});
+
+test('template economy keeps inherited Query Loops and their enclosing layout in the template', (t) => {
+  const site = fs.mkdtempSync(path.join(os.tmpdir(), 'template-economy-'));
+  t.after(() => fs.rmSync(site, { recursive: true, force: true }));
+  const dir = path.join(site, 'wp-content/themes/orchard/templates');
+  fs.mkdirSync(dir, { recursive: true });
+  const paragraph = (text) => `<!-- wp:paragraph --><p>${text}</p><!-- /wp:paragraph -->`;
+  const group = (inner) => `<!-- wp:group --><div class="wp-block-group">${inner}</div><!-- /wp:group -->`;
+  const shared = paragraph('Visit the farm stand on weekends. '.repeat(10));
+  for (const inherit of [true, false]) {
+    const query = `<!-- wp:query {"query":{"inherit":${inherit},"postType":"post"}} -->`
+      + '<!-- wp:post-template --><!-- wp:post-title /--><!-- /wp:post-template -->'
+      + '<!-- wp:query-pagination --><!-- wp:query-pagination-next /--><!-- /wp:query-pagination -->'
+      + '<!-- /wp:query -->';
+    const listing = group(group(query) + shared);
+    for (const season of ['spring', 'autumn']) {
+      fs.writeFileSync(path.join(dir, `category-${season}.html`), paragraph(`What's growing this ${season}`) + listing);
+    }
+    const [finding] = scorecardFindings({
+      source_of_truth: { generated_theme: { slug: 'orchard' } },
+      finding_packets: { packets: [{
+        type: 'block_theme_scorecard_check', owner: 'blocks-engine/php-transformer',
+        observed: { reason_code: 'block_theme_scorecard_template_economy', measured: {
+          custom_template_count: 2, distinct_template_structures: 1,
+          distinct_custom_template_structures: 1, repeated_block_markup_bytes: Buffer.byteLength(listing),
+        } },
+        expected: { pass_threshold: { custom_templates_max: 1, repeated_block_markup_bytes_max: 0 } },
+      }] },
+    }, site);
+    const expected = Buffer.byteLength(inherit ? shared : listing);
+    assert.equal(finding.evidence.measured.repeated_block_markup_bytes, expected);
+    assert.deepEqual(finding.evidence.measure, { value: expected, limit: 0 });
+  }
+});
+
+test('template economy ignores repeats that cannot pay for extraction, but still reports substantial repeats', (t) => {
+  const site = fs.mkdtempSync(path.join(os.tmpdir(), 'template-economy-'));
+  t.after(() => fs.rmSync(site, { recursive: true, force: true }));
+  const dir = path.join(site, 'wp-content/themes/orchard/templates');
+  fs.mkdirSync(dir, { recursive: true });
+  const queryTitle = '<!-- wp:query-title {"type":"archive"} /-->';
+  const paragraph = (text) => `<!-- wp:paragraph --><p>${text}</p><!-- /wp:paragraph -->`;
+  // Two references plus the one-reference margin: a tie is not a saving.
+  const marginal = paragraph('Weekly schedule: '.repeat(20).slice(0, 336 - Buffer.byteLength(paragraph(''))));
+  const notice = paragraph('Bring a basket to the harvest festival. '.repeat(10));
+  const markup = queryTitle + marginal + notice;
+  const bytes = Buffer.byteLength(markup);
+  const report = {
+    source_of_truth: { generated_theme: { slug: 'orchard' } },
+    finding_packets: { packets: [{
+      type: 'block_theme_scorecard_check', owner: 'blocks-engine/php-transformer',
+      observed: { reason_code: 'block_theme_scorecard_template_economy', measured: {
+        custom_template_count: 0, distinct_template_structures: 1,
+        distinct_custom_template_structures: 0, repeated_block_markup_bytes: bytes,
+      } },
+      expected: { pass_threshold: { custom_templates_max: 0, repeated_block_markup_bytes_max: 0 } },
+    }] },
+  };
+  for (const template of ['author', 'index']) {
+    fs.writeFileSync(path.join(dir, `${template}.html`), markup);
+  }
+  const [finding] = scorecardFindings(report, site);
+  assert.equal(finding.evidence.measured.repeated_block_markup_bytes, Buffer.byteLength(notice));
+  assert.deepEqual(finding.evidence.measure, { value: Buffer.byteLength(notice), limit: 0 });
 });
 
 test('a report without scorecard findings reports none', () => {

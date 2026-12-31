@@ -4,6 +4,7 @@ How the [import loop](import-loop.md) measures, decides and runs unattended. To 
 
 - [Acceptance policy](#acceptance-policy): what counts as a source limit or an advisory.
 - [What evaluation measures](#what-evaluation-measures): theme, store, post listings and performance.
+- [What `solved` measures](#what-solved-measures): the checks beyond acceptance, and [exact match](#exact-match-exact-matchmjs).
 - [Repository checks](#repository-checks) and [reduction concurrency](#reduction-concurrency): settings the automated loop uses.
 - [The acceptance gate](#the-acceptance-gate): `gates/accept.mjs`, performance replays and compiling a finding's routes.
 - [URL loop intake](#url-loop-intake): one URL through the fixture matrix.
@@ -17,7 +18,11 @@ Derived, budget-omitted or template-sampling-omitted (`route_omitted_by_template
 
 ### Generated blocks with no core equivalent
 
-`non_core_block` blocks acceptance, with these exceptions: a Blocks Engine `authored-input` for a control no core block holds, a checkbox, radio, date, time, datetime-local, month, week, color, range or file input, is kept by the engine's policy (blocks-engine#6168) and reported as the advisory `non_core_block_no_core_equivalent` with its type counts, while a text-like field (text, email, search, tel, url, number, password or no type) left as `authored-input` still blocks; an in-page `collection-filter` and the parts inside it are the same advisory, because core has no block that filters items already on the page; an `authored-carousel` with more slides than it shows and a way to page them is the same advisory, while one that shows every slide or that nothing moves still blocks; an `authored-select` the importer wired to a product listing's sort or filter parameter is the same advisory, because WooCommerce unregisters its catalog sorting block in the page editor, while a select wired to nothing still blocks; a generated `description-list` is the same advisory until a WordPress release ships the core block, which is still experimental (blocks-engine#8432).
+`non_core_block` blocks acceptance, with these exceptions: a Blocks Engine `authored-input` for a control no core block holds, a checkbox, radio, date, time, datetime-local, month, week, color, range or file input, is kept by the engine's policy (blocks-engine#6168) and reported as the advisory `non_core_block_no_core_equivalent` with its type counts, while a text-like field (text, email, search, tel, url, number, password or no type) left as `authored-input` still blocks; an in-page `collection-filter` and the parts inside it are the same advisory, because core has no block that filters items already on the page; an `authored-carousel` with more slides than it shows and a way to page them is the same advisory, while one that shows every slide or that nothing moves still blocks; an `authored-select` the importer wired to a product listing's sort or filter parameter is the same advisory, because WooCommerce unregisters its catalog sorting block in the page editor, while a select wired to nothing still blocks; a valid icon-only `copy-to-clipboard` button that copies the page address, prints or plays media is the same advisory, because `core/button` holds only text, while a labelled one still blocks; a generated `description-list` is the same advisory until a WordPress release ships the core block, which is still experimental (blocks-engine#8432).
+
+### WordPress's own login form
+
+`wordpress_login_forms` is an intended difference, not a finding. A captured login form (one visible form with a name or email field, a password field and a submit) imports as WordPress's own form, whose wording, "Remember Me", missing log in/sign up tabs and registration link position no conversion can change. When the import renders that form (a `form` posting to `wp-login.php` in a login/out block, in a group of its own) and it has the source's look, `visual_parity` measures the page with the source form's content put back in the group (`lab/import-loop/login-form.mjs`). The browser lays the page out again, so everything outside the form is compared as strictly as on any page. `liberated.png` then shows the source's form too. The look is the card's width, padding, background, border, radius and shadow; the fields' and submit's place in the card, size, colours, border, radius and font; and the labels' and registration link's text style. Each entry has the `route`, `width`, `profile`, `accepted`, `reason` and both form heights; space added between the parts of WordPress's form shows only in those heights. An entry with `accepted: false` lists the `differences`, and its page is compared as served, so an unstyled form still blocks. A source form with other content, such as a heading, an image or another button, is not accepted.
 
 ## What evaluation measures
 
@@ -28,6 +33,18 @@ Store quality follows the same pattern. On a commerce import, the commerce score
 The post-listing check reuses the authoring probe and always removes it after the check. It checks captured pages that link to at least two distinct imported posts, plus one captured archive per available category, tag and author kind, giving the probe those memberships. It skips later pages, archives of past dates, related posts on individual posts and unpaginated homepage teasers that link to fewer posts than the import holds. A missing title, or one with another post's text drawn over it, is one Blocks Engine blocker per route, with the failed widths and the listing-query decline reason when the import report records one for that source path. An unreachable frontend or failed publish is unmeasured, not a product defect. Its `coverage` entry counts the `listings` it probed; a capture without one is measured with 0.
 
 Performance is measured the same way, by `lab/import-loop/performance.mjs`, with stage `performance`. `page_weight` (per route) reads each served imported page and the captured source page with one static reader: the document, linked stylesheets, executable scripts, image sources, fonts (preloaded or declared by `@font-face`) and the images stylesheets and `style` attributes name outside `@font-face` and `@import` (a source's CSS background often becomes an imported `<img>`, such as a cover block's, so each side counts it once as an image), in bytes and requests by type. A served page the server drops (a failed connection or a 5xx) is fetched once more before it counts as not served. It fires when the imported page, excluding resources under `/wp-content/plugins/<slug>/`, weighs more than `QUALITY.page_weight_ratio` times the full source page. Plugin resources are attributed to `plugin:<slug>` in `by_producer` and summed in `plugin_runtime_bytes`; the reported totals and largest resources still include them. Core and theme bytes still count toward the budget. Evidence is `{ imported, source, largest, by_producer, plugin_runtime_bytes, measured_owner, measure: { value, limit } }`, and the owner is measured as `theme_css_weight`'s is (theme files by the theme manifest's producer, Media Library uploads by the importer). A route either side cannot serve is `measured: false`, with the imported page's HTTP status or connection error as `imported_error`. The import itself is budgeted the way the hosted importer limits it, per site, from the import's receipt (`<site>/.studio-import/receipt.log`, the `import-cli-receipt/v1` line) or, for an import that wrote none such as a by-hand `studio site create --from`, the final response the import keeps in the site (`<site>/wp-content/static-site-importer/direct-artifact-imports/.ssi-artifact-run-direct-*/final-response.json`, the newest completed run). The sibling `run.json` of that run holds the [run telemetry](../guides/cli.md#continuation-and-receipts) the receipt does not: the compiler's wall-only `step_timings.compose` and `step_timings.compile`, the importer's `step_timings.materialize` (and per-page timings and peak memory when the receipt lacks them). CPU and wall timings for compose progress stages are reported separately under `step_timings.compose_progress`. Each budget is its own finding with its own subject: `import_wall` fires when the phase wall times sum past `QUALITY.import_wall_ms` (50 minutes; the hosted deadline is one hour), with the phase ms and the five slowest compose, compile and materialize steps as evidence, owned by the layer whose phases took most of the time (Blocks Engine for `compile_pages` and `compose`, the importer for the rest). `page_compile` fires when at least one page compiles past `QUALITY.page_compile_ms` (10 s, the product target; the hosted per-request budget is 60 s) and is not cleared by re-timing, with the reported page's route as the occurrence, owned by Blocks Engine. It compares the page's CPU time (`page_compile_cpu_ms`) when the run recorded it for every page, else its wall time: one page compiles in single-threaded PHP, and on a loaded host its wall time mostly measures the other processes. Load stretches CPU time too, so a page that re-timing finds over the limit on a busy host (a one-minute load above half its CPUs) is timed again once the host is quiet, and the lower time counts. All pages share a wait of at most 10 minutes (`IMPORT_LOOP_QUIET_WAIT_MS`); after that the time already measured stands. An import compiles a page on every CPU at once, which costs each page more CPU time for the same work. So `reimport.sh` re-times pages over the limit by CPU time on their own, heaviest first by import CPU time, with the site's importer and PHP. It records the times in `<site>/.studio-import/page-compile-alone.json` and stops once a page is still over, or after clearing every candidate. The finding prefers the slowest page proven over the limit on its own (`alone_cpu_ms` in the evidence, #4468); if none is proven over, it uses the heaviest remaining page by its recorded import time. `pages_over` counts all pages over the limit that were not cleared, including those not re-timed. `clock` in the evidence names which one `measure` holds, `ms` stays the wall time, and time spent waiting still counts toward `import_wall`. `peak_memory` fires when `peak_memory_bytes.max` passes `QUALITY.peak_memory_bytes` (1 GiB), with the phase that peaked in the evidence and owned by that phase's layer. `compose_step` fires once per step in `step_timings.compose` past `QUALITY.compose_step_ms` (300 s), subject `compose_step:<step>`, owned by Blocks Engine, with the step's ms and calls; steps nest by name (`compose.site_plan` holds `compose.site_plan.pages`), so a step whose time is mostly in over-budget nested steps is reported through them. `materialize_step` does the same for `step_timings.materialize`, with the same limit, subject `materialize_step:<step>` and the importer as owner; a run that recorded no materialize steps leaves it unmeasured. A run from an importer before #3824 records no `page_compile_ms` or `peak_memory_bytes`: those two budgets are skipped and listed in `performance.import.skipped`, never reported as `measured: false`. A site with no import record at all is an unmeasured `import_wall`. `page_weight_ratio` is calibrated on the corpus with `node lab/import-loop/calibrate.mjs --corpus <capture> <imported site> <served URL>`, never per site, which also prints the corpus's import wall times, heaviest page compiles and peaks. `findings.json` carries the measures in `performance` (`routes`, `import`).
+
+## What `solved` measures
+
+[Accepted and solved](import-loop.md#accepted-and-solved) defines the result. This is how its extra measurements work.
+
+The live source is asked only about what differs from the capture, one page at a time (`lab/import-loop/live-source.mjs`). After a 429 from any host, or a 503 from the source itself, it is left alone for the rest of the evaluation, and what it could not settle is unmeasured (`live_source_refused`). What the capture and the import both lost is therefore not found.
+
+Some measurements count for `solved` only. They never appear in `findings`, so they change neither the verdict nor a comparison between imports. `SOLVED_CHECKS` in `lab/import-loop/solved.mjs` names them. `exact_visual`, `open_state_visual` and `editor_visual` come from [`exact-match.mjs`](#exact-match-exact-matchmjs).
+
+`content_stored_per_device` (`lab/import-loop/per-device-content.mjs`) finds text and images a page stores more than once where each device shows only one of the copies. Someone who edits the copy they see leaves the others as they were. It reads the post, its template and the template's parts, and opens the page as a phone (390 px), a tablet (768 px) and a desktop (1440 px). Each duplicated region is one entry, with every copy's block path, the widths that show it and a sample of its text. Repetition shown together at one width is not reported. A copy that shows at no width, such as one in a closed menu, is not reported either.
+
+When only changed routes are evaluated, the other routes keep their `solved` entries from the earlier evaluation. A check of the whole site that was not run again is listed as unmeasured.
 
 ## Repository checks
 
@@ -440,6 +457,13 @@ merge commit against that base (`containsCommit` and `unreleasedFix` in
 `lib.mjs`). When a later pass measures a base that contains the merge, the
 finding takes the `reopen` path, or `file` when the closed issue is
 hand-written.
+
+Triage reads each measured PR's state after preparing its head and about once
+per minute during the check, stopping the check and its sites without a verdict
+when the PR merges or closes and continuing when the read fails. A merge absent
+from the measured base uses `awaiting_release` even if the issue still reads as
+open; a PR closed without merging is dropped and triage plans from the remaining
+linked PRs.
 
 | First applicable condition | Action |
 | --- | --- |
@@ -976,17 +1000,18 @@ requests to the original Cook for conflicts or non-flaky failures. It merges
 only the exact head whose GitHub status rollup is green, including the
 required `import-loop/corpus` status. After a base update or Cook repair,
 landing requires green CI on the new SHA (including the full import-loop
-suite in CI for loop changes) and that SHA's own corpus status. Confirm
-posts the corpus verdict it just replayed as each head's `import-loop/corpus`
-status, so a confirmed head reaches landing with its status already set; the
-`corpus-pr` cadence covers new SHAs after a base update or repair. While
-`homeboy agent-task ship` runs, confirm records each landing it waits on
+suite in CI for loop changes) and that SHA's own corpus status. Confirm posts
+its frozen replay verdict as `import-loop/corpus` for transformer and importer
+heads. It leaves capture-client statuses to the `corpus-pr` cadence, which
+also covers new SHAs after a base update or repair. Ship waits if the required
+status is missing. Its wait is bounded at 50 minutes, or 105 minutes for a batch
+with a capture-client head to allow for the cadence and queued measurements.
+While `homeboy agent-task ship` runs, confirm records each landing it waits on
 (repository, PR URL, head SHA) as a file under `<runs>/landings/` and removes
-it when ship returns; `corpus-pr.mjs` replays those heads before any other
-(`orderPending`). A record whose confirm has exited, or older than two hours,
-is ignored. No human
-approval is part of the contract: the loop runs unsupervised.
-The next pass re-measures the finding as usual.
+it when ship returns; `corpus-pr.mjs` gives those heads priority over other
+pull requests. A record whose confirm has exited, or older than two hours,
+is ignored. No human approval is part of the contract: the loop runs
+unsupervised. The next pass re-measures the finding as usual.
 
 `confirm.json` records `landing` outcomes for confirmed PRs when landing is
 enabled: `merged`, `waiting` (with a reason), `repair_requested`, or `blocked`.
@@ -1300,9 +1325,14 @@ and the routes to compare. Keep this directory outside the repository, on the
 corpus machine. Use a pass in the runs directory that holds the `site-id-secret`.
 
 Visual comparison, page weight and route CSS use only the listed routes. The
-tools gate scopes its per-page checks to the same routes. The import still uses
-the whole capture. By default `add` selects at most six pages to keep pull
-request checks fast. It starts with the front page if measured, then picks one
+tools gate scopes its per-page checks to the same routes. When the selection
+includes the URL capture's entry page, replay imports only the compared pages,
+keeping the assets and shared parts. Links to omitted pages point back to their
+original URLs. Comparison still reads the full, unchanged frozen capture.
+A selection without the entry page still imports the full site so its routes do
+not move. Folder uploads still import the original upload snapshot. By default
+`add` selects at most six pages to keep pull request checks
+fast. It starts with the front page if measured, then picks one
 measured page per remaining layout from the capture's `template-groups.json`,
 largest layouts first and ties in the capture's order. Without layout
 information it picks just one measured page. A selected route must have been
@@ -1386,7 +1416,9 @@ entry without content has no content column, so a new entry is compared with the
 siblings that have one. When none does, the other landmarks are still compared,
 the row lists `not_measured`, and the check's coverage lists the cluster under
 `not_judged` with the reason. The new entry's own text is then judged alone: text
-that reaches both page edges is `textEdgeToEdge`. Content the source shows and
+that reaches both page edges is `textEdgeToEdge`. When every imported page has a
+text column of its own, no column is expected of a new page either; it only has
+to be [usable](../contracts/acceptance-handoff-v1.md#authoring-parity). Content the source shows and
 the import lost is `visual_parity`'s `text_content`. The editor's text
 probes (`editor_canvas_parity`, `editor_real_controls`, `editor_saved_text`)
 do not apply to a WooCommerce-assigned page with no paragraph or heading of its
@@ -1401,6 +1433,10 @@ page whose editor checks throw is one `measured: false` `editor` finding on its
 route; the other pages keep their measurements. A reason must be
 a non-empty object of booleans, finite numbers or strings; a string reason is
 never earned. An applicable check with no findings can record `status: "measured"`.
+
+A page that lists posts as static cards is measured without the text it quotes
+from the posts it links to, so a card's column is never expected of a new page.
+Text of its own that wraps still counts.
 
 A check that throws while measuring gets one isolated retry after the other checks finish.
 Only the final attempt determines the findings and coverage. Retried findings carry both
@@ -1584,9 +1620,10 @@ flaky (the same `splitFlaky` rule as the tools gate). Neither fails a head; the 
   the corpus too: a pass without `LOOP_CORPUS` queues no tools-lane
   Cook and records the item as uncooked (`tools lane needs LOOP_CORPUS`).
 - **Open same-repository pull requests from allowlisted authors** in Blocks
-  Engine and the importer get the commit status `import-loop/corpus` from
-  `corpus-pr.mjs`. Forks and other authors are not replayed or given a status. Run it on the corpus
-  machine on the `corpus-pr.json` cadence:
+  Engine, the importer and the capture client get the commit status
+  `import-loop/corpus` from `corpus-pr.mjs`. Forks and other authors are not
+  replayed or given a status. Run it on the corpus machine on the
+  `corpus-pr.json` cadence:
 
 ```sh
 IMPORT_LOOP_STUDIO= IMPORT_LOOP_STUDIO_HOME= homeboy workflow run lab/import-loop/corpus-pr.json \
@@ -1602,10 +1639,45 @@ updating the checkout. The cadence keeps the workflow definition it was
 registered with: re-register it after the definition itself changes.
 Homeboy refuses a declared environment name that is unset where the workflow
 is admitted; empty selects the default Studio CLI and home (`studio.sh`).
-Each head is measured once, up to `max` per run: heads a confirm is shipping
-first (`<runs>/landings/`), then the rest longest waiting first. A head waits from its
-commit date, or from its last unfinished attempt when that is later, so a head
-that cannot be measured goes behind the others.
+
+Capture-client heads run alone in that queue. They build the exact PR head
+and its merge base, capture the synthetic folders in `lab/import-loop/client-sites/`
+from loopback without resuming, and import both exports with the same released
+importer. They compare visual cells at 390, 768 and 1440 px and check that no
+page is lost. A new visual difference must repeat on the head; a difference
+already measured on the base is not a regression. Baseline captures and import
+results are shared across heads at the same base, importer release, WordPress
+version and fixture contents. The frozen corpus's `sites` selector does not
+apply to these local fixtures. Changes outside the client package pass without
+capturing.
+
+A Blocks Engine release can request a check by posting a `pending`
+`import-loop/corpus` status whose description starts with `release:`. The cadence
+checks the latest 50 commits reachable from Blocks Engine trunk and takes the
+newest open request, marking older ones `error` as superseded. It measures the
+requested commit alone before pull requests, against the newest ancestral
+`php-transformer-v*` tag, with the same importer release and WordPress version
+as the PR checks. A commit with no transformer changes since that tag passes
+without a replay. The request stays pending if interrupted or deferred for lack
+of time; `--dry-run` does not post statuses.
+
+By default the cadence measures both. To let releases run without waiting for a
+PR batch, register the workflow twice: once as it is with
+`--input measure=pull-requests`, and once from a copy of `corpus-pr.json` with
+its own `id` (for example `import-corpus-releases`) and `--input measure=releases`.
+The daemon keeps one registration per `id`. Each registration
+needs its own `IMPORT_LOOP_STUDIO_HOME` so its Studio registry is independent;
+both can use the same `runs_dir` and corpus and should use the same `wp_version`.
+A release-only poll with no request exits before preparing the importer or a
+baseline. For manual runs, use
+`corpus-pr.mjs --measure releases` or `--measure pull-requests` with the usual args.
+
+Each head is measured once, up to `max` per run. Heads a confirm is shipping
+(`<runs>/landings/`) go first, even if they are drafts, then ready pull requests,
+then drafts. Within each group, the longest-waiting head goes first. A head
+waits from its commit date, or from its last unfinished attempt when that is
+later. A draft marked ready moves into the ready group on the next run without
+resetting its waiting time. This order does not change the required corpus status.
 Transformer and importer heads replay `concurrency` at a time (default 2); each
 replays its own merged tree in a separate run directory under
 `<runs_dir>/corpus-pr/replay-*/`. Passed site directories are pruned. Look in
@@ -1651,6 +1723,10 @@ probe acts once, on the active item's copy: the others are inert previews. The
 replacement must then add copies of the picture on the front end, so a loop
 that ignores the saved template is reported even when another image already
 shows that picture.
+`editor_opens_unsaved` fails a page that has unsaved changes as soon as it opens,
+before any probe touches it. Its evidence counts the blocks that differ from the
+saved content, per `block.attribute`. When only provider blocks (`jetpack/*`,
+`woocommerce/*`) differ, the finding belongs to Static Site Importer.
 A List View failure reports the group count, total block count, max depth, and
 the deepest root-to-leaf chain with each level's className/anchor
 (`list-view.mjs`), so the finding names the DOM chain to inspect in the capture.
@@ -1712,15 +1788,23 @@ Developer block themes load 1.5-36 KB, and Extendable, the heaviest measured,
 85 KB; larger builder imports are held to no heavier than their source. A structure repeated three or more times on a page stays
 an advisory, because developer pages repeat cards from one pattern too.
 
-`block_duplicated_content` (`duplicated-content.mjs`, a blocker owned by
-`blocks-engine`) catches content a builder put in one document twice and hid
-per breakpoint with CSS. It collects text runs (12 or more characters) and
-images (by upload source) from each page's saved post content, renders the
-frontend at each evaluated width, and reports content saved more than once
-whose copies show at disjoint widths. Evidence lists each duplicate's text or
-src, occurrence count, and each copy's visible widths and block path. Copies
-visible at the same widths are repeated structure, not duplication. A route
-that also has a `source_device_documents` finding carries its signature.
+`block_duplicated_content` catches content saved twice and hidden by device
+or CSS breakpoint. It collects text runs (12 or more characters) and images
+(by upload source) from each page's saved post content. At each evaluated
+width it uses the comparison's frozen baseline browser identities, falling
+back to a phone, tablet, or desktop browser context when none is available.
+It reports a duplicate when two copies each show somewhere but never in the
+same device-and-width sample. Copies that always show together are repeated
+structure, not duplication.
+
+Evidence lists each duplicate's text or source, saved count, and each copy's
+block path, visible widths, and visible devices. A copy marked `device-only`
+by capture (including through an ancestor) routes its duplicate to
+`data-liberation-agent`; otherwise the owner is `blocks-engine`. A route with
+a `source_device_documents` finding carries its signature as a cross-reference.
+Keys whose saved and rendered counts disagree cannot be matched copy to copy.
+The check's coverage lists them as `not_judged`, with the counts for the
+affected widths and devices.
 
 `tabs_do_not_switch` (`captured-tabs.mjs`, a blocker) clicks the source's tabs
 on the imported page, because every other front-end comparison sees a page only
@@ -1763,7 +1847,10 @@ attributes in the captured HTML, so a popup the import lost is still expected.
 The captured page, rendered at the same width, decides which controls count.
 A popup opens when text (or, for a panel without text, media) its captured
 panel holds becomes visible; it is then closed with Escape, or the page is
-reloaded. A failure is retried once on a fresh page. The two subjects are
+reloaded. A button that submits a form, as a store's "Add to cart" does, is
+judged once the form's answer has loaded: a new visible message
+(`role="alert"` or `role="status"`) there counts as the popup, and an answer that
+says nothing is `popup_opens_nothing` with `submitted: true`. A failure is retried once on a fresh page. The two subjects are
 `popup_opens_nothing` and `popup_opens_invisibly` (a dialog opened, or the
 control says it is expanded, but none of the panel shows). Evidence lists each
 control's `label`, `block` and `reason`. A control repeated across pages, such
@@ -1803,7 +1890,10 @@ requests and answers methods other than `GET` and `HEAD` with no content. The
 attempt itself counts as an effect. The page is loaded afresh after a press that
 did something. Nothing happening counts when it repeats on a fresh page, also
 after a control beside it did its work, because "previous" does nothing on the
-first slide.
+first slide. A button in a small box with one number input is also pressed after
+the check has moved the value one step within `min` and `max`, because "fewer"
+does nothing at the minimum; without room to move, it is listed in `not_pressed`
+as `at_limit` and not reported.
 
 The subject is the control's selector: its nearest `wp-block-*`, tag, role and
 whether it has `aria-expanded`. Evidence lists each control's `label` (page text,
@@ -1819,8 +1909,9 @@ states in `interaction-states.json`, a link, or `<details>`).
 The two devices run concurrently, with separate page samples. A control repeated
 across pages is pressed on three pages per width, so the routes are a sample, and
 a page gets at most 20 presses per width. Coverage
-counts the `pages` and presses (`pressed`), and lists controls something covers
-(`not_pressed`) and those past the limit (`over_limit`), which are not findings.
+counts the `pages` and presses (`pressed`), and lists controls that could not be
+tried, such as those something covers (`not_pressed`), and those past the limit
+(`over_limit`), which are not findings.
 A page that is not served or a press that fails is `measured: false`. The time
 is `timings_ms.dead_controls`.
 
@@ -1946,14 +2037,65 @@ the previous pass (blockers removed, regressed, unchanged, newly measured), and 
 closed issue the loop filed whose finding still reproduces once the measured inputs contain
 its merged fix (until then it is `awaiting_release`).
 
+### Exact match: `exact-match.mjs`
+
+The checks above accept an import that a visitor can use. `exact-match.mjs`
+measures how far it still is from a 1:1 clone, for `solved`. It changes neither
+`findings` nor `accepted`. Each function returns `{ remaining, unmeasured }`, with entries
+`{ check, route, width, subject, evidence }` and a `reason` on the unmeasured:
+
+- `exactVisual({ wpUrl, captureRoot, routes, importedRoutes, widths, liveUrl })`
+  (`exact_visual`): the served capture against the import at 390, 768 and 1440.
+  With `liveUrl`, a difference is checked on the live page before it counts.
+- `openStateVisual({ …, routeForUrl, liveUrl })` (`open_state_visual`): each
+  recorded control pressed on both sides, and the opened looks compared. With
+  `liveUrl` the live page decides what differs from the capture. It never
+  presses a submit button, or a control not known to open something.
+  A look waits until the page stops fetching, since a popup can arrive in parts.
+  A native `<select>` stands for a sort menu, and a photo that can be pressed for
+  the magnifier on it. The browser and the shop software draw what those open,
+  so only the choices, or the photo shown, are compared, not the looks.
+- `editorVisual({ …, site, wpCli, width })` (`editor_visual`): the editor canvas
+  against the imported front end at one width. It saves no content, but sets the
+  first administrator's editor preferences.
+
+`exact-look.mjs` reads words, media, fields and painted boxes with position and
+style, and compares them. Pixels are the cross-check: a difference that paints
+the same is dropped, and pixels no entry accounts for are reported. A move is
+reported where it starts.
+
+The source is loaded twice, and so is every comparison that finds something.
+What does not repeat is unmeasured. Some differences of Chromium's own drawing
+are allowed: one pixel of position, one level of a color channel, an eighth of
+the local contrast (picture scaling), and a hundredth of the area of a picture
+with the same bytes, size and fit.
+
+A capture holds no state that a script gives the page: how far a row is scrolled,
+or a control that shows only while there is more to scroll. So `exactVisual`
+loads the live page wherever the import differs from the capture. A difference
+whose place paints the same on the import and the live page is the capture's loss.
+It is listed in `captureLosses` (`capture_losses` in `findings.json`), not in
+`remaining` or `unmeasured`. The difference stays when the live page does not
+load or when the import lacks something the capture shows: a page that is still
+loading looks like that too. For the same reason an empty place counts only when
+the words the capture has there stand elsewhere, at one place on both.
+
+Limits: Chromium only; animations are compared at rest; an icon or picture that
+is hidden behind something else in an open state is not compared; a large box of
+another color hides pixel differences on top of it, but not differences in text,
+media and position.
+
 ### Open limits
 
 - Canvas parity compares the text, color and font an editor sees with the
   front end, not a screenshot (editor chrome would dominate one). It samples
-  headings, paragraphs, labels and figure images, and treats a paragraph and a
-  label as the same element: Blocks Engine imports a `<label for>` as a
-  paragraph that the editor shows as `<p>` and the front end publishes as
-  `<label>`, with the same text the visitor reads. It skips form controls inside
+  headings, paragraphs, labels, legends and figure images, and treats a
+  paragraph, a label and a legend as the same element: Blocks Engine imports a
+  `<label for>` as a paragraph that the editor shows as `<p>` and the front end
+  publishes as `<label>`, and Jetpack shows a choice group's caption as a
+  `<label>` in the editor and a `<legend>` on the front end, with the same text
+  the visitor reads. An image's inherited font is not compared, because an
+  image never paints it. It skips form controls inside
   a WordPress `Placeholder`, the settings form a block without visible output
   (a Jetpack hidden field) draws in the canvas.
 - The editor smoke test covers each check once, on one known-good and one

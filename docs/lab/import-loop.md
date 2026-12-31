@@ -9,7 +9,7 @@ The loop measures; the importer never fails an import on these findings. Import 
 A source is accepted when the homepage and the captured routes that represent its templates, at 390, 768 and 1440 px and in the block editor, have:
 
 - **no fallback or raw-HTML blocks**: no `core/html` blocks (`core_html_block_count`) and no raw-HTML companion blocks (`raw_html_companion_block_count`) standing in for content;
-- **visual parity** with the capture at each width;
+- **visual parity** with the capture at each width, except for the fixed parts of [WordPress's own login form](import-loop-reference.md#wordpresss-own-login-form);
 - **live post listings**: a newly published probe appears on page one at 1440 px and on a 390 px touch-enabled iPhone profile (`listing_new_post`; a list that omits the newest posts is a selection and is not probed);
 - **native, editable blocks with no validation errors**: no block Gutenberg reports invalid (`editor_invalid_block`, in post content and in the template and template parts around each page), no unexpected generated block (`non_core_block`; generated blocks core has no equivalent for are the advisory `non_core_block_no_core_equivalent`, [listed here](import-loop-reference.md#generated-blocks-with-no-core-equivalent)), and selection, List View, saved text and Media Library image replacement work in the editor.
 
@@ -100,8 +100,30 @@ Finish the evaluation before fixing anything. Then look for blockers no code cha
 
 - `signature`: the first 12 hex characters of a SHA-1 over `[stage, check, owner_repo, subject]`. It is stable across passes, so a defect keeps its id and an issue carrying `Loop signature: \`<signature>\`` tracks it.
 - `severity`: `blocker` or `advisory`. `restyle_coverage_low`, `quality_status`, `block_repeated_structure`, `capture_routes_uncompared`, `capture_routes_absent`, `capture_interactions_incomplete`, `non_core_block_no_core_equivalent`, `source_fixed_viewport`, `block_nesting_deep`, `block_wrapper_heavy`, `editor_list_view`, `theme_scorecard_content_quality`, `theme_scorecard_proportionate_assets`, `theme_scorecard_design_scale`, `theme_scorecard_class_naming` and `commerce_scorecard_operator_readiness` are advisory (`lab/import-loop/checks.mjs`); every other check is a blocker.
+- `wordpress_login_forms` is an intended difference, not a finding: a captured login form imports as WordPress's own form. An entry with `accepted: false` lists the `differences`, and its page is compared as served ([how it is judged](import-loop-reference.md#wordpresss-own-login-form)).
 - `source_fixed_viewport` covers a source that declares a fixed-width viewport (`width=1100`), which a phone lays out at that width and scales down. The import keeps core's `width=device-width` viewport and its receipt names the loss (`viewport_metadata_not_core_default`). On those routes, phone cells narrower than the declared width are compared with the source's viewport applied to the import, so `visual_parity` still reports every other difference. The advisory records `served_layout_width` and `served_scroll_width`, measured with the viewport visitors really get: a scroll width above the layout width means the page scrolls sideways on a phone. A page whose loss the receipt does not name, or that does not serve core's viewport, is compared as served.
 - `stage`, `check`, `owner_repo`, `subject`, `evidence` and `occurrences[]` (route, width and evidence for each cell where it was seen). Route-bearing cells include `source_route`, the capture route, even when `route` is a different WordPress permalink. Triage uses `source_route` to find capture documents (falling back to `route` for older results). If a document is missing, triage marks that finding untracked with an unresolved-route reason and continues.
+
+### Accepted and solved
+
+`findings.json` answers two questions.
+
+- **Accepted** (`verdict: "accepted"`): no finding is a blocker. This decides whether a fix may land. An accepted site can still have advisories, small visual differences and faults no check looks for.
+- **Solved** (`solved.pass: true`): the import is an exact, cleanly editable copy of the source, and no fault is known.
+
+`solved` lists what stands between the two:
+
+- `remaining`: every known fault, with one entry per place it was seen. Every finding counts, advisories included.
+- `unmeasured`: what was not measured, or could not be. This includes failed checks and controls a check skipped. `solved` passes only when both this list and `remaining` are empty.
+- `owner_setup`: work only the site's owner can do, such as connecting a payment provider or setting up shipping. It does not count.
+
+An entry is `{ check, route, width, subject, evidence }`. `route` and `width` are null when the entry is not about one page or width.
+
+Only `evaluate.mjs` takes the measurements that count for `solved` alone, and only when no finding is a blocker, because `solved` cannot pass before that. `--measure-solved always` takes them anyway. Acceptance and tools gates never do. A measurement that was not taken is listed in `unmeasured` with the reason.
+
+[What `solved` measures](import-loop-reference.md#what-solved-measures) covers its extra checks and how the live source is used.
+
+The `solved_candidate` status of a [test fixture](fixture-matrix.md#solved-fixtures-and-promotion) is a separate result: a fixture has no source site to compare with. The `solved` field in the loop's own pass records (`score.mjs`) is older and only means that a pass has no blockers, which is what `accepted` says here.
 
 ## 4. Find the owning repository
 

@@ -6,6 +6,11 @@
  */
 
 namespace {
+	function delete_transient( string $name ): bool {
+		$GLOBALS['ssi_deleted_transients'][] = $name;
+		return true;
+	}
+
 	$case = $argv[1] ?? '';
 	if ( '' === $case ) {
 		$failures = array();
@@ -156,6 +161,7 @@ namespace {
 	if ( 'supported-late' === $case ) {
 		$assert( true === $result, 'late preparation succeeds' );
 		$assert( 1 === Jetpack::$default_activations && array( 'blocks', 'contact-form' ) === Jetpack::$last_activated_modules, 'only the explicit editor and Forms modules are activated' );
+		$assert( array( 'activated_jetpack' ) === ( $GLOBALS['ssi_deleted_transients'] ?? array() ), 'the next admin page does not open the Jetpack welcome screen' );
 		$assert( 1 === \Automattic\Jetpack\Forms\Jetpack_Forms::$loads, 'module lifecycle loads Forms once' );
 		$assert( 1 === \Automattic\Jetpack\Forms\ContactForm\Contact_Form_Plugin::$initializations, 'late singleton init runs once' );
 		$assert( true === Static_Site_Importer_Jetpack_Forms_Runtime::prepare_jetpack_forms_runtime(), 'repeated preparation succeeds' );

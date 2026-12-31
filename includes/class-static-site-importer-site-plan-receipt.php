@@ -60,7 +60,14 @@ final class Static_Site_Importer_Site_Plan_Receipt {
 	public static function with_error_diagnostics( array $state, WP_Error $error ): array {
 		$state['diagnostics'][]  = array( 'reason_code' => $error->get_error_code() );
 		$state['failure_reason'] = $error->get_error_code();
-		if ( in_array( $error->get_error_code(), array( 'post_conflict', 'theme_ownership_conflict' ), true ) ) {
+		$public_message_codes    = array(
+			'post_conflict',
+			'theme_ownership_conflict',
+			'static_site_importer_font_materialization_producer_contract_invalid',
+			'static_site_importer_font_materialization_producer_stylesheet_digest_mismatch',
+			'static_site_importer_font_materialization_producer_font_digest_mismatch',
+		);
+		if ( in_array( $error->get_error_code(), $public_message_codes, true ) ) {
 			$state['failure_message'] = $error->get_error_message();
 		}
 		$data = $error->get_error_data();

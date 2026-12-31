@@ -3,7 +3,7 @@
 // source draws it) must not make the probe click the badge.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { probedImages, selectImage, uncoveredPoint } from '../editor.mjs';
+import { probedImages, selectImage, uncoveredPoint, withoutHiddenImages } from '../editor.mjs';
 
 const page = (overlay) => `<style>body{margin:0}.card{position:relative;width:400px;height:160px;display:flex;align-items:center;justify-content:center}
 figure{margin:0;width:100%;height:100%}img{display:block;width:100%;height:100%}.badge{position:absolute;background:#222;color:#fff;padding:8px 16px}
@@ -83,5 +83,64 @@ test('each probe keeps its own image when an earlier one stops being visible', a
     for (const { image } of probes) ids.push(await image.getAttribute('data-block'));
     assert.deepEqual(ids, ['a', 'b', 'c']);
     assert.equal((await probedImages(tab, 1)).length, 1, 'the number of probes is bounded');
+  } finally { await browser.close(); }
+});
+
+// A closed panel is drawn as a box with no width or no height that hides its
+// overflow. Its images keep their own size, but no visitor or owner sees them.
+test('an image in a closed panel is not probed', async (t) => {
+  let browser;
+  try { browser = await (await import('playwright')).chromium.launch(); } catch (error) { t.skip(`chromium unavailable: ${error.message.split('\n')[0]}`); return; }
+  try {
+    const tab = await browser.newPage({ viewport: { width: 600, height: 400 } });
+    const figure = (id, style = '') => `<figure data-type="core/image" data-block="${id}" style="margin:0;width:80px;height:80px;${style}"></figure>`;
+    const box = (style, inner) => `<div style="position:relative;${style}">${inner}</div>`;
+    await tab.setContent([
+      box('width:0;height:210px;overflow:hidden', figure('no-width')),
+      box('height:0;overflow:hidden', box('', figure('no-height'))),
+      box('width:0;height:90px', figure('spills-out')),
+      box('width:0;height:90px;overflow-y:clip', figure('clipped-other-axis')),
+      box('width:100px;height:90px;overflow:hidden', box('width:300px;display:flex', figure('slide', 'flex:none;margin-left:150px'))),
+      `<div style="position:relative"><div style="height:0;overflow:hidden">${figure('escapes', 'position:absolute;top:0;left:300px')}</div></div>`,
+      box('width:200px;height:90px', `${figure('covered')}<div style="position:absolute;inset:0;background:#fff"></div>`),
+    ].join(''));
+    const ids = [];
+    for (const { image } of await probedImages(tab, 10)) ids.push(await image.getAttribute('data-block'));
+    assert.deepEqual(ids, ['spills-out', 'clipped-other-axis', 'slide', 'escapes', 'covered']);
+  } finally { await browser.close(); }
+});
+
+// A source can lay an opaque panel over leftover icons, and the import keeps
+// both. Nobody sees such an icon, but one that only the editor covers, or that
+// shows through what covers it, is a defect.
+test('an image the published page hides too is not probed', async (t) => {
+  let browser;
+  try { browser = await (await import('playwright')).chromium.launch(); } catch (error) { t.skip(`chromium unavailable: ${error.message.split('\n')[0]}`); return; }
+  try {
+    const box = (inner, cover) => `<div style="position:relative;width:200px;height:90px">${inner}${cover ? `<div style="position:absolute;inset:0;background:${cover}"></div>` : ''}</div>`;
+    const icon = '<svg style="display:block;width:80px;height:80px" viewBox="0 0 8 8"><circle cx="4" cy="4" r="4" fill="#080"/></svg>';
+    const cards = [
+      { id: 'open' },
+      { id: 'panel', editor: '#123', site: '#123' },
+      { id: 'editor-only', editor: '#123' },
+      { id: 'see-through', editor: 'transparent', site: 'transparent' },
+      { id: 'site-see-through', editor: '#123', site: '#1238' },
+    ];
+    const tab = await browser.newPage({ viewport: { width: 600, height: 300 } });
+    await tab.setContent('<style>body{margin:0}</style>' + cards.map(({ id, editor }) => box(`<figure data-type="core/image" data-block="${id}" style="margin:0;width:80px;height:80px">${icon}</figure>`, editor)).join(''));
+    await tab.evaluate(() => { window.wp = { data: { dispatch: () => ({ clearSelectedBlock: () => {} }) } }; });
+    const openFront = async (viewport) => {
+      const front = await browser.newPage({ viewport });
+      await front.setContent('<style>body{margin:0}</style>' + cards.map(({ site }) => box(icon, site)).join(''));
+      return front;
+    };
+    const ids = async (limit) => {
+      const found = [];
+      for (const { image } of await withoutHiddenImages(tab, await probedImages(tab, 10), openFront, limit)) found.push(await image.getAttribute('data-block'));
+      return found;
+    };
+    assert.deepEqual(await ids(10), ['open', 'editor-only', 'see-through', 'site-see-through']);
+    assert.deepEqual(await ids(2), ['open', 'editor-only'], 'a hidden image takes no place among the bounded probes');
+    assert.equal(await tab.locator('figure[style*="opacity"]').count(), 0, 'the images are left as they were');
   } finally { await browser.close(); }
 });
