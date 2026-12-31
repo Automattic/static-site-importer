@@ -922,8 +922,9 @@ class Static_Site_Importer_Plugin_Materializer {
 				// Reserve at least as much time as the last attempt took.
 				$now            = microtime( true );
 				$retry_duration = $now - $started;
-				if ( $retry && $attempt < 3 && ! self::plugin_entrypoint_exists( $plugin_path ) && $now + 0.1 * $attempt + $retry_duration < $deadline ) {
-					usleep( 100000 * $attempt );
+				$retry_delay    = 1 === $attempt ? 2 : 5;
+				if ( $retry && $attempt < 3 && ! self::plugin_entrypoint_exists( $plugin_path ) && $now + $retry_delay + $retry_duration < $deadline ) {
+					sleep( $retry_delay );
 					if ( microtime( true ) + $retry_duration < $deadline ) {
 						continue;
 					}
