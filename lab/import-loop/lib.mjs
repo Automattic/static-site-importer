@@ -237,18 +237,29 @@ export const carriesScope = (body, { site, from, signature, path: lane }) => [..
 const carriers = (hits, signature, repoNames, allowlist) => hits.filter((h) => trustedAuthor(h, allowlist) && repoNames.includes(h.repository.name) && (h.body || '').includes(`Loop signature: \`${signature}\``));
 const loopRecord = ({ body }) => Boolean(scopeOf(body)) || (body || '').split(/\r?\n/).includes(LOOP_DISCLOSURE);
 export const scoredParity = (finding) => finding.measured !== false && ['visual_parity', 'capture_visual_parity'].includes(finding.check);
-// The first differing pixel region tells us where to look, not what broke.
-// Reuse the loop's own record when a measured failure survives on this site,
-// never a hand-written issue on the strength of this category alone.
-const divergenceMarker = /^<!-- import-loop:divergence-failures((?: [a-f0-9]{24})*) -->$/m;
-export function divergenceRecord(finding, site) {
-  if (!scoredParity(finding) || !finding.subject?.startsWith('first_divergence:')) return null;
+// Blocks Engine's ClassPublisher appends a numeric suffix to resolve class
+// collisions. Keep the semantic stem, including in descendant color evidence.
+const classStems = (value) => [...new Set(value.split(/\s+/).filter(Boolean).map((token) => token.replace(/-\d+$/, '')))].sort();
+function failureStrings(evidence) {
+  if (Array.isArray(evidence?.failures)) return evidence.failures;
+  if (!Array.isArray(evidence?.failing)) return [];
+  return evidence.failing.filter((block) => typeof block?.name === 'string' && Array.isArray(block.missing) && block.missing.length)
+    .flatMap(({ name, className, missing }) => missing.map((fault) => JSON.stringify([name, classStems(className || ''),
+      fault.replace(/ class="([^"]*)"/g, (_, classes) => ` class="${classStems(classes).join(' ')}"`)])));
+}
+// Keep both published marker spellings. Neither a check name nor a first
+// differing pixel region identifies what broke on this site.
+const failureMarker = /^<!-- import-loop:divergence-failures((?: [a-f0-9]{24})*) -->$/m;
+export function failureRecord(finding, site) {
+  const divergence = scoredParity(finding) && finding.subject?.startsWith('first_divergence:');
+  if (!divergence && (finding.measured === false || finding.subject !== finding.check)) return null;
+  const cells = (finding.occurrences ?? []).map(({ route, source_route, width, evidence }) =>
+    [source_route ?? route, width, [...failureStrings(evidence)].sort()]);
+  if (!divergence && !cells.some(([, , strings]) => strings.length)) return null;
   // A public marker must not let readers test guesses about private evidence.
   const secret = siteSecret(declaredSite().runs);
   const keyed = (...parts) => createHmac('sha256', secret).update(JSON.stringify(parts)).digest('hex');
   const canonical = canonicalSiteUrl(site);
-  const cells = finding.occurrences.map(({ route, source_route, width, evidence }) =>
-    [source_route ?? route, width, [...(evidence?.failures || [])].sort()]);
   const failures = [...new Set(cells.flatMap(([route, width, strings]) => strings.map((failure) =>
     keyed(canonical, finding.signature, route, width, failure).slice(0, 24))))].sort();
   const legacy = keyed(canonical, finding.signature, cells.map((cell) => JSON.stringify(cell)).sort());
@@ -256,26 +267,26 @@ export function divergenceRecord(finding, site) {
 }
 // A positive count is a match. An exact legacy marker matches all failures,
 // but its body is never migrated on reuse.
-export function sameDivergenceRecord(issue, record) {
+export function sharedFailures(issue, record) {
   if (!loopRecord(issue)) return 0;
-  const saved = issue.body.match(divergenceMarker);
+  const saved = issue.body.match(failureMarker);
   if (!saved) return issue.body.split(/\r?\n/).includes(record.legacy) ? Math.max(1, record.failures.length) : 0;
   const keys = new Set(saved[1].trim().split(' '));
   return record.failures.filter((key) => keys.has(key)).length;
 }
-export const refreshDivergenceRecord = (body, record) => body.replace(divergenceMarker, record.marker);
-export function divergenceMatches(hits, signature, site, repoNames, allowlist, record) {
+export const refreshFailureRecord = (body, record) => body.replace(failureMarker, record.marker);
+export function failureMatches(hits, signature, site, repoNames, allowlist, record) {
   const canonical = canonicalSiteUrl(site);
   return carriers(hits, signature, repoNames, allowlist)
     .filter(({ body }) => !scopeOf(body) || sameSite(scopeOf(body).site, canonical))
-    .map((issue) => ({ issue, shared: sameDivergenceRecord(issue, record) }))
+    .map((issue) => ({ issue, shared: sharedFailures(issue, record) }))
     .filter(({ shared }) => shared > 0)
     .sort((a, b) => (b.issue.state === 'open') - (a.issue.state === 'open') || b.shared - a.shared
       || (b.issue.createdAt || '').localeCompare(a.issue.createdAt || '') || b.issue.number - a.issue.number)
     .map(({ issue }) => issue);
 }
 export const ownIssue = (hits, signature, site, repoNames, allowlist, unreleased = () => null, record = null) => {
-  if (record) return divergenceMatches(hits, signature, site, repoNames, allowlist, record)[0] ?? null;
+  if (record) return failureMatches(hits, signature, site, repoNames, allowlist, record)[0] ?? null;
   const canonical = canonicalSiteUrl(site);
   const known = carriers(hits, signature, repoNames, allowlist);
   for (const set of [known.filter((h) => sameSite(scopeOf(h.body)?.site, canonical)), known.filter((h) => !scopeOf(h.body))]) {
@@ -284,10 +295,11 @@ export const ownIssue = (hits, signature, site, repoNames, allowlist, unreleased
   }
   return null;
 };
-// The closed hand-written issues that carry the signature: a new record links them.
-export const relatedIssues = (hits, signature, repoNames, allowlist) => carriers(hits, signature, repoNames, allowlist)
-  .filter((h) => h.state !== 'open' && !loopRecord(h)).map((h) => h.url);
-export const relatedLines = (urls = []) => (urls.length ? ['Related closed issues (same kind of finding, not necessarily the same bug):', '', ...urls.map((url) => `- ${url}`), ''] : []);
+// Failure records link all nonmatching carriers; other findings link only
+// closed hand-written issues as before.
+export const relatedIssues = (hits, signature, repoNames, allowlist, matches = null) => carriers(hits, signature, repoNames, allowlist)
+  .filter((h) => matches ? !matches.some((match) => match.url === h.url) : h.state !== 'open' && !loopRecord(h)).map((h) => h.url);
+export const relatedLines = (urls = []) => (urls.length ? ['Related issues (same kind of finding, not necessarily the same bug):', '', ...urls.map((url) => `- ${url}`), ''] : []);
 // Issues that may carry a loop signature, for ownIssue to choose from.
 export const signatureHits = (signature, run = gh) => JSON.parse(run('search', 'issues', signature, '--owner', 'Automattic', '--json', 'url,state,number,repository,body,author,createdAt', '-L', '20'));
 export const LOOP_DISCLOSURE = 'AI disclosure: filed by the static-site import findings loop (Homeboy workflow on the Lab). The finding, reduction, and body are generated by deterministic scripts; Claude (Anthropic) wrote those scripts with Chris Huber.';
