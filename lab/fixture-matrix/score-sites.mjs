@@ -14,7 +14,8 @@ export function scoreRow(site, width, summary, editor = {}) {
   const reasons = summary?.gate_failure_reasons ?? [];
   const visual = reasons.find((reason) => reason.category === 'visual_mismatch');
   const pixels = visual?.reason.match(/(\d+)\/(\d+) pixels/);
-  const ran = Boolean(summary) && !reasons.some((reason) => reason.category === 'runtime_execution_failed') && !summary.not_run_fixture_count;
+  // A run that failed without saying why never reached the site.
+  const ran = Boolean(summary?.passed_fixture_count || reasons.length) && !reasons.some((reason) => reason.category === 'runtime_execution_failed') && !summary.not_run_fixture_count;
   return {
     site,
     width,

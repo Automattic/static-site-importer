@@ -8,7 +8,7 @@ const visual = { category: 'visual_mismatch', reason: 'Aligned visual parity mis
 test('a run that broke has no score, and an exact match scores zero', () => {
   assert.equal(scoreRow('a', 390, summary(visual)).mismatch, 0.25);
   assert.deepEqual([scoreRow('a', 390, summary())].map(({ status, mismatch }) => [status, mismatch]), [['passed', 0]]);
-  for (const broken of [undefined, summary({ category: 'runtime_execution_failed', reason: 'exit 1' })]) {
+  for (const broken of [undefined, { gate_failure_reasons: [], passed_fixture_count: 0, failed_fixture_count: 0 }, summary({ category: 'runtime_execution_failed', reason: 'exit 1' })]) {
     const row = scoreRow('a', 390, broken);
     assert.deepEqual([row.status, row.mismatch], ['error', null]);
   }
