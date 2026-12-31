@@ -316,7 +316,8 @@ $resolved = $resolve( 'explicit-over-limit', $request );
 $assert( is_array( $resolved ) && array( 'other.json' ) === ( $resolved['source']['metadata']['reports'] ?? null ) && $runtime_paths( $explicit ) === $runtime_paths( $resolved ), 'oversized-explicit-report-is-removed-without-changing-other-declarations' );
 
 // An oversized report that supplies import data retains the old refusal.
-foreach ( array( 'capture-receipt.json', 'image-assets.json', 'commerce-catalog.json' ) as $report ) {
+$essential_reports = array( 'capture-receipt.json', 'image-assets.json', 'commerce-catalog.json', 'content-index.json', 'consent-banner.json', '_redirects', '.static-site-importer-source.json' );
+foreach ( $essential_reports as $report ) {
 	$request = $stage( 'essential-' . $report, array( 'reports' => array( $report ) ), array( 'reports' => array( $report ) ) );
 	$handle  = fopen( $bundle_dir . '/essential-' . $report . '/' . ( 'capture-receipt.json' === $report ? '' : 'website/' ) . $report, 'w' );
 	ftruncate( $handle, 33554433 );

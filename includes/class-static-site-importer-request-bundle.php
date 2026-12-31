@@ -25,8 +25,16 @@ final class Static_Site_Importer_Request_Bundle {
 	/** Largest capture receipt read from a zip, matching the directory form. */
 	private const CAPTURE_RECEIPT_MAX_BYTES = 32 * 1024 * 1024;
 
-	/** Reports that supply capture layout, image records, or products, not just evidence. */
-	private const ESSENTIAL_REPORTS = array( 'capture-receipt.json', 'image-assets.json', 'commerce-catalog.json' );
+	/** Files that supply import data or define the source layout, even if declared as reports. */
+	private const ESSENTIAL_REPORTS = array(
+		'capture-receipt.json',
+		'image-assets.json',
+		'commerce-catalog.json',
+		'content-index.json',
+		'consent-banner.json',
+		'_redirects',
+		'.static-site-importer-source.json',
+	);
 
 	/** Resolve a request-bundled path without trusting a caller-supplied filesystem path. */
 	public static function path( string $request_path, string $reference ) {
