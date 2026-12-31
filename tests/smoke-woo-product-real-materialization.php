@@ -259,3 +259,19 @@ foreach ( $plan['assets'] as $asset ) {
 	}
 	$assert( ! is_file( $GLOBALS['ssi_plan_root'] . '/real-gallery/' . $asset['target_path'] ), 'Replaced photo is not packaged: ' . $asset['target_path'] );
 }
+
+// The import records which captured product styles the store, so a product added
+// later keeps that design once the captured ones are gone (#4809).
+function get_queried_object_id(): int { return $GLOBALS['ssi_store_view'] ?? 0; }
+function update_meta_cache(): void {}
+function is_singular( string $type ): bool { return get_post_type( get_queried_object_id() ) === $type; }
+Static_Site_Importer_Product_Grid_Runtime::register();
+$GLOBALS['ssi_plan_options']['template'] = 'real-gallery';
+$store_identity = get_post_meta( $id, '_blocks_engine_reconciliation_identity', true );
+$assert( 1 === preg_match( '/^[a-f0-9]{64}$/', $store_identity ), 'The captured product carries its document identity.' );
+wp_delete_post( $id, true );
+wp_delete_post( $other_id, true );
+$GLOBALS['ssi_store_view'] = wp_insert_post( array( 'post_type' => 'product', 'post_name' => 'added', 'post_title' => 'Added product', 'post_status' => 'publish', 'post_content' => '' ), true );
+$store_document = apply_filters( 'blocks_engine_document_id', $GLOBALS['ssi_store_view'] );
+$assert( $store_identity === get_post_meta( $store_document, '_blocks_engine_reconciliation_identity', true ), 'An added product keeps the imported design after the captured products are deleted.' );
+$assert( '/item/real/abc123' === apply_filters( 'blocks_engine_served_route', null, $store_document ), 'An added product keeps the menu section of the captured product.' );

@@ -256,6 +256,10 @@ function get_post_meta( int $id, string $key = '', bool $single = true ): mixed 
 	if ( '' === $key ) {
 		return array_map( static fn( $value ) => array( $value ), $GLOBALS['ssi_plan_meta'][ $id ] ?? array() );
 	}
+	$filtered = apply_filters( 'get_post_metadata', null, $id, $key, $single, 'post' );
+	if ( null !== $filtered ) {
+		return $single ? $filtered[0] : $filtered;
+	}
 	return $GLOBALS['ssi_plan_meta'][ $id ][ $key ] ?? ( $single ? '' : array() ); }
 function get_post_stati(): array {
 	return array( 'publish', 'draft', 'private', 'trash' );
