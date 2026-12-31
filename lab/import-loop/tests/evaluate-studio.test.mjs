@@ -17,6 +17,7 @@ function fakeStudio() {
   fs.writeFileSync(bin, `#!/usr/bin/env bash
 echo "\${STUDIO_TAG:-plain} $*" >> ${JSON.stringify(log)}
 if [ "$1 $2" = "site start" ] && [ -n "\${STUDIO_FAIL_START:-}" ]; then echo "site start refused" >&2; exit 3; fi
+if [ "$1 $2" = "site status" ]; then echo '{"siteUrl":"http://localhost:9/"}'; fi
 `, { mode: 0o755 });
   const site = path.join(dir, 'site');
   fs.mkdirSync(site);
@@ -55,6 +56,7 @@ test('evaluate starts and stops the site with the Studio its --wp-cli names', as
     assert.deepEqual(calls(), [
       'loop site list --format json',
       `loop site start --path ${site} --skip-browser --skip-log-details`,
+      `loop site status --path ${site} --format json`,
       `loop site stop --path ${site}`,
     ]);
   });
@@ -233,7 +235,7 @@ test('a Studio server outlives the temp directory of the step that started it', 
       fs.rmSync(step, { recursive: true, force: true });
       return fs.readFileSync(log, 'utf8').trim();
     };
-    const used = studio('site', 'start', '--path', site);
+    const used = studio('site', 'list');
     assert.ok(fs.existsSync(path.join(used, 'prepend.php')), `the server's files were removed with ${used}`);
     assert.equal(fs.readFileSync(path.join(used, 'prepend.php'), 'utf8').trim(), [used, used, used].join('|'));
     // WP-CLI ends with its command and keeps the step's TMPDIR.
