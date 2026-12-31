@@ -64,6 +64,19 @@ const describe = (row) => row.status === 'error' ? 'did not run' : `${((row.mism
 export const latestRows = (text) => [...new Map(text.split('\n').filter(Boolean).map((line) => JSON.parse(line)).map((row) => [`${row.site}@${row.width}`, row])).values()];
 const readScores = (file) => latestRows(readFileSync(file, 'utf8'));
 
+/** Keeps the pictures of a run as <site>-<width>-source.png, -candidate, -diff and <site>-editor.png. */
+export function keepImages(site, from, to) {
+  if (!existsSync(from)) return;
+  mkdirSync(to, { recursive: true });
+  for (const file of readdirSync(from, { recursive: true })) {
+    const kind = String(file).match(/(presentation-editor|source|candidate|diff)\.png$/)?.[1];
+    if (!kind || /presentation-diff\.png$/.test(file)) continue;
+    // A PNG states its width in bytes 16 to 19.
+    const width = readFileSync(path.join(from, file)).readUInt32BE(16);
+    cpSync(path.join(from, file), path.join(to, kind === 'presentation-editor' ? `${site}-editor.png` : `${site}-${width}-${kind}.png`));
+  }
+}
+
 /** A Markdown table with one line per site, the largest difference first. */
 export function table(rows) {
   const widths = [...new Set(rows.map((row) => row.width))].sort((a, b) => a - b);
@@ -126,8 +139,10 @@ function main(argv) {
       // The matrix only takes real directories, so the site is copied.
       cpSync(path.join(options.sites, site), path.join(work, 'sites', site), { recursive: true });
       const output = path.join(work, 'workload.json');
-      const run = spawnSync(process.execPath, [matrix, '--local', '--static-site-importer', options.importer, '--blocks-engine', options.engine, '--fixture-root', path.join(work, 'sites'), '--wp-codebox-bin', options['wp-codebox-bin'], '--batch-size', '1', '--concurrency', '1', '--visual-parity-viewport-width', String(widths[0]), ...(widths.length > 1 ? ['--visual-parity-extra-widths', widths.slice(1).join(',')] : []), '--visual-parity-frozen-time', options.date, '--client-script-policy', 'inert', '--allow-stale-override', '--output', output, '--run-id', `score-${site}-${Date.now()}`], { encoding: 'utf8', maxBuffer: Infinity, timeout: 1_200_000 });
+      const runId = `score-${site}-${Date.now()}`;
+      const run = spawnSync(process.execPath, [matrix, '--local', '--static-site-importer', options.importer, '--blocks-engine', options.engine, '--fixture-root', path.join(work, 'sites'), '--wp-codebox-bin', options['wp-codebox-bin'], '--batch-size', '1', '--concurrency', '1', '--visual-parity-viewport-width', String(widths[0]), ...(widths.length > 1 ? ['--visual-parity-extra-widths', widths.slice(1).join(',')] : []), '--visual-parity-frozen-time', options.date, '--client-script-policy', 'inert', '--allow-stale-override', '--output', output, '--artifact-root', path.join(work, 'artifacts'), '--run-id', runId], { encoding: 'utf8', maxBuffer: Infinity, timeout: 1_200_000 });
       const result = existsSync(output) ? JSON.parse(readFileSync(output, 'utf8')).data?.result?.payload?.scenarios?.[0]?.metadata?.result_summary : undefined;
+      if (options.images) keepImages(site, path.join(work, 'artifacts'), options.images);
       for (const scored of scoreRows(site, widths, lastJson(run.stdout), result?.editor_quality, result?.editor_rendering?.[0])) {
         const row = { ...scored, ...versions, at: new Date().toISOString() };
         if (row.status === 'error' && !row.reasons.length) row.reasons = [run.stderr.trim().split('\n').slice(-3).join(' ').slice(0, 300)];

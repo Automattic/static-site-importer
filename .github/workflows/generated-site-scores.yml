@@ -143,7 +143,7 @@ jobs:
           node static-site-importer/lab/fixture-matrix/score-sites.mjs \
             --sites "$GITHUB_WORKSPACE/sites/fixtures/generated-sites" --only "$SITES" \
             --importer "$GITHUB_WORKSPACE/static-site-importer" --engine "$GITHUB_WORKSPACE/blocks-engine" \
-            --wp-codebox-bin "$HOMEBOY_WP_CODEBOX_BIN" --out "$GITHUB_WORKSPACE/scores"
+            --wp-codebox-bin "$HOMEBOY_WP_CODEBOX_BIN" --out "$GITHUB_WORKSPACE/scores" --images "$GITHUB_WORKSPACE/images"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -151,6 +151,13 @@ jobs:
           path: scores
           if-no-files-found: error
           retention-days: 3
+      # Source, import and difference at each width, and the editor.
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: images-${{ env.ARTIFACT }}
+          path: images
+          retention-days: 7
 
   report:
     name: Report

@@ -1,7 +1,10 @@
 import assert from 'node:assert/strict';
+import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 import test from 'node:test';
 import { collectVisualParityDiagnostics } from '../collectors/visual-parity.mjs';
-import { compareScores, latestRows, scoreRow, scoreRows, table } from '../score-sites.mjs';
+import { compareScores, keepImages, latestRows, scoreRow, scoreRows, table } from '../score-sites.mjs';
 
 const summary = (...gate_failure_reasons) => ({ gate_failure_reasons, passed_fixture_count: gate_failure_reasons.length ? 0 : 1, not_run_fixture_count: 0 });
 const visual = { category: 'visual_mismatch', reason: 'Aligned visual parity mismatch: 250/1000 pixels (25.00%) exceed the 0.00% threshold.' };
@@ -52,4 +55,17 @@ test('a page the editor shows wrong is not exact, and getting there is worse', (
   assert.match(text, /editor shows it right: \*\*1\*\*/);
   assert.match(text, /\| b \| 0\.00% \| 0\.00% \| \*\*other height\*\* \|/);
   assert.equal(compareScores(good, bad.map((row) => ({ ...row, site: 'a' }))).worse.length, 2);
+});
+
+test('the pictures of a run are kept by site and width', () => {
+  const dir = mkdtempSync(path.join(tmpdir(), 'score-images-'));
+  try {
+    const png = (width) => { const bytes = Buffer.alloc(24); bytes.writeUInt32BE(width, 16); return bytes; };
+    mkdirSync(path.join(dir, 'run'), { recursive: true });
+    for (const [name, width] of [['1-source', 390], ['2-source', 1280], ['3-diff', 390], ['4-presentation-editor', 1280], ['5-presentation-diff', 1280]]) writeFileSync(path.join(dir, 'run', `${name}.png`), png(width));
+    keepImages('a', path.join(dir, 'run'), path.join(dir, 'kept'));
+    assert.deepEqual(readdirSync(path.join(dir, 'kept')).sort(), ['a-1280-source.png', 'a-390-diff.png', 'a-390-source.png', 'a-editor.png']);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
