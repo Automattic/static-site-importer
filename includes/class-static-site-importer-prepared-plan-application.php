@@ -641,9 +641,10 @@ final class Static_Site_Importer_Prepared_Plan_Application {
 		}
 		require_once __DIR__ . '/class-static-site-importer-photo-renditions.php';
 		require_once __DIR__ . '/class-static-site-importer-source-route.php';
-		$photos = $images;
-		$looks  = array();
-		$routes = array();
+		$photos  = $images;
+		$by_file = array();
+		$looks   = array();
+		$routes  = array();
 		foreach ( array_keys( $shown ) as $page ) {
 			$path = '' !== $root && str_starts_with( $page, $root . '/' ) ? substr( $page, strlen( $root ) ) : $page;
 
@@ -676,8 +677,17 @@ final class Static_Site_Importer_Prepared_Plan_Application {
 				}
 				// Another product may name the same file without a page that shows it.
 				if ( $photo !== $images[ $source ] ) {
-					$photos[ $source ] = $photo;
+					$photos[ $source ]                            = $photo;
+					$by_file[ $images[ $source ]['target_path'] ] = $photo;
 				}
+			}
+		}
+		// Product data and page markup spell one file differently
+		// (`media/a.jpg`, `/media/a.jpg`), and only one of them may name a
+		// known page. One file is one photo.
+		foreach ( $images as $source => $image ) {
+			if ( $photos[ $source ] === $image && isset( $by_file[ $image['target_path'] ] ) ) {
+				$photos[ $source ] = $by_file[ $image['target_path'] ];
 			}
 		}
 		return $photos;

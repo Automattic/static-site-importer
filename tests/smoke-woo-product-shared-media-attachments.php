@@ -246,4 +246,17 @@ $listed['entities'][]['manifest'] = array(
 $images = $resolver->invoke( null, $listed, $prepared );
 $assert( array( 'phone.jpg', 'desktop.jpg', 'tablet.jpg', 'card.jpg', 'card-2x.jpg' ) === array_map( 'basename', array_keys( $images['media/share.jpg']['renditions'] ) ), 'The photo of a listed product also knows its cards\' files; another cut and another photo are none.', array_keys( $images['media/share.jpg']['renditions'] ) );
 $assert( ! array_filter( array_keys( $images['media/social.jpg']['renditions'] ?? array() ), static fn( string $path ): bool => str_contains( $path, 'card' ) ), 'A product the listing does not show has no card files.', array_keys( $images['media/social.jpg']['renditions'] ?? array() ) );
+// The page's own product data spells the same file from the site root and names a route no page has.
+$twice = $lifecycle;
+foreach ( $twice['entities'] as $index => $entity ) {
+	$collection = $entity['adapter']['entity_collection'] ?? '';
+	if ( isset( $entity['manifest'][ $collection ] ) ) {
+		$twice['entities'][ $index ]['manifest'][ $collection ][] = array(
+			'image'        => '/media/share.jpg',
+			'source_route' => '/no-such-page',
+		);
+	}
+}
+$twice = $resolver->invoke( null, $twice, $prepared );
+$assert( isset( $twice['/media/share.jpg'] ) && $twice['/media/share.jpg'] === $twice['media/share.jpg'], 'One file named two ways is one photo.', array_map( static fn( array $image ): string => $image['target_path'], $twice ) );
 echo "Woo product shared media attachments smoke passed.\n";
