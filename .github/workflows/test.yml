@@ -75,7 +75,19 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npx playwright install chromium
+      # Its package download sometimes stalls in this container, until the job
+      # runs out of time. Give it four minutes, then start over once.
       - uses: shivammathur/setup-php@v2
+        id: php
+        timeout-minutes: 4
+        continue-on-error: true
+        with:
+          php-version: '8.3'
+          extensions: zip
+          coverage: none
+      - uses: shivammathur/setup-php@v2
+        if: steps.php.outcome != 'success'
+        timeout-minutes: 6
         with:
           php-version: '8.3'
           extensions: zip
