@@ -1491,10 +1491,10 @@ final class Static_Site_Importer_Block_Theme_Scorecard {
 	private static function shows_only_current_item( array $block ): bool {
 		$name  = $block['blockName'] ?? null;
 		$attrs = $block['attrs'] ?? array();
-		if ( ! $name || self::holds_content( $attrs ) || self::selects_item( $attrs ) ) {
+		$type  = $name ? self::block_type( $name ) : null;
+		if ( ! $name || self::holds_content( $attrs, $type ) || self::selects_item( $attrs ) ) {
 			return false;
 		}
-		$type     = self::block_type( $name );
 		$renders  = $type && $type->is_dynamic() && array_intersect( array( 'postId', 'termId', 'commentId' ), (array) $type->uses_context );
 		$children = $block['innerBlocks'] ?? array();
 		$saved    = implode( '', array_filter( $block['innerContent'] ?? array(), 'is_string' ) );
@@ -1536,8 +1536,11 @@ final class Static_Site_Importer_Block_Theme_Scorecard {
 	}
 
 	/** Whether settings hold text, an image or a link the owner saved. */
-	private static function holds_content( array $attrs ): bool {
+	private static function holds_content( array $attrs, ?WP_Block_Type $type ): bool {
 		foreach ( $attrs as $setting => $value ) {
+			if ( in_array( $value, (array) ( $type->attributes[ $setting ]['enum'] ?? array() ), true ) ) {
+				continue; // One of the block type's fixed choices.
+			}
 			if ( in_array( $setting, array( 'layout', 'lock', 'metadata', 'style' ), true ) ) {
 				// phpcs:ignore WordPress.WP.AlternativeFunctions.json_encode_json_encode -- Search nested settings; the string is never output.
 				if ( preg_match( '/"(?:url|src|href|svg)":|url\(/', (string) json_encode( $value ) ) ) {
