@@ -50,16 +50,23 @@ export function judge(original, reaction) {
   const wanted = [...new Set(original.opened.map(({ text }) => text))];
   const shown = new Set(reaction.opened.map(({ text }) => text));
   if (wanted.length && wanted.filter((text) => shown.has(text)).length < wanted.length / 2) return { state: 'opens_something_else' };
-  const rows = (opened) => opened.filter(({ link, text }) => link && wanted.includes(text));
-  const pitch = (opened) => { const [first, second] = rows(opened); return second ? second.y - first.y : null; };
-  const [before, after] = [pitch(original.opened), pitch(reaction.opened)];
-  return { state: 'works', ...(before !== null && after !== null && Math.abs(before - after) > ROW_TOLERANCE_PX ? { rows: [before, after] } : {}) };
+  // Two neighbouring links of an opened menu, as far apart as in the original?
+  const at = (opened, text) => opened.find((row) => row.link && row.text === text)?.y;
+  const [first, second] = original.menu ? original.opened.filter(({ link, text }) => link && at(reaction.opened, text) !== undefined).map(({ text }) => text) : [];
+  if (!second) return { state: 'works' };
+  const rows = [original.opened, reaction.opened].map((opened) => at(opened, second) - at(opened, first));
+  return { state: 'works', ...(Math.abs(rows[0] - rows[1]) > ROW_TOLERANCE_PX ? { rows } : {}) };
 }
 
 async function react(tab, page, control) {
   let result = { skipped: 'not_shown' };
   for (const patience of PATIENCE_MS) {
-    if (!tab.clean) await tab.load();
+    if (!tab.clean) {
+      // A cart or a chosen theme must not reach the next press.
+      await page.evaluate(() => { localStorage.clear(); sessionStorage.clear(); }).catch(() => {});
+      await page.context().clearCookies();
+      await tab.load();
+    }
     const before = new Set((await page.evaluate(visibleTexts)).map(({ text }) => text));
     result = await tab.press(control, patience);
     if (result.effect) {
@@ -95,6 +102,7 @@ export async function scoreControls({ sourceUrl, importUrl, now = '2027-01-15T12
         row.reacts++;
         // WordPress names its menu button itself.
         const menu = original.opened.filter(({ link }) => link).length > 1 && ('aria-expanded' in control.aria || 'aria-controls' in control.aria || /men[uü]|nav/i.test(control.names.join(' ')));
+        original.menu = menu;
         const { state, rows } = judge(original, await react(imported.tab, imported.page, (controls) => counterpart({ ...control, menu }, controls)));
         if (state === 'works') row.works++; else row.broken.push({ label: control.label.slice(0, 60), state, did: original.effect });
         if (rows) row.rows.push({ label: control.label.slice(0, 60), original: rows[0], imported: rows[1] });

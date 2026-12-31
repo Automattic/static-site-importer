@@ -2,7 +2,7 @@
 // keeps one row per site and width in <out>/<importer>+<engine>.jsonl. A run that stops continues with
 // the missing rows. `--compare <old.jsonl> <new.jsonl>` lists what changed.
 import { execFileSync, spawnSync } from 'node:child_process';
-import { appendFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
+import { appendFileSync, chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -141,11 +141,16 @@ function main(argv) {
       cpSync(path.join(options.sites, site), path.join(work, 'sites', site), { recursive: true });
       const output = path.join(work, 'workload.json');
       const runId = `score-${site}-${Date.now()}`;
-      const run = spawnSync(process.execPath, [matrix, '--local', '--static-site-importer', options.importer, '--blocks-engine', options.engine, '--fixture-root', path.join(work, 'sites'), '--wp-codebox-bin', options['wp-codebox-bin'], '--batch-size', '1', '--concurrency', '1', '--visual-parity-viewport-width', String(widths[0]), ...(widths.length > 1 ? ['--visual-parity-extra-widths', widths.slice(1).join(',')] : []), '--visual-parity-frozen-time', options.date, '--client-script-policy', 'inert', '--allow-stale-override', '--output', output, '--artifact-root', path.join(work, 'artifacts'), '--run-id', runId], { encoding: 'utf8', maxBuffer: Infinity, timeout: 1_200_000 });
+      // Press the controls while the import of this run is still up.
+      const controls = path.join(work, 'controls.json'), wpCodebox = path.join(work, 'wp-codebox');
+      writeFileSync(wpCodebox, `#!/bin/sh\nexec ${[process.execPath, path.join(path.dirname(matrix), 'wp-codebox/press-controls.mjs'), options['wp-codebox-bin'], path.join(work, 'sites', site), controls].map((part) => `'${part.replaceAll("'", `'\\''`)}'`).join(' ')} "$@"\n`);
+      chmodSync(wpCodebox, 0o755);
+      const run = spawnSync(process.execPath, [matrix, '--local', '--static-site-importer', options.importer, '--blocks-engine', options.engine, '--fixture-root', path.join(work, 'sites'), '--wp-codebox-bin', wpCodebox, '--batch-size', '1', '--concurrency', '1', '--visual-parity-viewport-width', String(widths[0]), ...(widths.length > 1 ? ['--visual-parity-extra-widths', widths.slice(1).join(',')] : []), '--visual-parity-frozen-time', options.date, '--client-script-policy', 'inert', '--allow-stale-override', '--output', output, '--artifact-root', path.join(work, 'artifacts'), '--run-id', runId], { encoding: 'utf8', maxBuffer: Infinity, timeout: 1_200_000 });
       const result = existsSync(output) ? JSON.parse(readFileSync(output, 'utf8')).data?.result?.payload?.scenarios?.[0]?.metadata?.result_summary : undefined;
+      const pressed = existsSync(controls) ? JSON.parse(readFileSync(controls, 'utf8')) : null;
       if (options.images) keepImages(site, path.join(work, 'artifacts'), options.images);
       for (const scored of scoreRows(site, widths, lastJson(run.stdout), result?.editor_quality, result?.editor_rendering?.[0])) {
-        const row = { ...scored, ...versions, at: new Date().toISOString() };
+        const row = { ...scored, controls: pressed?.find?.(({ width }) => width === scored.width) ?? null, ...versions, at: new Date().toISOString() };
         if (row.status === 'error' && !row.reasons.length) row.reasons = [run.stderr.trim().split('\n').slice(-3).join(' ').slice(0, 300)];
         appendFileSync(file, `${JSON.stringify(row)}\n`);
         console.log(`${site}@${row.width} ${describe(row)}`);
