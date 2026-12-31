@@ -122,6 +122,18 @@ sort( $reasons );
 $assert( array( 'producer_face_source_missing', 'producer_font_url_invalid' ) === $reasons, 'producer-source: the missing source and the invalid URL are each reported' );
 $assert( null === $write( $sourceless, 'assets/css/embedded-fonts.css' ) && ! str_contains( (string) ( $write( $sourceless, 'functions.php' )['content'] ?? '' ), 'embedded-fonts.css' ), 'producer-source: no empty embedded stylesheet is written or enqueued' );
 
+// Google answers some requests with kit URLs, which name no format. The file's signature decides.
+$kit_400                       = 'https://fonts.gstatic.com/l/font?kit=inter400&skey=1&v=v1';
+$kit_700                       = 'https://fonts.gstatic.com/l/font?kit=inter700&skey=1&v=v1';
+$GLOBALS['ssi_font_responses'] = array(
+	$google_url => $face_css( 400, $kit_400 ) . "\n" . $face_css( 700, $kit_700 ),
+	$kit_400    => 'wOF2-inter-400-bytes',
+	$kit_700    => '<html>not a font</html>',
+);
+$kits = Static_Site_Importer_Font_Materializer::prepare_overlay( $plan, $resolved );
+$assert( ! is_wp_error( $kits ) && array( 400 ) === $weights( $kits['required_faces'] ?? array() ) && null !== $write( $kits, 'assets/fonts/' . hash( 'sha256', 'wOF2-inter-400-bytes' ) . '.woff2' ), 'producer-kit: a kit URL that returns a font is localized' );
+$assert( array( $kit_700 ) === array_column( $findings( $kits ), 'url' ), 'producer-kit: a kit URL that returns something else is reported' );
+
 // Real producer diagnostics have import references, but no face for an unsupported source.
 $three_url      = 'https://fonts.googleapis.com/css2?family=Inter:wght@400;500;700&display=swap';
 $font_500       = 'https://fonts.gstatic.com/s/inter/v1/inter-500.woff2';
