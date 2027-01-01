@@ -1,8 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { scorecardFindings, severityOf } from '../checks.mjs';
 import { compareImports } from '../progress.mjs';
 
@@ -170,6 +172,59 @@ test('template economy ignores repeats that cannot pay for extraction, but still
   const [finding] = scorecardFindings(report, site);
   assert.equal(finding.evidence.measured.repeated_block_markup_bytes, Buffer.byteLength(notice));
   assert.deepEqual(finding.evidence.measure, { value: Buffer.byteLength(notice), limit: 0 });
+});
+
+test('template economy excludes paragraphs containing only hidden RichText selector carriers', (t) => {
+  const site = fs.mkdtempSync(path.join(os.tmpdir(), 'template-economy-'));
+  t.after(() => fs.rmSync(site, { recursive: true, force: true }));
+  const dir = path.join(site, 'wp-content/themes/orchard/templates');
+  fs.mkdirSync(dir, { recursive: true });
+  const marker = '--blocks-engine-richtext-marker:blocks-engine-richtext-c123a456b789-0';
+  const text = 'Please ask the desk about borrowing gardening tools. '.repeat(8);
+  for (const { style, prefix = '', hiddenClass = false, counted } of [
+    { style: `${marker};display:none`, counted: false },
+    { style: marker, hiddenClass: true, counted: false },
+    { style: `${marker};display:inline`, counted: true },
+    { style: `${marker};display:none`, prefix: 'Tool library: ', counted: true },
+    { style: 'display:none', counted: true },
+    { style: `${marker};display:none;all:revert`, counted: true },
+  ]) {
+    const settings = hiddenClass ? ' {"className":"blocks-engine-hidden-richtext-marker"}' : '';
+    const attributes = hiddenClass ? ' class="blocks-engine-hidden-richtext-marker"' : '';
+    const paragraph = `<!-- wp:paragraph${settings} --><p${attributes}>${prefix}<mark style="${style}">${text}</mark></p><!-- /wp:paragraph -->`;
+    for (const slug of ['author', 'index']) fs.writeFileSync(path.join(dir, `${slug}.html`), paragraph);
+    const bytes = Buffer.byteLength(paragraph);
+    const before = {
+      source_of_truth: { generated_theme: { slug: 'orchard' } },
+      finding_packets: { packets: [{
+        type: 'block_theme_scorecard_check', owner: 'blocks-engine/php-transformer',
+        observed: { reason_code: 'block_theme_scorecard_template_economy', measured: {
+          custom_template_count: 0, distinct_template_structures: 1,
+          distinct_custom_template_structures: 0, repeated_block_markup_bytes: bytes,
+        } },
+        expected: { pass_threshold: { custom_templates_max: 0, repeated_block_markup_bytes_max: 0 } },
+      }] },
+    };
+    assert.deepEqual(scorecardFindings(before, site), counted ? scorecardFindings(before) : [], `${prefix}${style}`);
+  }
+});
+
+test('template economy counts the same copies of current-item fields as the scorecard', (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'template-economy-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const cases = JSON.parse(execFileSync('php', [fileURLToPath(new URL('../../../tests/fixtures/template-economy-cases.php', import.meta.url)), root], { encoding: 'utf8' }));
+  assert.ok(Object.keys(cases).length > 10);
+  for (const [name, { expected, check }] of Object.entries(cases)) {
+    const packet = {
+      type: 'block_theme_scorecard_check', owner: 'blocks-engine/php-transformer',
+      observed: { reason_code: 'block_theme_scorecard_template_economy', measured: check.measured }, expected: { pass_threshold: check.pass_threshold },
+    };
+    const findings = scorecardFindings({ source_of_truth: { generated_theme: { slug: 'orchard' } }, finding_packets: { packets: [packet] } }, path.join(root, name));
+    // No finding, or one for interchangeable templates only, reports no repeat.
+    assert.equal(findings[0]?.evidence.measured.repeated_block_markup_bytes ?? 0, expected, name);
+    // A recounted finding carries only the counts, not the list of copies.
+    for (const finding of findings) assert.ok(!('current_item_copies' in finding.evidence.measured), name);
+  }
 });
 
 test('a report without scorecard findings reports none', () => {

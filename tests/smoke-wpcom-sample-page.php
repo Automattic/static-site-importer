@@ -32,6 +32,11 @@ $site = static function ( array $change = array(), string $fresh = '1' ) use ( $
 	foreach ( get_posts( array( 'post_type' => array( 'post', 'page' ), 'post_status' => 'any', 'numberposts' => -1 ) ) as $post ) {
 		wp_delete_post( $post->ID, true );
 	}
+	// The redirects of an import before this one hold its addresses.
+	delete_option( 'static_site_importer_redirect_ownership' );
+	if ( $wpdb->get_var( $wpdb->prepare( 'SHOW TABLES LIKE %s', $wpdb->prefix . 'redirection_items' ) ) ) {
+		$wpdb->query( 'DELETE FROM ' . $wpdb->prefix . 'redirection_items' );
+	}
 	update_option( 'show_on_front', 'posts' );
 	wp_insert_post( wp_slash( array( 'import_id' => 1, 'post_type' => 'page', 'post_status' => 'publish', 'post_title' => 'About', 'post_name' => 'about', 'post_content' => $sample ) ) );
 	if ( $change ) {

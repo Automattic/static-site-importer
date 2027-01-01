@@ -98,6 +98,8 @@ try {
   // CORS proxy fallback. A direct fetch is not the Blueprint resource contract.
 
   await page.goto(launch.toString(), { waitUntil: 'domcontentloaded', timeout: 120_000 });
+  // Playground asks a visitor before it loads an extension from a link.
+  if (manifestUrl) await page.getByRole('button', { name: 'Load extensions' }).click({ timeout: 60_000 });
   let wordpress;
   for (let attempt = 0; attempt < 120; attempt += 1) {
     wordpress = page.frames().find((candidate) => candidate.url().includes('/wp-admin/') || candidate.url().includes('/import/'));

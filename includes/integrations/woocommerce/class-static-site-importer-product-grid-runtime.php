@@ -44,6 +44,9 @@ final class Static_Site_Importer_Product_Grid_Runtime {
 	/** Persistent source badge templates for AJAX requests. */
 	public const CART_BADGES_OPTION = 'static_site_importer_cart_badges';
 
+	/** The imported document that styles store views, per theme: its post ID, reconciliation identity and public route. */
+	public const STORE_DOCUMENTS_OPTION = 'static_site_importer_store_documents';
+
 	/** Product meta holding the captured label of a product published without a price (written by the product seeder). */
 	public const PRICE_LABEL_META = '_static_site_importer_price_label';
 
@@ -64,9 +67,18 @@ final class Static_Site_Importer_Product_Grid_Runtime {
 
 	/** Attachment size that holds a file the source cut the photo to, named by both its sides. */
 	public const CUT_PHOTO_SIZE = '/^ssi-source-\d+x\d+$/D';
+	/** On an attachment size: the plan path of the source file it is. */
+	public const PHOTO_SOURCE_KEY = 'ssi-source';
 
 	/** Image block attributes that name the picture or its size. */
 	private const PICTURE_ATTRIBUTES = array( 'id', 'sizeSlug', 'width', 'height', 'aspectRatio', 'scale' );
+
+	/**
+	 * The recorded store document, once its post is deleted and this request still serves it.
+	 *
+	 * @var array{id:int,identity:string,route:string}|null
+	 */
+	private static ?array $deleted_document = null;
 
 	/** Register the shared runtime hooks once. */
 	public static function register(): void {
@@ -85,6 +97,7 @@ final class Static_Site_Importer_Product_Grid_Runtime {
 		add_action( 'woocommerce_after_variations_form', array( self::class, 'close_variation_form' ) );
 		add_filter( 'blocks_engine_document_id', array( self::class, 'archive_document_id' ), 20 );
 		add_filter( 'blocks_engine_document_id', array( self::class, 'store_document_id' ), 20 );
+		add_action( 'before_delete_post', array( self::class, 'keep_store_document' ) );
 		add_filter( 'blocks_engine_served_route', array( self::class, 'served_route' ), 10, 2 );
 		add_filter( 'render_block', array( self::class, 'render_slot' ), 10, 2 );
 		add_filter( 'woocommerce_add_to_cart_fragments', array( self::class, 'cart_fragments' ) );
@@ -222,10 +235,11 @@ final class Static_Site_Importer_Product_Grid_Runtime {
 
 	/** Supply source identity only for imported products without an existing route. */
 	public static function served_route( mixed $route, mixed $document ): mixed {
-		if ( null !== $route || ! is_int( $document ) || $document <= 0 || 'product' !== get_post_type( $document ) ) {
+		$deleted = null !== self::$deleted_document && in_array( $document, array( 0, self::$deleted_document['id'] ), true );
+		if ( null !== $route || ( ! $deleted && ( ! is_int( $document ) || $document <= 0 || 'product' !== get_post_type( $document ) ) ) ) {
 			return $route;
 		}
-		$source = get_post_meta( $document, '_static_site_importer_source_route', true );
+		$source = $deleted ? self::$deleted_document['route'] : get_post_meta( $document, '_static_site_importer_source_route', true );
 		if ( ! is_string( $source ) || '' === trim( $source, '/' ) || preg_match( '/%(?![a-f0-9]{2})/i', $source ) ) {
 			return $route;
 		}
@@ -431,8 +445,9 @@ final class Static_Site_Importer_Product_Grid_Runtime {
 	 *
 	 * WordPress lists only files of the photo's own shape. A card that fills a
 	 * frame of another shape cuts the photo itself, so the source's cut files
-	 * show the same picture there. A photo without such files, or a frame the
-	 * owner gave another shape, stays as WooCommerce prints it.
+	 * show the same picture there. Where the source chose the file by device, a
+	 * `<picture>` repeats that choice at any density. A photo without such files,
+	 * or a frame the owner gave another shape, stays as WooCommerce prints it.
 	 *
 	 * @param string $content Rendered block.
 	 * @param array  $block   Parsed block.
@@ -456,10 +471,12 @@ final class Static_Site_Importer_Product_Grid_Runtime {
 		$url      = $id > 0 ? wp_get_attachment_url( $id ) : false;
 		$folder   = is_string( $url ) ? dirname( $url ) . '/' : '';
 		$files    = array();
+		$cut      = array();
 		foreach ( ! empty( $metadata['sizes'] ) && '' !== $folder ? $metadata['sizes'] : array() as $name => $size ) {
 			// A pixel of rounding is no other shape.
 			if ( preg_match( self::CUT_PHOTO_SIZE, (string) $name ) && abs( $size['width'] / $ratio - $size['height'] ) <= 1 ) {
 				$files[ (int) $size['width'] ] = $folder . $size['file'] . ' ' . (int) $size['width'] . 'w';
+				$cut[ (string) $name ]         = $folder . $size['file'];
 			}
 		}
 		if ( ! $files ) {
@@ -475,7 +492,20 @@ final class Static_Site_Importer_Product_Grid_Runtime {
 		if ( ! is_string( $tags->get_attribute( 'sizes' ) ) ) {
 			$tags->set_attribute( 'sizes', ( 'lazy' === $tags->get_attribute( 'loading' ) ? 'auto, ' : '' ) . sprintf( '(max-width: %1$dpx) 100vw, %1$dpx', $width ) );
 		}
-		return $tags->get_updated_html();
+		$sources = '';
+		foreach ( $attrs['metadata']['staticSiteImporterFieldPresentation']['photoDevices'] ?? array() as $device ) {
+			$file = $cut[ 'ssi-source-' . ( $device['size'] ?? '' ) ] ?? '';
+			if ( '' !== $file && ! empty( $device['media'] ) ) {
+				$sources .= '<source media="' . esc_attr( $device['media'] ) . '" srcset="' . esc_url( $file ) . '">';
+			}
+		}
+		$html = $tags->get_updated_html();
+		return '' === $sources ? $html : (string) preg_replace_callback(
+			'/<img\b(?:[^>"\']|"[^"]*"|\'[^\']*\')*>/i',
+			static fn( array $image ): string => '<picture style="display:contents">' . $sources . $image[0] . '</picture>',
+			$html,
+			1
+		);
 	}
 
 	/**
@@ -518,8 +548,8 @@ final class Static_Site_Importer_Product_Grid_Runtime {
 	 * root classes, stylesheets and scripts. The theme scopes the source
 	 * design, chrome included, to captured documents; store views share the
 	 * product design. A product uses the imported page its source route names.
-	 * Any other view uses the lowest-ID captured product or, when no product
-	 * carries a captured document, a page some product's source route names.
+	 * Any other view uses the store document the import recorded, whether or
+	 * not the owner has since unpublished or deleted its product.
 	 *
 	 * @param mixed $id Default document ID.
 	 */
@@ -537,19 +567,87 @@ final class Static_Site_Importer_Product_Grid_Runtime {
 		if ( ! isset( $resolved[ $id ] ) ) {
 			$document = $is_product ? self::source_page_id( array( $id ) ) : 0;
 			if ( 0 === $document ) {
-				$document = self::product_ids_with( '_blocks_engine_reconciliation_identity', 1 )[0] ?? 0;
-			}
-			if ( 0 === $document ) {
-				// Bounded: this runs while serving the view, whatever the catalog size.
-				$document = self::source_page_id( self::product_ids_with( '_static_site_importer_source_route', 100 ) );
+				$record   = self::recorded_store_document();
+				$document = $record['id'] ?? self::first_store_document_id();
+				if ( null !== $record && get_post_meta( $document, '_blocks_engine_reconciliation_identity', true ) !== $record['identity'] ) {
+					self::$deleted_document = $record;
+					add_filter( 'get_post_metadata', array( self::class, 'deleted_document_identity' ), 10, 3 );
+				}
 			}
 			$resolved[ $id ] = 0 === $document ? $id : $document;
+		}
+		// A menu link compares its address with the document's. A deleted post has
+		// no address, which reads as the homepage's; no document matches no link.
+		if ( null !== self::$deleted_document && self::$deleted_document['id'] === $resolved[ $id ] && ( doing_filter( 'render_block_core/navigation-link' ) || doing_filter( 'render_block_core/navigation-submenu' ) ) ) {
+			return 0;
 		}
 		return $resolved[ $id ];
 	}
 
 	/**
-	 * Published products carrying a meta key, lowest ID first.
+	 * Answer for the deleted store document with its identity, by which the
+	 * theme picks the document's styles.
+	 *
+	 * @param mixed $value Value another filter supplies, or null.
+	 * @param mixed $id    Post ID.
+	 * @param mixed $key   Metadata key.
+	 */
+	public static function deleted_document_identity( mixed $value, mixed $id, mixed $key ): mixed {
+		return '_blocks_engine_reconciliation_identity' === $key && null !== self::$deleted_document && self::$deleted_document['id'] === (int) $id ? array( self::$deleted_document['identity'] ) : $value;
+	}
+
+	/**
+	 * Record the store document of a site imported without a record before the
+	 * product that carries it is deleted for good.
+	 */
+	public static function keep_store_document( mixed $id ): void {
+		// An import records its own document, and its rollback deletes products.
+		if ( defined( 'WP_IMPORTING' ) || 'product' !== get_post_type( (int) $id ) || null !== self::recorded_store_document() ) {
+			return;
+		}
+		$document = self::describe_document( self::first_store_document_id() );
+		if ( null !== $document ) {
+			update_option( self::STORE_DOCUMENTS_OPTION, array( get_template() => $document ) + (array) get_option( self::STORE_DOCUMENTS_OPTION, array() ), false );
+		}
+	}
+
+	/** @return array{id:int,identity:string,route:string}|null The active theme's recorded store document. */
+	private static function recorded_store_document(): ?array {
+		$document = ( (array) get_option( self::STORE_DOCUMENTS_OPTION, array() ) )[ get_template() ] ?? null;
+		return is_array( $document ) && is_int( $document['id'] ?? null ) && is_string( $document['identity'] ?? null ) && is_string( $document['route'] ?? null ) ? $document : null;
+	}
+
+	/**
+	 * What styling a store view needs of an imported document, with or without its post.
+	 *
+	 * @return array{id:int,identity:string,route:string}|null
+	 */
+	public static function describe_document( int $id ): ?array {
+		$identity = $id > 0 ? (string) get_post_meta( $id, '_blocks_engine_reconciliation_identity', true ) : '';
+		if ( '' === $identity ) {
+			return null;
+		}
+		$route = 'page' === get_post_type( $id ) ? get_page_uri( $id ) : get_post_meta( $id, '_static_site_importer_source_route', true );
+		return array(
+			'id'       => $id,
+			'identity' => $identity,
+			'route'    => '/' . trim( (string) $route, '/' ),
+		);
+	}
+
+	/**
+	 * The lowest-ID captured product or, when no product carries a captured
+	 * document, a page some product's source route names; 0 without either.
+	 */
+	public static function first_store_document_id(): int {
+		$product = self::product_ids_with( '_blocks_engine_reconciliation_identity', 1 )[0] ?? 0;
+		// Bounded: this can run while serving a view, whatever the catalog size.
+		return 0 !== $product ? $product : self::source_page_id( self::product_ids_with( '_static_site_importer_source_route', 100 ) );
+	}
+
+	/**
+	 * Products carrying a meta key, lowest ID first. The owner may have
+	 * unpublished them: the imported design does not depend on that.
 	 *
 	 * @return array<int,int>
 	 */
@@ -559,7 +657,7 @@ final class Static_Site_Importer_Product_Grid_Runtime {
 			get_posts(
 				array(
 					'post_type'      => 'product',
-					'post_status'    => 'publish',
+					'post_status'    => array( 'publish', 'future', 'draft', 'pending', 'private', 'trash' ),
 					'posts_per_page' => $limit,
 					'orderby'        => 'ID',
 					'order'          => 'ASC',
@@ -1362,7 +1460,7 @@ JS;
 	 * photo has neither.
 	 */
 	public static function photo_zoom( mixed $enabled ): mixed {
-		return $enabled && array() !== self::product_ids_with( '_static_site_importer_source_route', 1 ) ? false : $enabled;
+		return $enabled && ( null !== self::recorded_store_document() || array() !== self::product_ids_with( '_static_site_importer_source_route', 1 ) ) ? false : $enabled;
 	}
 
 	/**

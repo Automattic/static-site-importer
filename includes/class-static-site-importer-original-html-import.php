@@ -332,7 +332,7 @@ final class Static_Site_Importer_Original_Html_Import {
 
 		// Photos go to the media library first, so that the blocks name them.
 		$site = Static_Site_Importer_Route_Slug_Reservation::during(
-			array_map( static fn( array $page ): array => $page + array( 'parent_source_path' => $page['parent'] ), $pages ),
+			array_values( array_map( static fn( array $page ): array => $page + array( 'parent_source_path' => $page['parent'] ), $pages ) ),
 			fn() => $this->compile( $destination, fn( string $path ): ?array => $this->photo( $path, $destination['theme_dir'] ) )
 		);
 		if ( is_wp_error( $site ) ) {
@@ -358,9 +358,6 @@ final class Static_Site_Importer_Original_Html_Import {
 			}
 		}
 		$result = $this->result( $site, $destination, $ids, $files, $cleanup );
-		if ( is_wp_error( $result ) ) {
-			return $result;
-		}
 		foreach ( $site['photo_alts'] as $path => $alt ) {
 			$photo = $this->photos[ $path ]['id'] ?? 0;
 			// Words the owner gave a photo stay.
@@ -467,14 +464,15 @@ final class Static_Site_Importer_Original_Html_Import {
 	/**
 	 * The address an article has as a post, or null when it has to stay a page.
 	 *
-	 * @param array{source_path:string,slug:string,date:?string} $article Article of the design.
+	 * @param array<string,mixed> $article Article of the design: `source_path`, `slug` and `date`.
 	 */
 	private function article_address( array $article, string $theme ): ?string {
 		$source = $article['source_path'];
 		if ( ! isset( $this->articles[ $source ] ) ) {
-			$existing = $this->own_page( $theme, $source );
-			$date     = match ( true ) {
-				null === $article['date'] => $existing ? (string) get_post_field( 'post_date', $existing, 'raw' ) : current_time( 'mysql' ),
+			$own     = $this->own_page( $theme, $source );
+			$earlier = $own ? get_post( $own ) : null;
+			$date    = match ( true ) {
+				null === $article['date'] => $earlier->post_date ?? current_time( 'mysql' ),
 				10 === strlen( $article['date'] ) => $article['date'] . ' 00:00:00',
 				default => get_date_from_gmt( gmdate( 'Y-m-d H:i:s', (int) strtotime( $article['date'] ) ) ),
 			};
@@ -509,7 +507,7 @@ final class Static_Site_Importer_Original_Html_Import {
 	}
 
 	private static function post_path( string $format, string $date, string $slug ): string {
-		return trim( strtr( $format, array_combine( array( '%year%', '%monthnum%', '%day%', '%hour%', '%minute%', '%second%' ), preg_split( '/[-: ]/', $date ) ) + array( '%postname%' => $slug ) ), '/' );
+		return trim( strtr( $format, array_combine( array( '%year%', '%monthnum%', '%day%', '%hour%', '%minute%', '%second%' ), (array) preg_split( '/[-: ]/', $date ) ) + array( '%postname%' => $slug ) ), '/' );
 	}
 
 	/** The page or post at an address, also one that is not public yet. */
@@ -735,7 +733,7 @@ final class Static_Site_Importer_Original_Html_Import {
 			'templates/page.html'   => "<!-- wp:post-content /-->\n",
 			'templates/single.html' => $around( "<!-- wp:post-title {\"level\":1} /-->\n\n<!-- wp:post-content /-->" ),
 			'templates/index.html'  => $around( "<!-- wp:query -->\n<div class=\"wp-block-query\"><!-- wp:post-template -->\n<!-- wp:post-title {\"isLink\":true} /-->\n\n<!-- wp:post-excerpt /-->\n<!-- /wp:post-template -->\n\n<!-- wp:query-pagination -->\n<!-- wp:query-pagination-previous /-->\n\n<!-- wp:query-pagination-next /-->\n<!-- /wp:query-pagination -->\n\n<!-- wp:query-no-results -->\n<!-- wp:paragraph -->\n<p class=\"wp-block-paragraph\">" . esc_html__( 'Nothing found.', 'static-site-importer' ) . "</p>\n<!-- /wp:paragraph -->\n<!-- /wp:query-no-results --></div>\n<!-- /wp:query -->" ),
-			'frames.php'            => "<?php\nif ( ! defined( 'ABSPATH' ) ) {\n\texit;\n}\nreturn " . var_export(
+			'frames.php'            => "<?php\nif ( ! defined( 'ABSPATH' ) ) {\n\texit;\n}\nreturn " . var_export( // phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_var_export -- Writes a PHP file of the theme.
 				self::json(
 					array_map(
 						static fn( array $page ): array => $page['frame'] + array(
@@ -750,7 +748,7 @@ final class Static_Site_Importer_Original_Html_Import {
 			) . ";\n", // phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_var_export -- Writes a string as code.
 		);
 		// functions.php needs the others, so an import that is cut off must not leave it alone.
-		foreach ( array( 'attributes.php', 'forms.php', 'canvas.php', 'message.js', 'review.js', 'toolbar.js', 'editor.js', 'editor.css', 'functions.php' ) as $file ) {
+		foreach ( array( 'attributes.php', 'tags.php', 'forms.php', 'canvas.php', 'message.js', 'review.js', 'toolbar.js', 'editor.js', 'editor.css', 'functions.php' ) as $file ) {
 			$writes[ $file ] = (string) file_get_contents( self::THEME_SOURCE . '/' . $file ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- A file of this plugin.
 		}
 		foreach ( $site['template_parts'] as $part ) {
@@ -834,9 +832,12 @@ final class Static_Site_Importer_Original_Html_Import {
 
 	/** @return true|WP_Error */
 	private function write_file( string $theme_dir, string $file, string $content ) {
-		for ( $folder = dirname( $theme_dir . '/' . $file ); ! is_dir( $folder ); $folder = dirname( $folder ) ) {
+		$folder = dirname( $theme_dir . '/' . $file );
+		while ( ! is_dir( $folder ) ) {
 			// Left empty by a rollback, the theme's folder would block the next import.
 			$this->state['rollback']['existing_theme_runtime_directories'][ $folder ] = $folder;
+
+			$folder = dirname( $folder );
 		}
 		Static_Site_Importer_Persistence_Journal::journal_file( $this->state, $theme_dir . '/' . $file );
 		$written = Static_Site_Importer_Site_Plan_Persistence::write_file(
@@ -1028,9 +1029,10 @@ final class Static_Site_Importer_Original_Html_Import {
 			}
 			$terms = array();
 			foreach ( $names as $name ) {
-				$term = term_exists( wp_slash( $name ), $taxonomy );
+				$slashed = addslashes( $name );
+				$term    = term_exists( $slashed, $taxonomy );
 				if ( ! $term ) {
-					$term = wp_insert_term( wp_slash( $name ), $taxonomy );
+					$term = wp_insert_term( $slashed, $taxonomy );
 					if ( is_wp_error( $term ) ) {
 						return $term;
 					}

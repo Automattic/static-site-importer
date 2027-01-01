@@ -20,6 +20,8 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
+require_once __DIR__ . '/tags.php';
+
 /** Stands between the design's own fields and Jetpack's in what a visitor sends. */
 const IMPORTED_DESIGN_FORM_FIELD = 'imported-design-form';
 
@@ -47,24 +49,13 @@ add_action(
 	20
 );
 
-/** Reads tags, and where each of them stands. */
-final class Imported_Design_Tags extends WP_HTML_Tag_Processor {
-
-	/** @return array{0:int,1:int} The tag's first byte and the first one after it. */
-	public function place(): array {
-		$this->set_bookmark( 'here' );
-		$here = $this->bookmarks['here'];
-		return array( $here->start, $here->start + $here->length );
-	}
-}
-
 function imported_design_forms_available(): bool {
 	return class_exists( 'Automattic\Jetpack\Forms\ContactForm\Contact_Form' ) && shortcode_exists( 'contact-form' );
 }
 
 /** The first of several words that is not empty. */
 function imported_design_first( string ...$words ): string {
-	return (string) current( array_filter( $words, 'strlen' ) );
+	return (string) current( array_filter( $words, static fn( string $word ): bool => '' !== $word ) );
 }
 
 /** The name Jetpack knows a field by. The prefix keeps a field called `name` from being read as a WordPress address. */
@@ -254,7 +245,7 @@ function imported_design_receive_form( string $sent ): void {
 	foreach ( $extra as $name => $values ) {
 		$values = array_filter( $values, static fn( string $value ): bool => '' !== trim( $value ) );
 		if ( $values ) {
-			$other[] = $name . ': ' . ( isset( $vouched[ imported_design_bare_name( (string) $name ) ] ) ? implode( ', ', $values ) : __( '(left out, as it may be private)', 'imported-design' ) );
+			$other[] = $name . ': ' . ( isset( $vouched[ imported_design_bare_name( (string) $name ) ] ) ? implode( ', ', $values ) : __( '(left out, as it may be private)', 'imported-design' ) ); // phpcs:ignore WordPress.WP.I18n.TextDomainMismatch -- The generated theme's own domain.
 		}
 	}
 	$_POST[ IMPORTED_DESIGN_OTHER_FIELD ] = wp_slash( implode( "\n", $other ) );
@@ -345,17 +336,26 @@ function imported_design_form_fields( string $form ): array {
 	$find  = new DOMXPath( $document );
 	$words = static fn( ?DOMNode $node ): string => null === $node ? '' : trim( (string) preg_replace( '~\s+~u', ' ', $node->textContent ) );
 	// A label around its field holds the field's own words too, such as the choices of a select.
-	$name_of = static function ( ?DOMNode $label ) use ( $find ): string {
-		$parts = null === $label ? array() : iterator_to_array( $find->query( './/text()[not(ancestor::select or ancestor::textarea or ancestor::button)]', $label ), false );
-		return trim( (string) preg_replace( '~\s+~u', ' ', implode( '', array_map( static fn( DOMNode $part ): string => $part->textContent, $parts ) ) ) );
+	$name_of = static function ( ?DOMElement $label ) use ( $find ): string {
+		$said  = '';
+		$parts = null === $label ? false : $find->query( './/text()[not(ancestor::select or ancestor::textarea or ancestor::button)]', $label );
+		foreach ( false === $parts ? array() : $parts as $part ) {
+			$said .= $part->nodeValue;
+		}
+		return trim( (string) preg_replace( '~\s+~u', ' ', $said ) );
 	};
-	$labels  = array();
-	foreach ( $find->query( '//label[@for]' ) as $label ) {
+	/** @return array<int,DOMElement> */
+	$all    = static function ( string $path, ?DOMElement $from = null ) use ( $find ): array {
+		$found = $find->query( $path, $from );
+		return false === $found ? array() : array_values( array_filter( iterator_to_array( $found, false ), static fn( $node ): bool => $node instanceof DOMElement ) );
+	};
+	$labels = array();
+	foreach ( $all( '//label[@for]' ) as $label ) {
 		$labels[ $label->getAttribute( 'for' ) ] ??= $name_of( $label );
 	}
 	$controls = array();
 	$same     = array();
-	foreach ( $find->query( '//input|//select|//textarea' ) as $control ) {
+	foreach ( $all( '//input|//select|//textarea' ) as $control ) {
 		$type = 'input' === $control->nodeName ? strtolower( $control->getAttribute( 'type' ) ) : $control->nodeName;
 		$name = $control->getAttribute( 'name' );
 		if ( '' === $name || ! imported_design_is_field( strtoupper( $control->nodeName ), $type ) ) {
@@ -373,12 +373,12 @@ function imported_design_form_fields( string $form ): array {
 			continue; // Sent for the box when it is empty.
 		}
 		$readable = ucfirst( trim( str_replace( array( '[]', '-', '_' ), array( '', ' ', ' ' ), $name ) ) );
-		$label    = imported_design_first( $labels[ $control->getAttribute( 'id' ) ] ?? '', $name_of( $find->query( 'ancestor::label', $control )->item( 0 ) ) );
+		$label    = imported_design_first( $labels[ $control->getAttribute( 'id' ) ] ?? '', $name_of( $all( 'ancestor::label', $control )[0] ?? null ) );
 		// A field the design hides or switches off cannot be asked for.
-		$required = $control->hasAttribute( 'required' ) && 'hidden' !== $type && ! $control->hasAttribute( 'readonly' ) && ! $find->query( 'ancestor-or-self::*[@hidden or @disabled]', $control )->length;
+		$required = $control->hasAttribute( 'required' ) && 'hidden' !== $type && ! $control->hasAttribute( 'readonly' ) && ! $all( 'ancestor-or-self::*[@hidden or @disabled]', $control );
 		if ( 'radio' === $type || ( 'checkbox' === $type && ! $is_box && ( count( $same[ $key ] ) > 1 || str_ends_with( $name, '[]' ) ) ) ) {
 			$fields[ $key ]           ??= array(
-				'label'    => imported_design_first( $words( $find->query( 'ancestor::fieldset[1]/legend', $control )->item( 0 ) ), $readable ),
+				'label'    => imported_design_first( $words( $all( 'ancestor::fieldset[1]/legend', $control )[0] ?? null ), $readable ),
 				'type'     => 'radio' === $type ? 'radio' : 'checkbox-multiple',
 				'options'  => array(),
 				'required' => false,
@@ -392,11 +392,11 @@ function imported_design_form_fields( string $form ): array {
 			continue;
 		}
 		$options = array();
-		foreach ( $find->query( './/option', $control ) as $option ) {
+		foreach ( $all( './/option', $control ) as $option ) {
 			$options[] = $option->hasAttribute( 'value' ) ? $option->getAttribute( 'value' ) : $words( $option );
 		}
 		$choices = $options;
-		$options = array_values( array_filter( $options, 'strlen' ) );
+		$options = array_values( array_filter( $options, static fn( string $option ): bool => '' !== $option ) );
 		if ( 'select' === $type && $control->hasAttribute( 'multiple' ) ) {
 			$type = 'checkbox-multiple';
 		} elseif ( 'select' === $type && ! $options ) {
@@ -445,7 +445,7 @@ function imported_design_jetpack_form( array $fields ): array {
 		$options = implode( ',', array_map( static fn( string $option ): string => str_replace( ',', '&#044;', $quote( $option ) ), $field['options'] ) );
 		$code   .= '[contact-field id="' . $quote( $key ) . '" label="' . $quote( $field['label'] ) . '" type="' . $field['type'] . '" imported="' . ( $field['choice'] ? 'choice' : 'text' ) . '"' . ( $field['required'] ? ' required="1"' : '' ) . ( '' === $options ? '' : ' options="' . $options . '"' ) . '/]';
 	}
-	$code .= '[contact-field id="' . IMPORTED_DESIGN_OTHER_FIELD . '" label="' . $quote( __( 'Other details', 'imported-design' ) ) . '" type="textarea"/]';
+	$code .= '[contact-field id="' . IMPORTED_DESIGN_OTHER_FIELD . '" label="' . $quote( __( 'Other details', 'imported-design' ) ) . '" type="textarea"/]'; // phpcs:ignore WordPress.WP.I18n.TextDomainMismatch -- The generated theme's own domain.
 	// Jetpack shows its own thanks in place of a form just sent; here the form stays, so a second message can follow.
 	$sent = $_GET['contact-form-sent'] ?? null; // phpcs:ignore WordPress.Security -- Put back as it was.
 	unset( $_GET['contact-form-sent'] );
@@ -518,7 +518,7 @@ function imported_design_refill( WP_HTML_Tag_Processor $tag, string $key, string
  * A line with more than words in it is the design's to fill. See message.js for the rest.
  */
 function imported_design_put_message( string $form, string $message ): string {
-	$words = array( trim( html_entity_decode( $message, ENT_QUOTES | ENT_HTML5, 'UTF-8' ) ), __( 'Close', 'imported-design' ) );
+	$words = array( trim( html_entity_decode( $message, ENT_QUOTES | ENT_HTML5, 'UTF-8' ) ), __( 'Close', 'imported-design' ) ); // phpcs:ignore WordPress.WP.I18n.TextDomainMismatch -- The generated theme's own domain.
 	wp_add_inline_script( 'imported-design-message', 'window.importedDesignMessage.say(...' . wp_json_encode( $words, JSON_HEX_TAG | JSON_HEX_AMP ) . ');' );
 	$tag = new Imported_Design_Tags( $form );
 	while ( $tag->next_tag() ) {
@@ -544,7 +544,7 @@ function imported_design_form( string $form ): string {
 	$form   = imported_design_name_fields( $form );
 	$fields = imported_design_form_fields( $form );
 	$tag    = new WP_HTML_Tag_Processor( $form );
-	$tag->next_tag( 'form' );
+	$tag->next_tag( array( 'tag_name' => 'form' ) );
 	$thanks  = (string) $tag->get_attribute( 'data-sent' );
 	$jetpack = imported_design_is_private( $form ) ? array( 'hash' => '' ) : imported_design_jetpack_form( $fields );
 	if ( '' === $jetpack['hash'] ) {
@@ -559,10 +559,10 @@ function imported_design_form( string $form ): string {
 	// phpcs:enable WordPress.Security.NonceVerification, WordPress.Security.ValidatedSanitizedInput
 	$message = '';
 	if ( $is_sent ) {
-		$message = '' !== $thanks ? $thanks : __( 'Thank you. Your message was sent.', 'imported-design' );
+		$message = '' !== $thanks ? $thanks : __( 'Thank you. Your message was sent.', 'imported-design' ); // phpcs:ignore WordPress.WP.I18n.TextDomainMismatch -- The generated theme's own domain.
 	} elseif ( $returned ) {
-		$message = imported_design_has_card() ? __( 'Your message was not sent, because it has a card number in it. Please take the number out and send the message again.', 'imported-design' ) : '';
-		$message = imported_design_first( $message, $jetpack['errors'], __( 'Your message was not sent. Please try again.', 'imported-design' ) );
+		$message = imported_design_has_card() ? __( 'Your message was not sent, because it has a card number in it. Please take the number out and send the message again.', 'imported-design' ) : ''; // phpcs:ignore WordPress.WP.I18n.TextDomainMismatch -- The generated theme's own domain.
+		$message = imported_design_first( $message, $jetpack['errors'], __( 'Your message was not sent. Please try again.', 'imported-design' ) ); // phpcs:ignore WordPress.WP.I18n.TextDomainMismatch -- The generated theme's own domain.
 	}
 
 	$id = (string) $tag->get_attribute( 'id' );
@@ -576,7 +576,7 @@ function imported_design_form( string $form ): string {
 	}
 	if ( 'review' === $tag->get_attribute( 'data-send-step' ) ) {
 		wp_enqueue_script( 'imported-design-review', get_theme_file_uri( 'review.js' ), array(), (string) filemtime( __DIR__ . '/review.js' ), true );
-		wp_add_inline_script( 'imported-design-review', 'window.importedDesignSend=' . wp_json_encode( __( 'Send message', 'imported-design' ), JSON_HEX_TAG | JSON_HEX_AMP ) . ';', 'before' );
+		wp_add_inline_script( 'imported-design-review', 'window.importedDesignSend=' . wp_json_encode( __( 'Send message', 'imported-design' ), JSON_HEX_TAG | JSON_HEX_AMP ) . ';', 'before' ); // phpcs:ignore WordPress.WP.I18n.TextDomainMismatch -- The generated theme's own domain.
 	}
 	// The address being shown, which on a list of articles is not that of the article at hand.
 	$address = remove_query_arg( array( 'contact-form-id', 'contact-form-sent', 'contact-form-hash', '_wpnonce' ), wp_unslash( $_SERVER['REQUEST_URI'] ?? '' ) ); // phpcs:ignore WordPress.Security.ValidatedSanitizedInput -- Escaped as an address below.
@@ -644,7 +644,7 @@ function imported_design_connect_forms( string $html ): string {
 	) ) {
 		list( $start ) = $tag->place();
 		if ( ! $tag->is_tag_closer() ) {
-			$open = $open ?? ( 'wordpress' === $tag->get_attribute( 'data-send' ) ? $start : null );
+			$open = $open ?? ( 'wordpress' === $tag->get_attribute( 'data-send' ) ? $start : null ); // phpcs:ignore WordPress.WP.CapitalPDangit.MisspelledInText -- The value of an attribute.
 			continue;
 		}
 		if ( null !== $open ) {
@@ -668,7 +668,7 @@ add_filter(
 			return imported_design_connect_forms( $html );
 		}
 		$tag = new WP_HTML_Tag_Processor( $html );
-		while ( $tag->next_tag( 'form' ) ) {
+		while ( $tag->next_tag( array( 'tag_name' => 'form' ) ) ) {
 			$tag->remove_attribute( 'data-send' );
 		}
 		return $tag->get_updated_html();
@@ -684,7 +684,8 @@ add_action(
 	'wp_head',
 	static function (): void {
 		if ( imported_design_forms_available() ) {
-			echo "<script>(function(){var secret='[type=password],[autocomplete*=\"cc-\" i],[autocomplete~=username i],[autocomplete~=current-password i],[autocomplete~=new-password i],[autocomplete~=one-time-code i]',bare=function(c){return c.name.replace(/\[.*$/,'')},asked=window.importedDesignAsked=function(f){var all=Array.from(f.elements).filter(function(c){return c.name}),no=all.filter(function(c){return c.matches(secret)}).map(bare);return JSON.stringify(all.filter(function(c){return !c.matches(':disabled')&&no.indexOf(bare(c))<0&&!c.closest('[data-imported]')}).map(function(c){return c.getClientRects().length&&getComputedStyle(c).visibility!=='hidden'?c.name:[c.name]}))},gone=new WeakSet();window.addEventListener('pageshow',function(e){if(e.persisted)gone=new WeakSet()});window.addEventListener('formdata',function(e){var f=e.target,d=e.formData,a=f.elements['" . IMPORTED_DESIGN_ASKED_FIELD . "'],all=Array.from(d),ours;if(f.dataset.send!=='wordpress'||!a)return;ours=all.splice(all.findIndex(function(p){return p[0]==='" . IMPORTED_DESIGN_FORM_FIELD . "'}),a.parentNode.querySelectorAll('input:enabled').length).concat([[a.name,asked(f)]]);all.concat(ours).map(function(p){d.delete(p[0]);return p}).forEach(function(p){d.append(p[0],p[1])})},true);window.addEventListener('click',function(e){var b=e.target.closest&&e.target.closest('button,input'),f=b&&b.form;if(f&&/^(submit|image)$/.test(b.type)&&f.dataset.send==='wordpress'&&f.dataset.sendStep!=='review')e.stopImmediatePropagation()},true);window.addEventListener('submit',function(e){var f=e.target;if(f.dataset.send!=='wordpress')return;if(f.dataset.sendStep==='review'&&window.importedDesignReview&&window.importedDesignReview(e))return;e.stopImmediatePropagation();if(gone.has(f)){e.preventDefault();return}gone.add(f)},true)})()</script>\n";
+			// phpcs:ignore WordPress.WP.CapitalPDangit.MisspelledInText -- The value of an attribute.
+			echo "<script>(function(){var secret='[type=password],[autocomplete*=\"cc-\" i],[autocomplete~=username i],[autocomplete~=current-password i],[autocomplete~=new-password i],[autocomplete~=one-time-code i]',bare=function(c){return c.name.replace(/\[.*$/,'')},asked=window.importedDesignAsked=function(f){var all=Array.from(f.elements).filter(function(c){return c.name}),no=all.filter(function(c){return c.matches(secret)}).map(bare);return JSON.stringify(all.filter(function(c){return !c.matches(':disabled')&&no.indexOf(bare(c))<0&&!c.closest('[data-imported]')}).map(function(c){return c.getClientRects().length&&getComputedStyle(c).visibility!=='hidden'?c.name:[c.name]}))},gone=new WeakSet();window.addEventListener('pageshow',function(e){if(e.persisted)gone=new WeakSet()});window.addEventListener('formdata',function(e){var f=e.target,d=e.formData,a=f.elements['" . esc_js( IMPORTED_DESIGN_ASKED_FIELD ) . "'],all=Array.from(d),ours;if(f.dataset.send!=='wordpress'||!a)return;ours=all.splice(all.findIndex(function(p){return p[0]==='" . esc_js( IMPORTED_DESIGN_FORM_FIELD ) . "'}),a.parentNode.querySelectorAll('input:enabled').length).concat([[a.name,asked(f)]]);all.concat(ours).map(function(p){d.delete(p[0]);return p}).forEach(function(p){d.append(p[0],p[1])})},true);window.addEventListener('click',function(e){var b=e.target.closest&&e.target.closest('button,input'),f=b&&b.form;if(f&&/^(submit|image)$/.test(b.type)&&f.dataset.send==='wordpress'&&f.dataset.sendStep!=='review')e.stopImmediatePropagation()},true);window.addEventListener('submit',function(e){var f=e.target;if(f.dataset.send!=='wordpress')return;if(f.dataset.sendStep==='review'&&window.importedDesignReview&&window.importedDesignReview(e))return;e.stopImmediatePropagation();if(gone.has(f)){e.preventDefault();return}gone.add(f)},true)})()</script>\n";
 		}
 	},
 	1

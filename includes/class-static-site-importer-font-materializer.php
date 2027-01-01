@@ -802,7 +802,7 @@ final class Static_Site_Importer_Font_Materializer {
 		if ( null === $bootstrap ) {
 			$bootstrap = "<?php\n";
 		}
-		$bootstrap .= "\nadd_action( 'after_setup_theme', static function (): void {\n    add_theme_support( 'editor-styles' );\n    add_editor_style( 'assets/css/editor-style.css' );\n";
+		$bootstrap .= "\n/* Static Site Importer theme setup. */\nadd_action( 'after_setup_theme', static function (): void {\n    add_theme_support( 'editor-styles' );\n    add_editor_style( 'assets/css/editor-style.css' );\n";
 		if ( $enqueue_stylesheet ) {
 			$bootstrap .= "    add_editor_style( 'assets/css/embedded-fonts.css' );\n";
 		}

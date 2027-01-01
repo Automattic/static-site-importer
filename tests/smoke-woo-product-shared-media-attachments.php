@@ -24,6 +24,10 @@ require_once dirname( __DIR__ ) . '/includes/class-static-site-importer-media-li
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler;
 use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\WordPressSitePlanResolver;
 
+function wp_parse_url( string $url, int $component = -1 ): mixed {
+	return parse_url( $url, $component ); } // phpcs:ignore WordPress.WP.AlternativeFunctions.parse_url_parse_url -- Standalone stub.
+function wp_getimagesize( string $file ): array|false {
+	return @getimagesize( $file ); } // phpcs:ignore WordPress.PHP.NoSilencedErrors.Discouraged -- Core also stays silent on a missing file.
 function get_temp_dir(): string {
 	return sys_get_temp_dir() . '/'; }
 function wp_generate_uuid4(): string {
@@ -143,7 +147,7 @@ $artifact  = array(
 		),
 		array(
 			'path'    => 'shop/index.html',
-			'content' => '<main><h1>Shop</h1><img src="../media/card-2x.jpg" alt="Clay mug"><img src="../media/card.jpg" alt="Clay mug"><img src="../media/edge.jpg" alt="Detail"><img src="../media/back.jpg" alt="Back"></main>',
+			'content' => '<main><h1>Shop</h1><picture><source media="(max-width:320px)" srcset="../media/card-2x.jpg"><img src="../media/card.jpg" alt="Clay mug"></picture><img src="../media/edge.jpg" alt="Detail"><img src="../media/back.jpg" alt="Back"></main>',
 		),
 		array(
 			'path'      => 'media/tier.svg',
@@ -255,7 +259,7 @@ foreach ( $listed['entities'] as $index => $entity ) {
 }
 $images = $resolver->invoke( null, $listed, $prepared );
 $assert( 'tablet.jpg' === basename( $images['/media/share.jpg']['target_path'] ), 'Card files do not stand in for the photo itself.', $images['/media/share.jpg']['target_path'] );
-$assert( array( 'phone.jpg', 'desktop.jpg', 'tablet.jpg', 'card.jpg', 'card-2x.jpg' ) === array_map( 'basename', array_keys( $images['media/share.jpg']['renditions'] ) ), 'The photo of a listed product also knows its cards\' files; another cut and another photo are none.', array_keys( $images['media/share.jpg']['renditions'] ) );
+$assert( array( 'phone.jpg', 'desktop.jpg', 'tablet.jpg', 'card.jpg', 'card-2x.jpg' ) === array_map( 'basename', array_keys( $images['media/share.jpg']['renditions'] ) ), 'The photo of a listed product also knows its cards\' files; another cut and another photo are none. A phone\'s file stands in a picture\'s source.', array_keys( $images['media/share.jpg']['renditions'] ) );
 $assert( ! array_filter( array_keys( $images['media/social.jpg']['renditions'] ?? array() ), static fn( string $path ): bool => str_contains( $path, 'card' ) ), 'A product the listing does not show has no card files.', array_keys( $images['media/social.jpg']['renditions'] ?? array() ) );
 // The page's own product data spells the same file from the site root and names a route no page has.
 $twice = $lifecycle;

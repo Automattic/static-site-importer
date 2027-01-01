@@ -501,7 +501,7 @@ class Static_Site_Importer_URL_Fetcher {
 		if ( false === filter_var( $host, FILTER_VALIDATE_IP ) ) {
 			$curl_options[ CURLOPT_RESOLVE ] = array( $host . ':' . $target['port'] . ':' . $resolved_ip );
 		}
-		$ca_bundle = ABSPATH . WPINC . '/certificates/ca-bundle.crt';
+		$ca_bundle = self::ca_bundle( 'curl.cainfo' );
 		if ( is_readable( $ca_bundle ) ) {
 			$curl_options[ CURLOPT_CAINFO ] = $ca_bundle;
 		}
@@ -551,9 +551,20 @@ class Static_Site_Importer_URL_Fetcher {
 				'peer_name'        => $host,
 				'verify_peer'      => true,
 				'verify_peer_name' => true,
-				'cafile'           => ABSPATH . WPINC . '/certificates/ca-bundle.crt',
+				'cafile'           => self::ca_bundle( 'openssl.cafile' ),
 			),
 		) );
+	}
+
+	/**
+	 * The certificates this server trusts: its own list when PHP is configured
+	 * with one, else WordPress's. A server that reaches the web through a
+	 * gateway with its own certificate (WordPress Playground) names it there.
+	 */
+	private static function ca_bundle( string $setting ): string {
+		$configured = (string) ini_get( $setting );
+
+		return '' !== $configured && is_readable( $configured ) ? $configured : ABSPATH . WPINC . '/certificates/ca-bundle.crt';
 	}
 
 	/** Poll a nonblocking connection. Null means it remains in flight. */

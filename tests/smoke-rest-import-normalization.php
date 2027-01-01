@@ -37,6 +37,7 @@ $assert     = static function ( bool $condition, string $label, string $detail =
 
 $options = array(
 	'destination'                          => 'existing_theme',
+	'conversion'                           => 'original_html',
 	'pages'                                => array( 'website/index.html' ),
 	'page_routes'                          => array( 'website/index.html' => array( 'slug' => 'home' ) ),
 	'navigation'                           => true,

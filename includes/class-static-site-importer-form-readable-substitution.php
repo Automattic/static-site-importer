@@ -927,6 +927,15 @@ class Static_Site_Importer_Form_Readable_Substitution {
 			}
 			$id = $nodes[ $id ]['parent'] ?? null;
 		}
+		if ( false === $control ) {
+			// Controls that state no layout have no node; the wrapper still has.
+			foreach ( $nodes as $id => $node ) {
+				$source = $node['source']['classes'] ?? array();
+				if ( 'form' !== $id && array() !== $source && array() === array_diff( $source, $classes ) ) {
+					$matches[] = $id;
+				}
+			}
+		}
 		// Ancestors that share the classes leave the slot undecided.
 		$parent = 1 === count( $matches ) ? ( $nodes[ $matches[0] ]['parent'] ?? 'form' ) : 'form';
 		if ( 'form' === $parent && ( array() === $matches || ! self::page_keeps_form( $form, $nodes[ $matches[0] ] ) ) ) {
@@ -958,6 +967,88 @@ class Static_Site_Importer_Form_Readable_Substitution {
 		$own      = array_column( $form['layout_graph']['nodes'], null, 'id' )['form']['source']['classes'] ?? array();
 		return array() === array_diff( $slot['source']['classes'], $replaced ) && ( array() === $own || array() !== array_diff( $own, $replaced ) );
 	}
+
+	/**
+	 * The layout nodes of the block the provider form replaces when the page
+	 * keeps the form around that block, or none when the provider form
+	 * replaces the form itself.
+	 *
+	 * The producer's readable root is the form in both cases. Its only child is
+	 * the replaced block when the form stays on the page, which already saves
+	 * the form's box, id and classes there. The readable root is still needed
+	 * when a rule reaches that child as a direct child of the form: the
+	 * provider's own element comes between the two on the page.
+	 *
+	 * @param array<string,mixed> $form Provider form manifest row.
+	 * @param array<string,mixed> $root Readable root block.
+	 * @return list<string>
+	 */
+	public static function kept_form_slots( array $form, array $root ): array {
+		$children = $root['innerBlocks'] ?? array();
+		if ( 1 !== count( $children ) || 'core/group' !== ( $children[0]['blockName'] ?? '' ) ) {
+			return array();
+		}
+		$replaced = self::opening_identity( $form['bindings'][0]['search_block_markup'] ?? null );
+		$own      = self::opening_identity( $root['innerContent'][0] ?? null );
+		$slot     = self::opening_identity( $form['readable_blocks'][0]['innerBlocks'][0]['innerContent'][0] ?? null );
+		if ( array() === $slot || array() !== array_diff( $slot, $replaced ) || array() === array_diff( $own, $replaced ) || self::has_form_child_rule( $form ) ) {
+			return array();
+		}
+		$slots = array();
+		foreach ( $form['layout_graph']['nodes'] ?? array() as $node ) {
+			$classes = $node['source']['classes'] ?? array();
+			if ( 'form' !== $node['id'] && 'control' !== ( $node['kind'] ?? '' ) && array() !== $classes && array() === array_diff( $classes, $slot ) ) {
+				$slots[] = (string) $node['id'];
+			}
+		}
+		return $slots;
+	}
+
+	/**
+	 * The id and the classes of the element a block's saved markup opens with.
+	 *
+	 * @return list<string>
+	 */
+	private static function opening_identity( mixed $markup ): array {
+		$tag = new WP_HTML_Tag_Processor( is_string( $markup ) ? $markup : '' );
+		if ( ! $tag->next_tag() ) {
+			return array();
+		}
+		$id      = $tag->get_attribute( 'id' );
+		$classes = Static_Site_Importer_Form_Presentation::class_tokens( array( 'class' => (string) $tag->get_attribute( 'class' ) ) );
+		return array_merge( is_string( $id ) && '' !== $id ? array( '#' . $id ) : array(), array_values( array_diff( $classes, array( 'wp-block-group' ) ) ) );
+	}
+
+	/**
+	 * Whether a rule of the form's layout or presentation names a direct child
+	 * of the form.
+	 *
+	 * @param array<string,mixed> $form Provider form manifest row.
+	 */
+	private static function has_form_child_rule( array $form ): bool {
+		$source = array_column( $form['layout_graph']['nodes'] ?? array(), null, 'id' )['form']['source'] ?? array();
+		$names  = array( '(?<![\w.#-])form(?![\w-])', '(?<![\w)\]])\*' );
+		foreach ( $source['classes'] ?? array() as $name ) {
+			$names[] = '\.' . preg_quote( $name, '/' ) . '(?![\w-])';
+		}
+		if ( '' !== (string) ( $source['id'] ?? '' ) ) {
+			$id      = preg_quote( $source['id'], '/' );
+			$names[] = '#' . $id . '(?![\w-])';
+			$names[] = '\[id=["\']?' . $id . '["\']?\]';
+		}
+		$pattern = '/(?:' . implode( '|', $names ) . ')[^\s>+~,]*\s*>/i';
+		$states  = static function ( array $facts ) use ( &$states, $pattern ): bool {
+			foreach ( $facts as $key => $value ) {
+				// A node's `source` locates its element; it states no rule.
+				if ( 'source' !== $key && ( is_array( $value ) ? $states( $value ) : 'selector' === $key && is_string( $value ) && 1 === preg_match( $pattern, $value ) ) ) {
+					return true;
+				}
+			}
+			return false;
+		};
+		return $states( array( $form['layout_graph'] ?? array(), $form['presentation_graph'] ?? array() ) );
+	}
+
 
 	/**
 	 * Hook the readable root's only child, the control slot, for the overlay.

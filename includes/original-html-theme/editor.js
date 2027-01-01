@@ -1,6 +1,8 @@
 /**
  * Helps the editor's canvas only; the page and its blocks do not need it.
  */
+
+/* global DOMParser */
 ( function ( wp ) {
 	const { select, dispatch, subscribe } = wp.data;
 	const BLOCKS = 'core/block-editor';
@@ -11,7 +13,7 @@
 
 	const canvas = () => document.querySelector( 'iframe[name="editor-canvas"]' )?.contentDocument;
 
-	/** The design's attributes on html and body, so its rules for them apply. */
+	// The design's attributes on html and body, so its rules for them apply.
 	function frame( doc ) {
 		for ( const [ element, attributes ] of [ [ doc.documentElement, window.importedDesign.html ], [ doc.body, window.importedDesign.body ] ] ) {
 			for ( const [ name, value ] of Object.entries( attributes ) ) {
@@ -37,10 +39,8 @@
 		doc.body.append( box );
 	}
 
-	/**
-	 * An HTML block has no box of its own, as that would change the layout. It
-	 * answers with the box of what is inside, so the toolbar and scrolling find it.
-	 */
+	// An HTML block has no box of its own, as that would change the layout. It
+	// answers with the box of what is inside, so the toolbar and scrolling find it.
 	function measure( doc ) {
 		const element = doc.defaultView.Element.prototype;
 		const { getBoundingClientRect, scrollIntoView } = element;
@@ -63,10 +63,8 @@
 		};
 	}
 
-	/**
-	 * A photo of the design has the size the design gives it. Core's block writes
-	 * `height:auto` and the file's own size on every photo; the page has neither.
-	 */
+	// A photo of the design has the size the design gives it. Core's block writes
+	// `height:auto` and the file's own size on every photo; the page has neither.
 	function photo( image ) {
 		const block = select( BLOCKS ).getBlockAttributes( image.closest( '[data-block]' )?.dataset.block );
 		const original = block?.metadata?.original;
@@ -99,10 +97,8 @@
 		}
 	}
 
-	/**
-	 * Words and a tag side by side in a row are one text here, so the row would
-	 * have one thing in it. Such a text is a row itself, like the one it is in.
-	 */
+	// Words and a tag side by side in a row are one text here, so the row would
+	// have one thing in it. Such a text is a row itself, like the one it is in.
 	function rows( doc ) {
 		const styles = doc.defaultView.getComputedStyle;
 		for ( const text of doc.querySelectorAll( '.is-inline-text' ) ) {
@@ -125,7 +121,7 @@
 		}
 	}
 
-	/** Core lets every text it edits break over lines. One the design keeps on a line stays on it. */
+	// Core lets every text it edits break over lines. One the design keeps on a line stays on it.
 	function lines( doc ) {
 		const texts = [ ...doc.querySelectorAll( '[data-block].rich-text,[data-block] .rich-text' ) ].map( ( node ) => [ node, node.style.whiteSpace ] );
 		texts.forEach( ( [ node ] ) => ( node.style.whiteSpace = '' ) );
@@ -136,7 +132,7 @@
 		} );
 	}
 
-	/** Keep photos and rows as the page has them, also after core draws a block again. */
+	// Keep photos and rows as the page has them, also after core draws a block again.
 	function match( doc ) {
 		const view = doc.defaultView;
 		const all = '.wp-block-image img';
@@ -153,8 +149,8 @@
 		shape();
 		new view.MutationObserver( ( changes ) => {
 			const found = new Set();
-			for ( const { target, type, addedNodes } of changes ) {
-				if ( type === 'attributes' ) {
+			for ( const { target, type: kind, addedNodes } of changes ) {
+				if ( kind === 'attributes' ) {
 					if ( target.matches( all ) ) {
 						found.add( target );
 					}
@@ -173,10 +169,8 @@
 		doc.addEventListener( 'load', ( event ) => event.target.matches?.( 'link' ) && later(), true );
 	}
 
-	/**
-	 * Chrome moves words typed at either end of a link out of it, and Enter does
-	 * nothing where a block cannot be split. Put the words in ourselves.
-	 */
+	// Chrome moves words typed at either end of a link out of it, and Enter does
+	// nothing where a block cannot be split. Put the words in ourselves.
 	function type( doc, event, text ) {
 		const { clientId, attributeKey, offset } = select( BLOCKS ).getSelectionStart();
 		const end = select( BLOCKS ).getSelectionEnd();
@@ -249,15 +243,15 @@
 			if ( event.target.closest?.( '[contenteditable=true],img' ) ) {
 				return;
 			}
-			const photo = [ ...( event.target.querySelectorAll?.( '.wp-block-image img' ) ?? [] ) ]
+			const picked = [ ...( event.target.querySelectorAll?.( '.wp-block-image img' ) ?? [] ) ]
 				.filter( ( image ) => {
 					const box = image.getBoundingClientRect();
 					const within = event.clientX >= box.left && event.clientX <= box.right && event.clientY >= box.top && event.clientY <= box.bottom;
 					return within && +view.getComputedStyle( image ).opacity > 0.1;
 				} )
 				.pop();
-			if ( photo ) {
-				setTimeout( () => dispatch( BLOCKS ).selectBlock( photo.closest( '[data-block]' ).dataset.block ) );
+			if ( picked ) {
+				setTimeout( () => dispatch( BLOCKS ).selectBlock( picked.closest( '[data-block]' ).dataset.block ) );
 			}
 		} );
 
@@ -284,7 +278,7 @@
 		}, 1500 );
 	}
 
-	/** What is picked is shown, even if the page hides it until a script opens it. */
+	// What is picked is shown, even if the page hides it until a script opens it.
 	function reveal( doc, clientId ) {
 		shown.forEach( ( [ node, css ] ) => ( node.style.cssText = css ) );
 		shown = [];

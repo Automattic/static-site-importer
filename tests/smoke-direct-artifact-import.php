@@ -922,13 +922,36 @@ $omitted = Static_Site_Importer_Diagnostic_Loss_Classes::omitted_pages( $applied
 $assert( ! empty( $partial_site['success'] ) && 2 === count( $pages ) && in_array( 'website/index.html', $pages, true ) && 1 === ( $partial_site['artifact_run']['work']['materializations'] ?? 0 ), 'slow compose: apply materializes a partial site with the entrypoint' );
 $assert( array( 'deadline' ) === array_column( $omitted, 'reason_code' ), 'slow compose: the skipped page has a deadline omission' );
 $assert( 44.0 === $slow_clock, 'slow compose: apply finishes at 44 seconds, before the 68-second import deadline' );
+// Three pages need 33 s to compile and a 61.5 s compose reserve at 11 s/page.
+// With 2 s/page for the host, that equals the 100.5 s deadline and page three
+// no longer fits. Without the host cost, compilation still fits all three.
+unset( $_SERVER['argv'][0] ); // Keep compilation on the fake clock.
+foreach ( array( 0, 2 ) as $finish_cost ) {
+	$slow_clock                                 = 0.0;
+	$reserve_request                            = $input( 'plan' );
+	$reserve_request['import_deadline_seconds'] = 100.5;
+	if ( 0 < $finish_cost ) {
+		$reserve_request['import_finish_seconds_per_page'] = $finish_cost;
+	}
+	$reserve_result = static_site_importer_cli_import( $reserve_request );
+	for ( $attempt = 0; $attempt < 10 && ! empty( $reserve_result['continuation'] ); ++$attempt ) {
+		$reserve_request = Static_Site_Importer_Import_Command::next_input( $reserve_request, $reserve_result );
+		$reserve_result  = static_site_importer_cli_import( $reserve_request );
+	}
+	$reserve_omitted = Static_Site_Importer_Diagnostic_Loss_Classes::omitted_pages( $reserve_result['plan']['diagnostics'] ?? array() );
+	$assert( ! empty( $reserve_result['success'] ) && empty( $reserve_result['continuation'] ) && ( 0 === $finish_cost ? 3 : 2 ) === count( $reserve_result['plan']['pages'] ?? array() ), 'host finish cost ' . $finish_cost . ': compiled pages fit the combined reserve' );
+	$assert( ( 0 === $finish_cost ? array() : array( 'deadline' ) ) === array_column( $reserve_omitted, 'reason_code' ), 'host finish cost ' . $finish_cost . ': the report lists pages that no longer fit' );
+}
+if ( null !== $original_argv_zero ) {
+	$_SERVER['argv'][0] = $original_argv_zero;
+}
 remove_filter( 'static_site_importer_direct_artifact_compiler', $slow_compiler );
 $GLOBALS['ssi_direct_mutations'] = $mutations_before_deadline;
 $GLOBALS['ssi_direct_filters']['static_site_importer_direct_artifact_run_policy'] = array();
 
 // Use real worker receipts with an injected wall clock. In the smaller run,
 // the first full queue hits its cutoff with two pages still waiting to start.
-foreach ( array( 200, 20 ) as $page_count ) {
+foreach ( array( array( 200, 0.0 ), array( 20, 0.0 ), array( 20, 1.0 ) ) as list( $page_count, $finish_cost ) ) {
 	$clock        = 0.0;
 	$budget       = 200 === $page_count ? 420.0 : 44.0;
 	$worker_calls = array();
@@ -941,18 +964,23 @@ foreach ( array( 200, 20 ) as $page_count ) {
 		);
 	}
 	$GLOBALS['ssi_direct_filters']['static_site_importer_direct_artifact_run_policy'] = array(
-		static function ( array $policy ) use ( &$clock, $budget, $page_count, &$worker_calls, &$unstarted ): array {
+		static function ( array $policy ) use ( &$clock, $budget, $page_count, $finish_cost, &$worker_calls, &$unstarted, $assert ): array {
 			$policy['import_deadline_seconds']        = $budget;
+			$policy['import_finish_seconds_per_page'] = $finish_cost;
 			$policy['max_invocation_seconds']         = $budget;
 			$policy['compile_batches_per_invocation'] = 1000;
 			$policy['compile_workers']                = 2;
 			$policy['compile_shard_pages']            = 1;
 			$policy['clock']                          = static function () use ( &$clock ): float { return $clock; };
-			$policy['compile_fanout']                 = static function ( string $import_id, array $shards, ?int $workers, array $bounds ) use ( &$clock, $page_count, &$worker_calls, &$unstarted ) {
+			$policy['compile_fanout']                 = static function ( string $import_id, array $shards, ?int $workers, array $bounds ) use ( &$clock, $budget, $page_count, $finish_cost, &$worker_calls, &$unstarted, $assert ) {
 				$worker_calls[] = array_merge( ...$shards );
-				$stalled        = array();
+				if ( 0.0 < $finish_cost && 1 < count( $worker_calls ) ) {
+					$planned = count( array_merge( ...$worker_calls ) );
+					$assert( $budget - 12.0 - ( 1.0 + $finish_cost ) * $planned === $bounds['deadline'], 'deadline fanout: worker cutoff reserves compose and host time for receipts plus the entire batch' );
+				}
+				$stalled = array();
 				foreach ( $shards as $index => $ids ) {
-					if ( 20 === $page_count && 3 === count( $worker_calls ) && count( $shards ) - 2 === $index ) {
+					if ( 0.0 === $finish_cost && 20 === $page_count && 3 === count( $worker_calls ) && count( $shards ) - 2 === $index ) {
 						$clock = $bounds['deadline'];
 					}
 					if ( $clock >= $bounds['deadline'] && ! in_array( $bounds['entry_id'], $ids, true ) ) {
@@ -977,6 +1005,10 @@ foreach ( array( 200, 20 ) as $page_count ) {
 	if ( 200 === $page_count ) {
 		$assert( 4 === count( $worker_calls[1] ?? array() ), 'deadline fanout: sample two waves before sizing the full queue' );
 		$assert( 200 === count( $pages ) && $clock + 12 + 0.5 * count( $pages ) < $budget, 'deadline fanout: a slow entrypoint does not prevent all 200 light pages from fitting' );
+	} elseif ( 0.0 < $finish_cost ) {
+		// 12 s fixed + 2.5 s/page (compile, compose and host) leaves room for 12 pages.
+		$omitted = Static_Site_Importer_Diagnostic_Loss_Classes::omitted_pages( $result['plan']['diagnostics'] ?? array() );
+		$assert( 12 === count( $pages ) && array_fill( 0, 8, 'deadline' ) === array_column( $omitted, 'reason_code' ), 'deadline fanout: the additional host reserve reduces the queue and reports omitted pages' );
 	} else {
 		$assert( 2 === count( $unstarted ) && array( $unstarted[0] ) === ( $worker_calls[3] ?? array() ) && 19 === count( $pages ) && in_array( $unstarted[0], $pages, true ), 'deadline fanout: an unstarted page is retried when the refreshed plan fits it' );
 		$omitted = Static_Site_Importer_Diagnostic_Loss_Classes::omitted_pages( $result['plan']['diagnostics'] ?? array() );

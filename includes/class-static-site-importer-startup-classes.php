@@ -12,6 +12,8 @@ if ( ! defined( 'ABSPATH' ) ) {
 use Automattic\BlocksEngine\PhpTransformer\Css\CssRuleAnalyzer;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssSelectorMatcher;
 use Automattic\BlocksEngine\PhpTransformer\Css\CssStylesheetTransformer;
+use Automattic\BlocksEngine\PhpTransformer\Css\DeclarationCascade;
+use Automattic\BlocksEngine\PhpTransformer\Support\HtmlTagScanner;
 use Automattic\BlocksEngine\PhpTransformer\Support\StyleTagScanner;
 
 /**
@@ -20,12 +22,129 @@ use Automattic\BlocksEngine\PhpTransformer\Support\StyleTagScanner;
  * A script marks `<body>` as it starts (`js`), and `.js .answer{display:none}` hides what a script shows later. The
  * import keeps the class and drops the script, so nothing shows it again (#4631).
  *
- * The class itself always stays. A rule goes only when it does nothing but hide, and everything it hides is text in the
- * page's main part that would show without it. Any other rule stays, since a menu, popup, slider or theme may need it.
+ * First omit startup classes that blank the document or main content, regardless of which root has them. For the
+ * remaining body classes, keep the existing #4662 repair for text hidden within the main part.
+ *
+ * @phpstan-type StartupRule array{key:string,selector:string,parsed:array<string,mixed>,does:list<string>,goes:bool,fades:bool,blocks:bool,conditions:list<string>,visibility:list<array{name:string,value:string}>}
  */
 final class Static_Site_Importer_Startup_Classes {
 
 	private const MAX_CSS_BYTES = 4194304;
+
+	/**
+	 * Leave out script classes that would blank the page or its main content.
+	 * Partial hiding (menus, panels, answers) is handled separately from a page-wide gate.
+	 *
+	 * @param string                     $html    Page markup.
+	 * @param array<string,list<string>> $classes Startup classes by root.
+	 * @param array<int,string>          $sheets  Linked stylesheet bytes keyed by link offset.
+	 * @return array<string,list<string>>
+	 */
+	public static function visible( string $html, array $classes, array $sheets ): array {
+		foreach ( HtmlTagScanner::scan( $html, 'style' ) as $style ) {
+			$attributes = HtmlTagScanner::attributes( $style['tag'] );
+			$media      = strtolower( trim( $attributes['media'] ?? '' ) );
+			if ( empty( $style['inert'] ) && StyleTagScanner::isCssType( $attributes['type'] ?? '' ) && 'not all' !== $media && ! preg_match( '/^(?:only\s+)?print\b/i', $media ) ) {
+				$sheets[ $style['offset'] ] = $style['content'];
+			}
+		}
+		ksort( $sheets );
+		$rules  = array_merge( array(), ...array_map( array( self::class, 'rules' ), array_values( $sheets ) ) );
+		$hiding = array_filter( $rules, static fn( array $rule ): bool => $rule['blocks'] );
+		if ( ! $hiding ) {
+			return $classes;
+		}
+		$document = self::document( $html );
+		$content  = array_values( self::content_ancestors( $document ) );
+		$roots    = array();
+		foreach ( $classes as $tag => $names ) {
+			$root = $document->getElementsByTagName( $tag )->item( 0 );
+			if ( $root instanceof DOMElement ) {
+				$roots[ $tag ]   = $root;
+				$classes[ $tag ] = array_values( array_diff( $names, self::tokens( $root ) ) );
+				if ( $classes[ $tag ] ) {
+					$root->setAttribute( 'class', trim( $root->getAttribute( 'class' ) . ' ' . implode( ' ', $classes[ $tag ] ) ) );
+				}
+			}
+		}
+		foreach ( $hiding as $order => $rule ) {
+			$covered = self::matching( $content, $rule['parsed'] );
+			foreach ( $covered ? $roots : array() as $tag => $root ) {
+				foreach ( $classes[ $tag ] as $index => $name ) {
+					// Compare against the same page with just this script token absent.
+					$with  = $root->getAttribute( 'class' );
+					$plain = implode( ' ', array_diff( self::tokens( $root ), array( $name ) ) );
+					self::set_class( $root, $plain );
+					$without = self::matching( $content, $rule['parsed'] );
+					$changed = array_diff_key( $covered, $without );
+					$root->setAttribute( 'class', $with );
+					if ( array_filter( $changed, static fn( DOMElement $element ): bool => self::blocks_content( $element, $rules, $order ) ) ) {
+						self::set_class( $root, $plain );
+						unset( $classes[ $tag ][ $index ] );
+						$covered = $without;
+					}
+				}
+			}
+		}
+		return array_filter( array_map( 'array_values', $classes ) );
+	}
+
+	/** Match a bare root without fabricating a class attribute. */
+	private static function set_class( DOMElement $root, string $value ): void {
+		if ( '' === $value ) {
+			$root->removeAttribute( 'class' );
+		} else {
+			$root->setAttribute( 'class', $value );
+		}
+	}
+
+	/**
+	 * Check for a more specific or later declaration that defeats this hiding rule.
+	 *
+	 * @param DOMElement        $element Content ancestor matched by the hiding rule.
+	 * @param list<StartupRule> $rules   Page rules in source order.
+	 * @param int               $order   Index of the hiding rule.
+	 */
+	private static function blocks_content( DOMElement $element, array $rules, int $order ): bool {
+		$rule  = $rules[ $order ];
+		$facts = array();
+		foreach ( $rules as $index => $other ) {
+			if ( ( $other['conditions'] && $other['conditions'] !== $rule['conditions'] ) || ! $other['visibility'] || ! self::matching( array( $element ), $other['parsed'] ) ) {
+				continue;
+			}
+			self::visibility_facts( $facts, $other['visibility'], $index, CssSelectorMatcher::specificityCounts( $other['parsed'] ) );
+		}
+		self::visibility_facts( $facts, CssRuleAnalyzer::declarationList( $element->getAttribute( 'style' ) ), -1, array( 0, 0, 0 ), true );
+		$values = array_column( $facts, 'value', 'property' );
+		$hidden = array_filter( $facts, static fn( array $fact ): bool => $order === $fact['order'] && self::hides( array( $fact['property'] => $fact['value'] ) ) );
+		return self::hides( array_diff_key( array_column( $hidden, 'value', 'property' ), array_flip( array( 'height', 'max-height' ) ) ) )
+			|| ( $hidden && in_array( $values['overflow'] ?? '', array( 'hidden', 'clip' ), true ) );
+	}
+
+	/** Collect the winning author declarations for the limited set of visibility properties. */
+	private static function visibility_facts( array &$facts, array $declarations, int $order, array $specificity, bool $inline = false ): void {
+		foreach ( $declarations as $declaration ) {
+			$property = $declaration['name'];
+			if ( ! in_array( $property, array( 'display', 'visibility', 'opacity', 'height', 'max-height', 'overflow' ), true ) ) {
+				continue;
+			}
+			$value     = $declaration['value'];
+			$important = 1 === preg_match( '/!\s*important\s*$/i', $value );
+			$value     = strtolower( trim( (string) preg_replace( '/!\s*important\s*$/i', '', $value ) ) );
+			DeclarationCascade::apply(
+				$facts,
+				$property,
+				array(
+					'property'    => $property,
+					'value'       => $value,
+					'important'   => $important,
+					'inline'      => $inline,
+					'specificity' => $specificity,
+					'order'       => $order,
+				)
+			);
+		}
+	}
 
 	/**
 	 * Find the rules to take out of every page at once, since pages share stylesheets.
@@ -36,6 +155,12 @@ final class Static_Site_Importer_Startup_Classes {
 	 * @return array{css:array<string,string>,html:array<string,string>} Stylesheets and pages to replace.
 	 */
 	public static function resolve( array $pages, array $sheets, array $marked ): array {
+		if ( ! $pages ) {
+			return array(
+				'css'  => array(),
+				'html' => array(),
+			);
+		}
 		$drop   = array();
 		$keep   = array();
 		$html   = array();
@@ -65,7 +190,7 @@ final class Static_Site_Importer_Startup_Classes {
 	 *
 	 * @param string       $html    Page.
 	 * @param list<string> $classes Classes its scripts add to `<body>`.
-	 * @param list<array{key:string,selector:string,parsed:array<string,mixed>,does:list<string>,goes:bool,fades:bool}> $rules   Rules of its stylesheets.
+	 * @param list<StartupRule> $rules   Rules of its stylesheets.
 	 * @return array<string,bool> By rule key: true to take it out, false when this page needs it.
 	 */
 	private static function judge( string $html, array $classes, array $rules ): array {
@@ -122,7 +247,7 @@ final class Static_Site_Importer_Startup_Classes {
 	 * Elements by what the rules do to them, as effects_of() names it.
 	 *
 	 * @param list<DOMElement> $elements Elements.
-	 * @param list<array{key:string,selector:string,parsed:array<string,mixed>,does:list<string>,goes:bool,fades:bool}> $rules    Rules.
+	 * @param list<StartupRule> $rules    Rules.
 	 * @param list<string>     $wanted   Effects to look for.
 	 * @return array<string,array<int,DOMElement>> By object id.
 	 */
@@ -227,7 +352,7 @@ final class Static_Site_Importer_Startup_Classes {
 	/**
 	 * Rules of a stylesheet that apply on a screen, one per selector.
 	 *
-	 * @return list<array{key:string,selector:string,parsed:array<string,mixed>,does:list<string>,goes:bool,fades:bool}>
+	 * @return list<StartupRule>
 	 */
 	private static function rules( string $css ): array {
 		$rules = array();
@@ -237,12 +362,13 @@ final class Static_Site_Importer_Startup_Classes {
 		( new CssStylesheetTransformer() )->visitStyleRules(
 			$css,
 			static function ( string $prelude, string $body, array $conditions ) use ( &$rules ): void {
-				if ( 1 !== preg_match( '/display|visibility|opacity|height|position|grid-/i', $body ) || preg_grep( '/^@media\s+(?:only\s+)?print\b/i', $conditions ) ) {
+				if ( 1 !== preg_match( '/display|visibility|opacity|height|overflow|position|grid-/i', $body ) || preg_grep( '/^@media\s+(?:only\s+)?print\b/i', $conditions ) ) {
 					return;
 				}
+				$list         = CssRuleAnalyzer::declarationList( $body );
 				$declarations = array_map(
 					static fn( string $value ): string => strtolower( trim( (string) preg_replace( '/!\s*important\s*$/i', '', $value ) ) ),
-					array_column( CssRuleAnalyzer::declarationList( $body ), 'value', 'name' )
+					array_column( $list, 'value', 'name' )
 				);
 				$goes         = ! $conditions && ! str_contains( $body, '{' ) && self::only_hides( $declarations );
 				$fades        = ! array_diff_key( $declarations, array_flip( array( 'opacity', 'transition' ) ) );
@@ -256,14 +382,17 @@ final class Static_Site_Importer_Startup_Classes {
 						$plain = (string) preg_replace( '/::?(?:before|after)\b/i', '', $plain );
 						$does  = in_array( 'over', $does, true ) && ! CssStylesheetTransformer::namesPseudoElement( $plain ) ? array( 'covers' ) : array();
 					}
-					if ( $does ) {
+					if ( $does || isset( $declarations['overflow'] ) ) {
 						$rules[] = array(
-							'key'      => self::key( $selector, $body ),
-							'selector' => $selector,
-							'parsed'   => CssSelectorMatcher::parse( trim( $plain ) ),
-							'does'     => $does,
-							'goes'     => $goes && ! $drawn && $plain === $selector,
-							'fades'    => $fades,
+							'key'        => self::key( $selector, $body ),
+							'selector'   => $selector,
+							'parsed'     => CssSelectorMatcher::parse( trim( $plain ) ),
+							'does'       => $does,
+							'goes'       => $goes && ! $drawn && $plain === $selector,
+							'fades'      => $fades,
+							'blocks'     => in_array( 'hidden', $does, true ),
+							'conditions' => $conditions,
+							'visibility' => ! $drawn && $plain === $selector ? $list : array(),
 						);
 					}
 				}

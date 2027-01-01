@@ -25,7 +25,7 @@ The conversion stack is split by responsibility:
 | CI | Runs the lint and test gates on every pull request. | Which tests exist (`test-manifest.json`) and what they assert. |
 | Releases | Versions, changelog, tags and the release ZIP, from `homeboy.json`. | When dependencies move, and the import gate a release must pass. |
 | [Fixture matrix](../lab/fixture-matrix.md) | Installs the rig, places the run locally or on a Lab runner, and stores its results. | The fixtures' checks, thresholds and what counts as solved. |
-| [Import loop](../lab/import-loop.md) | Can run the whole loop unattended, with coding agents making the fixes. | What is measured, which repository owns a finding, and whether a fix is accepted. |
+| [Import loop](../lab/import-loop-reference.md#automating-the-loop-with-homeboy) | Can run the whole loop unattended, with coding agents making the fixes. | What is measured, which repository owns a finding, and whether a fix is accepted. |
 
 WP Codebox, not Homeboy, creates the disposable WordPress sites for the matrix.
 

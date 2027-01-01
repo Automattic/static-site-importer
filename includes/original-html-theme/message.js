@@ -5,11 +5,13 @@
  * it are brought into view. Where it cannot, such as in a pop-up that is closed
  * now, they are shown on the page itself.
  */
+
+/* global getComputedStyle, innerWidth, MutationObserver */
 ( function () {
 	const usable = 'button,a,summary,label,[role=button],[role=tab],[role=menuitem],[role=link],[onclick],input[type=button],input[type=checkbox],input[type=radio]';
 	const wait = ( time ) => new Promise( ( done ) => setTimeout( done, time ) );
 
-	/** Resolves to whether something became true in time. */
+	// Resolves to whether something became true in time.
 	async function until( test, time ) {
 		const end = performance.now() + time;
 		while ( ! test() ) {
@@ -21,12 +23,12 @@
 		return true;
 	}
 
-	/** Whether a node is drawn, and not cut off by a folded or shifted part around it. */
+	// Whether a node is drawn, and not cut off by a folded or shifted part around it.
 	function isShown( node ) {
-		let box = node.getBoundingClientRect();
 		if ( getComputedStyle( node ).display === 'contents' ) {
 			return [ ...node.children ].some( isShown );
 		}
+		const box = node.getBoundingClientRect();
 		if ( box.width <= 1 || box.height <= 1 || box.right <= 1 || box.left >= innerWidth - 1 || ( node.checkVisibility && ! node.checkVisibility( { visibilityProperty: true, opacityProperty: true } ) ) ) {
 			return false;
 		}
@@ -45,7 +47,7 @@
 		return true;
 	}
 
-	/** Whether the words of a node can be read where the page now stands: nothing over them, not dimmed. */
+	// Whether the words of a node can be read where the page now stands: nothing over them, not dimmed.
 	function isRead( node ) {
 		let solid = 1;
 		for ( let part = node; part; part = part.parentElement ) {
@@ -64,7 +66,7 @@
 		} );
 	}
 
-	/** Whether the form is in view, or comes into it once it is scrolled to, as some designs have it. */
+	// Whether the form is in view, or comes into it once it is scrolled to, as some designs have it.
 	async function reveal( form ) {
 		for ( let part = form.parentElement; part; part = part.parentElement ) {
 			if ( part.localName === 'details' ) {
@@ -78,7 +80,7 @@
 		return isShown( form );
 	}
 
-	/** The words on the page itself, over everything else. */
+	// The words on the page itself, over everything else.
 	function notice( words, close ) {
 		const box = document.createElement( 'div' );
 		const text = document.createElement( 'span' );
@@ -103,11 +105,9 @@
 		return box;
 	}
 
-	/**
-	 * Say what became of the message. The design's script may write in the same
-	 * place when the page starts, or a moment later, so the words are kept there
-	 * until the visitor uses the form again. Then the place is the design's.
-	 */
+	// Say what became of the message. The design's script may write in the same
+	// place when the page starts, or a moment later, so the words are kept there
+	// until the visitor uses the form again. Then the place is the design's.
 	function say( words, close ) {
 		const form = document.querySelector( 'form[data-answered]' );
 		if ( ! form ) {
@@ -122,7 +122,7 @@
 		let box;
 		const watch = new MutationObserver( () => keep() );
 
-		/** Whether a line of the form can be seen once the form is. */
+		// Whether a line of the form can be seen once the form is.
 		function hasPlace( node ) {
 			for ( let part = node; part !== form; part = part.parentElement ) {
 				const style = getComputedStyle( part );

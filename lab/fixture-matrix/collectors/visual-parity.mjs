@@ -107,6 +107,7 @@ export function collectVisualParityDiagnostics(payload, options = {}) {
       diagnostics.push({
         kind: VISUAL_PARITY_MISMATCH_KIND,
         ...(gate ? { gate: true, visual_parity_gate: true } : {}),
+        ...comparedSurface(comparison),
         source_path: comparison.source_path || '',
         observed_output: `${percent}% pixels differ after alignment (${fairPixels}/${fairTotal})`,
         mismatch_pixels: fairPixels,
@@ -650,6 +651,16 @@ function evidenceCount(value, fallback) {
 
 function toCamelCase(value) {
   return value.replace(/_([a-z])/g, (_, char) => char.toUpperCase());
+}
+
+// One payload can hold comparisons of several pages or widths. Each keeps its
+// files in a folder named `<fixture>--<surface>`; the front page has no surface.
+function comparedSurface(comparison) {
+  for (const { path: file } of visualParityArtifactRefs(comparison)) {
+    const surface = String(file || '').split('/').at(-2)?.match(/--([^/]+)$/)?.[1];
+    if (surface) return { surface_id: surface };
+  }
+  return {};
 }
 
 function visualParityArtifactRefs(comparison) {

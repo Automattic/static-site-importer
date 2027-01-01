@@ -230,6 +230,8 @@ class Static_Site_Importer_URL_Import_Runtime {
 	/** @return array<string,mixed> */
 	private static function batch_contract( string $url, array $input ): array {
 		$options = Static_Site_Importer_Website_Artifact_Import_Input::normalize( $input );
+		// A resumed request carries its place in the run, which is no import option.
+		unset( $options['runtime_lifecycle_phase'], $options['runtime_lifecycle_request_id'], $options['runtime_lifecycle_checkpoint'] );
 		return self::canonical(
 			array(
 				'url'       => $url,

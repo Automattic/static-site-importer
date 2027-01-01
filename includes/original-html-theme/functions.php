@@ -263,7 +263,7 @@ add_filter(
 	'render_block_core/paragraph',
 	static function ( $html ) {
 		$tag = new WP_HTML_Tag_Processor( $html );
-		if ( $tag->next_tag( 'p' ) ) {
+		if ( $tag->next_tag( array( 'tag_name' => 'p' ) ) ) {
 			$tag->remove_class( 'wp-block-paragraph' );
 		}
 		return $tag->get_updated_html();
@@ -335,7 +335,7 @@ function imported_design_section_links( string $html ): string {
 	}
 	$away = array_diff_key( imported_design_ids( $home->post_content ), imported_design_ids( $here . $html ) );
 	$tag  = new WP_HTML_Tag_Processor( $html );
-	while ( $tag->next_tag( 'a' ) ) {
+	while ( $tag->next_tag( array( 'tag_name' => 'a' ) ) ) {
 		$href = (string) $tag->get_attribute( 'href' );
 		if ( str_starts_with( $href, '#' ) && isset( $away[ rawurldecode( substr( $href, 1 ) ) ] ) ) {
 			$tag->set_attribute( 'href', home_url( '/' ) . $href );
@@ -357,7 +357,7 @@ add_filter(
 		}
 		$seen = array();
 		$tag  = new WP_HTML_Tag_Processor( $html );
-		while ( $tag->next_tag( 'a' ) ) {
+		while ( $tag->next_tag( array( 'tag_name' => 'a' ) ) ) {
 			$href = (string) $tag->get_attribute( 'href' );
 			if ( $current['by_path'] ) {
 				$href = str_contains( $href, '#' ) ? '#' : untrailingslashit( (string) wp_parse_url( $href, PHP_URL_PATH ) );

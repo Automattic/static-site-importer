@@ -188,7 +188,8 @@ function rewriteStagedSourceCss(css, relativePath) {
 }
 
 export function buildFixtureMatrixRecipe(input = {}) {
-  const matrix = input.matrix || createFixtureMatrix(input);
+  const given = input.matrix || createFixtureMatrix(input);
+  const matrix = input.clientScriptPolicy ? { ...given, fixtures: given.fixtures.map((fixture) => ({ ...fixture, client_script_policy: input.clientScriptPolicy })) } : given;
   const artifactsDirectory = input.artifactsDirectory || input.artifacts_directory || '/artifacts/static-site-importer-fixture-matrix';
   const playgroundArtifactsDirectory = input.playgroundArtifactsDirectory || input.playground_artifacts_directory;
   const commandArtifactsDirectory = playgroundArtifactsDirectory || artifactsDirectory;
@@ -378,7 +379,7 @@ WP_CLI::line($json);`;
   return [
     ...plans.map(({ fixture, path: planPath }) => ({
       command: 'wordpress.wp-cli',
-      args: [`command=static-site-importer plan-artifact-dependencies --artifact=${shellToken(path.join(commandArtifactsDirectory, fixture.id, 'artifact.json'))} --slug=${shellToken(fixture.id)} --name=${shellToken(fixture.label)} --output=${shellToken(planPath)}${retainCompileCheckpoint ? ' --retain-compile-checkpoint' : ''}${isolatedPreviewClientScriptFlags(runId, fixture.id)}`],
+      args: [`command=static-site-importer plan-artifact-dependencies --artifact=${shellToken(path.join(commandArtifactsDirectory, fixture.id, 'artifact.json'))} --slug=${shellToken(fixture.id)} --name=${shellToken(fixture.label)} --output=${shellToken(planPath)}${retainCompileCheckpoint ? ' --retain-compile-checkpoint' : ''}${clientScriptFlags(runId, fixture)}`],
       metadata: fixtureStepMetadata(fixture, 'dependency-plan', { artifact: path.join(commandArtifactsDirectory, fixture.id, 'artifact.json'), output: planPath }),
     })),
     {
@@ -418,6 +419,7 @@ function fixtureWorkflowSteps(options) {
     dependencyPlanPath,
   } = options;
   const surfaces = selectFixtureSurfaces(fixture, input);
+  const extraWidths = (input.visualParityExtraWidths ?? []).map(Number);
 
   return [
     ...(runtimePresentationEvidence ? (() => {
@@ -465,7 +467,11 @@ function fixtureWorkflowSteps(options) {
         ? [editorBlockValidationStep({ fixture, surface: editorSurface(surface), ...editorValidationOptions })]
         : []),
       ...(visualParityEnabled && index === 0 ? [visualParityDeterministicCssStep(fixture)] : []),
-      ...(visualParityEnabled ? [visualParityCompareStep({ fixture, surface, ...visualParityRecipeOptions })] : []),
+      ...(visualParityEnabled ? [
+        visualParityCompareStep({ fixture, surface, ...visualParityRecipeOptions }),
+        // Other widths of the same page, compared on the same import.
+        ...extraWidths.map((width) => visualParityCompareStep({ fixture, surface: { ...surface, id: `${surface.id}-w${width}` }, ...visualParityRecipeOptions, viewport: { ...visualParityRecipeOptions.viewport, width } })),
+      ] : []),
     ]),
     ...(editorPersistenceRequired ? editorPersistenceSteps(fixture) : []),
     ...(liveWpParityCaptureEnabled ? [liveWpParityCaptureStep({ fixture, ...input })] : []),
@@ -653,12 +659,12 @@ function importFixtureStep(fixture, commandArtifactsDirectory, runId, attemptId,
   const fixtureDirectory = path.join(commandArtifactsDirectory, fixture.id);
   const sidecarName = `materialization-receipt--${sidecarToken(attemptId)}.json`;
   const dynamicClientAssetsFlag = fixture.allow_unproven_dynamic_client_assets ? ' --allow-unproven-dynamic-client-assets' : '';
-  const clientScriptFlags = isolatedPreviewClientScriptFlags(runId, fixture.id);
+  const scriptFlags = clientScriptFlags(runId, fixture);
   const themeMaterializationFlag = themeMaterialization === 'classic' ? ' --theme-materialization=classic' : '';
   return {
     command: 'wordpress.wp-cli',
     args: [
-      `command=static-site-importer validate-artifact --artifact=${shellToken(path.join(fixtureDirectory, artifactFilename))} --slug=${shellToken(fixture.id)} --name=${shellToken(fixture.label)} --lifecycle-receipt=${shellToken(path.join(fixtureDirectory, `dependency-receipt--${sidecarToken(attemptId)}.json`))} --format=fixture-matrix --receipt-sidecar=${shellToken(path.join(fixtureDirectory, sidecarName))} --receipt-run-id=${shellToken(runId)} --receipt-step-id=import --receipt-attempt-id=${shellToken(attemptId)} --allow-failure${themeMaterializationFlag}${dynamicClientAssetsFlag}${clientScriptFlags}`,
+      `command=static-site-importer validate-artifact --artifact=${shellToken(path.join(fixtureDirectory, artifactFilename))} --slug=${shellToken(fixture.id)} --name=${shellToken(fixture.label)} --lifecycle-receipt=${shellToken(path.join(fixtureDirectory, `dependency-receipt--${sidecarToken(attemptId)}.json`))} --format=fixture-matrix --receipt-sidecar=${shellToken(path.join(fixtureDirectory, sidecarName))} --receipt-run-id=${shellToken(runId)} --receipt-step-id=import --receipt-attempt-id=${shellToken(attemptId)} --allow-failure${themeMaterializationFlag}${dynamicClientAssetsFlag}${scriptFlags}`,
     ],
     metadata: fixtureStepMetadata(fixture, 'import', {
       artifact: path.join(commandArtifactsDirectory, fixture.id, artifactFilename),
@@ -696,13 +702,15 @@ function prepareFixtureDependenciesStep(fixture, commandArtifactsDirectory, runI
   const fixtureDirectory = path.join(commandArtifactsDirectory, fixture.id);
   return {
     command: 'wordpress.wp-cli',
-    args: [`command=static-site-importer prepare-artifact-dependencies --artifact=${shellToken(path.join(fixtureDirectory, artifactFilename))} --slug=${shellToken(fixture.id)} --name=${shellToken(fixture.label)} --receipt=${shellToken(path.join(fixtureDirectory, `dependency-receipt--${sidecarToken(attemptId)}.json`))}${phasedDependencyPlanning && artifactFilename === 'artifact.json' ? ` --dependency-plan=${shellToken(path.join(fixtureDirectory, 'dependency-plan.json'))}` : ''}${isolatedPreviewClientScriptFlags(runId, fixture.id)}`],
+    args: [`command=static-site-importer prepare-artifact-dependencies --artifact=${shellToken(path.join(fixtureDirectory, artifactFilename))} --slug=${shellToken(fixture.id)} --name=${shellToken(fixture.label)} --receipt=${shellToken(path.join(fixtureDirectory, `dependency-receipt--${sidecarToken(attemptId)}.json`))}${phasedDependencyPlanning && artifactFilename === 'artifact.json' ? ` --dependency-plan=${shellToken(path.join(fixtureDirectory, 'dependency-plan.json'))}` : ''}${clientScriptFlags(runId, fixture)}`],
     metadata: fixtureStepMetadata(fixture, 'dependency-prepare', { artifact: path.join(commandArtifactsDirectory, fixture.id, artifactFilename) }),
   };
 }
 
-function isolatedPreviewClientScriptFlags(runId, fixtureId) {
-  const provenance = `fixture-matrix:${runId}:${fixtureId}`;
+/** `inert` imports like a visitor's import does, without the source's scripts. */
+function clientScriptFlags(runId, fixture) {
+  if (fixture.client_script_policy === 'inert') return '';
+  const provenance = `fixture-matrix:${runId}:${fixture.id}`;
   return ` --client-script-policy=isolated_preview --client-script-provenance=${shellToken(provenance)} --client-script-isolated`;
 }
 

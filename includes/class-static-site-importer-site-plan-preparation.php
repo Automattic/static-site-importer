@@ -1009,7 +1009,7 @@ final class Static_Site_Importer_Site_Plan_Preparation {
 				// ssi-error-class: integrity
 				throw new InvalidArgumentException( 'unsafe_destination_path' );
 			}
-			if ( is_dir( $path ) || ( file_exists( $path ) && ! $overwrite && ! self::theme_belongs_to_run( $state['theme_dir'], $import_run_id ) && Static_Site_Importer_Site_Plan_Persistence::file_hash( $path ) !== Static_Site_Importer_Site_Plan_Persistence::payload_hash( $write ) && ( ! isset( $state['composed_theme_writes'][ $path ] ) || Static_Site_Importer_Site_Plan_Persistence::file_hash( $path ) !== hash( 'sha256', $state['composed_theme_writes'][ $path ] ) ) ) ) {
+			if ( is_dir( $path ) || ( file_exists( $path ) && ! $overwrite && ! self::theme_belongs_to_run( $state['theme_dir'], $import_run_id ) && Static_Site_Importer_Site_Plan_Persistence::file_hash( $path ) !== Static_Site_Importer_Site_Plan_Persistence::payload_hash( $write ) && ( ! isset( $state['composed_theme_writes'][ $path ] ) || Static_Site_Importer_Site_Plan_Persistence::file_hash( $path ) !== hash( 'sha256', $state['composed_theme_writes'][ $path ] ) ) && ( 'functions.php' !== $write['target_path'] || ! Static_Site_Importer_Theme_Bootstrap_Files::holds_source( $state['theme_dir'], $state['composed_theme_writes'][ $path ] ?? Static_Site_Importer_Site_Plan_Persistence::payload_data( $write ) ) ) ) ) {
 				if ( isset( $overlay_writes[ $path ] ) ) {
 					// ssi-error-class: integrity
 					throw new InvalidArgumentException( 'provider_layout_overlay_rejected' );

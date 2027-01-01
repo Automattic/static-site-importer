@@ -376,7 +376,8 @@ add_filter( 'static_site_importer_url_batch_import_fetcher', static function ( $
 } );
 $writes_before_url_plan = $GLOBALS['ssi_test_generator_calls'] ?? 0;
 $url_plan_first = static_site_importer_ability_import( array( 'operation' => 'plan', 'source' => array( 'type' => 'url', 'url' => 'https://runtime-plan.test/' ), 'slug' => 'runtime-plan' ) );
-$url_plan_final = static_site_importer_ability_import( array( 'operation' => 'plan', 'source' => array( 'type' => 'url', 'url' => 'https://runtime-plan.test/', 'import_id' => $url_plan_first['import_id'] ?? '' ), 'slug' => 'runtime-plan' ) );
+// The browser importer resumes with its place in the run, which must not read as another import.
+$url_plan_final = static_site_importer_ability_import( array( 'operation' => 'plan', 'runtime_lifecycle_phase' => 'resume', 'runtime_lifecycle_request_id' => 'request-1', 'runtime_lifecycle_checkpoint' => 'checkpoint-1', 'source' => array( 'type' => 'url', 'url' => 'https://runtime-plan.test/', 'import_id' => $url_plan_first['import_id'] ?? '' ), 'slug' => 'runtime-plan' ) );
 $url_plan_pages = $url_plan_final['plan']['pages'] ?? array();
 $url_plan_paths = array_map( static fn( array $page ): string => (string) ( $page['path'] ?? $page['slug'] ?? '' ), $url_plan_pages );
 $operation_mismatch = Static_Site_Importer_URL_Import_Runtime::run_operation( array( 'operation' => 'apply', 'source' => array( 'type' => 'url' ), 'url' => 'https://runtime-plan.test/', 'import_id' => $url_plan_first['import_id'] ?? '', 'slug' => 'runtime-plan' ) );
