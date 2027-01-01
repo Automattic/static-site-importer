@@ -62,6 +62,9 @@ final class Static_Site_Importer_Import_Command {
 			return new WP_Error( 'static_site_importer_cli_request_invalid', 'Import requires a source <path> or --request=<readable JSON request file>.' );
 		}
 
+		if ( isset( $assoc_args['finish-seconds-per-page'] ) ) {
+			$input['import_finish_seconds_per_page'] = $assoc_args['finish-seconds-per-page'];
+		}
 		return self::provider_waiver_options( $assoc_args ) + $input;
 	}
 
@@ -101,6 +104,15 @@ final class Static_Site_Importer_Import_Command {
 		}
 		if ( array_key_exists( 'import_deadline_seconds', $input ) && ( ! is_numeric( $input['import_deadline_seconds'] ) || ! is_finite( (float) $input['import_deadline_seconds'] ) || 0 >= (float) $input['import_deadline_seconds'] ) ) {
 			return new WP_Error( 'static_site_importer_invalid_import_deadline', 'import_deadline_seconds must be a positive finite number of seconds from the run start.' );
+		}
+		if ( array_key_exists( 'import_finish_seconds_per_page', $input ) ) {
+			if ( ! array_key_exists( 'import_deadline_seconds', $input ) ) {
+				return new WP_Error( 'static_site_importer_invalid_import_deadline', 'import_finish_seconds_per_page (--finish-seconds-per-page) requires import_deadline_seconds (--deadline-seconds).' );
+			}
+			$seconds = $input['import_finish_seconds_per_page'];
+			if ( ! is_numeric( $seconds ) || ! is_finite( (float) $seconds ) || 0 >= (float) $seconds ) {
+				return new WP_Error( 'static_site_importer_invalid_import_deadline', 'import_finish_seconds_per_page must be a positive finite number of seconds per page.' );
+			}
 		}
 		if ( array_key_exists( 'retain_replay', $input ) && ! is_bool( $input['retain_replay'] ) ) {
 			return new WP_Error( 'static_site_importer_invalid_retain_replay', 'retain_replay must be a boolean.' );

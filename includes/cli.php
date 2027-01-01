@@ -125,6 +125,9 @@ if ( ! function_exists( 'static_site_importer_cli_import' ) ) {
 			if ( array_key_exists( 'import_deadline_seconds', $input ) ) {
 				$policy['import_deadline_seconds'] = (float) $input['import_deadline_seconds'];
 			}
+			if ( array_key_exists( 'import_finish_seconds_per_page', $input ) ) {
+				$policy['import_finish_seconds_per_page'] = (float) $input['import_finish_seconds_per_page'];
+			}
 			if ( array_key_exists( 'retain_replay', $input ) ) {
 				$policy['retain_replay'] = true === $input['retain_replay'];
 			}

@@ -922,6 +922,24 @@ $omitted = Static_Site_Importer_Diagnostic_Loss_Classes::omitted_pages( $applied
 $assert( ! empty( $partial_site['success'] ) && 2 === count( $pages ) && in_array( 'website/index.html', $pages, true ) && 1 === ( $partial_site['artifact_run']['work']['materializations'] ?? 0 ), 'slow compose: apply materializes a partial site with the entrypoint' );
 $assert( array( 'deadline' ) === array_column( $omitted, 'reason_code' ), 'slow compose: the skipped page has a deadline omission' );
 $assert( 44.0 === $slow_clock, 'slow compose: apply finishes at 44 seconds, before the 68-second import deadline' );
+// At 22 seconds there are two receipts, and the 73 seconds remaining
+// are exactly the explicit finishing reserve. Do not start the third page.
+// The observed-rate policy would still fit the third page in this budget.
+$slow_clock                                       = 0.0;
+$reserve_request                                  = $input( 'plan' );
+$reserve_request['import_deadline_seconds']        = 95;
+$reserve_request['import_finish_seconds_per_page'] = 36.5;
+unset( $_SERVER['argv'][0] ); // Exercise the local page admission check.
+$reserve_result = static_site_importer_cli_import( $reserve_request );
+for ( $attempt = 0; $attempt < 10 && ! empty( $reserve_result['continuation'] ); ++$attempt ) {
+	$reserve_request = Static_Site_Importer_Import_Command::next_input( $reserve_request, $reserve_result );
+	$reserve_result  = static_site_importer_cli_import( $reserve_request );
+}
+if ( null !== $original_argv_zero ) {
+	$_SERVER['argv'][0] = $original_argv_zero;
+}
+$reserve_omitted = Static_Site_Importer_Diagnostic_Loss_Classes::omitted_pages( $reserve_result['plan']['diagnostics'] ?? array() );
+$assert( ! empty( $reserve_result['success'] ) && 2 === count( $reserve_result['plan']['pages'] ?? array() ) && array( 'deadline' ) === array_column( $reserve_omitted, 'reason_code' ), 'explicit finish reserve: compilation stops at equality and reports the rest as omitted' );
 remove_filter( 'static_site_importer_direct_artifact_compiler', $slow_compiler );
 $GLOBALS['ssi_direct_mutations'] = $mutations_before_deadline;
 $GLOBALS['ssi_direct_filters']['static_site_importer_direct_artifact_run_policy'] = array();
