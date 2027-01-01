@@ -115,9 +115,9 @@ $joined = $fresh( 'echo wp_json_encode(array(imported_design_sent_value("f-guest
 $assert( array( array( 'Ann, Bo', array() ), array( array( 'Mon', 'Tue' ), array() ), array( '1', array( '2' ) ) ) === $joined, 'fields with the same name are all sent: ' . wp_json_encode( $joined ) );
 
 // The message goes to the site's address of today, not to whoever imported the design.
-$to = static fn( string $mark ) => $fresh( '$_POST["imported-design-form"]=' . var_export( $mark, true ) . '; add_filter("pre_option_admin_email",fn()=>"owner@example.com"); echo wp_json_encode(apply_filters("contact_form_to",array("importer@example.com"),array()));' );
-$assert( array( 'owner@example.com' ) === $to( 'f-day' ), 'the site\'s own address is used' );
-$assert( array( 'importer@example.com' ) === $fresh( 'echo wp_json_encode(apply_filters("contact_form_to",array("importer@example.com"),array()));' ), 'other forms keep their address' );
+$to = static fn( string $mark ) => $fresh( '$_POST=array("imported-design-form"=>' . $mark . ',"contact-form-hash"=>"hash"); add_filter("pre_option_admin_email",fn()=>"owner@example.com"); echo wp_json_encode(apply_filters("contact_form_to",array("importer@example.com"),array()));' );
+$assert( array( 'owner@example.com' ) === $to( 'imported_design_sign_marks(array("f-day"),"hash")' ), 'the site\'s own address is used' );
+$assert( array( 'importer@example.com' ) === $to( '"f-day"' ) && array( 'importer@example.com' ) === $to( 'null' ), 'other forms keep their address' );
 
 $signed = static fn( string $hash ) => $fresh( '$m=imported_design_sign_marks(array("f-a","*f-day"),"one"); $_POST=array("contact-form-hash"=>"' . $hash . '","imported-design-form"=>$m); echo wp_json_encode(imported_design_marks());' );
 $assert( array( 'f-a', '*f-day' ) === $signed( 'one' ) && array() === $signed( 'two' ), 'only what the theme itself wrote in this form counts' );

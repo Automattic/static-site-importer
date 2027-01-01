@@ -261,8 +261,7 @@ imported_design_receive_form( isset( $_POST[ IMPORTED_DESIGN_FORM_FIELD ] ) ? (s
 add_filter(
 	'contact_form_to',
 	static function ( $to ) {
-		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- Only says whose form it is.
-		return isset( $_POST[ IMPORTED_DESIGN_FORM_FIELD ] ) ? array( get_option( 'admin_email' ) ) : $to;
+		return imported_design_marks() ? array( get_option( 'admin_email' ) ) : $to;
 	},
 	5
 );
