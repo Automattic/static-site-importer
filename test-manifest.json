@@ -16,6 +16,7 @@
     { "path": "tests/blocks-engine-refresh-pr.test.mjs", "environment": "node" },
     { "path": "tests/push-refreshed-pins.test.mjs", "environment": "node" },
     { "path": "tests/smoke-wpcom-sample-page.php", "environment": "wordpress-runtime" },
+    { "path": "tests/smoke-site-language-web-request.php", "environment": "wordpress-runtime" },
     { "path": "tests/smoke-page-choices.php", "environment": "wordpress-runtime" },
     { "path": "tests/smoke-product-route-twins.php", "environment": "standalone-php" },
     { "path": "tests/smoke-source-route-twins.php", "environment": "standalone-php" },

@@ -586,6 +586,10 @@ final class Static_Site_Importer_Site_Language {
 		if ( ! wp_is_file_mod_allowed( 'download_language_pack' ) ) {
 			return new WP_Error( 'language_pack_not_installed' );
 		}
+		// Core's installer needs this file and does not load it. The admin and WP-CLI have it already, a REST request does not.
+		if ( ! function_exists( 'request_filesystem_credentials' ) && is_readable( ABSPATH . 'wp-admin/includes/file.php' ) ) {
+			require_once ABSPATH . 'wp-admin/includes/file.php';
+		}
 
 		// Observe Core's lookup before it collapses API errors to an empty list.
 		// On a cache hit the hook does not fire, so use Core's cached list instead.
