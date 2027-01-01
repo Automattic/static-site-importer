@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { parse } from '@wordpress/block-serialization-default-parser';
+import { parseFragment } from 'parse5';
 
 // Match the packet's classification: PHP converts the 404 file key to an
 // integer, which does not match the scorecard's strict string comparison.
@@ -39,18 +40,45 @@ function describe(block) {
   return { name, markup, html, children, isRendered, hasContent, shareable, hasInheritedQuery, shape: [name, attrs.layout?.type ?? '', attrs.tagName ?? '', children.filter((b) => b.name).map((b) => b.shape)] };
 }
 
-function collect(block, slug, chunks, respectQueryContext) {
+// A saved RichText mark can be a hidden target for projected CSS rather than
+// editable frame content. Require the engine marker and a hidden carrier, not
+// merely hidden markup (which might be a control or a responsive element).
+function onlyHiddenRichTextCarriers(block) {
+  if (block.name !== 'core/paragraph' || block.children.length || !block.html.includes('--blocks-engine-richtext-marker')) return false;
+  const content = (node) => node.childNodes.filter((child) => child.nodeName !== '#text' || /[^\s\p{Z}\p{Cf}]/u.test(child.value));
+  const roots = content(parseFragment(block.html));
+  if (roots.length !== 1 || roots[0].tagName !== 'p') return false;
+  const [paragraph] = roots;
+  const marks = content(paragraph);
+  // EngineSupportCss gives this generated paragraph class display:none!important.
+  const hiddenParagraph = paragraph.attrs.some(({ name, value }) => name === 'class'
+    && value.split(/\s+/).includes('blocks-engine-hidden-richtext-marker'));
+  return marks.length > 0 && marks.every((mark) => {
+    if (mark.tagName !== 'mark' || mark.childNodes.some((child) => child.nodeName !== '#text')) return false;
+    if (mark.attrs.some(({ name, value }) => name !== 'style' && name !== 'class' && !(name === 'role' && value === 'none'))) return false;
+    const style = mark.attrs.find(({ name }) => name === 'style')?.value ?? '';
+    // Do not split ambiguous CSS (e.g. semicolons in strings or functions).
+    if (/[\\'"(){}\[\]]|\/\*/.test(style)) return false;
+    const declarations = style.split(';').map((value) => value.trim());
+    const display = declarations.filter((value) => /^(?:all|display)\s*:/i.test(value));
+    return declarations.some((value) => /^--blocks-engine-richtext-marker\s*:\s*blocks-engine-richtext-[a-f0-9]+-\d+$/.test(value))
+      && (hiddenParagraph || (display.length === 1 && /^display\s*:\s*none\s*(?:!\s*important)?$/i.test(display[0])));
+  });
+}
+
+function collect(block, slug, chunks, corrected) {
   if (!block.name) return;
   // An inherited Query Loop is part of the archive's listing, not standalone
   // chrome. Keep it and its enclosing layout in the template, still visiting
   // siblings to find markup that can be shared independently.
-  if (block.shareable && !(respectQueryContext && block.hasInheritedQuery)) {
+  // Keep the raw count intact so it still has to match the saved scorecard.
+  if (block.shareable && !(corrected && (block.hasInheritedQuery || onlyHiddenRichTextCarriers(block)))) {
     if (!chunks.has(block.markup)) chunks.set(block.markup, { block, owners: new Set(), bytes: Buffer.byteLength(block.markup) });
     chunks.get(block.markup).owners.add(slug);
   }
   // A self-contained Query Loop can be shared as a unit. Its post template,
   // pagination, empty state and their children need the surrounding query.
-  if (!respectQueryContext || block.name !== 'core/query') for (const child of block.children) collect(child, slug, chunks, respectQueryContext);
+  if (!corrected || block.name !== 'core/query') for (const child of block.children) collect(child, slug, chunks, corrected);
 }
 
 // Model an unwrapped shared frame part using the engine's reference format.

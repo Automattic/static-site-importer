@@ -174,6 +174,41 @@ test('template economy ignores repeats that cannot pay for extraction, but still
   assert.deepEqual(finding.evidence.measure, { value: Buffer.byteLength(notice), limit: 0 });
 });
 
+test('template economy excludes paragraphs containing only hidden RichText selector carriers', (t) => {
+  const site = fs.mkdtempSync(path.join(os.tmpdir(), 'template-economy-'));
+  t.after(() => fs.rmSync(site, { recursive: true, force: true }));
+  const dir = path.join(site, 'wp-content/themes/orchard/templates');
+  fs.mkdirSync(dir, { recursive: true });
+  const marker = '--blocks-engine-richtext-marker:blocks-engine-richtext-c123a456b789-0';
+  const text = 'Please ask the desk about borrowing gardening tools. '.repeat(8);
+  for (const { style, prefix = '', hiddenClass = false, counted } of [
+    { style: `${marker};display:none`, counted: false },
+    { style: marker, hiddenClass: true, counted: false },
+    { style: `${marker};display:inline`, counted: true },
+    { style: `${marker};display:none`, prefix: 'Tool library: ', counted: true },
+    { style: 'display:none', counted: true },
+    { style: `${marker};display:none;all:revert`, counted: true },
+  ]) {
+    const settings = hiddenClass ? ' {"className":"blocks-engine-hidden-richtext-marker"}' : '';
+    const attributes = hiddenClass ? ' class="blocks-engine-hidden-richtext-marker"' : '';
+    const paragraph = `<!-- wp:paragraph${settings} --><p${attributes}>${prefix}<mark style="${style}">${text}</mark></p><!-- /wp:paragraph -->`;
+    for (const slug of ['author', 'index']) fs.writeFileSync(path.join(dir, `${slug}.html`), paragraph);
+    const bytes = Buffer.byteLength(paragraph);
+    const before = {
+      source_of_truth: { generated_theme: { slug: 'orchard' } },
+      finding_packets: { packets: [{
+        type: 'block_theme_scorecard_check', owner: 'blocks-engine/php-transformer',
+        observed: { reason_code: 'block_theme_scorecard_template_economy', measured: {
+          custom_template_count: 0, distinct_template_structures: 1,
+          distinct_custom_template_structures: 0, repeated_block_markup_bytes: bytes,
+        } },
+        expected: { pass_threshold: { custom_templates_max: 0, repeated_block_markup_bytes_max: 0 } },
+      }] },
+    };
+    assert.deepEqual(scorecardFindings(before, site), counted ? scorecardFindings(before) : [], `${prefix}${style}`);
+  }
+});
+
 test('template economy counts the same copies of current-item fields as the scorecard', (t) => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'template-economy-'));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
