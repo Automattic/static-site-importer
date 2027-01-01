@@ -424,7 +424,8 @@ final class Static_Site_Importer_Existing_Theme_Styles {
 					$directory  = $projection['host']['dir'] . '/ssi-runtime/blocks/' . $block;
 					$registered = register_block_type( $directory );
 					if ( ! $registered ) {
-						return Static_Site_Importer_Site_Plan_Persistence::failed_receipt( $state, 'static_site_importer_theme_runtime_registration_incomplete' );
+						// The final registry admission below handles missing blocks in documents.
+						continue;
 					}
 					$GLOBALS['static_site_importer_runtime_block_owners'][ $registered->name ] = array(
 						'owner' => 'theme',
@@ -436,6 +437,12 @@ final class Static_Site_Importer_Existing_Theme_Styles {
 					update_option( 'ssi_runtime_fold_' . $id, $ownership );
 				}
 			}
+		}
+		try {
+			Static_Site_Importer_Site_Plan_Preparation::admit_block_documents( $state );
+			Static_Site_Importer_Site_Plan_Preparation::sync_admitted_pages( $state );
+		} catch ( InvalidArgumentException $error ) {
+			return Static_Site_Importer_Site_Plan_Persistence::failed_receipt( $state, $error->getMessage() );
 		}
 		$state['existing_theme_persisting'] = true;
 		self::diagnose( $state );

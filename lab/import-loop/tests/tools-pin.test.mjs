@@ -10,10 +10,11 @@ import path from 'node:path';
 import { execFileSync, spawnSync } from 'node:child_process';
 
 const tools = path.resolve(import.meta.dirname, '..', 'tools.sh');
+const installer = path.join(path.dirname(tools), 'studio-install.sh');
 
 // A repository whose commits each hold the loop, and a PATH where npm and curl
-// stand in for the network. The current nightly is <root>/nightly (a build
-// number); an archive holds bin/ and cli/ as Studio's does, and <root>/broken
+// stand in for the network. The current nightly's month and upload suffix are
+// read from <root>/nightly; an archive holds bin/ and cli/ as Studio's does, and <root>/broken
 // makes its download fail or its content not an archive.
 function fixture(t, dirs) {
   const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'tools-pin-')));
@@ -48,7 +49,8 @@ case "$1" in
   */nightly/full-install)
     [ "$broken" = resolve ] && exit 6
     case "$1" in */linux-x64/*) p=linux-x64 ;; */linux-arm64/*) p=linux-arm64 ;; */mac-silicon/*) p=darwin-arm64 ;; */mac-intel/*) p=darwin-x64 ;; esac
-    printf %s "https://cdn.test/studio-cli-$p-$(cat "$root/nightly").tgz" ;;
+    read -r month suffix < "$root/nightly"
+    printf %s "https://cdn.test/wp-content/uploads/$month/studio-cli-$p$suffix.tgz" ;;
   *.tgz)
     [ "$broken" = download ] && exit 22
     if [ "$broken" = extract ]; then echo 'not an archive' > "$out"; else cp "$root/studio.tgz" "$out"; fi ;;
@@ -57,8 +59,8 @@ esac
 `, { mode: 0o755 });
   const env = { ...process.env, PATH: `${bin}:${process.env.PATH}`, HOMEBOY_STEP_OUTPUT: '' };
   for (const key of ['IMPORT_LOOP_STUDIO', 'IMPORT_LOOP_TOOLS_PINNED']) delete env[key];
-  const nightly = (build, broken = '') => { fs.writeFileSync(path.join(root, 'nightly'), String(build)); fs.writeFileSync(path.join(root, 'broken'), broken); };
-  nightly(506);
+  const nightly = (month = '2027/01', suffix = '', broken = '') => { fs.writeFileSync(path.join(root, 'nightly'), `${month} ${suffix}\n`); fs.writeFileSync(path.join(root, 'broken'), broken); };
+  nightly();
   const requests = () => fs.existsSync(path.join(root, 'requests')) ? fs.readFileSync(path.join(root, 'requests'), 'utf8').trim().split('\n') : [];
   const pin = (commit, extra = {}) => spawnSync('bash', [tools, repo, commit, runs], { encoding: 'utf8', env: { ...env, ...extra } });
   const age = (dir) => { const old = new Date(Date.now() - 5 * 86400e3); fs.utimesSync(dir, old, old); };
@@ -69,7 +71,7 @@ const succeeded = (run) => { assert.equal(run.status, 0, run.stderr); return JSO
 test('tools.sh pins the loop directory the pinned commit has, and installs each Studio nightly once', (t) => {
   const dirs = ['tools/import-loop', 'lab/import-loop'];
   const f = fixture(t, dirs);
-  const studio = path.join(f.loops, 'studio-nightly-506');
+  const studio = path.join(f.loops, 'studio-nightly-2027.01.0');
   for (const [index, commit] of f.commits.entries()) {
     const out = succeeded(f.pin(commit));
     assert.equal(out.dir, path.join(f.loops, commit, dirs[index]));
@@ -83,20 +85,56 @@ test('tools.sh pins the loop directory the pinned commit has, and installs each 
   assert.ok(files.every((e) => e.isFile()));
   assert.deepEqual(files.map((e) => path.relative(studio, path.join(e.parentPath, e.name))).sort(), ['node_modules/wp-studio/dist/cli/main.mjs', 'node_modules/wp-studio/package.json']);
   const { version, archive } = JSON.parse(fs.readFileSync(path.join(studio, 'node_modules/wp-studio/package.json'), 'utf8'));
-  assert.equal(version, '0.0.0-nightly.506');
-  assert.match(archive, /^https:\/\/cdn\.test\/studio-cli-[a-z]+-[a-z0-9]+-506\.tgz$/);
+  assert.equal(version, '0.0.0-nightly.2027.01.0');
+  assert.match(archive, /^https:\/\/cdn\.test\/wp-content\/uploads\/2027\/01\/studio-cli-[a-z]+-[a-z0-9]+\.tgz$/);
 
-  // A pin keeps its build when a newer nightly appears, without asking again.
-  f.nightly(507);
+  // A pin keeps its archive when a newer nightly appears, without asking again.
+  f.nightly('2027/02');
   const before = f.requests().length;
   succeeded(f.pin(f.commits[0]));
   assert.equal(f.linked(f.commits[0]), studio);
   assert.equal(f.requests().length, before);
 
-  // The recorded archive installs that build, not the current nightly, for this platform.
+  // Existing pins still run from the old directory naming scheme.
+  const legacy = path.join(f.loops, 'studio-nightly-506');
+  fs.cpSync(studio, legacy, { recursive: true });
+  fs.writeFileSync(path.join(legacy, 'node_modules/wp-studio/package.json'), JSON.stringify({ name: 'wp-studio', version: '0.0.0-nightly.506', archive: archive.replace('.tgz', '-506.tgz') }));
+  const link = path.join(f.loops, f.commits[0], '.studio-cli');
+  fs.unlinkSync(link);
+  fs.symlinkSync(legacy, link, 'dir');
+  succeeded(f.pin(f.commits[0]));
+  assert.equal(f.linked(f.commits[0]), legacy);
+  assert.equal(f.requests().length, before);
+});
+
+test('studio-install.sh preserves the recorded month and suffix when changing platforms', (t) => {
+  const f = fixture(t, []);
+  const origin = 'https://cdn.test/wp-content/uploads/2026/12/studio-cli-';
+  f.nightly('2026/12', '-684');
+  const archive = execFileSync('bash', [installer, '--latest'], { encoding: 'utf8', env: f.env }).trim();
+  const other = `${origin}${archive.includes('linux-x64') ? 'darwin-arm64' : 'linux-x64'}-684.tgz`;
   const scratch = path.join(f.root, 'scratch');
-  execFileSync('bash', [path.join(path.dirname(tools), 'studio-install.sh'), scratch, 'https://cdn.test/studio-cli-other-cpu-506.tgz'], { env: f.env });
-  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(scratch, 'node_modules/wp-studio/package.json'), 'utf8')), { name: 'wp-studio', version, archive });
+  f.nightly(); // Reinstall the recorded archive, not the current redirect.
+  execFileSync('bash', [installer, scratch, other], { env: f.env });
+  assert.deepEqual(read(path.join(scratch, 'node_modules/wp-studio/package.json')), { name: 'wp-studio', version: '0.0.0-nightly.2026.12.684', archive });
+  assert.equal(f.requests().at(-1), archive);
+
+  f.nightly('2027/01', '', 'download');
+  const run = spawnSync('bash', [installer, scratch, other], { encoding: 'utf8', env: f.env });
+  assert.notEqual(run.status, 0);
+  assert.ok(run.stderr.includes(`could not download ${archive}`));
+  assert.match(run.stderr, /upload suffixes can differ between platforms/);
+  assert.equal(f.requests().length, 3, 'no fallback or redirect lookup');
+});
+
+test('studio-install.sh rejects a release URL before downloading', (t) => {
+  const f = fixture(t, []);
+  for (const url of ['https://cdn.test/releases/studio-cli-linux-x64-506.tgz', 'https://cdn.test/wp-content/uploads/2027/01/studio-cli-linux-x64-2.8.0.tgz']) {
+    const run = spawnSync('bash', [installer, path.join(f.root, 'scratch'), url], { encoding: 'utf8', env: f.env });
+    assert.notEqual(run.status, 0);
+    assert.match(run.stderr, /not a Studio nightly archive URL/);
+  }
+  assert.deepEqual(f.requests(), []);
 });
 
 test('a Studio nightly that cannot be installed fails the pin, and the next pass retries', (t) => {
@@ -105,7 +143,7 @@ test('a Studio nightly that cannot be installed fails the pin, and the next pass
   // An earlier install is no fallback.
   fs.mkdirSync(path.join(f.loops, 'studio-2.7.1-nb'), { recursive: true });
   for (const [broken, message] of [['resolve', /could not resolve the current nightly/], ['download', /could not download/], ['extract', /could not extract/]]) {
-    f.nightly(506, broken);
+    f.nightly('2027/01', '', broken);
     const run = f.pin(commit);
     assert.notEqual(run.status, 0, broken);
     assert.match(run.stderr, message);
@@ -113,9 +151,9 @@ test('a Studio nightly that cannot be installed fails the pin, and the next pass
     assert.deepEqual(fs.readdirSync(f.loops).filter((name) => name.startsWith('studio-')), ['studio-2.7.1-nb'], broken);
     assert.ok(!fs.existsSync(path.join(f.loops, commit, '.studio-cli')));
   }
-  f.nightly(506);
+  f.nightly();
   succeeded(f.pin(commit));
-  assert.equal(f.linked(commit), path.join(f.loops, 'studio-nightly-506'));
+  assert.equal(f.linked(commit), path.join(f.loops, 'studio-nightly-2027.01.0'));
 });
 
 test('tools.sh removes an old Studio install no pin links to', (t) => {
@@ -123,15 +161,16 @@ test('tools.sh removes an old Studio install no pin links to', (t) => {
   const [first, second] = f.commits;
   succeeded(f.pin(first));
   for (const name of ['studio-2.7.1-nb', 'studio-nightly-505']) fs.mkdirSync(path.join(f.loops, name));
-  for (const name of ['studio-2.7.1-nb', 'studio-nightly-506']) f.age(path.join(f.loops, name));
-  f.nightly(507);
+  for (const name of ['studio-2.7.1-nb', 'studio-nightly-2027.01.0']) f.age(path.join(f.loops, name));
+  f.nightly('2027/02');
   succeeded(f.pin(second));
+  assert.equal(f.linked(second), path.join(f.loops, 'studio-nightly-2027.02.0'));
   const installs = () => fs.readdirSync(f.loops).filter((name) => name.startsWith('studio-')).sort();
-  assert.deepEqual(installs(), ['studio-nightly-505', 'studio-nightly-506', 'studio-nightly-507'], 'recent or linked installs stay');
+  assert.deepEqual(installs(), ['studio-nightly-2027.01.0', 'studio-nightly-2027.02.0', 'studio-nightly-505'], 'recent or linked installs stay');
   // Its last pin goes stale: the install goes with it.
   f.age(path.join(f.loops, first));
   succeeded(f.pin(second));
-  assert.deepEqual(installs(), ['studio-nightly-505', 'studio-nightly-507']);
+  assert.deepEqual(installs(), ['studio-nightly-2027.02.0', 'studio-nightly-505']);
 });
 
 test('IMPORT_LOOP_STUDIO skips the Studio install', (t) => {
@@ -246,10 +285,10 @@ for (const [name, passes] of Object.entries(cases)) test(`one version of the def
     // A pin that fails is retried, so it leaves the pass's own definition.
     if (!fs.existsSync(path.join(f.loops, f.commits[pass.pinned]))) {
       const before = fs.readFileSync(file, 'utf8');
-      f.nightly(506, 'resolve');
+      f.nightly('2027/01', '', 'resolve');
       assert.notEqual(run().status, 0);
       assert.equal(fs.readFileSync(file, 'utf8'), before);
-      f.nightly(506);
+      f.nightly();
     }
     const done = run();
     assert.equal(done.status, 0, done.stderr);

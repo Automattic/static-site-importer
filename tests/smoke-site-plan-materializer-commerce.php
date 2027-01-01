@@ -6,6 +6,8 @@
  */
 
 use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler;
+use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\ThemeBootstrap;
+use Automattic\BlocksEngine\PhpTransformer\WordPressSitePlan\WordPressSitePlan;
 
 require __DIR__ . '/support/site-plan-materializer-harness.inc';
 require __DIR__ . '/support/site-plan-materializer-fixtures.inc';
@@ -551,7 +553,7 @@ $topology_breaking_receipt                                 = Static_Site_Importe
 	)
 );
 $topology_breaking_diagnostic                              = $topology_breaking_receipt['diagnostics'][0] ?? array();
-$assert( 'rejected' === $topology_breaking_receipt['status'] && 'runtime_entity_bound_block_document_invalid' === ( $topology_breaking_receipt['errors'][0]['code'] ?? '' ) && $inserts_before_topology_break === $GLOBALS['ssi_plan_insert_calls'] && 'index.html' === ( $topology_breaking_diagnostic['source_path'] ?? '' ) && array( $topology_breaking_binding['reconciliation_identity'] ) === ( $topology_breaking_diagnostic['binding_reconciliation_identities'] ?? array() ), 'final complete documents are rejected when a valid fragment breaks surrounding topology' );
+$assert( 'rejected' === $topology_breaking_receipt['status'] && 'runtime_entity_bound_block_document_invalid' === ( $topology_breaking_receipt['errors'][0]['code'] ?? '' ) && str_contains( $topology_breaking_receipt['errors'][0]['message'], 'index.html' ) && $inserts_before_topology_break === $GLOBALS['ssi_plan_insert_calls'] && 'index.html' === ( $topology_breaking_diagnostic['source_path'] ?? '' ) && array( $topology_breaking_binding['reconciliation_identity'] ) === ( $topology_breaking_diagnostic['binding_reconciliation_identities'] ?? array() ), 'final complete documents are rejected when a valid fragment breaks surrounding topology' );
 $provider_block_name = 'static-site-importer/runtime-provider-test';
 WP_Block_Type_Registry::get_instance()->register( $provider_block_name, array() );
 $provider_binding                                 = $invalid_coverage_binding;
@@ -577,18 +579,137 @@ $contains_block                                   = static function ( array $blo
 $assert( null !== WP_Block_Type_Registry::get_instance()->get_registered( $provider_block_name ), 'registered provider block is available to the materialization runtime' );
 $assert( 'completed' === $provider_binding_receipt['status'], 'registered provider blocks pass editor admission without an importer allowlist' );
 $assert( $contains_block( $block_runtime->parseBlocks( $provider_markup ), $provider_block_name ), 'registered provider block survives the persisted document round-trip' );
-$unknown_block_binding                             = $provider_binding;
-$unknown_block_binding['reconciliation_identity']  = hash( 'sha256', 'unknown-provider-binding' );
-$unknown_block_binding['replacement_block_markup'] = '<!-- wp:future-provider/control --><div>Future provider control</div><!-- /wp:future-provider/control -->';
-$unknown_block_receipt                             = Static_Site_Importer_Site_Plan_Persistence::materialize(
-	$binding_plan,
-	array(
-		'slug'                    => 'unknown-provider-binding-plan',
-		'runtime_entity_bindings' => array( $unknown_block_binding ),
-	)
-);
-$unknown_diagnostic                                = $unknown_block_receipt['diagnostics'][0] ?? array();
-$assert( 'rejected' === $unknown_block_receipt['status'] && 'unsupported_persisted_block' === ( $unknown_block_receipt['errors'][0]['code'] ?? '' ) && 'future-provider/control' === ( $unknown_diagnostic['block_name'] ?? '' ) && 'unsupported' === ( $unknown_diagnostic['block_classification'] ?? '' ), 'undeclared unknown blocks fail editor admission with bounded diagnostics' );
+[ , , $loss_plan ] = $compile_basic_plan();
+$registry          = WP_Block_Type_Registry::get_instance();
+foreach ( array( 'core/paragraph', 'core/html', 'core/block' ) as $core_name ) {
+	if ( ! $registry->is_registered( $core_name ) ) {
+		$registry->register( $core_name, array() );
+	}
+}
+$saved_paragraph     = '<!-- wp:paragraph --><p>Saved child</p><!-- /wp:paragraph -->';
+$dynamic             = '<!-- wp:future-provider/control /-->';
+$static_block        = '<!-- wp:future-provider/control --><aside>Saved content</aside><!-- /wp:future-provider/control -->';
+$html_fallback       = '<!-- wp:html --><aside>Saved content</aside><!-- /wp:html -->';
+$set_document_markup = static function ( array &$document, string $markup ): void {
+	$document['canonical_block_markup'] = $markup;
+	$document['content_hash']           = WordPressSitePlan::contentHash( $markup );
+};
+foreach ( array(
+	'wrapper' => array( '<!-- wp:future-provider/control --><div>' . $saved_paragraph . '</div><!-- /wp:future-provider/control -->', $saved_paragraph, 'degraded_unit' ),
+	'html'    => array( '<!-- wp:future-provider/control --><div>Saved text' . $saved_paragraph . '</div><!-- /wp:future-provider/control -->', '<!-- wp:html --><div>Saved text<p>Saved child</p></div><!-- /wp:html -->', 'degraded_unit' ),
+	'dynamic' => array( $dynamic, '', 'omitted_unit' ),
+	'part'    => array( $static_block, $html_fallback, 'degraded_unit' ),
+	'pattern' => array( $static_block, $html_fallback, 'degraded_unit' ),
+	'pending' => array( $static_block, $html_fallback, 'degraded_unit' ),
+) as $label => list( $unknown, $expected, $loss_class ) ) {
+	$case_plan        = $loss_plan;
+	$case_args        = array(
+		'slug'      => 'unknown-provider-' . $label,
+		'overwrite' => true,
+	);
+	$page_index       = array_search( 'index.html', array_column( $case_plan['pages'], 'source_path' ), true );
+	$source           = 'index.html';
+	$target           = '';
+	$pattern_identity = '';
+	$before           = $saved_paragraph . "\n" . $unknown . $unknown . $saved_paragraph;
+	$after            = $saved_paragraph . "\n" . $expected . $expected . $saved_paragraph;
+	if ( 'part' === $label ) {
+		$part   = &$case_plan['template_parts'][0];
+		$source = $part['source_path'];
+		$target = 'parts/' . $part['slug'] . '.html';
+		$set_document_markup( $part, $before );
+		unset( $part );
+		foreach ( $case_plan['writes'] as &$write ) {
+			if ( $target === $write['target_path'] ) {
+				$write['payload']['data'] = $before;
+				$write['payload_hash']    = hash( 'sha256', $before );
+			}
+		}
+		unset( $write );
+	} elseif ( 'pattern' === $label ) {
+		$pattern_identity = hash( 'sha256', 'unknown-block-pattern' );
+		$token            = 'pattern-' . substr( $pattern_identity, 0, 16 );
+		$source           = 'wordpress-site-plan/synced-patterns/' . $token;
+		$case_plan['reference_semantics']['synced_patterns'] = 'explicit_refs/v1';
+		$case_plan['synced_patterns']                        = array(
+			array(
+				'identity'               => $pattern_identity,
+				'title'                  => 'Unknown block pattern',
+				'canonical_block_markup' => $before,
+				'source_path'            => $source,
+				'provenance'             => array( 'source_relation' => 'tab_panels_invariant_content' ),
+			),
+		);
+		$set_document_markup( $case_plan['pages'][ $page_index ], '<!-- wp:block {"ref":"{{wordpress-site-plan:pattern:' . $token . '}}"} /-->' );
+	} else {
+		// Noncanonical surrounding delimiters prove this is a byte splice, not serialization.
+		$opening = '<!-- wp:group { "className" : "untouched" } --><div>';
+		$closing = '</div><!-- /wp:group -->';
+		$set_document_markup( $case_plan['pages'][ $page_index ], $opening . $before . $closing );
+		$after = $opening . $after . $closing;
+	}
+	if ( 'pending' === $label ) {
+		$case_args['theme_runtime_payload'] = array(
+			'schema'           => Static_Site_Importer_Companion_Plugin::PAYLOAD_SCHEMA,
+			'site_slug'        => $case_args['slug'],
+			'site_name'        => 'Pending block fixture',
+			'runtime_features' => array(),
+			'blocks'           => array(
+				array(
+					'name'       => 'control',
+					'block_json' => array(
+						'apiVersion' => 3,
+						'name'       => 'future-provider/control',
+						'title'      => 'Pending control',
+					),
+					'render'     => '<aside>Saved content</aside>',
+				),
+			),
+		);
+	}
+	$bootstrap = ThemeBootstrap::functionsPhp( $case_plan['assets'], array(), $case_plan['template_parts'], $case_plan['reference_tokens'], $case_plan['templates'], $case_plan['pages'], $case_plan['menus'], ( $case_plan['theme']['runtime_emoji'] ?? null ) === 'wordpress' // phpcs:ignore WordPress.WP.CapitalPDangit.MisspelledInText -- Plan enum.
+	);
+	foreach ( $case_plan['writes'] as &$write ) {
+		if ( 'functions.php' === $write['target_path'] ) {
+			$write['payload']['data'] = $bootstrap;
+			$write['payload_hash']    = hash( 'sha256', $bootstrap );
+		}
+	}
+	unset( $write );
+	$case_plan['plan_identity'] = WordPressSitePlan::planIdentity( $case_plan );
+	if ( 'pending' === $label ) {
+		$prepared = Static_Site_Importer_Site_Plan_Preparation::prepare_for_materialization( $case_plan, $case_args );
+		$assert( 'prepared' === $prepared['status'] && ! isset( $prepared['resolved']['pages'][ $page_index ]['materialized_block_markup'] ), 'the generated block is pending at first admission: ' . wp_json_encode( $prepared['receipt']['errors'] ?? array() ) );
+		$package                                       = Static_Site_Importer_Generated_Runtime_Package::theme( $case_args['theme_runtime_payload'], $case_args['slug'] );
+		$prepared['base_resolved']                     = Static_Site_Importer_Generated_Runtime_Package::with_writes( $prepared['base_resolved'], $package );
+		$prepared['prepared_resolved_projection_hash'] = Static_Site_Importer_Site_Plan_Preparation::prepared_resolved_projection_hash( $prepared['base_resolved'] );
+		$case_receipt                                  = Static_Site_Importer_Site_Plan_Persistence::materialize_prepared( $prepared );
+	} else {
+		$case_receipt = Static_Site_Importer_Site_Plan_Persistence::materialize( $case_plan, $case_args );
+	}
+	$rows = array_values( array_filter( $case_receipt['diagnostics'], static fn( array $row ): bool => 'unregistered_block_degraded' === ( $row['reason_code'] ?? '' ) && 'future-provider/control' === ( $row['block_name'] ?? '' ) ) );
+	$assert( 'completed' === $case_receipt['status'] && 1 === count( $rows ) && $source === $rows[0]['source_path'] && $loss_class === $rows[0]['loss_class'], 'unknown block reports one loss on its document: ' . $label . ' ' . wp_json_encode( array( $case_receipt['errors'], $rows ) ) );
+	$persisted_pages = $case_receipt['completed']['materialized_pages'];
+	$about           = array_column( $loss_plan['pages'], 'canonical_block_markup', 'source_path' )['about.html'];
+	$assert( $about === $persisted_pages['about.html']['block_markup'], 'the other page is byte-identical: ' . $label );
+	if ( '' !== $target ) {
+		$persisted = file_get_contents( $GLOBALS['ssi_plan_root'] . '/' . $case_args['slug'] . '/' . $target ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Read the persisted local test fixture.
+	} elseif ( '' !== $pattern_identity ) {
+		$persisted = Static_Site_Importer_Site_Plan_Persistence::reconciled_post( $pattern_identity, 'wp_block' )->post_content;
+	} else {
+		$persisted = $persisted_pages['index.html']['block_markup'];
+	}
+	$assert( $after === $persisted, 'unknown blocks are degraded in place: ' . $label );
+	// The public materialization result goes through Receipt_Projection::compose().
+	$public    = $project->invoke( null, array(
+		'receipt'      => $case_receipt,
+		'lifecycle'    => array(),
+		'dependencies' => array(),
+		'entities'     => array(),
+	), $case_args );
+	$summaries = $public['import_report_summary']['error_summaries'] ?? array();
+	$assert( (bool) array_filter( $summaries, static fn( array $row ): bool => str_contains( $row['message'], 'future-provider/control' ) && str_contains( $row['message'], $source ) ), 'the public summary names the block and document: ' . $label );
+}
 WP_Block_Type_Registry::get_instance()->register( 'example/companion-control', array() );
 $GLOBALS['static_site_importer_companion_block_owners']['example/companion-control'] = array( 'plugin_file' => 'ssi-example/ssi-example.php' );
 $companion_binding                             = $provider_binding;

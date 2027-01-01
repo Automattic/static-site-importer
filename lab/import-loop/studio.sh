@@ -119,7 +119,7 @@ base_port() (
     flock -x -w 30 9 || exit 1
   else
     # macOS has flock(2) but not the flock command. Lock the same inherited fd.
-    perl -e 'alarm 30; open(my $lock, "<&=9") && flock($lock, 2) or exit 1' || exit 1
+    perl -e 'alarm 30; open(my $lock, "<&=9") or exit 1; flock($lock, 2) or exit 1' || exit 1
   fi
   mkdir -p "$port_state" || exit 1
   node - "$port_state/homes.json" "$home" <<'JS'

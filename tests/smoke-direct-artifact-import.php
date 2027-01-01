@@ -747,7 +747,11 @@ $slow_compiler = static function ( object $compiler ) use ( &$slow_clock, &$slow
 
 		public function compilePreparedPages( array $shared, array $plans, ?object $payload_reader = null ) {
 			$this->elapsed += 11.0 * count( $plans );
-			return $this->compiler->compilePreparedPages( $shared, $plans, $payload_reader );
+			$receipts = $this->compiler->compilePreparedPages( $shared, $plans, $payload_reader );
+			foreach ( $receipts as &$receipt ) {
+				$receipt['work']['compile_duration_ms'] = 11000.0;
+			}
+			return $receipts;
 		}
 
 		public function compose( array $shared, array $receipts, ...$arguments ) {
@@ -810,7 +814,7 @@ $assert( ! empty( $prepare_overrun['success'] ) && array() === Static_Site_Impor
 
 // Request deadlines survive opaque continuations and fresh-runtime request files.
 unset( $_SERVER['argv'][0] ); // Exercise the slow in-process compiler, not receipt workers.
-foreach ( array( 'absent', 'retain', 68, '68', null, 0, -1, 'nope', false, array(), '', '1e999' ) as $deadline ) {
+foreach ( array( 'absent', 'retain', 60, '60', null, 0, -1, 'nope', false, array(), '', '1e999' ) as $deadline ) {
 	$slow_clock = 0.0;
 	$GLOBALS['ssi_direct_filters']['static_site_importer_direct_artifact_run_policy'] = $slow_policy( null );
 	$request = $input( 'plan' );
@@ -914,22 +918,22 @@ $assert( ! empty( $slow_apply['success'] ) && empty( $slow_apply['continuation']
 // The public apply path must budget for atomic compose, not just page compilation.
 $slow_clock   = 0.0;
 $slow_compose = true;
-$GLOBALS['ssi_direct_filters']['static_site_importer_direct_artifact_run_policy'] = $slow_policy( 68.0 );
+$GLOBALS['ssi_direct_filters']['static_site_importer_direct_artifact_run_policy'] = $slow_policy( 60.0 );
 $partial_site = $drive_apply( $input() );
 $applied = end( $GLOBALS['ssi_direct_compiled_results'] );
 $pages   = array_column( $applied['wordpress_site_plan']['pages'] ?? array(), 'source_path' );
 $omitted = Static_Site_Importer_Diagnostic_Loss_Classes::omitted_pages( $applied['wordpress_site_plan']['diagnostics'] ?? array() );
 $assert( ! empty( $partial_site['success'] ) && 2 === count( $pages ) && in_array( 'website/index.html', $pages, true ) && 1 === ( $partial_site['artifact_run']['work']['materializations'] ?? 0 ), 'slow compose: apply materializes a partial site with the entrypoint' );
 $assert( array( 'deadline' ) === array_column( $omitted, 'reason_code' ), 'slow compose: the skipped page has a deadline omission' );
-$assert( 44.0 === $slow_clock, 'slow compose: apply finishes at 44 seconds, before the 68-second import deadline' );
-// Three pages need 33 s to compile and a 61.5 s compose reserve at 11 s/page.
-// With 2 s/page for the host, that equals the 100.5 s deadline and page three
+$assert( 44.0 === $slow_clock, 'slow compose: apply finishes at 44 seconds, before the 60-second import deadline' );
+// Three pages need 33 s to compile and a 28.5 s compose reserve at 11 s/page.
+// With 2 s/page for the host, that equals the 67.5 s deadline and page three
 // no longer fits. Without the host cost, compilation still fits all three.
 unset( $_SERVER['argv'][0] ); // Keep compilation on the fake clock.
 foreach ( array( 0, 2 ) as $finish_cost ) {
 	$slow_clock                                 = 0.0;
 	$reserve_request                            = $input( 'plan' );
-	$reserve_request['import_deadline_seconds'] = 100.5;
+	$reserve_request['import_deadline_seconds'] = 67.5;
 	if ( 0 < $finish_cost ) {
 		$reserve_request['import_finish_seconds_per_page'] = $finish_cost;
 	}
@@ -1015,6 +1019,49 @@ foreach ( array( array( 200, 0.0 ), array( 20, 0.0 ), array( 20, 1.0 ) ) as list
 		$assert( array( $unstarted[1] ) === array_column( $omitted, 'source_path' ) && array( 'deadline' ) === array_column( $omitted, 'reason_code' ), 'deadline fanout: only the page that no longer fits is omitted' );
 	}
 }
+
+// Simulate two workers finishing together: each receipt records 11 s, while
+// the invocation clock advances only 11 s per wave of up to two workers.
+add_filter( 'static_site_importer_direct_artifact_compiler', $slow_compiler );
+$clock          = 0.0;
+$parallel_calls = array();
+$request        = $input( 'plan' );
+for ( $page = 3; $page < 10; ++$page ) {
+	$request['source']['files'][] = array(
+		'path'    => 'website/parallel-' . $page . '.html',
+		'content' => '<main><h1>Parallel page ' . $page . '</h1></main>',
+	);
+}
+$GLOBALS['ssi_direct_filters']['static_site_importer_direct_artifact_run_policy'] = array(
+	static function ( array $policy ) use ( &$clock, &$parallel_calls ): array {
+		$policy['import_deadline_seconds']        = 140.0;
+		$policy['max_invocation_seconds']         = 140.0;
+		$policy['compile_workers']                = 2;
+		$policy['compile_shard_pages']            = 1;
+		$policy['compile_batches_per_invocation'] = 1000;
+		$policy['clock']                          = static function () use ( &$clock ): float { return $clock; };
+		$policy['compile_fanout']                 = static function ( string $import_id, array $shards, ?int $workers, array $bounds ) use ( &$clock, &$parallel_calls ) {
+			$parallel_calls[] = array( count( $shards ), $bounds['deadline'] );
+			foreach ( array_chunk( $shards, $workers ) as $wave ) {
+				foreach ( $wave as $ids ) {
+					$result = Static_Site_Importer_Direct_Artifact_Import::compile_worker( $import_id, $ids );
+					if ( is_wp_error( $result ) ) {
+						return $result;
+					}
+				}
+				$clock += 11.0;
+			}
+			return true;
+		};
+		return $policy;
+	},
+);
+$parallel_result = $drive_apply( $request );
+remove_filter( 'static_site_importer_direct_artifact_compiler', $slow_compiler );
+// After the sample, the batch rate is 33/5 = 6.6 s/page. All ten pages
+// fit at that rate, with a compose reserve of 12 + 10 * (0.5 * 11) = 67 s.
+$assert( array( array( 1, 140.0 ), array( 4, 100.5 ), array( 5, 73.0 ) ) === $parallel_calls, 'parallel deadline fanout: size the queue with wall time but reserve compose using average worker time' );
+$assert( ! empty( $parallel_result['success'] ) && 10 === count( $parallel_result['plan']['pages'] ?? array() ), 'parallel deadline fanout: all pages fit within the worker cutoff' );
 
 $successful_fanout_shards = array();
 $GLOBALS['ssi_direct_filters']['static_site_importer_direct_artifact_run_policy'] = array(
