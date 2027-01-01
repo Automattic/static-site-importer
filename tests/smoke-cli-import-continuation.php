@@ -133,6 +133,19 @@ $invalid_json = Static_Site_Importer_Import_Command::read_request_json( $invalid
 unlink( $invalid_json_path );
 $assert( is_wp_error( $invalid_json ), 'malformed-invalid-json' );
 
+$finish_flags = array( 'finish-seconds-per-page' => '1.5' );
+$finish_input = Static_Site_Importer_Import_Command::resolve_input( array( __FILE__ ), $finish_flags );
+$no_deadline  = Static_Site_Importer_Import_Command::prepare_request( $finish_input, $finish_flags );
+$assert( is_wp_error( $no_deadline ) && str_contains( $no_deadline->get_error_message(), 'requires import_deadline_seconds' ), 'finishing reserve requires an import deadline' );
+$finish_flags['deadline-seconds'] = '10';
+$finish_input = Static_Site_Importer_Import_Command::resolve_input( array( __FILE__ ), $finish_flags );
+$finish_input = Static_Site_Importer_Import_Command::prepare_request( $finish_input, $finish_flags );
+$assert( is_array( $finish_input ) && '1.5' === ( $finish_input['import_finish_seconds_per_page'] ?? null ), 'finishing reserve accepts a fractional CLI value with a deadline' );
+foreach ( array( 0, -1, null, false, 'not-a-number', '1e999' ) as $invalid_cost ) {
+	$invalid_finish = Static_Site_Importer_Import_Command::prepare_request( array( 'import_finish_seconds_per_page' => $invalid_cost, 'import_deadline_seconds' => 10 ), array() );
+	$assert( is_wp_error( $invalid_finish ) && str_contains( $invalid_finish->get_error_message(), 'positive finite' ), 'finishing reserve refuses invalid request values' );
+}
+
 $bundle_dir = sys_get_temp_dir() . '/ssi-request-bundle-' . bin2hex( random_bytes( 6 ) );
 mkdir( $bundle_dir );
 $bundle_request = $bundle_dir . '/request.json';

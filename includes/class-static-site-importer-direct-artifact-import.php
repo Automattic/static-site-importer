@@ -803,23 +803,24 @@ final class Static_Site_Importer_Direct_Artifact_Import {
 						// Measure the mandatory page before committing time to any optional pages.
 						$batch_ids = array( $entry_id );
 					} elseif ( null !== $compile_deadline ) {
-						$compiled = count( $run['refs']['receipts'] ?? array() );
-						$rate     = (float) ( $run['timings']['compile_pages_seconds'] ?? 0 ) / max( 1, $compiled );
-						$now      = (float) call_user_func( $clock );
-						$fit      = count( $batch_ids );
-						$sample   = 1 === $compiled && 'fanout' === $policy['compile_mode'];
+						$compiled    = count( $run['refs']['receipts'] ?? array() );
+						$rate        = (float) ( $run['timings']['compile_pages_seconds'] ?? 0 ) / max( 1, $compiled );
+						$now         = (float) call_user_func( $clock );
+						$fit         = count( $batch_ids );
+						$sample      = 1 === $compiled && 'fanout' === $policy['compile_mode'];
+						$finish_cost = $policy['import_finish_seconds_per_page'];
 						if ( $sample ) {
 							// Sample two waves before planning the rest: the entrypoint compiles
 							// alone and its cost includes startup, unlike the full worker queue.
 							$fit = min( $fit, 2 * $policy['compile_workers'] * $policy['compile_shard_pages'] );
 						}
-						// Shrink the batch to what still fits with the latest measured rate.
-						while ( 0 < $fit && $now + $rate * $fit >= $compile_deadline - self::project_compose_seconds( $compiled + $fit, $rate ) ) {
+						// Reserve for existing receipts and the whole batch before dispatching workers.
+						while ( 0 < $fit && $now + $rate * $fit >= $compile_deadline - self::project_finish_seconds( $compiled + $fit, $rate, $finish_cost ) ) {
 							--$fit;
 						}
 						// Even if the entrypoint rate predicts no fit, let one optional worker
-						// sample the available compile window without using the compose reserve.
-						if ( 0 === $fit && $sample && $now < $compile_deadline - self::project_compose_seconds( $compiled + 1, $rate ) ) {
+						// sample the available compile window without using the finishing reserve.
+						if ( 0 === $fit && $sample && $now < $compile_deadline - self::project_finish_seconds( $compiled + 1, $rate, $finish_cost ) ) {
 							$fit = 1;
 						}
 						if ( 0 === $fit ) {
@@ -827,7 +828,7 @@ final class Static_Site_Importer_Direct_Artifact_Import {
 							break;
 						}
 						$batch_ids        = array_slice( $batch_ids, 0, $fit );
-						$worker_deadline -= self::project_compose_seconds( $compiled + $fit, $rate );
+						$worker_deadline -= self::project_finish_seconds( $compiled + $fit, $rate, $finish_cost );
 					}
 					if ( ! $mandatory && self::deadline_reached( $deadline, $clock ) ) {
 						break;
@@ -2470,6 +2471,8 @@ final class Static_Site_Importer_Direct_Artifact_Import {
 			// past it, the import finishes with the entrypoint and any other pages
 			// already compiled. Null means every page is compiled.
 			'import_deadline_seconds'        => null,
+			// Host work per compiled page, in addition to the compose reserve.
+			'import_finish_seconds_per_page' => null,
 			// Keep the compose replay boundary on a clean completed run so
 			// `recompose` can replay it; workspace retention still expires it.
 			'retain_replay'                  => false,
@@ -2498,6 +2501,8 @@ final class Static_Site_Importer_Direct_Artifact_Import {
 		$policy['compile_mode']                   = null === $policy['compile_fanout'] ? 'in_process' : 'fanout';
 		$policy['max_invocation_seconds']         = max( 0.001, (float) $policy['max_invocation_seconds'] );
 		$policy['import_deadline_seconds']        = null === $policy['import_deadline_seconds'] ? null : max( 0.001, (float) $policy['import_deadline_seconds'] );
+		$finish_cost                              = $policy['import_finish_seconds_per_page'];
+		$policy['import_finish_seconds_per_page'] = is_numeric( $finish_cost ) && is_finite( (float) $finish_cost ) && 0 < (float) $finish_cost ? (float) $finish_cost : 0.0;
 		$policy['retain_replay']                  = ! empty( $policy['retain_replay'] );
 		$policy['freeze_continuation_bytes']      = max( 1, (int) $policy['freeze_continuation_bytes'] );
 		$policy['yield_after_compose']            = ! empty( $policy['yield_after_compose'] );
@@ -2657,6 +2662,10 @@ final class Static_Site_Importer_Direct_Artifact_Import {
 	 */
 	private static function project_compose_seconds( int $pages, float $compile_seconds_per_page ): float {
 		return 12.0 + $pages * max( 1.0, 1.5 * $compile_seconds_per_page );
+	}
+
+	private static function project_finish_seconds( int $pages, float $compile_seconds_per_page, float $host_seconds_per_page ): float {
+		return self::project_compose_seconds( $pages, $compile_seconds_per_page ) + $pages * $host_seconds_per_page;
 	}
 
 	private static function deadline_reached( float $deadline, callable $clock ): bool {
