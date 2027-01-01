@@ -222,6 +222,28 @@ try {
 		) )['checks']['shared_shell'];
 		scorecard_assert( $expected_missing === $shell['measured']['templates_missing_shell'], $name . ': templates missing shell ' . json_encode( $shell['measured']['templates_missing_shell'] ) );
 	}
+	// The front-page template can leave the shared header at its authored
+	// position in the assigned page. The same reference cannot fill a
+	// missing shell if the template never renders the page content.
+	$dir = $root . '/header-through-post-content'; mkdir( $dir . '/templates', 0777, true ); mkdir( $dir . '/parts' );
+	file_put_contents( $dir . '/parts/header.html', $header ); file_put_contents( $dir . '/parts/footer.html', $footer );
+	file_put_contents( $dir . '/templates/page.html', $template );
+	$header_ref = '<!-- wp:template-part {"slug":"header","area":"header"} /-->';
+	$report = array(
+		'source_of_truth'         => array( 'desired' => array( 'pages' => array( array( 'route' => '/', 'post_type' => 'page', 'slug' => 'welcome' ) ) ) ),
+		'materialization_receipt' => array( 'theme' => array( 'dir' => $dir ), 'wordpress' => array( array( 'id' => 22, 'source_path' => 'bakery/index.html' ) ) ),
+	);
+	foreach ( array(
+		'direct header'       => array( $template, '', array() ),
+		'header through slot' => array( $footer_only, $header_ref, array() ),
+		'no content slot'     => array( '<!-- wp:template-part {"slug":"footer","area":"footer"} /-->', $header_ref, array( 'front-page' ) ),
+	) as $name => list( $front_template, $content_prefix, $expected_missing ) ) {
+		$GLOBALS['scorecard_posts'][22] = (object) array( 'post_type' => 'page', 'post_name' => 'welcome', 'post_content' => $content_prefix . '<!-- wp:paragraph --><p>Fresh bread daily.</p><!-- /wp:paragraph -->' );
+		file_put_contents( $dir . '/templates/front-page.html', $front_template );
+		$shell = Static_Site_Importer_Block_Theme_Scorecard::from_import( $report )['checks']['shared_shell'];
+		scorecard_assert( $expected_missing === $shell['measured']['templates_missing_shell'], $name . ': only rendered shell references count' );
+		scorecard_assert( ( $expected_missing ? 'fail' : 'pass' ) === $shell['status'], $name . ': shared shell status' );
+	}
 	$good = Static_Site_Importer_Block_Theme_Scorecard::measure( $root . '/good', $routes, $context );
 	foreach ( $good['checks'] as $name => $check ) { scorecard_assert( 'pass' === $check['status'], 'Good theme: ' . $name ); }
 	scorecard_assert( 1 === $good['checks']['navigation']['measured']['navigation_blocks_with_ref'], 'Navigation in part measured once' );
