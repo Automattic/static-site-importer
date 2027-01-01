@@ -24,6 +24,8 @@
     "build:php-wasm-zstd": "bash tools/build-php-wasm-zstd.sh",
     "loop:doctor": "node lab/import-loop/doctor.mjs",
     "build:dev-package": "node tools/build-dev-package.mjs",
+    "build:playground-test-link": "node tools/build-playground-test-link.mjs",
+    "test:playground-test-link": "node tools/verify-playground-test-link.mjs",
     "test:dev-package": "node --test tools/build-dev-package.test.mjs",
     "test:js-block-validation": "node tests/smoke-generated-theme-block-validation.cjs",
     "test:editor-companion-acceptance": "bash tools/run-editor-companion-acceptance.sh",

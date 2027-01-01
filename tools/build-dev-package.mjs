@@ -208,9 +208,9 @@ export async function buildDevelopmentPackage(options, dependencies = {}) {
   }
 }
 
-function runCommand(command, args, { cwd }) {
+export function runCommand(command, args, { cwd, env, input }) {
   try {
-    return execFileSync(command, args, { cwd, encoding: "buffer", stdio: ["ignore", "pipe", "pipe"] })
+    return execFileSync(command, args, { cwd, env, input, encoding: "buffer", stdio: [input === undefined ? "ignore" : "pipe", "pipe", "pipe"] })
   } catch (error) {
     throw new Error(commandFailureMessage(command, args, error))
   }

@@ -27,3 +27,8 @@ if ( extension_loaded( 'dns_polyfill' ) ) {
 }
 
 add_action( 'init', 'static_site_importer_playground_demo_register_block' );
+add_action( 'admin_post_static_site_importer_demo_edit_home', 'static_site_importer_playground_demo_edit_home' );
+add_action( 'admin_bar_menu', 'static_site_importer_playground_demo_admin_bar', 90 );
+
+// A Playground can never be connected to WordPress.com. Unless Jetpack knows that, it leaves its form blocks out of the editor.
+add_filter( 'jetpack_offline_mode', '__return_true' );

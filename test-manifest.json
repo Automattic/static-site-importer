@@ -443,6 +443,7 @@
     { "path": "tests/StaticSiteImporterMediaLibraryMaterializerTest.php", "environment": "wordpress-runtime", "command": ["phpunit", "tests/StaticSiteImporterMediaLibraryMaterializerTest.php"] },
     { "path": "tests/StaticSiteImporterRouteSlugReservationTest.php", "environment": "wordpress-runtime", "command": ["phpunit", "tests/StaticSiteImporterRouteSlugReservationTest.php"] },
     { "path": "tools/build-dev-package.test.mjs", "environment": "node" },
+    { "path": "tools/build-playground-test-link.test.mjs", "environment": "node" },
     { "path": "tools/release-import-gate.test.mjs", "environment": "node" },
     { "path": "tools/disposable-wordpress.test.mjs", "environment": "node" },
     { "path": "tools/authoring-parity.test.mjs", "environment": "node" },
@@ -481,6 +482,7 @@
     { "path": "lab/fixture-matrix/run-fixture-matrix.mjs", "environment": "operator-only", "command": ["node", "lab/fixture-matrix/run-fixture-matrix.mjs"] },
     { "path": "tools/run-existing-runtime-review.mjs", "environment": "operator-only", "command": ["node", "tools/run-existing-runtime-review.mjs"] },
     { "path": "tools/verify-playground-inputs.mjs", "environment": "operator-only", "reason": "Real browser input matrix against the published or candidate Playground; requires PLAYGROUND_FIXTURE_REPO." },
+    { "path": "tools/verify-playground-test-link.mjs", "environment": "operator-only", "reason": "Uses a built Playground test link in a real browser; run tools/build-playground-test-link.mjs first." },
     { "path": "tools/fig-acceptance-provider.mjs", "environment": "operator-only", "command": ["node", "tools/fig-acceptance-provider.mjs"] }
   ]
 }

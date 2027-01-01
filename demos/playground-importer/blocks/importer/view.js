@@ -219,15 +219,136 @@
 		}
 	};
 
-	const showImportedHome = function ( root ) {
-		const url = root.getAttribute( 'data-static-site-importer-home-url' );
-		if ( ! url ) {
-			return false;
+	// What a tester should know about the result, in words that fit Playground.
+	const resultNotes = function ( report ) {
+		const summary = ( report.result && report.result.import_report_summary ) || {};
+		const notes = ( summary.diagnostics || [] ).flatMap( function ( finding ) {
+			switch ( finding.code ) {
+				case 'static_site_importer_original_html_forms_connected':
+					return [ 'You can send the form on this site. WordPress keeps the message under Jetpack → Forms, but Playground does not send email, so nobody gets it by mail.' ];
+				case 'static_site_importer_original_html_forms_not_connected':
+					return [ 'Sending forms does not work in this Playground. ' + finding.message ];
+				case 'static_site_importer_original_html_unavailable':
+				case 'original_html_form_left_alone':
+					return [ finding.message ];
+			}
+			return [];
+		} );
+		return Array.from( new Set( notes ) );
+	};
+
+	const showResult = function ( root, report ) {
+		const result = root.querySelector( '[data-static-site-importer-result]' );
+		const notes = root.querySelector( '[data-static-site-importer-notes]' );
+		const pages = report.result && report.result.page_count;
+		showStatus( root, 'Your site is ready.' + ( pages ? ' Pages imported: ' + pages + '.' : '' ) );
+		if ( notes ) {
+			notes.replaceChildren( ...resultNotes( report ).map( function ( note ) {
+				const item = document.createElement( 'li' );
+				item.textContent = note;
+				return item;
+			} ) );
+		}
+		if ( result ) {
+			result.hidden = false;
+			result.scrollIntoView( { block: 'center' } );
+		}
+	};
+
+	const hideResult = function ( root ) {
+		root.querySelectorAll( '[data-static-site-importer-result], [data-static-site-importer-report]' ).forEach( function ( element ) {
+			element.hidden = true;
+		} );
+	};
+
+	const keepsHtml = function ( root ) {
+		const choice = root.querySelector( '[data-static-site-importer-conversion]:checked' );
+		return Boolean( choice && choice.value === 'original_html' );
+	};
+
+	const sampleArchive = async function ( root ) {
+		const sample = root.querySelector( '[data-static-site-importer-sample]:checked' );
+		if ( ! sample ) {
+			return null;
+		}
+		const name = sample.value + '.zip';
+		const response = await fetch( root.getAttribute( 'data-static-site-importer-samples-url' ) + name );
+		if ( ! response.ok ) {
+			throw new Error( 'The sample design could not be loaded.' );
+		}
+		const file = await response.blob();
+		return { path: name, name, type: 'application/zip', size: file.size, content_base64: await fileToBase64( file ) };
+	};
+
+	// One source at a time: choosing one puts the others back.
+	const bindSources = function ( root ) {
+		const samples = root.querySelectorAll( '[data-static-site-importer-sample]' );
+		const uploads = root.querySelectorAll( '[data-static-site-importer-source-files], [data-static-site-importer-source-directory]' );
+		const typed = root.querySelectorAll( '[data-static-site-importer-source-url], [data-static-site-importer-source-html]' );
+		const selected = root.querySelector( '[data-static-site-importer-selected]' );
+		const url = root.querySelector( '[data-static-site-importer-source-url]' );
+		const figma = root.querySelector( '[data-static-site-importer-upload-figma]' );
+		const notice = root.querySelector( '[data-static-site-importer-kept-notice]' );
+
+		const showSelected = function () {
+			const names = selectedInputFiles( uploads ).map( function ( upload ) {
+				return upload.path;
+			} );
+			if ( selected ) {
+				selected.hidden = ! names.length;
+				selected.textContent = names.length > 1 ? names.length + ' files chosen' : 'Chosen: ' + names.join();
+			}
+		};
+		const clear = function ( inputs ) {
+			inputs.forEach( function ( input ) {
+				input.value = '';
+			} );
+		};
+		const clearSamples = function () {
+			samples.forEach( function ( sample ) {
+				sample.checked = false;
+			} );
+		};
+
+		samples.forEach( function ( sample ) {
+			sample.addEventListener( 'change', function () {
+				clear( uploads );
+				clear( typed );
+				setDroppedFiles( root, [] );
+				showSelected();
+			} );
+		} );
+		uploads.forEach( function ( input ) {
+			input.addEventListener( 'change', function () {
+				clearSamples();
+				setDroppedFiles( root, [] );
+				showSelected();
+			} );
+		} );
+		typed.forEach( function ( input ) {
+			input.addEventListener( 'input', clearSamples );
+		} );
+		const dropzone = root.querySelector( '[data-static-site-importer-dropzone]' );
+		if ( dropzone ) {
+			dropzone.addEventListener( 'drop', clearSamples );
 		}
 
-		window.location.assign( url );
-
-		return true;
+		const showConversion = function () {
+			const kept = keepsHtml( root );
+			if ( notice ) {
+				notice.hidden = ! kept;
+			}
+			if ( url ) {
+				url.disabled = kept;
+			}
+			if ( figma ) {
+				figma.disabled = kept || root.getAttribute( 'data-static-site-importer-figma-available' ) !== '1';
+			}
+		};
+		root.querySelectorAll( '[data-static-site-importer-conversion]' ).forEach( function ( choice ) {
+			choice.addEventListener( 'change', showConversion );
+		} );
+		showConversion();
 	};
 
 	const hasSource = function ( source ) {
@@ -296,6 +417,7 @@
 		formData.append( 'activate', '1' );
 		formData.append( 'theme_materialization', 'block' );
 
+		hideResult( root );
 		showStatus( root, 'Preparing Figma file for WordPress preview...' );
 
 		try {
@@ -309,7 +431,7 @@
 			const report = await response.json();
 			setReport( root, report );
 			if ( response.ok && report.success ) {
-				showImportedHome( root );
+				showResult( root, report );
 			} else {
 				showStatus( root, response.ok ? 'Figma import request complete.' : 'Figma import request failed.' );
 			}
@@ -322,11 +444,7 @@
 	roots.forEach( function ( root ) {
 		bindDropzone( root );
 		bindUploadTriggers( root );
-		root.querySelectorAll( '[data-static-site-importer-source-files], [data-static-site-importer-source-directory]' ).forEach( function ( input ) {
-			input.addEventListener( 'change', function () {
-				setDroppedFiles( root, [] );
-			} );
-		} );
+		bindSources( root );
 
 		const figmaInput = root.querySelector( '[data-static-site-importer-source-figma-file]' );
 		if ( figmaInput ) {
@@ -362,21 +480,30 @@
 			const sourceUrl = root.querySelector( '[data-static-site-importer-source-url]' );
 			const html = root.querySelector( '[data-static-site-importer-source-html]' );
 			const uploadInputs = root.querySelectorAll( '[data-static-site-importer-source-files], [data-static-site-importer-source-directory]' );
-			const source = {
-				url: sourceUrl ? sourceUrl.value : '',
-				html: html ? html.value : '',
-				files: await buildFiles( uploadInputs, root ),
-				archive: await buildArchive( uploadInputs, root ),
-			};
+			hideResult( root );
+			let source;
+			try {
+				source = {
+					url: sourceUrl && ! sourceUrl.disabled ? sourceUrl.value : '',
+					html: html ? html.value : '',
+					files: await buildFiles( uploadInputs, root ),
+					archive: await sampleArchive( root ) || await buildArchive( uploadInputs, root ),
+				};
+			} catch ( error ) {
+				setReport( root, { success: false, error: { message: error.message } } );
+				showStatus( root, error.message );
+				return;
+			}
 
 			if ( ! hasSource( source ) ) {
-				setReport( root, { success: false, error: { message: 'Enter a public URL, upload a website, or paste HTML to start.' } } );
-				showStatus( root, 'Enter a public URL, upload a website, or paste HTML to start.' );
+				const chooseSource = keepsHtml( root ) ? 'Upload a website, or paste HTML to start.' : 'Enter a public URL, upload a website, or paste HTML to start.';
+				setReport( root, { success: false, error: { message: chooseSource } } );
+				showStatus( root, chooseSource );
 				return;
 			}
 
 			const isUrlOnly = Boolean( source.url.trim() && ! source.html.trim() && ! source.files.length && ! source.archive );
-			showStatus( root, 'Preparing WordPress preview...' );
+			showStatus( root, 'Importing. This can take a minute, longer if the design has a form...' );
 
 			try {
 				const restUrl = root.getAttribute( 'data-static-site-importer-rest-url' );
@@ -386,8 +513,13 @@
 						source: importSource,
 						apply_to_current_site: true,
 						activate: true,
+						// The site is disposable, and trying a design both ways is the point.
+						overwrite: true,
 						theme_materialization: 'block',
 					};
+					if ( keepsHtml( root ) ) {
+						body.conversion = 'original_html';
+					}
 					if ( importId ) {
 						body.source = Object.assign( {}, importSource, { import_id: importId } );
 					}
@@ -440,7 +572,7 @@
 				if ( ! response.ok || report.error ) {
 					showStatus( root, ( report.error && report.error.message ) ? report.error.message : 'Import request failed.' );
 				} else if ( report.success ) {
-					showImportedHome( root );
+					showResult( root, report );
 				} else {
 					showStatus( root, 'Preview request failed.' );
 				}
