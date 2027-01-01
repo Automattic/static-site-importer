@@ -304,6 +304,68 @@ class Static_Site_Importer_Diagnostic_Loss_Classes {
 			'unit'         => 'file',
 			'owning_layer' => self::OWNING_LAYER_BLOCKS_ENGINE,
 		),
+		// The conversion that keeps a design's HTML: what works differently from the
+		// design, or was left for someone to decide. Its other codes report no loss.
+		'original_html_article_lists_fixed'               => array(
+			'loss_class'   => self::DEGRADED_UNIT,
+			'unit'         => 'site',
+			'owning_layer' => self::OWNING_LAYER_BLOCKS_ENGINE,
+		),
+		'original_html_article_unclear'                   => array(
+			'loss_class'   => self::DEGRADED_UNIT,
+			'unit'         => 'page',
+			'owning_layer' => self::OWNING_LAYER_BLOCKS_ENGINE,
+		),
+		'original_html_base_address_ignored'              => array(
+			'loss_class'   => self::DEGRADED_UNIT,
+			'unit'         => 'page',
+			'owning_layer' => self::OWNING_LAYER_BLOCKS_ENGINE,
+		),
+		'original_html_form_left_alone'                   => array(
+			'loss_class'   => self::DEGRADED_UNIT,
+			'unit'         => 'item',
+			'owning_layer' => self::OWNING_LAYER_BLOCKS_ENGINE,
+		),
+		'original_html_form_notice_to_check'              => array(
+			'loss_class'   => self::DEGRADED_UNIT,
+			'unit'         => 'item',
+			'owning_layer' => self::OWNING_LAYER_BLOCKS_ENGINE,
+		),
+		'original_html_form_own_ending_left_out'          => array(
+			'loss_class'   => self::DEGRADED_UNIT,
+			'unit'         => 'item',
+			'owning_layer' => self::OWNING_LAYER_BLOCKS_ENGINE,
+		),
+		'original_html_form_server_missing'               => array(
+			'loss_class'   => self::DEGRADED_UNIT,
+			'unit'         => 'item',
+			'owning_layer' => self::OWNING_LAYER_BLOCKS_ENGINE,
+		),
+		'original_html_form_with_upload_not_sent'         => array(
+			'loss_class'   => self::DEGRADED_UNIT,
+			'unit'         => 'item',
+			'owning_layer' => self::OWNING_LAYER_BLOCKS_ENGINE,
+		),
+		'static_site_importer_original_html_article_kept_as_page' => array(
+			'loss_class'   => self::DEGRADED_UNIT,
+			'unit'         => 'page',
+			'owning_layer' => self::OWNING_LAYER_STATIC_SITE_IMPORTER,
+		),
+		'static_site_importer_original_html_forms_not_connected' => array(
+			'loss_class'   => self::DEGRADED_UNIT,
+			'unit'         => 'item',
+			'owning_layer' => self::OWNING_LAYER_STATIC_SITE_IMPORTER,
+		),
+		'static_site_importer_original_html_icon_only_in_theme' => array(
+			'loss_class'   => self::DEGRADED_UNIT,
+			'unit'         => 'asset',
+			'owning_layer' => self::OWNING_LAYER_STATIC_SITE_IMPORTER,
+		),
+		'static_site_importer_original_html_unavailable'  => array(
+			'loss_class'   => self::DEGRADED_UNIT,
+			'unit'         => 'site',
+			'owning_layer' => self::OWNING_LAYER_STATIC_SITE_IMPORTER,
+		),
 	);
 
 	/**

@@ -18,6 +18,9 @@ if ( ! class_exists( 'Static_Site_Importer_Compiler_Limits' ) ) {
 if ( ! class_exists( 'Static_Site_Importer_Direct_Artifact_Import' ) ) {
 	require_once __DIR__ . '/class-static-site-importer-direct-artifact-import.php';
 }
+if ( ! class_exists( 'Static_Site_Importer_Original_Html_Import' ) ) {
+	require_once __DIR__ . '/class-static-site-importer-original-html-import.php';
+}
 if ( ! class_exists( 'Static_Site_Importer_Portable_Source_Manifest' ) ) {
 	require_once __DIR__ . '/class-static-site-importer-portable-source-manifest.php';
 }
@@ -58,6 +61,12 @@ class Static_Site_Importer_Canonical_Import_Service {
 	/** @param array<string,mixed> $input @return array<string,mixed> */
 	public static function import( array $input ): array {
 		$response = self::run_import( $input );
+		if ( 'plan' === ( $input['operation'] ?? '' ) && Static_Site_Importer_Original_Html_Import::is_requested( $input ) ) {
+			// A plan has no report to carry the finding.
+			$unavailable               = Static_Site_Importer_Original_Html_Import::unavailable_reason( $input, (string) ( $input['source']['type'] ?? '' ), 'plan' );
+			$response['diagnostics']   = is_array( $response['diagnostics'] ?? null ) ? $response['diagnostics'] : array();
+			$response['diagnostics'][] = Static_Site_Importer_Original_Html_Import::unavailable_finding( $unavailable );
+		}
 		if ( 'plan' === ( $input['operation'] ?? '' ) && ! empty( $response['success'] ) && isset( $response['plan'] ) && empty( $response['continuation'] ) ) {
 			$signature = self::plan_signature( $response );
 			if ( null === $signature ) {
@@ -84,6 +93,17 @@ class Static_Site_Importer_Canonical_Import_Service {
 		}
 		if ( ! in_array( $type, array( 'html', 'files', 'zip', 'url', 'figma' ), true ) ) {
 			return self::error( 'static_site_importer_invalid_import_source', 'source.type must be html, files, zip, url, or figma.' );
+		}
+		if ( ! in_array( $input['conversion'] ?? 'blocks', array( 'blocks', 'original_html' ), true ) ) {
+			return self::error( 'static_site_importer_invalid_conversion', 'conversion must be blocks or original_html.' );
+		}
+		$original_html = false;
+		if ( Static_Site_Importer_Original_Html_Import::is_requested( $input ) ) {
+			$unavailable   = Static_Site_Importer_Original_Html_Import::unavailable_reason( $input, $type, $operation );
+			$original_html = '' === $unavailable;
+			if ( ! $original_html ) {
+				$input = Static_Site_Importer_Content_Policy::with_intake_findings( $input, array( Static_Site_Importer_Original_Html_Import::unavailable_finding( $unavailable ) ) );
+			}
 		}
 		if ( 'url' !== $type && '' !== (string) ( $source['import_id'] ?? '' ) ) {
 			$args   = self::direct_artifact_args( $input );
@@ -178,7 +198,7 @@ class Static_Site_Importer_Canonical_Import_Service {
 			if ( array() !== $intake_findings ) {
 				// Intake warnings surface as report diagnostics through the import args.
 				$input['source_metadata']                    = is_array( $input['source_metadata'] ?? null ) ? $input['source_metadata'] : array();
-				$input['source_metadata']['intake_findings'] = $intake_findings;
+				$input['source_metadata']['intake_findings'] = array_merge( is_array( $input['source_metadata']['intake_findings'] ?? null ) ? $input['source_metadata']['intake_findings'] : array(), $intake_findings );
 			}
 			$source_path  = is_string( $input['source_metadata']['source_path'] ?? null ) ? trim( $input['source_metadata']['source_path'] ) : '';
 			$source_parts = '' !== $source_path ? ( function_exists( 'wp_parse_url' ) ? wp_parse_url( $source_path ) : parse_url( $source_path ) ) : false; // phpcs:ignore WordPress.WP.AlternativeFunctions.parse_url_parse_url -- Standalone import smoke tests run without WordPress URL helpers.
@@ -210,6 +230,10 @@ class Static_Site_Importer_Canonical_Import_Service {
 			return self::error( 'static_site_importer_missing_website_artifact', 'The source did not normalize to a website artifact.' );
 		}
 		$args = self::direct_artifact_args( $input );
+		if ( $original_html ) {
+			$result = Static_Site_Importer_Original_Html_Import::run( $artifact, $args, $payload_reader ?? null );
+			return is_wp_error( $result ) ? self::error( (string) $result->get_error_code(), $result->get_error_message(), $result->get_error_data() ) : array( 'operation' => $operation ) + self::success( $result, $input );
+		}
 		if ( 'resume' === $args['runtime_lifecycle_phase'] ) {
 			return self::error( 'static_site_importer_direct_artifact_import_id_required', 'Resume a direct artifact import with its import_id and without replacement source data.' );
 		}

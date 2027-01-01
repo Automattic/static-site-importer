@@ -171,6 +171,7 @@ $input  = array(
 	'client_script_provenance'             => array( 'ref' => 'contract:preview' ),
 	'client_script_isolated'               => true,
 	'theme_materialization'                => 'classic',
+	'conversion'                           => 'blocks',
 );
 $direct = Static_Site_Importer_Website_Artifact_Import_Input::normalize( $input );
 
