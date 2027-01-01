@@ -168,9 +168,14 @@ try {
   }
   const submitAndWaitForHome = async () => {
     const importFailed = new Promise((_resolve, reject) => { rejectImport = reject; });
+    const timeout = sourceUrl || sourceZip ? 300_000 : 120_000;
+    const home = () => wordpress.waitForURL((url) => url.href === new URL(homeUrl, importUrl).href, { timeout });
+    const viewSite = wordpress.locator('[data-static-site-importer-view-site]');
     await Promise.all([
       Promise.race([
-        wordpress.waitForURL((url) => url.href === new URL(homeUrl, importUrl).href, { timeout: sourceUrl || sourceZip ? 300_000 : 120_000 }),
+        // The demo links to the finished site. Releases before that opened it by themselves.
+        viewSite.waitFor({ state: 'visible', timeout }).then(() => Promise.all([home(), viewSite.click()])),
+        home(),
         importFailed,
       ]),
       wordpress.locator('[data-static-site-importer-submit]').click(),

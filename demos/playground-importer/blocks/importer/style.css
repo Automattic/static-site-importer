@@ -129,6 +129,81 @@
 	font-weight: 700;
 }
 
+.ssi-importer__choices {
+	margin: 0;
+	padding: 0;
+	border: 0;
+}
+
+.ssi-importer__choice {
+	display: flex;
+	gap: 10px;
+	align-items: baseline;
+	border: 1px solid var(--ssi-importer-border);
+	border-radius: var(--ssi-importer-radius-field);
+	padding: 10px 12px;
+	font-size: 15px;
+	line-height: 1.4;
+	cursor: pointer;
+}
+
+.ssi-importer__choice:has(:checked) {
+	border-color: var(--ssi-importer-accent);
+	background: var(--ssi-importer-surface-muted);
+}
+
+.ssi-importer__choice:has(:focus-visible) {
+	outline: 2px solid var(--ssi-importer-accent);
+	outline-offset: 2px;
+}
+
+.ssi-importer__choice strong {
+	display: block;
+}
+
+.ssi-importer__choice input[type="radio"] {
+	flex: none;
+	width: auto;
+	margin: 0;
+}
+
+.ssi-importer__selected {
+	margin: 0;
+	color: var(--ssi-importer-success);
+	font-size: 14px;
+	font-weight: 700;
+}
+
+.ssi-importer__report-details:has(> textarea[hidden]) {
+	display: none;
+}
+
+.ssi-importer__report-details summary {
+	margin-bottom: 8px;
+	font-size: 14px;
+	cursor: pointer;
+}
+
+.ssi-importer__result ul {
+	margin: 16px 0 0;
+	padding-left: 20px;
+	font-size: 15px;
+	line-height: 1.5;
+}
+
+.ssi-importer__result ul:empty {
+	display: none;
+}
+
+.ssi-importer a.ssi-importer__link {
+	border-radius: var(--ssi-importer-radius-pill);
+	padding: 12px 20px;
+	background: var(--ssi-importer-accent);
+	color: var(--ssi-importer-accent-fg);
+	font-weight: 700;
+	text-decoration: none;
+}
+
 .ssi-importer__upload-row {
 	display: flex;
 	flex-wrap: wrap;
@@ -179,7 +254,7 @@
 	font: inherit;
 }
 
-.ssi-importer__field input[hidden] {
+.ssi-importer [hidden] {
 	display: none;
 }
 

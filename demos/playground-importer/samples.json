@@ -1,0 +1,22 @@
+[
+  {
+    "id": "chatgpt-08",
+    "title": "Cleaning company",
+    "description": "One page with a quote form"
+  },
+  {
+    "id": "claude-26",
+    "title": "Mountain guide",
+    "description": "Nine pages with large photos"
+  },
+  {
+    "id": "chatgpt-10",
+    "title": "Video game",
+    "description": "One page with movement and sound"
+  },
+  {
+    "id": "chatgpt-50",
+    "title": "Travel blog",
+    "description": "Three pages and six articles"
+  }
+]
