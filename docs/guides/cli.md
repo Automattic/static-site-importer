@@ -27,6 +27,7 @@ Host facts are the only options:
 | `--name=<name>` | Generated theme name; also the site title when `--site-title` is absent. |
 | `--site-title=<title>` | Explicit site title. |
 | `--slug=<slug>` | Generated theme slug. |
+| `--conversion=original_html` | [Keep the design's own HTML](original-html.md) instead of rebuilding it from native blocks. |
 | `--source-url=<url>` | The original source URL, recorded as `source_metadata.source_path` (otherwise the resolved local path). |
 | `--deadline-seconds=<seconds>` | `import_deadline_seconds` (see [Continuation and receipts](#continuation-and-receipts)). |
 | `--overwrite` | Replace an existing generated theme with the same slug. |
@@ -95,6 +96,7 @@ wp static-site-importer import --request=/absolute/path/to/store-request.json --
 | `--site-title`, `--site-tagline` | Site identity overrides ([Site identity](site-identity.md)). |
 | `--activate` | Activate the generated theme and assign the front page. |
 | `--overwrite` | Replace an existing generated theme with the same slug. |
+| `--conversion=blocks\|original_html` | `blocks` is the default and rebuilds the design from native blocks; `original_html` [keeps the design's own HTML](original-html.md). |
 | `--theme-materialization=block\|classic` | `block` is the default; `classic` writes a [managed classic theme](generated-theme.md#managed-classic-themes). |
 | `--asset-materialization-policy=copy_to_theme\|use_map` | How assets are placed. |
 | `--keep-default-content` | Keep untouched WordPress seed content (see [Site identity](site-identity.md#default-content)). |
