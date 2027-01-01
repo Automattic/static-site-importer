@@ -4,6 +4,7 @@
 // are repeated structure, not duplication.
 
 import { devices } from 'playwright';
+import { parse } from 'parse5';
 import { NAVIGATION_TIMEOUT_MS } from './navigation.mjs';
 
 export const MIN_TEXT = 12;
@@ -187,11 +188,39 @@ export function renderedCopies(saved, match) {
   return saved.map((_, i) => items.map(([, copies]) => copies[i]));
 }
 
+const CAPTURE_DEVICE_ONLY = 'data-blocks-engine-capture-device-only';
+const CAPTURE_DEVICE_HIDE = 'data-blocks-engine-capture-device-hide';
+
+// A native block may replace a capture marker with a class or drop it during
+// compilation. Read the frozen source without executing its scripts. Count
+// the same deepest text runs as the frontend probe, inheriting device gates.
+function capturedTextCopies(html, keys, samples) {
+  const copies = new Map();
+  function walk(node, profiles) {
+    if (node.nodeName === '#text') return compact(node.value.toLowerCase());
+    if (['script', 'style', 'noscript', 'template'].includes(node.tagName)) return '';
+    const only = node.attrs?.find(({ name }) => name === CAPTURE_DEVICE_ONLY)?.value.trim();
+    const hide = node.attrs?.find(({ name }) => name === CAPTURE_DEVICE_HIDE)?.value.trim().split(/\s+/) ?? [];
+    const shown = profiles.filter(({ device }) => (!only || device === only) && !hide.includes(device));
+    const children = node.childNodes ?? [];
+    const parts = children.map((child) => walk(child, shown));
+    const key = parts.join('');
+    if (node.tagName && keys.has(key) && !children.some((child, i) => child.tagName && parts[i] === key)) {
+      if (!copies.has(key)) copies.set(key, []);
+      copies.get(key).push(shown.map(({ index }) => index));
+    }
+    return key;
+  }
+  const body = parse(html).childNodes.find(({ tagName }) => tagName === 'html')?.childNodes.find(({ tagName }) => tagName === 'body');
+  if (body) walk(body, samples.map(({ device }, index) => ({ device, index })));
+  return copies;
+}
+
 // Compare device × width samples, not just widths: profiles can share a
 // width. Only match copies by document order when every count agrees
 // (renderedCopies).
-export function duplicatedContent(occurrences, samples) {
-  const duplicates = [], unmeasured = [];
+export function duplicatedContent(occurrences, samples, captureHtml) {
+  const duplicates = [], unmeasured = [], candidates = new Map();
   const ordered = [...samples].sort((a, b) => a.width - b.width);
   for (const { kind, key } of repeatedKeys(occurrences)) {
     const saved = occurrences.filter((o) => o.kind === kind && o.key === key);
@@ -214,9 +243,25 @@ export function duplicatedContent(occurrences, samples) {
         ...(marker ? { capture_device_only: marker } : {}),
       };
     });
-    duplicates.push({ [kind === 'text' ? 'text' : 'src']: kind === 'text' ? saved[0].text : key, occurrences: saved.length, copies });
+    const duplicate = { [kind === 'text' ? 'text' : 'src']: kind === 'text' ? saved[0].text : key, occurrences: saved.length, copies };
+    duplicates.push(duplicate);
+    if (kind === 'text' && !copies.some((copy) => copy.capture_device_only)) {
+      candidates.set(key, { duplicate, views: visible.map((views) => views.map((view) => ordered.indexOf(view))) });
+    }
   }
-  return { duplicates, unmeasured };
+  // Keep explicit rendered attribution as before. For otherwise unattributed
+  // text, exclude a group from the import finding only when the source proves
+  // the same count and device partition. Source image URLs cannot be compared
+  // this way with WordPress upload URLs.
+  if (!candidates.size || !captureHtml || (!captureHtml.includes(CAPTURE_DEVICE_ONLY) && !captureHtml.includes(CAPTURE_DEVICE_HIDE))) return { duplicates, unmeasured };
+  const captured = capturedTextCopies(captureHtml, candidates, ordered);
+  const partition = (copies) => JSON.stringify(copies.map((views) => views.join(',')).sort());
+  const inherited = new Set();
+  for (const [key, { duplicate, views }] of candidates) {
+    const source = captured.get(key);
+    if (source?.length === views.length && source.every((indexes) => indexes.length) && partition(source) === partition(views)) inherited.add(duplicate);
+  }
+  return { duplicates: duplicates.filter((duplicate) => !inherited.has(duplicate)), unmeasured };
 }
 
 // Match compare's frozen browser identity when available. Unscoped widths
@@ -240,7 +285,7 @@ function deviceViews(width, entries) {
   return [{ device, context: { ...context, viewport: { width, height: context.viewport?.height ?? 900 } } }];
 }
 
-export async function duplicatedContentOnPage(browser, url, postContent, widths, referenceEntries = []) {
+export async function duplicatedContentOnPage(browser, url, postContent, widths, referenceEntries = [], captureHtml) {
   const occurrences = contentOccurrences(postContent);
   const keys = repeatedKeys(occurrences);
   if (!keys.length) return { duplicates: [], unmeasured: [] };
@@ -252,5 +297,5 @@ export async function duplicatedContentOnPage(browser, url, postContent, widths,
       samples.push({ width, device, matches: await page.evaluate(sampleVisibility, { keys, drawings }) });
     } finally { await page.close(); }
   }
-  return duplicatedContent(occurrences, samples);
+  return duplicatedContent(occurrences, samples, captureHtml);
 }
