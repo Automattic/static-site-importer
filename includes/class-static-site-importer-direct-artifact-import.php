@@ -780,7 +780,6 @@ final class Static_Site_Importer_Direct_Artifact_Import {
 					? (float) $run['started_at'] + $policy['import_deadline_seconds']
 					: null;
 
-				$finish_cost              = $policy['import_finish_seconds_per_page'];
 				$compile_budget_exhausted = false;
 				do {
 					self::release_page_checkpoints();
@@ -800,44 +799,28 @@ final class Static_Site_Importer_Direct_Artifact_Import {
 					}
 					$worker_deadline = $compile_deadline;
 					$mandatory       = null !== $compile_deadline && $entry_id === $batch_ids[0];
-					$start_page      = null;
 					if ( $mandatory ) {
-						// Compile the entrypoint before committing time to any optional pages.
+						// Measure the mandatory page before committing time to any optional pages.
 						$batch_ids = array( $entry_id );
-					} elseif ( null !== $compile_deadline && null !== $finish_cost ) {
-						// The coordinator owns admission for both local and parallel pages.
-						// Reserve before dispatch so every worker sees the same count, even
-						// before another worker has published its receipt.
-						$scheduled  = $run['refs']['receipts'] ?? array();
-						$start_page = static function ( string $page_id ) use ( &$scheduled, $clock, $compile_deadline, $finish_cost ): bool {
-							if ( isset( $scheduled[ $page_id ] ) ) {
-								// A worker retry already owns this reservation.
-								return true;
-							}
-							if ( self::deadline_reached( $compile_deadline - count( $scheduled ) * $finish_cost, $clock ) ) {
-								return false;
-							}
-							$scheduled[ $page_id ] = true;
-							return true;
-						};
 					} elseif ( null !== $compile_deadline ) {
-						$compiled = count( $run['refs']['receipts'] ?? array() );
-						$rate     = (float) ( $run['timings']['compile_pages_seconds'] ?? 0 ) / max( 1, $compiled );
-						$now      = (float) call_user_func( $clock );
-						$fit      = count( $batch_ids );
-						$sample   = 1 === $compiled && 'fanout' === $policy['compile_mode'];
+						$compiled    = count( $run['refs']['receipts'] ?? array() );
+						$rate        = (float) ( $run['timings']['compile_pages_seconds'] ?? 0 ) / max( 1, $compiled );
+						$now         = (float) call_user_func( $clock );
+						$fit         = count( $batch_ids );
+						$sample      = 1 === $compiled && 'fanout' === $policy['compile_mode'];
+						$finish_cost = $policy['import_finish_seconds_per_page'];
 						if ( $sample ) {
 							// Sample two waves before planning the rest: the entrypoint compiles
 							// alone and its cost includes startup, unlike the full worker queue.
 							$fit = min( $fit, 2 * $policy['compile_workers'] * $policy['compile_shard_pages'] );
 						}
-						// Shrink the batch to what still fits with the latest measured rate.
-						while ( 0 < $fit && $now + $rate * $fit >= $compile_deadline - self::project_compose_seconds( $compiled + $fit, $rate ) ) {
+						// Reserve for existing receipts and the whole batch before dispatching workers.
+						while ( 0 < $fit && $now + $rate * $fit >= $compile_deadline - self::project_finish_seconds( $compiled + $fit, $rate, $finish_cost ) ) {
 							--$fit;
 						}
 						// Even if the entrypoint rate predicts no fit, let one optional worker
-						// sample the available compile window without using the compose reserve.
-						if ( 0 === $fit && $sample && $now < $compile_deadline - self::project_compose_seconds( $compiled + 1, $rate ) ) {
+						// sample the available compile window without using the finishing reserve.
+						if ( 0 === $fit && $sample && $now < $compile_deadline - self::project_finish_seconds( $compiled + 1, $rate, $finish_cost ) ) {
 							$fit = 1;
 						}
 						if ( 0 === $fit ) {
@@ -845,7 +828,7 @@ final class Static_Site_Importer_Direct_Artifact_Import {
 							break;
 						}
 						$batch_ids        = array_slice( $batch_ids, 0, $fit );
-						$worker_deadline -= self::project_compose_seconds( $compiled + $fit, $rate );
+						$worker_deadline -= self::project_finish_seconds( $compiled + $fit, $rate, $finish_cost );
 					}
 					if ( ! $mandatory && self::deadline_reached( $deadline, $clock ) ) {
 						break;
@@ -878,22 +861,18 @@ final class Static_Site_Importer_Direct_Artifact_Import {
 						$run['timings']['compile_pages_seconds'] = $compile_seconds + (float) call_user_func( $clock ) - $started;
 						return $adopted;
 					};
-					// Explicit reservations are per page, so no worker can start an
-					// unchecked second page within a shard.
-					$shards = array_chunk( $batch_ids, null === $start_page ? $policy['compile_shard_pages'] : 1 );
-					// Enforce the worker deadline even for a single shard.
+					$shards          = array_chunk( $batch_ids, $policy['compile_shard_pages'] );
+					// Bound optional workers by the compose reservation even for a single shard.
 					$fanout = 'fanout' === $policy['compile_mode'] && ( null !== $compile_deadline || 1 < count( $shards ) ) ? call_user_func(
 						$policy['compile_fanout'],
 						$run['import_id'],
 						$shards,
 						$policy['compile_workers'],
 						array(
-							'deadline'   => $worker_deadline,
-							'entry_id'   => $entry_id,
-							'yield_at'   => $deadline,
-							'clock'      => $clock,
-							'start_page' => $start_page,
-							'on_finish'  => static function () use ( &$run, $workspace, $adopt ): void {
+							'deadline'  => $worker_deadline,
+							'entry_id'  => $entry_id,
+							'yield_at'  => $deadline,
+							'on_finish' => static function () use ( &$run, $workspace, $adopt ): void {
 								$known = count( $run['refs']['receipts'] ?? array() );
 								// A failure here surfaces from the same calls after the fanout returns.
 								if ( ! is_wp_error( $adopt() ) && count( $run['refs']['receipts'] ) > $known && ! is_wp_error( self::write_run( $workspace, $run ) ) ) {
@@ -936,9 +915,9 @@ final class Static_Site_Importer_Direct_Artifact_Import {
 						if ( count( array_intersect( array_merge( array_keys( $adopted ), $stalled_ids, $unstarted_ids, $deferred_ids ), $batch_ids ) ) !== count( $batch_ids ) ) {
 							return self::fail( $workspace, $run, 'compile_pages', new WP_Error( 'static_site_importer_direct_artifact_receipt_set_mismatch', 'Compile workers did not publish the exact requested receipt shards.' ), $batch_ids );
 						}
-						// The observed-rate policy can replan after making progress. An
-						// explicit reservation only grows as pages start, so it is final.
-						$compile_budget_exhausted = ! empty( $unstarted_ids ) && ( null !== $start_page || ( empty( $stalled_ids ) && empty( array_intersect( $batch_ids, array_keys( $adopted ) ) ) ) );
+						// Replan unless the worker cutoff prevented the entire round from
+						// making progress. Invocation deferrals still yield independently.
+						$compile_budget_exhausted = ! empty( $unstarted_ids ) && empty( $stalled_ids ) && empty( array_intersect( $batch_ids, array_keys( $adopted ) ) );
 						self::record_peak_memory( $run, 'compile_pages', memory_get_peak_usage( true ) );
 						$unattempted_ids                = array_merge( $deferred_ids, $unstarted_ids );
 						$run['work']['compile_batches'] = (int) $run['work']['compile_batches'] + count( array_filter( $shards, static fn ( array $ids ): bool => ! empty( array_diff( $ids, $unattempted_ids ) ) ) );
@@ -966,10 +945,6 @@ final class Static_Site_Importer_Direct_Artifact_Import {
 						$batch    = array();
 						$page_cpu = array();
 						foreach ( $plans as $page_id => $plan ) {
-							if ( null !== $start_page && ! $start_page( $page_id ) ) {
-								$compile_budget_exhausted = true;
-								break;
-							}
 							$cpu_start = self::cpu_clock_us();
 							try {
 								$compiled_page = call_user_func( $compile_pages, $shared, array( $plan ), $payload_reader, $chrome_journals );
@@ -983,11 +958,7 @@ final class Static_Site_Importer_Direct_Artifact_Import {
 							$batch[ $page_id ] = $compiled_page[ $page_id ];
 						}
 					}
-					if ( array() === $batch ) {
-						break;
-					}
 					if ( null !== $batch ) {
-						$batch_ids = array_keys( $batch );
 						foreach ( $batch_ids as $page_id ) {
 							$valid = self::validate_receipt( $batch[ $page_id ], $plans[ $page_id ], $shared );
 							if ( is_wp_error( $valid ) ) {
@@ -2500,6 +2471,8 @@ final class Static_Site_Importer_Direct_Artifact_Import {
 			// past it, the import finishes with the entrypoint and any other pages
 			// already compiled. Null means every page is compiled.
 			'import_deadline_seconds'        => null,
+			// Host work per compiled page, in addition to the compose reserve.
+			'import_finish_seconds_per_page' => null,
 			// Keep the compose replay boundary on a clean completed run so
 			// `recompose` can replay it; workspace retention still expires it.
 			'retain_replay'                  => false,
@@ -2513,8 +2486,6 @@ final class Static_Site_Importer_Direct_Artifact_Import {
 			// host whose next step is a fresh runtime gains a clean heap from it.
 			'yield_after_prepare_shared'     => false,
 			'clock'                          => static fn (): float => microtime( true ),
-			// Optional per-page finishing reserve instead of the observed-rate heuristic.
-			'import_finish_seconds_per_page' => null,
 		);
 		if ( function_exists( 'apply_filters' ) ) {
 			$filtered = apply_filters( 'static_site_importer_direct_artifact_run_policy', $policy );
@@ -2531,7 +2502,7 @@ final class Static_Site_Importer_Direct_Artifact_Import {
 		$policy['max_invocation_seconds']         = max( 0.001, (float) $policy['max_invocation_seconds'] );
 		$policy['import_deadline_seconds']        = null === $policy['import_deadline_seconds'] ? null : max( 0.001, (float) $policy['import_deadline_seconds'] );
 		$finish_cost                              = $policy['import_finish_seconds_per_page'];
-		$policy['import_finish_seconds_per_page'] = is_numeric( $finish_cost ) && is_finite( (float) $finish_cost ) && 0 < (float) $finish_cost ? (float) $finish_cost : null;
+		$policy['import_finish_seconds_per_page'] = is_numeric( $finish_cost ) && is_finite( (float) $finish_cost ) && 0 < (float) $finish_cost ? (float) $finish_cost : 0.0;
 		$policy['retain_replay']                  = ! empty( $policy['retain_replay'] );
 		$policy['freeze_continuation_bytes']      = max( 1, (int) $policy['freeze_continuation_bytes'] );
 		$policy['yield_after_compose']            = ! empty( $policy['yield_after_compose'] );
@@ -2691,6 +2662,10 @@ final class Static_Site_Importer_Direct_Artifact_Import {
 	 */
 	private static function project_compose_seconds( int $pages, float $compile_seconds_per_page ): float {
 		return 12.0 + $pages * max( 1.0, 1.5 * $compile_seconds_per_page );
+	}
+
+	private static function project_finish_seconds( int $pages, float $compile_seconds_per_page, float $host_seconds_per_page ): float {
+		return self::project_compose_seconds( $pages, $compile_seconds_per_page ) + $pages * $host_seconds_per_page;
 	}
 
 	private static function deadline_reached( float $deadline, callable $clock ): bool {

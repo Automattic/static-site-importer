@@ -236,8 +236,6 @@ final class Static_Site_Importer_Compile_Workers {
 	 * deadline and the entrypoint page id; the deadline applies only to shards
 	 * that do not contain the entrypoint. They may also carry yield_at, the
 	 * absolute invocation deadline, and on_finish, called as workers finish.
-	 * With start_page, shards contain one page and the coordinator reserves
-	 * finishing time before dispatching each worker.
 	 *
 	 * At most $workers shards run at once, dispatched in the given order as
 	 * workers and memory free up; null does not cap the number of workers.
@@ -250,8 +248,7 @@ final class Static_Site_Importer_Compile_Workers {
 		if ( ! function_exists( 'proc_open' ) || empty( $_SERVER['argv'][0] ) ) {
 			return null;
 		}
-		$clock = $bounds['clock'] ?? static fn (): float => microtime( true );
-		$run   = self::run( $import_id, $shards, $workers, $bounds );
+		$run = self::run( $import_id, $shards, $workers, $bounds );
 		if ( $run['spawn_error'] && empty( $run['results'] ) ) {
 			return null;
 		}
@@ -265,7 +262,7 @@ final class Static_Site_Importer_Compile_Workers {
 					continue;
 				}
 				$guarded = $results[ $index ]['memory_guard'];
-				if ( ! $guarded && $retried && $clock() >= ( $bounds['yield_at'] ?? INF ) ) {
+				if ( ! $guarded && $retried && microtime( true ) >= ( $bounds['yield_at'] ?? INF ) ) {
 					$deferred_pages = array_merge( $deferred_pages, $shards[ $index ] );
 					unset( $results[ $index ] );
 					continue;
@@ -352,7 +349,7 @@ final class Static_Site_Importer_Compile_Workers {
 	 * @param string                 $import_id   Retained run id.
 	 * @param array<int|string,array> $shards      Page id shards keyed by worker index, in dispatch order.
 	 * @param int|null               $concurrency Maximum concurrent workers; null runs every shard at once.
-	 * @param array                  $bounds      Optional deadline, entry_id, yield_at, clock, start_page and on_finish. Internal tests may supply a memory_probe callback.
+	 * @param array                  $bounds      Optional absolute run deadline, exempt entry_id, absolute yield_at and on_finish callback. Internal tests may supply a memory_probe callback.
 	 * @return array{spawn_error:bool,results:array<int|string,array{signal:int,exitcode:int,error:string,output:string,memory_guard:bool}>,stalled_workers:array,deferred_pages:string[]}
 	 */
 	public static function run( string $import_id, array $shards, ?int $concurrency = null, array $bounds = array() ): array {
@@ -372,7 +369,6 @@ final class Static_Site_Importer_Compile_Workers {
 		$stalled_workers = array();
 		$deferred_pages  = array();
 		$yield_at        = $bounds['yield_at'] ?? INF;
-		$clock           = $bounds['clock'] ?? static fn (): float => microtime( true );
 		$started         = false;
 		$finished        = false;
 		$memory_probe    = $bounds['memory_probe'] ?? self::available_bytes( ... );
@@ -384,7 +380,7 @@ final class Static_Site_Importer_Compile_Workers {
 				if ( count( $processes ) >= $concurrency ) {
 					break;
 				}
-				if ( $started && $clock() >= $yield_at && ( empty( $processes ) || min( array_column( $processes, 'started_at' ) ) >= $yield_at ) ) {
+				if ( $started && microtime( true ) >= $yield_at && ( empty( $processes ) || min( array_column( $processes, 'started_at' ) ) >= $yield_at ) ) {
 					$deferred_pages = array_merge( ...array_values( $queue ) );
 					$queue          = array();
 					break;
@@ -392,7 +388,7 @@ final class Static_Site_Importer_Compile_Workers {
 				$index           = array_key_first( $queue );
 				$page_ids        = $queue[ $index ];
 				$worker_deadline = in_array( $bounds['entry_id'] ?? null, $page_ids, true ) ? null : ( $bounds['deadline'] ?? null );
-				if ( null !== $worker_deadline && $clock() >= $worker_deadline ) {
+				if ( null !== $worker_deadline && microtime( true ) >= $worker_deadline ) {
 					// Never started: the deadline was exhausted before dispatch, which is
 					// not a worker that hung.
 					$stalled_workers[] = array(
@@ -417,14 +413,6 @@ final class Static_Site_Importer_Compile_Workers {
 						break;
 					}
 				}
-				if ( isset( $bounds['start_page'] ) && ! call_user_func( $bounds['start_page'], $page_ids[0] ) ) {
-					$stalled_workers[] = array(
-						'page_ids'    => array_merge( ...array_values( $queue ) ),
-						'not_started' => true,
-					);
-					$queue             = array();
-					break;
-				}
 				unset( $queue[ $index ] );
 				$spawned = self::spawn( $base_command, $import_id, $page_ids );
 				if ( null === $spawned ) {
@@ -432,7 +420,7 @@ final class Static_Site_Importer_Compile_Workers {
 					break;
 				}
 				$spawned['page_ids']   = $page_ids;
-				$spawned['started_at'] = $clock();
+				$spawned['started_at'] = microtime( true );
 				$spawned['deadline']   = $worker_deadline;
 				$processes[ $index ]   = $spawned;
 				$started               = true;
@@ -447,7 +435,7 @@ final class Static_Site_Importer_Compile_Workers {
 				$stderr           = (string) stream_get_contents( $worker['pipes'][2] );
 				$worker['output'] = substr( $worker['output'] . $stdout, -16000 );
 				$worker['error']  = substr( $worker['error'] . $stderr, -16000 );
-				$now              = $clock();
+				$now              = microtime( true );
 				// Only the first status read after exit carries the real exit code
 				// and signal, so this one read is the worker's outcome.
 				$status        = proc_get_status( $worker['process'] );

@@ -474,44 +474,6 @@ $omitted_paths  = array_column( $omitted, 'source_path' );
 sort( $omitted_paths );
 $assert( array( 'website/about.html', 'website/pricing.html' ) === $omitted_paths && array( 'deadline', 'deadline' ) === array_column( $omitted, 'reason_code' ), 'expired deadline: both optional pages are deadline omissions, not stalled workers' );
 
-// At a fixed 60 seconds remaining, two admitted pages exhaust the reserve,
-// even when the optional worker has not yet published its receipt.
-$reserve_starts  = array();
-$reserve_command = static function ( array $command, string $import_id, array $page_ids ) use ( &$reserve_starts ): array {
-	$reserve_starts = array_merge( $reserve_starts, $page_ids );
-	$published      = Static_Site_Importer_Direct_Artifact_Import::compile_worker( $import_id, $page_ids );
-	if ( is_wp_error( $published ) ) {
-		throw new RuntimeException( $published->get_error_message() ); // phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- CLI test failure.
-	}
-	$receipt = $GLOBALS['test_root'] . '/static-site-importer/direct-artifact-imports/.ssi-artifact-run-direct-' . $import_id . '/receipts/' . hash( 'sha256', $page_ids[0] ) . '.json';
-	rename( $receipt, $receipt . '.compiling' ); // phpcs:ignore WordPress.WP.AlternativeFunctions.rename_rename -- Standalone fixture moves a local receipt.
-	return array( PHP_BINARY, '-r', 'usleep(100000); rename($argv[1] . ".compiling", $argv[1]);', $receipt );
-};
-$reserve_policy = array_merge(
-	$queue_policy,
-	array(
-		'compile_shard_pages'     => 2,
-		'import_deadline_seconds' => 60,
-		'clock'                   => static fn (): float => 0.0,
-	)
-);
-add_filter( 'static_site_importer_cli_compile_worker_command', $reserve_command );
-try {
-	$use_policy( $reserve_policy );
-	$unreserved     = $drive( array( 'slug' => 'no-finishing-reserve' ) + $input() );
-	$reserve_starts = array();
-	$use_policy( $reserve_policy + array( 'import_finish_seconds_per_page' => 30 ) );
-	$reserved = $drive( array( 'slug' => 'with-finishing-reserve' ) + $input() );
-} finally {
-	remove_filter( 'static_site_importer_cli_compile_worker_command', $reserve_command );
-}
-$assert( ! empty( $unreserved['success'] ) && 3 === count( $unreserved['result']['pages'] ?? array() ), 'without an explicit reserve the observed-rate policy still compiles all three pages: ' . ( $unreserved['error']['message'] ?? implode( ', ', array_keys( $unreserved['result']['pages'] ?? array() ) ) ) );
-$assert( ! empty( $reserved['success'] ) && 2 === count( $reserved['result']['pages'] ?? array() ) && 2 === count( $reserve_starts ), 'the coordinator counts the in-flight page before dispatching another worker: ' . ( $reserved['error']['message'] ?? implode( ', ', $reserve_starts ) ) );
-$reserved_import    = end( $GLOBALS['ssi_omitted_imports'] );
-$reserved_report    = json_decode( (string) file_get_contents( $reserved_import['report_path'] ), true ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Read the report written by this fixture.
-$reserved_omissions = Static_Site_Importer_Diagnostic_Loss_Classes::omitted_pages( $reserved_report['diagnostics'] ?? array() );
-$assert( array( 'deadline' ) === array_column( $reserved_omissions, 'reason_code' ) && array_values( array_diff( array( 'website/about.html', 'website/pricing.html' ), $reserve_starts ) ) === array_column( $reserved_omissions, 'source_path' ), 'the report names the unstarted page as a deadline omission' );
-
 // An entrypoint that cannot be represented fails the import before any persistence.
 $imports_before = count( $GLOBALS['ssi_omitted_imports'] );
 $throw_on( 'website/index.html' );
