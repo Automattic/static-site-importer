@@ -37,13 +37,10 @@ final class Static_Site_Importer_Svg_Sanitizer_Engine extends \enshrined\svgSani
 	 * element takes no reference, so it can neither fetch nor run anything.
 	 * Without it the filter is left empty, and a shape with an empty filter is
 	 * not painted. `feImage`, which fetches, stays out.
-	 *
-	 * `startOffset` is a length: where text on a curve begins. Without it,
-	 * centred text starts before the curve does and its first letters are lost.
 	 */
 	public function __construct() {
 		parent::__construct();
-		$this->allowedAttrs = array_values( array_unique( array_merge( $this->allowedAttrs, array( 'from', 'to', 'startoffset' ) ) ) );
+		$this->allowedAttrs = array_values( array_unique( array_merge( $this->allowedAttrs, array( 'from', 'to' ) ) ) );
 		$this->allowedTags  = array_values( array_unique( array_merge( $this->allowedTags, array( 'fedropshadow' ) ) ) );
 	}
 
