@@ -29,6 +29,7 @@ import { sourcePlatformFindings } from './source-platform.mjs';
 import { remeasureTemplateEconomy } from './template-economy.mjs';
 
 import { SOURCE_UNOBSERVED, WIDTHS, compareInvocation, visualCells } from './visual.mjs';
+import { checkUploadImageGeometry } from './upload-image-geometry.mjs';
 import { logSourceObservations, sourceObservationsDir, sourceObservationsFor } from './source-observations.mjs';
 import { assertClientBrowser, clientCommand, installChromium, installClient, rethrowMissingBrowser } from './playwright.mjs';
 import { fixedViewports, servedCandidates, withCandidateRoutes } from './candidate-routes.mjs';
@@ -991,7 +992,9 @@ async function measureImport(args, getClient, freezeReference, measureSolved) {
     const identity = createHash('sha256').update(JSON.stringify([receipt, measured.reference])).digest('hex');
     for (const cell of visual) cell.capture_identity = identity;
   }
-  observeCaptureParity(visual.filter((cell) => !priorVisual.has(cellKey(cell)) && !drifted.has(cellKey(cell))), { capture, clientEntry, out: args.out, timeoutMs });
+  const freshVisual = visual.filter((cell) => !priorVisual.has(cellKey(cell)) && !drifted.has(cellKey(cell)));
+  observeCaptureParity(freshVisual, { capture, clientEntry, out: args.out, timeoutMs });
+  await checkUploadImageGeometry(capture, measured.reference, freshVisual, args.url);
   timings.visual_parity = Date.now() - mark; mark = Date.now();
   // Compare scores are keyed by the frozen reference route, not by the
   // WordPress permalink that the page predicates need for frontend probes.
