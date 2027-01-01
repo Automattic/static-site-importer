@@ -888,6 +888,7 @@ if ( class_exists( 'ZipArchive' ) ) {
 	unset( $GLOBALS['ssi_filters']['static_site_importer_archive_limits'] );
 	@unlink( $declared_zip_path );
 	$assert( is_wp_error( $declared_result ) && 'static_site_importer_archive_entry_uncompressed_bytes_exceeded' === $declared_result->get_error_code(), 'rest-zip-rejects-oversize-declared-entrypoint' );
+	$assert( is_wp_error( $declared_result ) && str_contains( $declared_result->get_error_message(), '128 bytes' ) && str_contains( $declared_result->get_error_message(), '64 bytes' ), 'rest-zip-declared-entrypoint-error-reports-size-and-limit' );
 	$ratio_skipped = array();
 	$ratio_result  = $archive_with_limits( array( 'max_entry_uncompressed_bytes' => 4096, 'max_compression_ratio' => 2 ), array( 'index.html' => '<main>Home</main>', 'assets/data.json' => str_repeat( 'a', 2048 ) ), $ratio_skipped );
 	$assert( is_array( $ratio_result ) && array( 'website/index.html' ) === array_column( $ratio_result, 'path' ) && 'compression_ratio_exceeded' === ( $ratio_skipped[0]['reason_code'] ?? '' ), 'rest-zip-skips-high-ratio-non-entry-entry' );

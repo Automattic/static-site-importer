@@ -115,6 +115,46 @@ try {
 			}
 		}
 	}
+
+	// Test the readers directly so archive admission is independent of compilation.
+	$limits = array( 'max_entries' => 5000 );
+	// The capture receipt is also a file, and the website root is a directory entry.
+	foreach ( array( 'folders' => array( 3000, 3000 ), 'file limit' => array( 5000, 0 ), 'raw limit' => array( 5000, 5000 ) ) as $label => list( $page_count, $directory_count ) ) {
+		$zip = new ZipArchive();
+		$zip->open( $archive_path, ZipArchive::CREATE | ZipArchive::OVERWRITE );
+		$zip->addFromString( 'capture-receipt.json', $receipt( array( 'reports' => array() ) ) );
+		$zip->addEmptyDir( 'website' );
+		for ( $i = 0; $i < $directory_count; $i++ ) {
+			$zip->addEmptyDir( 'website/dir-' . $i );
+		}
+		for ( $i = 0; $i < $page_count; $i++ ) {
+			$folder = $i < $directory_count ? 'dir-' . $i . '/' : '';
+			$zip->addFromString( 'website/' . $folder . 'page-' . $i . '.html', '<p>Archive page</p>' );
+		}
+		$zip->close();
+		$bundle = Static_Site_Importer_Request_Bundle::prepare(
+			array( 'source' => array( 'type' => 'zip', 'ref' => 'request-bundle:capture.zip' ) ),
+			dirname( $archive_path ) . '/request.json'
+		);
+		$staged   = static_site_importer_staged_archive_files( array( 'name' => 'capture.zip', 'staged_path' => $archive_path ) );
+		$uploaded = static_site_importer_rest_archive_files( array( 'name' => 'capture.zip', 'content_base64' => base64_encode( (string) file_get_contents( $archive_path ) ) ) );
+		if ( 'folders' === $label ) {
+			$resolved = apply_filters( 'static_site_importer_resolve_source_reference', null, 'request-bundle:capture.zip', 'files' );
+			$assert( is_array( $bundle ) && 3000 === count( $resolved['source']['files'] ?? array() ), 'folders:request-bundle retains all pages' );
+			foreach ( array( 'staged' => $staged, 'uploaded' => $uploaded ) as $transport => $files ) {
+				$pages = is_array( $files ) ? array_filter( array_column( $files, 'path' ), static fn( string $path ): bool => str_ends_with( $path, '.html' ) ) : array();
+				$assert( 3000 === count( $pages ), 'folders:' . $transport . ' ZIP retains all pages' );
+			}
+			continue;
+		}
+		$measured = 'file limit' === $label ? '5001 files' : '10002 entries';
+		$maximum  = 'file limit' === $label ? '5000 files' : '10001 entries';
+		foreach ( array( 'request-bundle' => $bundle, 'staged' => $staged, 'uploaded' => $uploaded ) as $reader => $result ) {
+			$message = is_wp_error( $result ) ? $result->get_error_message() : '';
+			$assert( is_wp_error( $result ) && 'static_site_importer_archive_entry_count_exceeded' === $result->get_error_code(), $label . ':' . $reader . ':code' );
+			$assert( str_contains( $message, $measured ) && str_contains( $message, $maximum ), $label . ':' . $reader . ':message', $message );
+		}
+	}
 } finally {
 	ssi_harness_cleanup();
 }
