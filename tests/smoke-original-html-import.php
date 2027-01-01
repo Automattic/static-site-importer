@@ -86,7 +86,7 @@ $page = $show( $home );
 $assert( str_contains( $page, '<section class="hero"><h1>Fresh bread</h1><p>Baked -- "daily" &amp; sold here</p><img' ) && str_contains( $page, 'if (1 && 2) window.x' ), 'the page is shown as the design wrote it' );
 $assert( 1 === substr_count( $page, '<header' ) && ! str_contains( $page, 'wp-block-template-part' ) && str_contains( $page, 'href="/visit/"' ), 'the shared header is shown with working links' );
 $form = $show( $visit->ID );
-$assert( 1 === preg_match( '~<form (?=[^>]*data-unsent="Your message was not sent)[^>]*action="mailto:mill@example.com"~', $form ) && str_contains( $form, '<label for="n">Your name</label><input id="n" name="name" required>' ), 'without Jetpack Forms the form looks as it was, and will say that nothing is sent' );
+$assert( 1 === preg_match( '~<form (?=[^>]*data-unsent="Your message was not sent)[^>]*action="mailto:mill@example.com"~', $form ) && str_contains( $form, '<label for="n">Your name</label><input id="n" name="name" required>' ), 'without Jetpack Forms the form looks as it was' );
 $assert( str_contains( $form, '<p class="fine">Demo only. Nothing is sent.</p>' ), 'and so does the notice that nothing is sent' );
 $assert( str_contains( $form, '<form id="cost">' ) && str_contains( wp_json_encode( $result['diagnostics'] ?? array() ), 'original_html_form_left_alone' ), 'a calculator keeps to itself and is reported' );
 $points = array_filter( $result['diagnostics'] ?? array(), static fn( array $row ): bool => isset( $row['advice'] ) );

@@ -285,3 +285,15 @@ test( 'a form nobody receives says so at every press, and the design\'s script d
 		await page.close();
 	}
 } );
+
+test( 'a form to a mail address nobody else receives opens the mail app, and the design\'s script does not get to thank', async () => {
+	for ( const [ action, opens ] of [ [ 'mailto:a@example.com', true ], [ ' MAILTO:a@example.com', true ], [ '/mailto:', false ] ] ) {
+		const page = await browser.newPage();
+		await page.route( '**/*', ( route ) => route.fulfill( { contentType: 'text/html', body: `<!doctype html><script>addEventListener('submit',(e)=>{window.sent=e},true)</script>${ scripts.thanks[ 0 ] }<form id="ask" action="${ action }" data-unsent="Not sent." data-unsent-close="Close"><input name="who"><button>Send</button></form><script>ask.onsubmit=(e)=>{e.preventDefault();document.title='Thanks!'}</script><script>${ file }</script>` } ) );
+		await page.goto( 'http://design.test/' );
+		await page.locator( 'button' ).click();
+		await page.waitForTimeout( 150 );
+		assert.deepEqual( [ await page.evaluate( () => window.sent.defaultPrevented ), await seen( page ), await page.title() ], [ ! opens, opens ? [] : [ 'Not sent.' ], '' ], action );
+		await page.close();
+	}
+} );
