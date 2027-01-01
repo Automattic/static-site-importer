@@ -124,8 +124,13 @@ machine. The wrapper passes
 at every width, and keeps one row per site and width in `<out>/<importer>+<engine>.jsonl`:
 the share of pixels that differ from the source, the invalid blocks and the native block
 rate, and whether the editor shows the page as published. It imports without the source's
-scripts, as an import by a user does; `--scripts kept` keeps them. Both pages see the same
-fixed date. A run that stops continues with the missing rows.
+scripts by default; `--scripts kept` keeps them. `--scripts browser --capture-client <dist/cli.js>`
+opens the design with Data Liberation Agent first and imports the captured `website/` with
+scripts inert. If no supplied page has an executable script, a supplied page is missing from
+the capture, or capture fails, it imports the raw files instead. The browser score records
+`opened` as `captured`, `no_scripts`, `incomplete`, or `failed`; its file has a `+browser`
+suffix. The comparison always uses the original site with its scripts running. Both sides
+of the comparison see the same fixed date. A run that stops continues with the missing rows.
 
 The [Generated Site Scores](../../.github/workflows/generated-site-scores.yml) workflow
 runs it on GitHub Actions for Blocks Engine's `fixtures/generated-sites`, every night at
@@ -137,8 +142,11 @@ gh run download <run-id> -n generated-site-scores
 node lab/fixture-matrix/score-sites.mjs --compare <old.jsonl> <new.jsonl>
 ```
 
-Compare only runs of this workflow with each other: another machine draws text a little
-differently. The scores never block a pull request.
+Nightly runs score 390, 768, 1024, 1280 and 1920 px. The summary shows each site's worst
+score in each mode, its individual browser-width scores and how it was opened. Sites are
+sorted by the worst browser score. Dispatched runs use the selected `scripts` mode and
+can override `widths`. Compare only like modes from this workflow with each other: another
+machine draws text a little differently. The scores never block a pull request.
 
 The pictures compare the page at rest. While the import is up, `score-controls.mjs` also
 presses each button of the original front page at both widths, and the same button of the

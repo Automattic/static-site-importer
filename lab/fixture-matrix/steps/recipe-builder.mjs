@@ -39,9 +39,13 @@ import { fixtureStepMetadata } from './shared.mjs';
 import { selectFixtureSurfaces, summarizeSurfaceCoverage } from './surfaces.mjs';
 import { RUNTIME_PRESENTATION_EVIDENCE_ARTIFACT_FILENAME, runtimePresentationEvidenceArtifactPath, runtimePresentationEvidenceEnabled, runtimePresentationEvidenceMergeStep, runtimePresentationEvidenceProbeStep } from '../runtime-presentation-evidence.mjs';
 
+function fixtureImportDirectory(fixture, options) {
+  return options.importFixtureRoot ? path.join(options.importFixtureRoot, path.basename(fixture.directory)) : fixture.directory;
+}
+
 export function buildFixtureArtifact(fixture, options = {}) {
   const normalized = normalizeFixture(fixture);
-  const collected = collectFixtureArtifactFiles(normalized.directory, options);
+  const collected = collectFixtureArtifactFiles(fixtureImportDirectory(normalized, options), options);
   const files = collected.files;
   const generatedArtifactMetadata = readGeneratedArtifactMetadata(normalized.directory);
   // Encode EVERY file as `content_base64`, byte-for-byte matching the real
@@ -98,7 +102,7 @@ export function buildFixtureArtifact(fixture, options = {}) {
 // positive artifact remains content-only while the matrix exercises rejection.
 export function buildFixturePolicyArtifact(fixture, options = {}) {
   const normalized = normalizeFixture(fixture);
-  const exclusions = collectFixtureArtifactFiles(normalized.directory, options).exclusions;
+  const exclusions = collectFixtureArtifactFiles(fixtureImportDirectory(normalized, options), options).exclusions;
   return {
     schema: WEBSITE_ARTIFACT_SCHEMA,
     // SSI leaves a non-static file out with a finding unless the site cannot be
@@ -132,9 +136,9 @@ function readGeneratedArtifactMetadata(directory) {
 // visual-parity `source-url`. Files land at
 // `<fixtureDirectory>/<VISUAL_PARITY_SOURCE_SUBDIR>/<relative_path>`, preserving
 // each fixture's own relative asset layout so the served page resolves its CSS,
-// JS, and images exactly as the original did. Both the staged source and the
-// fixture's `artifact.json` import payload carry the same unmodified source HTML,
-// so neither side can drift from the other. Returns the staged paths.
+// JS, and images as the original did. The staged source always comes from
+// the original fixture, even when the import uses a browser capture instead.
+// Returns the staged paths.
 // Without this, `source-url` points at an unserved path and the visual-compare
 // source capture hangs to the 120s timeout (the #563 visual-parity gap).
 export function stageFixtureSource(fixture, fixtureDirectory, options = {}) {
@@ -419,11 +423,12 @@ function fixtureWorkflowSteps(options) {
     dependencyPlanPath,
   } = options;
   const surfaces = selectFixtureSurfaces(fixture, input);
+  const importDirectory = fixtureImportDirectory(fixture, input);
   const extraWidths = (input.visualParityExtraWidths ?? []).map(Number);
 
   return [
     ...(runtimePresentationEvidence ? (() => {
-      const artifact = buildFixtureArtifact(fixture);
+      const artifact = buildFixtureArtifact(fixture, input);
       const evidenceSurfaces = surfaces.map((surface) => ({
         surface,
         outputArtifact: runtimePresentationEvidenceArtifactPath(fixture, surface),
@@ -442,7 +447,7 @@ function fixtureWorkflowSteps(options) {
       ];
     })() : []),
     prepareFixtureDependenciesStep(fixture, commandArtifactsDirectory, runId, attemptId, runtimePresentationEvidence ? RUNTIME_PRESENTATION_EVIDENCE_ARTIFACT_FILENAME : 'artifact.json', Boolean(dependencyPlanPath)),
-    ...(fs.existsSync(fixture.directory) && collectFixtureArtifactFiles(fixture.directory).exclusions.length ? [negativePolicyStep(fixture, commandArtifactsDirectory)] : []),
+    ...(fs.existsSync(importDirectory) && collectFixtureArtifactFiles(importDirectory).exclusions.length ? [negativePolicyStep(fixture, commandArtifactsDirectory)] : []),
     ...(dependencyPlanPath ? [providerReadinessFromPlanStep(fixture, dependencyPlanPath)] : providerReadinessSteps(fixture, dependencyPlan)),
     importFixtureStep(fixture, commandArtifactsDirectory, runId, attemptId, runtimePresentationEvidence ? RUNTIME_PRESENTATION_EVIDENCE_ARTIFACT_FILENAME : 'artifact.json', themeMaterialization),
     materializationSidecarReadbackStep(fixture, commandArtifactsDirectory, attemptId),

@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { collectVisualParityDiagnostics } from '../collectors/visual-parity.mjs';
 import { normalizeFixtureMatrixResult } from '../result.mjs';
-import { compareScores, keepImages, latestRows, scoreRow, scoreRows, table } from '../score-sites.mjs';
+import { combinedTable, compareScores, keepImages, latestRows, prepareScoreImport, scoreRow, scoreRows, table } from '../score-sites.mjs';
+import { writeFixtureMatrixArtifacts } from '../result.mjs';
 
 const summary = (...gate_failure_reasons) => ({ gate_failure_reasons, passed_fixture_count: gate_failure_reasons.length ? 0 : 1, not_run_fixture_count: 0 });
 const visual = { category: 'visual_mismatch', reason: 'Aligned visual parity mismatch: 250/1000 pixels (25.00%) exceed the 0.00% threshold.' };
@@ -63,6 +64,127 @@ test('buttons count at the widths they were pressed at', () => {
   const text = table([{ ...pressed, controls: { works: 2, reacts: 2, broken: [] } }, { ...other, controls: null }]);
   assert.match(text, /works in the import: 1/);
   assert.match(text, /\| ok \| 2\/2 \|/);
+});
+
+test('the combined table shows both worst scores, browser widths and counts for both modes', () => {
+  const widths = [390, 768, 1024, 1280, 1920];
+  const row = (site, width, mismatch, opened) => ({ site, width, mismatch, opened, status: mismatch === null ? 'error' : 'passed' });
+  const allWidths = (site, scores, opened) => widths.map((width, i) => row(site, width, scores[i] ?? 0, opened));
+  const raw = [...allWidths('a', [0.8]), ...allWidths('b', [0.001, 0.002]), ...allWidths('d', [])];
+  const browser = [...allWidths('a', [], 'captured'), ...allWidths('b', [0.01, 0.4], 'incomplete'), row('c', 390, null, 'failed'), row('d', 390, 0, 'no_scripts')];
+  const text = combinedTable(raw, browser);
+  assert.match(text, /Front page within 1% at every width: 2 removed, 1 browser/);
+  assert.match(text, /Front page exact at every width: 1 removed, 1 browser/);
+  assert.match(text, /\| Site \| Removed worst \| Browser worst \| 390 px \| 768 px \| 1024 px \| 1280 px \| 1920 px \| Opened \|/);
+  const lines = text.split('\n').filter((line) => /^\| [abcd] \|/.test(line));
+  assert.deepEqual(lines, [
+    '| c |  | did not run | did not run |  |  |  |  | failed |',
+    '| b | 0.20% | 40.00% | 1.00% | 40.00% | 0.00% | 0.00% | 0.00% | incomplete |',
+    '| a | 80.00% | 0.00% | 0.00% | 0.00% | 0.00% | 0.00% | 0.00% | captured |',
+    '| d | 0.00% | 0.00% | 0.00% |  |  |  |  | no_scripts |',
+  ]);
+  assert.match(table(browser), /\| captured \|/);
+  assert.equal(compareScores(raw, browser.map((score) => ({ ...score, scripts: 'browser' }))).compared, 0);
+});
+
+function scoreFixture(t, html) {
+  const work = mkdtempSync(path.join(tmpdir(), 'score-import-'));
+  t.after(() => rmSync(work, { recursive: true, force: true }));
+  const directory = path.join(work, 'sites', 'design');
+  mkdirSync(directory, { recursive: true });
+  writeFileSync(path.join(directory, 'index.html'), html);
+  const client = path.join(work, 'client.mjs');
+  // Stand in for DLA's browser/export boundary. The loopback fetch, script,
+  // receipt and the matrix artifact consumed by the import are exercised.
+  writeFileSync(client, `
+import assert from 'node:assert/strict';
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
+import path from 'node:path';
+import { runInNewContext } from 'node:vm';
+const [origin, outputFlag, output, ...args] = process.argv.slice(2);
+assert.equal(outputFlag, '--output');
+assert.deepEqual(args, ['--trusted-origin', origin, '--time-budget', '120000', '--route-reserve', '0', '--json']);
+const html = await (await fetch(origin)).text();
+let heading = { textContent: html.match(/<h1>([^<]*)<\\/h1>/)[1] };
+runInNewContext(html.match(/<script>([^<]*)<\\/script>/)[1], { document: { querySelector: () => heading } });
+const websiteDir = path.join(output, 'export', 'website');
+mkdirSync(websiteDir, { recursive: true });
+writeFileSync(path.join(websiteDir, 'index.html'), '<h1>' + heading.textContent + '</h1>');
+const routes = [{ url: origin + '/', path: 'website/index.html' }];
+for (const route of ['/about', '/nested']) {
+  const page = await fetch(origin + route);
+  const supplied = route === '/about' ? 'about.html' : 'nested/index.htm';
+  assert.equal(page.ok, existsSync(path.join(output, '../sites/design', supplied)));
+  if (!page.ok) continue;
+  const body = await page.text();
+  assert.equal(body, route === '/about' ? '<h1>About</h1>' : '<h1>Nested</h1>');
+  if (route === '/about') continue; // Deliberately omitted from the export.
+  mkdirSync(path.join(websiteDir, 'nested'));
+  writeFileSync(path.join(websiteDir, 'nested/index.html'), body);
+  routes.push({ url: page.url, path: 'website/nested/index.html' });
+}
+const receipt = path.join(output, 'export', 'capture-receipt.json');
+writeFileSync(receipt, JSON.stringify({ source: { url: origin }, routes }));
+console.log(JSON.stringify({ websiteDir, receipt }));
+`);
+  function run(scripts, entry = client) {
+    const selection = prepareScoreImport(directory, work, scripts, entry);
+    const outputDirectory = path.join(work, `artifacts-${scripts}`);
+    writeFixtureMatrixArtifacts({ fixture_root: path.dirname(directory), outputDirectory, ...selection });
+    const artifact = JSON.parse(readFileSync(path.join(outputDirectory, 'design', 'artifact.json'), 'utf8'));
+    const imported = Object.fromEntries(artifact.files.map((file) => [file.path, Buffer.from(file.content_base64, 'base64').toString()]));
+    const source = readFileSync(path.join(outputDirectory, 'design', 'source', 'index.html'), 'utf8');
+    return { opened: selection.opened, imported, source };
+  }
+  return { directory, run };
+}
+
+const scriptedDesign = '<!doctype html><h1>Original</h1><script>document.querySelector("h1").textContent = "Changed";</script>';
+test('browser imports the changed page, removed imports raw, and both compare to the original', (t) => {
+  const { directory, run } = scoreFixture(t, scriptedDesign);
+  mkdirSync(path.join(directory, 'nested'));
+  writeFileSync(path.join(directory, 'nested', 'index.htm'), '<h1>Nested</h1>');
+  const browser = run('browser');
+  const removed = run('removed');
+  assert.equal(browser.opened, 'captured');
+  assert.equal(browser.imported['website/index.html'], '<h1>Changed</h1>');
+  assert.equal(browser.imported['website/nested/index.html'], '<h1>Nested</h1>');
+  assert.equal(removed.imported['website/index.html'], scriptedDesign);
+  assert.equal(browser.source, removed.source);
+  assert.match(browser.source, /<h1>Original<\/h1><script>/);
+});
+
+test('browser skips capture when there are no executable scripts', (t) => {
+  const raw = '<h1>Static</h1><!-- <script>ignored()</script> --><script type="application/ld+json">{}</script>';
+  const { run } = scoreFixture(t, raw);
+  const result = run('browser', '/not/a/client');
+  assert.equal(result.opened, 'no_scripts');
+  assert.equal(result.imported['website/index.html'], raw);
+});
+
+test('browser imports all raw files when a supplied page is missing from the capture', (t) => {
+  const { directory, run } = scoreFixture(t, scriptedDesign);
+  writeFileSync(path.join(directory, 'about.html'), '<h1>About</h1>');
+  const result = run('browser');
+  assert.equal(result.opened, 'incomplete');
+  assert.equal(result.imported['website/index.html'], scriptedDesign);
+  assert.equal(result.imported['website/about.html'], '<h1>About</h1>');
+});
+
+test('a capture-client failure falls back to the raw files', (t) => {
+  const { run } = scoreFixture(t, scriptedDesign);
+  const result = run('browser', '/not/a/client');
+  assert.equal(result.opened, 'failed');
+  assert.equal(result.imported['website/index.html'], scriptedDesign);
+});
+
+test('inline handlers and javascript addresses on secondary pages trigger capture', (t) => {
+  for (const html of ['<button onclick="void 0">Click</button>', '<a href="&#x09;JaVaScRiPt:void 0">Click</a>']) {
+    const { directory, run } = scoreFixture(t, '<h1>Static home</h1>');
+    writeFileSync(path.join(directory, 'about.html'), html);
+    // Reaching the missing client proves the capture was attempted.
+    assert.equal(run('browser', '/not/a/client').opened, 'failed');
+  }
 });
 
 test('an editor that could not be compared says why', () => {

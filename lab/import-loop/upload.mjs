@@ -68,6 +68,35 @@ const MIME = new Map(Object.entries({
   '.ttf': 'font/ttf', '.mp4': 'video/mp4', '.webm': 'video/webm', '.xml': 'application/xml', '.txt': 'text/plain',
 }));
 
+// Resolve a decoded URL path within a real upload root. Used by the score
+// runner too, to match capture receipt URLs back to the supplied files.
+export function resolveStaticPage(root, pathname) {
+  const inside = (file) => file === root || file.startsWith(root + path.sep);
+  const resolve = (file) => {
+    if (!inside(file)) return;
+    try {
+      const real = fs.realpathSync(file);
+      if (inside(real)) return real;
+    } catch (error) {
+      if (!['ENOENT', 'ENOTDIR'].includes(error.code)) throw error;
+    }
+  };
+  const file = path.resolve(root, `.${pathname}`);
+  if (!inside(file)) return;
+  const exact = resolve(file);
+  const regular = (candidate) => candidate && fs.statSync(candidate).isFile();
+  if (exact && fs.statSync(exact).isDirectory()) {
+    const index = ['index.html', 'index.htm'].map((name) => resolve(path.join(exact, name))).find(regular);
+    if (index) return { file: index, redirect: !pathname.endsWith('/') };
+  } else if (!pathname.endsWith('/') && regular(exact)) {
+    return { file: exact };
+  }
+  if (!exact && !pathname.endsWith('/') && !path.extname(file)) {
+    const html = resolve(`${file}.html`);
+    if (regular(html)) return { file: html };
+  }
+}
+
 async function serve(folder, command, args) {
   const root = fs.realpathSync(folder);
   let origin;
@@ -75,15 +104,10 @@ async function serve(folder, command, args) {
     try {
       if (req.headers.host !== new URL(origin).host || !['GET', 'HEAD'].includes(req.method)) { res.writeHead(403).end(); return; }
       const url = new URL(req.url, origin);
-      const file = path.resolve(root, `.${decodeURIComponent(url.pathname)}`);
-      if (file !== root && !file.startsWith(root + path.sep)) { res.writeHead(404).end(); return; }
-      let resolved = fs.realpathSync(file);
-      if (resolved !== root && !resolved.startsWith(root + path.sep)) { res.writeHead(404).end(); return; }
-      if (fs.statSync(resolved).isDirectory()) {
-        if (!url.pathname.endsWith('/')) { res.writeHead(302, { Location: `${origin}${url.pathname}/${url.search}` }).end(); return; }
-        resolved = fs.realpathSync(path.join(resolved, 'index.html'));
-      }
-      if (!resolved.startsWith(root + path.sep) || !fs.statSync(resolved).isFile()) { res.writeHead(404).end(); return; }
+      const page = resolveStaticPage(root, decodeURIComponent(url.pathname));
+      if (!page) { res.writeHead(404).end(); return; }
+      if (page.redirect) { res.writeHead(302, { Location: `${origin}${url.pathname}/${url.search}` }).end(); return; }
+      const resolved = page.file;
       res.writeHead(200, { 'Content-Type': MIME.get(path.extname(resolved).toLowerCase()) || 'application/octet-stream' });
       if (req.method === 'HEAD') res.end();
       else await pipeline(fs.createReadStream(resolved), res);
