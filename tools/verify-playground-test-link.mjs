@@ -34,6 +34,7 @@ const CASES = [
   { name: 'kept-one-page-form', mode: 'original_html', sample: 'chatgpt-08', pages: 1, form: true },
   { name: 'kept-nine-pages', mode: 'original_html', sample: 'claude-26', pages: 9 },
   { name: 'kept-movement', mode: 'original_html', sample: 'chatgpt-10', pages: 1 },
+  { name: 'kept-articles', mode: 'original_html', sample: 'chatgpt-50', pages: 3, posts: 6 },
   { name: 'kept-uploaded-zip', mode: 'original_html', upload: 'claude-26', pages: 9 },
   { name: 'normal-one-page-form', mode: 'blocks', sample: 'chatgpt-08', pages: 1 },
 ];
@@ -98,7 +99,7 @@ async function editHeading(frame, page) {
   if (screenshots) await page.screenshot({ path: path.join(screenshots, `${current}-editor.png`) });
   await heading.click();
   await page.keyboard.press('End');
-  await page.keyboard.type(' Checked');
+  await page.keyboard.type('!!');
   const save = frame.getByRole('button', { name: 'Save', exact: true });
   await save.click();
   await frame.waitForFunction(() => {
@@ -135,7 +136,7 @@ async function check(browser, test) {
     else await page.goto(`http://127.0.0.1:${port}/import/?conversion=original_html`);
     await frame.locator('.ssi-importer').waitFor({ timeout: 120_000 });
     assert.equal(await frame.locator('[name=ssi_conversion]:checked').inputValue(), 'original_html', 'The link must open with the mode under test chosen');
-    assert.equal(await frame.locator('[data-static-site-importer-sample]').count(), 3);
+    assert.equal(await frame.locator('[data-static-site-importer-sample]').count(), 4);
     await shoot('form');
 
     await frame.locator(`[name=ssi_conversion][value=${test.mode}]`).check();
@@ -146,7 +147,8 @@ async function check(browser, test) {
     await frame.locator('[data-static-site-importer-submit]:enabled').waitFor({ timeout: 400_000 });
     const report = JSON.parse(await frame.locator('[data-static-site-importer-report]').inputValue());
     assert.equal(report.success, true, JSON.stringify(report.error ?? report));
-    assert.equal(report.result.page_count, test.pages);
+    const posts = test.posts ?? 0;
+    assert.equal(report.result.page_count, test.pages + posts);
     const seconds = Math.round((Date.now() - started) / 1000);
     const notes = await frame.locator('[data-static-site-importer-notes] li').allInnerTexts();
     await shoot('result');
@@ -160,7 +162,7 @@ async function check(browser, test) {
     await frame.locator('[data-static-site-importer-view-site]').waitFor({ state: 'attached' });
     errors.length = 0; // The design's scripts also run on the importer page, where the design is not.
     await visit(frame, page, home);
-    assert.match(await frame.locator('h1, h2').allInnerTexts().then((texts) => texts.join(' ')), /checked/i, 'The edited heading must be on the site');
+    assert.match(await frame.locator('h1, h2').allInnerTexts().then((texts) => texts.join(' ')), /!!/, 'The edited heading must be on the site');
     for (const width of [1300, 390]) {
       await page.setViewportSize({ width, height: 900 });
       await visit(frame, page, home);
@@ -183,11 +185,13 @@ async function check(browser, test) {
     await page.setViewportSize({ width: 1300, height: 900 });
 
     const links = await frame.evaluate(async (base) => {
-      const pages = await (await fetch(`${base}wp-json/wp/v2/pages?per_page=100&_fields=link,slug`)).json();
-      return pages.filter((item) => item.slug !== 'import').map((item) => item.link);
+      const list = async (type) => (await fetch(`${base}wp-json/wp/v2/${type}?per_page=100&_fields=link,slug`)).json();
+      const own = (items) => items.filter((item) => item.slug !== 'import').map((item) => item.link);
+      return { pages: own(await list('pages')), posts: own(await list('posts')) };
     }, home);
-    assert.equal(links.length, test.pages, `WordPress must have exactly the pages of the design: ${links.join(' ')}`);
-    for (const link of links) {
+    assert.equal(links.pages.length, test.pages, `WordPress must have exactly the pages of the design: ${links.pages.join(' ')}`);
+    assert.equal(links.posts.length, posts, `WordPress must have exactly the articles of the design as posts: ${links.posts.join(' ')}`);
+    for (const link of [...links.pages, ...links.posts]) {
       assert.equal(await visit(frame, page, link), 200, link);
       await frame.locator('h1').first().waitFor({ timeout: 10_000 });
     }
@@ -196,7 +200,7 @@ async function check(browser, test) {
       await sendForm(frame);
     }
     assert.deepEqual(errors, [], 'The site must run without errors');
-    return { case: test.name, result: 'passed', seconds, pages: links.length, blocks, notes, form: test.form ? 'sent' : undefined };
+    return { case: test.name, result: 'passed', seconds, pages: links.pages.length, posts, blocks, notes, form: test.form ? 'sent' : undefined };
   } catch (error) {
     await shoot('failure').catch(() => {});
     return { case: test.name, result: 'FAILED', error: error.message, errors };

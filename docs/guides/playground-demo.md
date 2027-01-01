@@ -14,7 +14,7 @@ The blueprint lives at [`docs/playground/blueprint.json`](../playground/blueprin
 
 ## A test link for unreleased code
 
-`tools/build-playground-test-link.mjs` builds the plugin ZIP with a chosen Blocks Engine commit in it, the demo ZIP with three sample designs, and a blueprint that installs both. It needs Composer, Node, Git and `zip`, and publishes nothing. Run it again after each change.
+`tools/build-playground-test-link.mjs` builds the plugin ZIP with a chosen Blocks Engine commit in it, the demo ZIP with four sample designs, and a blueprint that installs both. It needs Composer, Node, Git and `zip`, and publishes nothing. Run it again after each change.
 
 ```bash
 # Build it and open it in a local Playground at http://127.0.0.1:9100/import/
@@ -32,6 +32,7 @@ npm run test:playground-test-link -- --hosted # playground.wordpress.net, with t
 - The blueprint comes from `docs/playground/blueprint.json`, without the **Move to WordPress.com** plugin. The form opens with the original HTML choice selected.
 - The samples are listed in `demos/playground-importer/samples.json` and come from `fixtures/generated-sites` in Blocks Engine. A demo package without their ZIPs shows no samples.
 - Jetpack is installed from WordPress.org when a design has a form. Messages are stored under **Jetpack → Forms**. Playground does not send email, and the demo says so.
+- Next to its links the demo lists the report's open points (rows with `advice`).
 - The local Playground can be opened from this computer only.
 
 ### From public branches, with nothing to host

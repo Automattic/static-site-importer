@@ -110,7 +110,7 @@ const importer = (body, answer) => {
 };
 const conversion = (chosen) => ['original_html', 'blocks'].map((value) => `<input type="radio" name="c" value="${value}" data-static-site-importer-conversion ${value === chosen ? 'checked' : ''}>`).join('');
 const sample = (id) => `<input type="radio" name="s" value="${id}" data-static-site-importer-sample checked>`;
-const finished = (codes = []) => ({ success: true, result: { page_count: 2, import_report_summary: { diagnostics: codes.map((code) => ({ code, message: `About ${code}.` })) } } });
+const finished = (codes = []) => ({ success: true, result: { page_count: 2, import_report_summary: { diagnostics: codes.map((code) => ({ code, message: `About ${code}.`, ...(code.endsWith('left_alone') ? { advice: 'Look at the form.' } : {}) })) } } });
 
 test('a sample design is imported as its ZIP, in the chosen way, and then linked', async () => {
   const page = importer(conversion('original_html') + sample('shop'), finished(['static_site_importer_original_html_forms_connected', 'unrelated']));
@@ -143,13 +143,14 @@ test('the normal conversion asks for nothing special', async () => {
 });
 
 test('what an import could not do is said next to its links', async () => {
-  const codes = ['static_site_importer_original_html_forms_not_connected', 'static_site_importer_original_html_unavailable', 'original_html_form_left_alone'];
+  const codes = ['static_site_importer_original_html_forms_not_connected', 'static_site_importer_original_html_unavailable', 'original_html_form_left_alone', 'original_html_article_lists_fixed'];
   const page = importer(conversion('original_html') + sample('shop'), finished(codes));
   try {
     await page.submit();
     const notes = [...page.find('notes').children].map((note) => note.textContent);
-    assert.equal(notes.length, 3);
-    codes.forEach((code, index) => assert.match(notes[index], new RegExp(`About ${code}`)));
+    assert.equal(notes.length, 3, 'A row without advice leaves nothing to decide');
+    notes.forEach((note, index) => assert.match(note, new RegExp(`About ${codes[index]}`)));
+    assert.match(notes[2], /Look at the form/);
     assert.match(notes[0], /does not work in this Playground/);
   } finally {
     page.window.close();
@@ -178,6 +179,17 @@ test('a public address is offered for the normal conversion only', () => {
     normal.dispatchEvent(new page.window.Event('change'));
     assert.equal(page.find('source-url').disabled, false);
     assert.equal(page.find('kept-notice').hidden, true);
+  } finally {
+    page.window.close();
+  }
+});
+
+test('a design whose address is taken by an earlier one points to an empty WordPress', async () => {
+  const page = importer(conversion('original_html') + sample('shop'), { success: false, error: { code: 'static_site_importer_original_html_address_taken', message: 'The address [path] already belongs to another page (22).' } });
+  try {
+    await page.submit();
+    assert.match(page.find('progress').textContent, /in a new tab for an empty WordPress/);
+    assert.equal(page.find('result').hidden, true);
   } finally {
     page.window.close();
   }

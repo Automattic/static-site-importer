@@ -229,12 +229,19 @@
 				case 'static_site_importer_original_html_forms_not_connected':
 					return [ 'Sending forms does not work in this Playground. ' + finding.message ];
 				case 'static_site_importer_original_html_unavailable':
-				case 'original_html_form_left_alone':
 					return [ finding.message ];
 			}
-			return [];
+			// A point the import leaves to someone to decide.
+			return finding.advice ? [ finding.message + ' ' + finding.advice ] : [];
 		} );
 		return Array.from( new Set( notes ) );
+	};
+
+	// The importer never replaces another design's page, and a tester can just start over.
+	const failureMessage = function ( error ) {
+		return error.code === 'static_site_importer_original_html_address_taken'
+			? 'A design you imported before has a page at the same address. Open the link you came from in a new tab for an empty WordPress, and import this design there.'
+			: error.message || 'Import request failed.';
 	};
 
 	const showResult = function ( root, report ) {
@@ -570,7 +577,7 @@
 				setReport( root, report );
 
 				if ( ! response.ok || report.error ) {
-					showStatus( root, ( report.error && report.error.message ) ? report.error.message : 'Import request failed.' );
+					showStatus( root, failureMessage( report.error || {} ) );
 				} else if ( report.success ) {
 					showResult( root, report );
 				} else {

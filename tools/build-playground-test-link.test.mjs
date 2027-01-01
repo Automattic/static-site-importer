@@ -43,15 +43,14 @@ test('files are expected at the given address, or next to a local Playground', (
 
 test('a branch link names its branches and needs no hosted file', async () => {
   const template = await readFile(new URL('../docs/playground/blueprint.json', import.meta.url), 'utf8');
+  const sources = await loadSources();
   const options = parseBranches(['--importer-branch', 'feat/a', '--blocks-engine-branch', 'feat/b']);
-  const blueprint = branchBlueprint(template, options, await loadSources());
+  const blueprint = branchBlueprint(template, options, sources);
   const trees = blueprint.steps.flatMap((step) => step.filesTree ?? []);
   assert.deepEqual(trees.filter((tree) => tree.url.endsWith('/static-site-importer')).map((tree) => [tree.ref, tree.path]), [['feat/a', '/'], ['feat/a', 'demos/playground-importer']]);
   assert.deepEqual(trees.filter((tree) => tree.url.endsWith('/blocks-engine')).map((tree) => [tree.ref, tree.path]), [
     ['feat/b', 'php-transformer'],
-    ['feat/b', 'fixtures/generated-sites/chatgpt-08'],
-    ['feat/b', 'fixtures/generated-sites/claude-26'],
-    ['feat/b', 'fixtures/generated-sites/chatgpt-10'],
+    ...sources.samples.map(({ id }) => ['feat/b', `fixtures/generated-sites/${id}`]),
   ]);
   assert.doesNotMatch(JSON.stringify(blueprint), /\{\{|"resource":"url"/);
   assert.match(blueprint.steps.at(-1).code, /static-site-importer\/importer/, 'The importer page comes last');

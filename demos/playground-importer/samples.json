@@ -13,5 +13,10 @@
     "id": "chatgpt-10",
     "title": "Video game",
     "description": "One page with movement and sound"
+  },
+  {
+    "id": "chatgpt-50",
+    "title": "Travel blog",
+    "description": "Three pages and six articles"
   }
 ]
