@@ -161,6 +161,8 @@ $shadow_result = Static_Site_Importer_Svg_Sanitizer::sanitize( $shadow );
 $assert( ! $shadow_result['removed'] && $shadow === $shadow_result['svg'], 'drop-shadow-survives-unchanged' );
 $hostile_shadow = '<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"><filter id="s"><feDropShadow dx="2" flood-color="url(https://example.test/a)" style="flood-color:url(https://example.test/b)" href="https://example.test/c" xlink:href="javascript:window.ran=1" onload="window.ran=2" class="kept"><script>window.ran=3</script><foreignObject/><animate attributeName="href" to="javascript:window.ran=4"/></feDropShadow><feImage href="https://example.test/d"/></filter></svg>';
 $assert( '<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"><filter id="s"><feDropShadow dx="2" class="kept"/></filter></svg>' === Static_Site_Importer_Svg_Sanitizer::sanitized( $hostile_shadow ), 'drop-shadow-carries-nothing-active' );
+$curve = '<svg xmlns="http://www.w3.org/2000/svg"><path id="c" d="M0 50a50 50 0 0 1 100 0"/><text text-anchor="middle"><textPath href="#c" startOffset="50%">Round</textPath></text></svg>';
+$assert( $curve === Static_Site_Importer_Svg_Sanitizer::sanitized( $curve ), 'svg-text-on-a-curve-keeps-its-start' );
 $assert( ! $active( (string) Static_Site_Importer_Inert_Asset_Policy::published_bytes( $hostile_shadow, 'assets/shadow.svg' ) ), 'published-drop-shadow-carries-nothing-active' );
 
 // 4. Capture records that name a sanitized SVG's source bytes follow the sanitized file.
