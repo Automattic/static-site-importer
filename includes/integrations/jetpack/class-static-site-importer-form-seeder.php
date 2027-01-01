@@ -400,7 +400,12 @@ class Static_Site_Importer_Form_Seeder {
 			$slot_hook = Static_Site_Importer_Form_Presentation::layout_node_class( $state->scope, $slot['id'] );
 			$root      = Static_Site_Importer_Form_Readable_Substitution::with_control_slot_hook( $root, $slot_hook );
 		}
-		if ( '' === $slot_hook ) {
+		$kept_slots = $is_steps ? array() : Static_Site_Importer_Form_Readable_Substitution::kept_form_slots( $state->form, $root );
+		if ( array() !== $kept_slots ) {
+			// The page keeps the form's own box and the provider replaces what the
+			// box holds, so storing the box here would store it twice.
+			$root = $root['innerBlocks'][0];
+		} elseif ( '' === $slot_hook ) {
 			$root = self::without_id_only_root( $root, $state->form['layout_graph'] ?? null );
 		}
 		$choice_labels = array();
@@ -439,10 +444,24 @@ class Static_Site_Importer_Form_Seeder {
 		// No wrapper/layout facts enter the overlay except the item sizing of
 		// the element the provider container replaces (the form, or the wrapper
 		// around its controls): the container holds its old slot in the source
-		// parent's layout now. The presentation destinations still own
-		// label paint, input sizing and the textarea rows policy.
-		$presentation_form                       = $state->form;
-		$presentation_form['layout_graph']       = '' === $slot_hook ? Static_Site_Importer_Form_Presentation::form_item_layout_graph( $state->form['layout_graph'] ?? null ) : Static_Site_Importer_Form_Presentation::slot_item_layout_graph( $state->form['layout_graph'], $slot, ' .' . $slot_hook );
+		// parent's layout now. A form the page keeps still holds its own slot,
+		// and the container is a plain block in it. The presentation
+		// destinations still own label paint, input sizing and the textarea
+		// rows policy.
+		$presentation_form                 = $state->form;
+		$presentation_form['layout_graph'] = array(
+			'nodes' => array(
+				array(
+					'id'     => 'form',
+					'layout' => array(),
+				),
+			),
+		);
+		if ( '' !== $slot_hook ) {
+			$presentation_form['layout_graph'] = Static_Site_Importer_Form_Presentation::slot_item_layout_graph( $state->form['layout_graph'], $slot, ' .' . $slot_hook );
+		} elseif ( array() === $kept_slots ) {
+			$presentation_form['layout_graph'] = Static_Site_Importer_Form_Presentation::form_item_layout_graph( $state->form['layout_graph'] ?? null );
+		}
 		$presentation_form['presentation_graph'] = Static_Site_Importer_Form_Readable_Substitution::with_control_item_placement( $state->form, $state->presentation_descriptors );
 		$state->presentation_descriptors         = array_intersect_key( $state->presentation_descriptors, $state->field_blocks );
 		$field_box_labels                        = array();
@@ -554,7 +573,7 @@ class Static_Site_Importer_Form_Seeder {
 			Static_Site_Importer_Form_Presentation_Overlay::compile_surfaces( $presentation_form['layout_graph'], $maps['target'], $maps['editor'], Static_Site_Importer_Form_Readable_Substitution::with_editor_control_box_margins( $presentation_form['presentation_graph'], $state->presentation_descriptors ), Static_Site_Importer_Form_Presentation::without_class_carried_submit_colors( $presentation_form['presentation_graph'], $state->controls ) ),
 			$state->scope,
 			$is_steps,
-			! $is_steps && ( '' !== $slot_hook || Static_Site_Importer_Form_Presentation::fills_its_box( $state->form['layout_graph'] ?? null, 'form' ) )
+			! $is_steps && ( '' !== $slot_hook || array() !== array_filter( array() === $kept_slots ? array( 'form' ) : $kept_slots, static fn( string $id ): bool => Static_Site_Importer_Form_Presentation::fills_its_box( $state->form['layout_graph'] ?? null, $id ) ) )
 		);
 		$overlay = Static_Site_Importer_Jetpack_Form_Presentation::with_confirmation( $overlay, $state->scope, $state->form );
 		foreach ( $state->phone_country_icons as $hook => $source ) {

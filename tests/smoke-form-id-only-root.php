@@ -1,5 +1,9 @@
 <?php
-/** A form group that states only the form's id gives way to its one inner group. */
+/**
+ * A form group that states only the form's id gives way to its one inner group.
+ * The copy among the fields makes the provider form replace the whole form; the
+ * page keeps the box of a form without it (smoke-form-kept-page-box.php).
+ */
 // phpcs:ignoreFile -- Standalone CLI regression.
 require_once __DIR__ . '/fixtures/core-html-api.php';
 $wp_root = require __DIR__ . '/fixtures/wordpress-core-root.php';
@@ -12,7 +16,7 @@ use Automattic\BlocksEngine\PhpTransformer\ArtifactCompiler\ArtifactCompiler;
 $seed = static function ( string $css, string $form_attributes = ' id="inquiry"' ): array {
 	$html = '<!doctype html><html lang="en"><head><title>Contact</title><style>*{box-sizing:border-box}.stack{display:grid;row-gap:16px}' . $css . '</style></head><body><main><h1>Contact</h1>'
 		. '<form action="/contact" method="post"' . $form_attributes . '><div class="stack"><div class="field"><label for="name">Name</label><input id="name" name="name" type="text"></div>'
-		. '<div class="field"><label for="email">Email</label><input id="email" name="email" type="email"></div><button type="submit">Send</button></div></form></main></body></html>';
+		. '<div class="field"><label for="email">Email</label><input id="email" name="email" type="email"></div><button type="submit">Send</button><p>We never share your name.</p></div></form></main></body></html>';
 	$plan        = ( new ArtifactCompiler() )->compile( array( 'entrypoint' => 'index.html', 'files' => array( 'index.html' => $html ) ) )->toArray()['source_reports']['wordpress_site_plan'];
 	$declaration = current( array_filter( $plan['runtime_declarations'], static fn( array $row ): bool => 'forms' === ( $row['type'] ?? null ) ) );
 	$entities    = Static_Site_Importer_Entity_Materializer_Registry::with_form_source_html( $declaration['payload']['entities'], $plan );
@@ -27,7 +31,7 @@ $checks = array(
 	'inner group replaces the form group'   => $is_stack( $folded ),
 	'inner group takes the form id'         => 'inquiry' === ( $folded['root']['attrs']['anchor'] ?? '' ) && 1 === preg_match( '/^\s*<div(?=[^>]* id="inquiry")(?=[^>]* class="wp-block-group [^"]*\bstack\b)[^>]*>/', $folded['root']['innerHTML'] ),
 	'the id is saved once'                  => 1 === substr_count( $folded['markup'], ' id="inquiry"' ),
-	'fields stay in the inner group'        => 3 === count( $folded['root']['innerBlocks'] ),
+	'fields stay in the inner group'        => 4 === count( $folded['root']['innerBlocks'] ),
 	'a form without an id folds too'        => $is_stack( $seed( '', '' ) ),
 	'a painted form keeps its group'        => ! $is_stack( $seed( 'form{background:#eee}' ) ),
 	'a padded form keeps its group'         => ! $is_stack( $seed( '#inquiry{padding:20px}' ) ),
