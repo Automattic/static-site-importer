@@ -69,6 +69,7 @@ case "$1 $2" in
   'issue view') echo "$3" >> '${root}/views'; if [ -f "${root}/view-$(basename "$3").json" ]; then cat "${root}/view-$(basename "$3").json"; exit; fi
     echo '{"comments":[],"closedByPullRequestsReferences":[{"url":"${fix}","repository":{"name":"${importer}"}}]}' ;;
   'pr view')
+    if [ "$5" = comments ] && [ -f '${root}/pr-comments.json' ]; then cat '${root}/pr-comments.json'; exit; fi
     if [ "$5" = 'url,state,mergeCommit,mergedAt' ] && [ -f '${root}/poll-state' ]; then
       if [ ! -f '${root}/gate-child' ]; then echo '{"state":"OPEN"}'; exit; fi
       state=$(cat '${root}/poll-state'); echo "$state" >> '${root}/polls'
@@ -350,6 +351,34 @@ test('triage tracks check-only findings by their measured failures', async (t) =
     assert.ok(edited.includes(failureRecord(remaining, site).marker));
     assert.ok(!edited.includes(failureRecord(both, site).marker));
   });
+});
+
+test('triage neither confirms nor cooks a finding with a held pull request', (t) => {
+  const { root, triage } = triagePass(t);
+  const issue = loop(7, 'open');
+  const pr = { url: issue.url.replace('/issues/', '/pull/'), number: 7, headRefName: 'fix/issue-7-demo', headRefOid: 'a'.repeat(40),
+    author: { login: 'loop-bot' }, isCrossRepository: false, headRepositoryOwner: { login: repos[importer].github.split('/')[0] } };
+  // Confirm, not triage, measures bounded performance fixes.
+  const finding = { signature, stage: 'performance', check: 'page_compile', subject: 'page compile',
+    owner_repo: importer, severity: 'blocker', measured: true, occurrences: [{ evidence: { page: '/', measure: { limit: 100 } } }] };
+  const run = (...bodies) => {
+    fs.writeFileSync(path.join(root, 'pr-comments.json'), JSON.stringify({ comments: bodies.map((body, i) => ({
+      body, author: pr.author, createdAt: `2026-01-0${i + 1}T00:00:00Z`,
+    })) }));
+    const { work, ...plan } = triage([finding], { hits: [issue], pulls: [pr] });
+    return { ...plan, tracked: JSON.parse(fs.readFileSync(path.join(work, 'triage.json'), 'utf8')).tracked };
+  };
+  for (const scope of ['', ` ${site}`]) {
+    const hold = `Decision: hold${scope}`;
+    const held = run(hold);
+    assert.deepEqual(held.tracked[0].held_on, [pr.url]);
+    assert.equal(held.decisions[0].held, true);
+    assert.equal(held.tracked[0].head_check, undefined);
+    assert.deepEqual(held.cook_items, []);
+    const released = run(hold, `Decision: release${scope}`);
+    assert.equal(released.tracked[0].held_on, undefined);
+    assert.equal(released.decisions[0].type, 'confirm_existing');
+  }
 });
 
 // SSI#4115: one cause left two checks unmeasured with the same error, and each

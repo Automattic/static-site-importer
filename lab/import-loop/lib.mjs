@@ -529,8 +529,9 @@ export const servedNote = ({ url, at, fixes = [] }) => ({
 });
 // The site a cap notice names as excepted (triage's `except` effect).
 const capSite = (body) => body.match(/exception to (\S+?)'s import/)?.[1];
-const holdDecision = (body) => body.match(/^Decision:[ \t]+(hold|release)[ \t]+(https?:\/\/\S+|site-[0-9a-f]{12})[ \t]*\r?$/im);
+const holdDecision = (body) => body.match(/^Decision:[ \t]+(hold|release)(?:[ \t]+(https?:\/\/\S+|site-[0-9a-f]{12}))?[ \t]*\r?$/im);
 export const isHold = (body = '') => holdDecision(body)?.[1].toLowerCase() === 'hold';
+export const isRelease = (body = '') => holdDecision(body)?.[1].toLowerCase() === 'release';
 // The workflow instance (pass) that posted a loop notice, so history can resolve
 // the tools that pass measured with (cookHistory `contains`).
 export const passInstance = (instance) => (instance ? `<!-- import-loop:pass-instance ${JSON.stringify(instance)} -->` : '');
@@ -571,9 +572,9 @@ const instanceOf = (body) => { const found = body.match(/<!-- import-loop:pass-i
 // design round that reported it counts. Triage supplies the issue so it can
 // compare surviving decisions (and design resets) across records, while
 // applying guidance and tools fixes to the record they were posted on.
-export const cookHistory = (comments, site, contains = null, servedBy = () => null, issue = null) => {
+export const cookHistory = (comments, site, contains = null, servedBy = () => null, issue = null, { pullRequest = false } = {}) => {
   const canonical = canonicalSiteUrl(site);
-  let failed = 0, designs = 0, accepted = false, rerouted = null, reopened = false, held = false;
+  let failed = 0, designs = 0, accepted = false, rerouted = null, reopened = false, held = false, heldEverywhere = false;
   const scopes = [], reroutedFrom = [];
   let routingAt;
   const resetRouting = (at) => { rerouted = null; routingAt = at; };
@@ -647,9 +648,12 @@ export const cookHistory = (comments, site, contains = null, servedBy = () => nu
       // clears the hold. The release then follows the guidance path.
       const command = holdDecision(body);
       if (command) {
-        if (!sameSite(command[2], canonical)) continue;
-        held = command[1].toLowerCase() === 'hold';
-        if (held) continue;
+        const [, action, scope] = command;
+        if (scope ? !sameSite(scope, canonical) : !pullRequest) continue;
+        const holding = action.toLowerCase() === 'hold';
+        if (scope) held = holding;
+        else heldEverywhere = holding;
+        if (holding) continue;
       }
       failed = 0; designs = 0; accepted = false; resetRouting(); reopened = false; pending = [];
       for (const scope of scopes) scope.counted = false;
@@ -660,8 +664,12 @@ export const cookHistory = (comments, site, contains = null, servedBy = () => nu
     }
   }
   const reroutedDesigns = scopes.filter((scope) => scope.counted && scope.rerouted && !scope.served).length;
-  return { failed, designs, accepted, ...(held ? { held: true } : {}), ...(issue ? { routingAt, reroutedDesigns, ...(!rerouted && routingAt ? { designRecord: issue } : {}) } : {}), ...(rerouted ? { rerouted } : {}), ...(reroutedFrom.length ? { reroutedFrom } : {}), ...(reopened ? { reopened } : {}) };
+  return { failed, designs, accepted, ...(held || heldEverywhere ? { held: true } : {}), ...(issue ? { routingAt, reroutedDesigns, ...(!rerouted && routingAt ? { designRecord: issue } : {}) } : {}), ...(rerouted ? { rerouted } : {}), ...(reroutedFrom.length ? { reroutedFrom } : {}), ...(reopened ? { reopened } : {}) };
 };
+
+// PR holds belong to that thread. Do not mix them with issue guidance or
+// let a release on one thread clear a hold on another.
+export const pullRequestHeld = (comments, site) => cookHistory(withPullRequestNotes(comments, []), site, null, undefined, null, { pullRequest: true }).held;
 
 export const predicateEnv = (subject, cell, site) => ({
   ...process.env,

@@ -555,6 +555,10 @@ that measures it reopens it, or files a new one. Guidance resets the count.
 
 To hold a finding in either lane, post `Decision: hold https://example.test/` on its issue from a trusted account, using the site's URL or its private `site-…` identifier. A hold on any open record excepts the finding for that site only, without posting a Cook-cap notice or counting as guidance; neither ordinary guidance nor a merged tools fix lifts it. Post `Decision: release https://example.test/` on the same issue to lift that hold and re-arm the loop with guidance. An excepted or held finding is never counted as solved.
 
+On an open pull request, a trusted account can post `Decision: hold https://example.test/` (or use the private `site-…` identifier) to hold it for one site, or `Decision: hold` with no site to hold it everywhere. Post `Decision: release` with the same scope on that pull request to lift the hold. A release on one thread or in one scope does not clear a hold on another. On its next pass, triage neither confirms nor reworks a held pull request.
+
+Before marking a confirmed draft ready or handing a head to Homeboy to ship, confirm rereads trusted comments on the pull request and the tracked issues it fixes. It skips that head if a hold applies or if the comments cannot be read; other heads can still ship.
+
 A design `except` posts the loop's `import-loop:cook-cap` notice on the issue,
 naming the site it excepts. That notice is the durable record of the
 exception (`cookHistory` in `lib.mjs`): a design decision a Cook reported on a

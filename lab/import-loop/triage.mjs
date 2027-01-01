@@ -7,7 +7,7 @@
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { args, canonicalSiteUrl, carriesScope, waitingLandings, unreleasedFix, cellsAtHead, checkHeads, gh, repoClone, linkedPullRequests, prHealth, CORPUS_CONTEXT, collateralAtHead, containsCommit, cookHistory, servedNote, passInstance, withPullRequestNotes, toolsFixNotes, toolsPulls as toolsPullsOf, designScope, ownIssue, relatedIssues, findingSignature, scoredParity, failureRecord, failureMatches, sharedFailures, nearMiss, ownNotCounted, refusalFeedback, trustedAccounts, trustedAuthor, trustedComment, trustedPullRequest, untrustedData, signatureHits, LOOP_DISCLOSURE, PR_TRUST_FIELDS, CAP_NOTICE, DESIGN_NOTICE, NEAR_MISS, REWORK_NOTE, UNREPRODUCED_NOTE } from './lib.mjs';
+import { args, canonicalSiteUrl, carriesScope, waitingLandings, unreleasedFix, cellsAtHead, checkHeads, gh, repoClone, linkedPullRequests, prHealth, CORPUS_CONTEXT, collateralAtHead, containsCommit, cookHistory, servedNote, passInstance, withPullRequestNotes, toolsFixNotes, toolsPulls as toolsPullsOf, designScope, ownIssue, relatedIssues, findingSignature, scoredParity, failureRecord, failureMatches, sharedFailures, nearMiss, ownNotCounted, pullRequestHeld, refusalFeedback, trustedAccounts, trustedAuthor, trustedPullRequest, untrustedData, signatureHits, LOOP_DISCLOSURE, PR_TRUST_FIELDS, CAP_NOTICE, DESIGN_NOTICE, NEAR_MISS, REWORK_NOTE, UNREPRODUCED_NOTE } from './lib.mjs';
 
 import { measuredBases } from './bases.mjs';
 import { captureDir } from './capture-dir.mjs';
@@ -24,7 +24,7 @@ import { toolsHead, toolsGateCommand } from './gates/tools.mjs';
 import { TOOLS_PATHS } from './tools-paths.mjs';
 import { importedNames } from './imported-names.mjs';
 import { contentRule, declareSite, namingRule, publicId } from './public-text.mjs';
-import { keep, keptComments, keptText, reasonFacts, recordFile } from './finding-record.mjs';
+import { keep, keptText, reasonFacts, recordFile, trustedComments as readTrustedComments } from './finding-record.mjs';
 import { corpusRefutation, namesRefutation } from './corpus-check.mjs';
 import { hostPathsAsText, promptComments } from './prompt-comments.mjs';
 import { STRUCTURAL_CHECKS, attemptLines, earlierAttempts, targetPrompt, worstCell } from './wrapper-census.mjs';
@@ -141,7 +141,7 @@ function trackedIssue(url) {
 }
 const issueComments = new Map();
 // A trusted comment as the loop wrote it: the full text its public one stands for.
-const trustedComments = ({ comments }) => keptComments(comments.filter((comment) => trustedComment(comment, allowlist)));
+const trustedComments = (record) => readTrustedComments(record, allowlist);
 const pullComments = new Map();
 const prComments = (url) => {
   if (!pullComments.has(url)) pullComments.set(url, trustedComments(JSON.parse(gh('pr', 'view', url, '--json', 'comments'))));
@@ -480,11 +480,14 @@ const inOrder = (notes) => notes.toSorted((a, b) => String(a.createdAt ?? '').lo
 const readHistory = (issue, prs) => {
   const visible = (comments) => replayBefore ? comments.filter((comment) => comment.createdAt < replayBefore) : comments;
   const comments = issue ? visible(commentsOf(issue.url)) : [];
-  const notes = withPullRequestNotes(comments, prs.map((pr) => visible(prComments(pr.url))), issue ? merges.filter((merge) => merge.issue === issue.url) : [], issue ? visible(toolsFixNotes(issue.url, toolsPulls())) : []);
+  const pullNotes = prs.map((pr) => visible(prComments(pr.url)));
+  const notes = withPullRequestNotes(comments, pullNotes, issue ? merges.filter((merge) => merge.issue === issue.url) : [], issue ? visible(toolsFixNotes(issue.url, toolsPulls())) : []);
   // A replay sees only what was completed before the pass it replays.
   const history = cookHistory(notes, result.url, fixInPass, (url, at) => { const served = servedBy(url, at); return served && visible([{ createdAt: served.at }]).length ? served : null; }, issue);
   const served = history.rerouted?.served;
-  return { issueComments: comments, comments: served ? inOrder([...notes, servedNote(served)]) : notes, history };
+  const heldOn = [...(issue?.state === 'open' && history.held ? [issue.url] : []),
+    ...prs.filter((_, index) => pullRequestHeld(pullNotes[index], result.url)).map((pr) => pr.url)];
+  return { issueComments: comments, comments: served ? inOrder([...notes, servedNote(served)]) : notes, history, heldOn };
 };
 function prepare(finding) {
   const saved = archived.get(finding.signature);
@@ -505,7 +508,7 @@ function prepare(finding) {
     const all = active.map((issue) => histories.get(issue.url).history);
     const newest = all.toSorted((a, b) => String(b.routingAt ?? '').localeCompare(String(a.routingAt ?? '')))[0];
     facts.routingAt = newest?.routingAt;
-    facts.heldOn = active.filter((issue) => issue.state === 'open' && histories.get(issue.url).history.held).map((issue) => issue.url);
+    facts.heldOn = [...new Set(active.flatMap((issue) => histories.get(issue.url).heldOn))];
     facts.history = { rerouted: newest?.rerouted,
       held: facts.heldOn.length > 0,
       reroutedFrom: all.flatMap((history) => history.reroutedFrom ?? []),
@@ -551,7 +554,7 @@ async function finish({ finding, facts, owned, route, histories, pullRequestsFor
   const item = { signature: finding.signature, stage: finding.stage, check: finding.check, subject: finding.subject, ...entry, ...lane, repo: route.repo };
   // Archived output is evidence, not a decision; remove the old annotations.
   if (replay) for (const key of ['design', 'excepted', 'deferred', 'intermittent', 'closed_pr', 'near_miss', 'uncooked']) delete item[key];
-  if (recordIssue?.state === 'open' && context.history.held && !facts.heldOn.includes(recordIssue.url)) facts.heldOn.push(recordIssue.url);
+  facts.heldOn = [...new Set([...facts.heldOn, ...context.heldOn])];
   facts.history.held = facts.heldOn.length > 0;
   if (facts.history.held) item.held_on = facts.heldOn;
   else delete item.held_on;

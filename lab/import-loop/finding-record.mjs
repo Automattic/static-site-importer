@@ -21,7 +21,7 @@
 import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { checkRight, checkWrong, gh as defaultGh, rerouteOf } from './lib.mjs';
+import { checkRight, checkWrong, gh as defaultGh, rerouteOf, trustedComment } from './lib.mjs';
 import { TOOLS_LANE } from './decide.mjs';
 import { declaredSite, publicId, publicText, siteId, siteSecret } from './public-text.mjs';
 
@@ -77,6 +77,8 @@ export function keptText(text) {
   return (id && readRecord(fileOf(declaredSite().runs, id, signature))?.texts[kept]?.body) ?? text;
 }
 export const keptComments = (comments) => comments.map((comment) => ({ ...comment, body: keptText(comment.body) }));
+// Restore the full text only after checking who posted the comment.
+export const trustedComments = ({ comments }, allowlist) => keptComments(comments.filter((comment) => trustedComment(comment, allowlist)));
 
 // A record goes `days` after its last write, and only once every issue it names
 // is closed. An issue that cannot be read counts as open. An open one's record

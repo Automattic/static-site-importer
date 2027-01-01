@@ -32,7 +32,7 @@
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { args, cellsAtHead, checkHeads, clearLandings, collateralAtHead, CORPUS_CONTEXT, gh, importAtHead, linkedPullRequests, mergedHead, printedVerdict, recordLandings, repoClone, treeAt, trustedAccounts } from './lib.mjs';
+import { args, cellsAtHead, checkHeads, clearLandings, collateralAtHead, cookHistory, CORPUS_CONTEXT, gh, importAtHead, linkedPullRequests, mergedHead, printedVerdict, pullRequestHeld, recordLandings, repoClone, treeAt, trustedAccounts, withPullRequestNotes } from './lib.mjs';
 import { triageNames } from './imported-names.mjs';
 import { declareSite, publicDiffNames, publicId, publicText } from './public-text.mjs';
 import { corpusCheck, corpusNote, corpusStatus, namesNote, warningsNote } from './corpus-check.mjs';
@@ -40,6 +40,7 @@ import { toolsHead } from './gates/tools.mjs';
 import { useStudio, useWordPress } from './studio.mjs';
 import { unchangedRefutation } from './decide.mjs';
 import { readJson } from './triage-history.mjs';
+import { trustedComments } from './finding-record.mjs';
 
 // accept.mjs's verdict line lists warnings: blockers the fix ran past their limit without failing anywhere new.
 const collateralWarnings = (report) => printedVerdict(report[0])?.warnings || [];
@@ -213,6 +214,22 @@ for (const { pr, head } of confirmed) {
   const review = JSON.parse(gh('pr', 'view', pr, '--json', publicId() ? 'headRefOid,isDraft,title,body' : 'headRefOid,isDraft'));
   if (review.headRefOid !== head) {
     Object.assign(outcome, { state: 'waiting', reason: 'head changed since confirmation' });
+    if (!args.merge) log(pr, outcome.reason);
+    continue;
+  }
+  // A hold may have arrived after triage, on the PR or any tracked issue it fixes.
+  const issues = new Set([...linked].filter(([, pulls]) => pulls.some(({ url }) => url === pr)).map(([item]) => item.issue_url));
+  for (const [kind, url] of [['pr', pr], ...[...issues].map((issue) => ['issue', issue])]) {
+    try {
+      const comments = trustedComments(JSON.parse(gh(kind, 'view', url, '--json', 'comments')), allowlist);
+      const held = kind === 'pr' ? pullRequestHeld(comments, triage.url) : cookHistory(withPullRequestNotes(comments, []), triage.url).held;
+      if (held) Object.assign(outcome, { state: 'blocked', reason: `hold on ${url}` });
+    } catch {
+      Object.assign(outcome, { state: 'blocked', reason: `could not read comments on ${url} to check for a hold` });
+    }
+    if (outcome.state === 'blocked') break;
+  }
+  if (outcome.state === 'blocked') {
     if (!args.merge) log(pr, outcome.reason);
     continue;
   }
