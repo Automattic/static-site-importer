@@ -13,7 +13,7 @@ const github = repos['static-site-importer'].github;
 const origin = `https://github.com/${github}`;
 const pr = (n) => `${origin}/pull/${n}`;
 const issue = (n) => `${origin}/issues/${n}`;
-const head = (n) => String(n).repeat(40);
+const head = (n) => n.toString(16).repeat(40);
 
 // Reuse triage's exact-head measurements, just as a pass with unchanged heads
 // does. Run the real confirm CLI; stand in for the remote GitHub/Cook data.
@@ -30,7 +30,8 @@ test('confirm lands confirmed Cook PRs and records partial ship results', (t) =>
     { n: 7, slow: 0, attempts: 1, state: 'blocked', reason: 'no recorded Cook publication for this PR' },
     { n: 9, slow: 2, attempts: 2, state: 'blocked', reason: 'spawnSync homeboy ETIMEDOUT' },
   ];
-  const tracked = Array.from({ length: 9 }, (_, i) => {
+  const url = 'https://startbootstrap.github.io/startbootstrap-agency/';
+  const tracked = Array.from({ length: 11 }, (_, i) => {
     const n = i + 1;
     return {
       signature: `finding-${n}`, issue_url: issue(n), repo: 'static-site-importer', lane: 'tools',
@@ -38,7 +39,7 @@ test('confirm lands confirmed Cook PRs and records partial ship results', (t) =>
     };
   });
   const triage = path.join(root, 'triage.json');
-  fs.writeFileSync(triage, JSON.stringify({ tracked, reimport: { capture: root } }));
+  fs.writeFileSync(triage, JSON.stringify({ url, tracked, reimport: { capture: root } }));
   const homeboyLog = path.join(root, 'homeboy.jsonl');
   const fake = (name, source) => fs.writeFileSync(path.join(root, name), `#!/usr/bin/env node\n${source}`, { mode: 0o755 });
   fake('gh', `
@@ -47,14 +48,23 @@ test('confirm lands confirmed Cook PRs and records partial ship results', (t) =>
     const login = 'loop-author';
     if (a[0] === 'api' && a.includes('user')) console.log(login);
     else if (a[0] === 'pr' && a[1] === 'list') console.log(JSON.stringify(numbers.map(n => ({
-      number: n, url: ${JSON.stringify(origin)} + '/pull/' + n, headRefOid: String(n).repeat(40),
+      number: n, url: ${JSON.stringify(origin)} + '/pull/' + n, headRefOid: n.toString(16).repeat(40),
       headRefName: 'fix-issue-' + n + '-loop', mergeable: 'MERGEABLE', author: { login }, isCrossRepository: false,
       headRepositoryOwner: { login: ${JSON.stringify(github.split('/')[0])} },
     }))));
     else if (a[0] === 'pr' && a[1] === 'view') {
       const n = Number(a[2].split('/').at(-1));
-      const sha = String(n).repeat(40);
+      const sha = n.toString(16).repeat(40);
       console.log(JSON.stringify({ headRefOid: n === 8 ? 'moved' : sha }));
+    } else if (a[0] === 'issue' && a[1] === 'view' && a[3] === '--json' && a[4] === 'comments') {
+      const n = Number(a[2].split('/').at(-1));
+      if (n === 11) {
+        console.error('HTTP 403: cannot read comments');
+        process.exit(1);
+      }
+      // The hold was posted after triage wrote its snapshot.
+      const hold = { body: ${JSON.stringify(`Decision: hold ${url}`)}, author: { login } };
+      console.log(JSON.stringify({ comments: n === 10 ? [hold] : n === 1 ? [{ ...hold, author: { login: 'outsider' } }] : [] }));
     } else throw Error(a.join(' '));
   `);
   fake('homeboy', `
@@ -77,9 +87,10 @@ test('confirm lands confirmed Cook PRs and records partial ship results', (t) =>
       fs.writeFileSync(${JSON.stringify(path.join(root, 'landings-at-ship.json'))}, JSON.stringify(fs.readdirSync(dir).map((f) => JSON.parse(fs.readFileSync(dir + '/' + f, 'utf8')))));
       const children = a.flatMap((arg, i) => arg === '--child' ? [a[i + 1].split('=')] : []);
       const states = [['merged'], ['waiting', 'checks pending', true], ['repair_requested', 'Rebase onto the PR base', true], ['blocked', 'repair budget exhausted']];
-      result({ schema: 'homeboy/ship/v1', complete: false, children: children.map(([cook_id, pr], i) => ({
-        cook_id, pr, merged: i === 0, state: states[i][0], operator_reason: states[i][1], ...(states[i][2] ? { timed_out: true } : {}),
-      })) });
+      result({ schema: 'homeboy/ship/v1', complete: false, children: children.map(([cook_id, pr], i) => {
+        const [state, operator_reason, timed_out] = states[i] ?? ['blocked'];
+        return { cook_id, pr, merged: i === 0, state, operator_reason, timed_out };
+      }) });
       process.exitCode = 1;
     } else throw Error(a.join(' '));
   `);
@@ -89,7 +100,7 @@ test('confirm lands confirmed Cook PRs and records partial ship results', (t) =>
     IMPORT_LOOP_HISTORY_TIMEOUT_MS: '3000', HOMEBOY_NOTIFICATION_TRANSPORT: 'test.transport', HOMEBOY_NOTIFICATION_ROUTE: 'test-route' };
   const run = (...extra) => {
     execFileSync(process.execPath, [fileURLToPath(new URL('confirm.mjs', loop)), '--triage', triage,
-      '--blocks-engine', path.join(root, 'clones', 'blocks-engine'), '--work', work, ...extra], { env, stdio: 'pipe' });
+      '--blocks-engine', path.join(root, 'clones', 'blocks-engine'), '--work', work, ...extra], { env, stdio: 'pipe', timeout: 30_000 });
     const output = JSON.parse(fs.readFileSync(path.join(work, 'confirm.json')));
     assert.deepEqual(output, JSON.parse(fs.readFileSync(outputPath)));
     return output;
@@ -104,24 +115,27 @@ test('confirm lands confirmed Cook PRs and records partial ship results', (t) =>
     const outcome = output.landing.find((v) => v.pr === pr(n));
     assert.deepEqual([outcome.state, outcome.reason], [state, reason], `landing outcome for PR ${n}`);
   }
-  assert.deepEqual(history.filter((url) => !historyCases.some(({ n }) => url === pr(n))), [2, 3, 4].map(pr));
+  assert.deepEqual(history.filter((url) => !historyCases.some(({ n }) => url === pr(n))), [2, 3, 4, 10, 11].map(pr));
   const batches = calls.filter((a) => a[1] === 'ship');
   assert.equal(batches.length, 1);
-  const [batch] = batches;
-  assert.deepEqual(batch.flatMap((arg, i) => arg === '--child' ? [batch[i + 1]] : []), [1, 2, 3, 4].map((n) => `cook-${n}=${pr(n)}`));
-  for (const [flag, value] of [['--required-check', 'import-loop/corpus'], ['--notification-transport', 'test.transport'], ['--notification-route', 'test-route']]) {
-    assert.equal(batch[batch.indexOf(flag) + 1], value);
-  }
-  assert.equal(batch[batch.indexOf('--timeout-seconds') + 1], '3000');
+  assert.deepEqual(batches[0], [
+    'agent-task', 'ship', '--required-check', 'import-loop/corpus', '--timeout-seconds', '3000',
+    ...[1, 2, 3, 4].flatMap((n) => ['--child', `cook-${n}=${pr(n)}`]),
+    '--notification-transport', 'test.transport', '--notification-route', 'test-route',
+  ]);
   const atShip = JSON.parse(fs.readFileSync(path.join(root, 'landings-at-ship.json')));
   assert.deepEqual(atShip.map(({ repo, pr, head }) => [repo, pr, head]).sort(), [1, 2, 3, 4].map((n) => [github, pr(n), head(n)]));
   assert.deepEqual(fs.readdirSync(path.join(root, 'landings')), [], 'confirm clears its landings once ship returns');
-  assert.deepEqual(output.confirmed.map((v) => v.pr), [1, 2, 3, 4, 7, 8, 9].map(pr));
+  assert.deepEqual(output.confirmed.map((v) => v.pr), [1, 2, 3, 4, 7, 8, 9, 10, 11].map(pr));
   assert.deepEqual(output.refuted.map((v) => v.pr), [pr(5)]);
   assert.deepEqual(output.unconfirmed.map((v) => v.pr), [pr(6)]);
   assert.deepEqual(output.merged, [`${github}#1`]);
-  assert.deepEqual(output.landing.map(({ pr, state }) => [pr, state]),
-    [[pr(1), 'merged'], [pr(2), 'waiting'], [pr(3), 'repair_requested'], [pr(4), 'blocked'], [pr(7), 'blocked'], [pr(8), 'waiting'], [pr(9), 'blocked']]);
+  assert.deepEqual(output.landing.map(({ pr, state }) => [pr, state]), [
+    [pr(1), 'merged'], [pr(2), 'waiting'], [pr(3), 'repair_requested'], [pr(4), 'blocked'],
+    [pr(7), 'blocked'], [pr(8), 'waiting'], [pr(9), 'blocked'], [pr(10), 'blocked'], [pr(11), 'blocked'],
+  ]);
+  assert.match(output.landing.find((v) => v.pr === pr(10)).reason, /hold/);
+  assert.match(output.landing.find((v) => v.pr === pr(11)).reason, /could not read comments/);
   assert.equal(output.landing[1].reason, 'checks pending');
   assert.equal(output.landing[2].reason, 'Rebase onto the PR base');
   assert.equal(output.landing[3].reason, 'repair budget exhausted');
@@ -159,6 +173,7 @@ test('confirm ships a client head without posting its corpus status, but posts t
     if (a[0] === 'api' && a.includes('user')) console.log('loop-author');
     else if (a[0] === 'pr' && a[1] === 'list') console.log(JSON.stringify(pulls.filter(pr => a.includes(pr.github))));
     else if (a[0] === 'pr' && a[1] === 'view') console.log(JSON.stringify(pulls.find(pr => pr.url === a[2])));
+    else if (a[0] === 'issue' && a[1] === 'view' && a[4] === 'comments') console.log(JSON.stringify({ comments: [] }));
     else if (a[0] === 'api' && a[1].includes('/statuses/')) require('node:fs').appendFileSync(${JSON.stringify(log)}, JSON.stringify(a) + '\\n');
     else throw Error(a.join(' '));
   `);

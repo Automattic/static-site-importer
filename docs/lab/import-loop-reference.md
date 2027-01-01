@@ -553,7 +553,7 @@ uses: at least a fifth) or its measured value (`measures`) moved at least a
 fifth closer to its limit. When the merge closed the issue, the pass
 that measures it reopens it, or files a new one. Guidance resets the count.
 
-To hold a finding in either lane, post `Decision: hold https://example.test/` on its issue from a trusted account, using the site's URL or its private `site-…` identifier. A hold on any open record excepts the finding for that site only, without posting a Cook-cap notice or counting as guidance; neither ordinary guidance nor a merged tools fix lifts it. Post `Decision: release https://example.test/` on the same issue to lift that hold and re-arm the loop with guidance. An excepted or held finding is never counted as solved.
+To hold a finding in either lane, post `Decision: hold https://example.test/` on its issue from a trusted account, using the site's URL or its private `site-…` identifier. A hold on any open record excepts the finding for that site only, without posting a Cook-cap notice or counting as guidance; neither ordinary guidance nor a merged tools fix lifts it. Post `Decision: release https://example.test/` on the same issue to lift that hold and re-arm the loop with guidance. An excepted or held finding is never counted as solved. Before handing a confirmed head to Homeboy to ship, confirm rereads trusted comments on its tracked issues and leaves that head out if the site is held or the comments cannot be read.
 
 A design `except` posts the loop's `import-loop:cook-cap` notice on the issue,
 naming the site it excepts. That notice is the durable record of the
