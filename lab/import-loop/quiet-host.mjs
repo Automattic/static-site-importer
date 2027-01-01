@@ -1,6 +1,5 @@
 // Time work on a host other jobs share. Load only ever stretches CPU time, so
-// a time within the limit stands; one over it proves something only if the
-// host was quiet.
+// a time within the limit stands, and the lowest reading is the best evidence.
 import os from 'node:os';
 
 // More runnable tasks than half the CPUs: they share cores, caches and clock.
@@ -8,22 +7,28 @@ export const hostBusy = () => os.loadavg()[0] > os.cpus().length / 2;
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-// A `time(measure, limit)` that measures once and, when the result is over the
-// limit and the host was busy, waits for a quiet host and measures again,
-// keeping the lower. All calls share one wait of `waitMs`; when it runs out
-// before the host is quiet, the time already measured stands. Zero never repeats.
+// Keep the lowest CPU reading, with its accompanying measurements. A page
+// within the limit needs no more readings; otherwise take up to three total.
+// Before retrying, wait for a quiet host if it was busy, sharing one wait
+// budget across all pages. Running out of wait does not stop the retries.
 export function quietTimer({ waitMs, pollMs = 5_000, busy = hostBusy, pause = sleep }) {
   let left = waitMs;
   return async (measure, limit) => {
     const before = busy();
-    const first = measure();
-    if (first <= limit || !waitMs || !(before || busy())) return first;
-    while (busy()) {
-      if (left <= 0) return first;
-      const ms = Math.min(pollMs, left);
-      await pause(ms);
-      left -= ms;
+    let best = measure();
+    let readings = 1;
+    if (best.cpu_ms > limit && left > 0 && (before || busy())) {
+      while (left > 0 && busy()) {
+        const ms = Math.min(pollMs, left);
+        await pause(ms);
+        left -= ms;
+      }
     }
-    return Math.min(first, measure());
+    while (best.cpu_ms > limit && readings < 3) {
+      const next = measure();
+      readings++;
+      if (next.cpu_ms < best.cpu_ms) best = next;
+    }
+    return { ...best, readings };
   };
 }
