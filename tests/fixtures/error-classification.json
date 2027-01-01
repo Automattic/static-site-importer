@@ -8,7 +8,6 @@
     "includes/class-static-site-importer-site-plan-preparation.php#throw new InvalidArgumentException('runtime_entity_binding_replacement_invalid')",
     "includes/class-static-site-importer-site-plan-preparation.php#throw new InvalidArgumentException('runtime_entity_binding_template_part_write_mismatch')",
     "includes/class-static-site-importer-site-plan-preparation.php#throw new InvalidArgumentException('runtime_entity_binding_template_part_write_missing')",
-    "includes/class-static-site-importer-site-plan-preparation.php#throw new InvalidArgumentException('unsupported_persisted_block')",
     "includes/integrations/the-events-calendar/class-static-site-importer-tec-event-seeder.php#throw new Exception('Invalid date.')",
     "includes/class-static-site-importer-url-fetcher.php#new WP_Error($options['has_content_types_arg']?'static_site_importer_url_unexpected_content_type':'static_site_importer_url_non_html')",
     "missing_parent_page",
@@ -42,6 +41,7 @@
     "taxonomy_member_not_materialized"
   ],
   "representability_converted": {
+    "includes/class-static-site-importer-site-plan-preparation.php#throw new InvalidArgumentException('unsupported_persisted_block')": {"finding_code": "unregistered_block_degraded", "unit": "block", "owning_layer": "static-site-importer", "proof_smoke": "tests/smoke-site-plan-materializer-commerce.php"},
     "static_site_importer_artifact_files_omitted": {"finding_code": "omitted_artifact_files", "unit": "file", "owning_layer": "blocks-engine", "proof_smoke": "tests/smoke-omitted-files-findings.php"},
     "static_site_importer_font_materialization_failed": {"finding_code": "font_face_unavailable", "unit": "asset", "owning_layer": "static-site-importer", "proof_smoke": "tests/smoke-font-face-unavailable.php"},
     "static_site_importer_font_materialization_producer_face_source_missing": {"finding_code": "font_face_unavailable", "unit": "asset", "owning_layer": "static-site-importer", "proof_smoke": "tests/smoke-font-face-unavailable.php"},
@@ -156,7 +156,6 @@
     "includes/class-static-site-importer-site-plan-preparation.php#throw new InvalidArgumentException((string)$rechecked->get_error_code())": { "class": "propagated", "owning_layer": "static-site-importer" },
     "includes/class-static-site-importer-site-plan-preparation.php#throw new InvalidArgumentException('unsafe_theme_destination')": { "class": "integrity", "owning_layer": "static-site-importer" },
     "includes/class-static-site-importer-site-plan-preparation.php#throw new InvalidArgumentException('unsupported_operation')": { "class": "programmer", "owning_layer": "static-site-importer" },
-    "includes/class-static-site-importer-site-plan-preparation.php#throw new InvalidArgumentException('unsupported_persisted_block')": { "class": "representability", "unit": "block", "owning_layer": "blocks-engine", "tracker": "Automattic/static-site-importer#2054" },
     "includes/class-static-site-importer-site-plan-preparation.php#throw new InvalidArgumentException((string)$destination->get_error_code())": { "class": "propagated", "owning_layer": "static-site-importer" },
     "includes/class-static-site-importer-site-plan-preparation.php#throw new InvalidArgumentException((string)$package->get_error_code())": { "class": "propagated", "owning_layer": "static-site-importer" },
     "includes/class-static-site-importer-site-plan-preparation.php#throw new InvalidArgumentException((string)$projection->get_error_code())": { "class": "propagated", "owning_layer": "static-site-importer" },

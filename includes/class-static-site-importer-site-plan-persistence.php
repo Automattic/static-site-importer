@@ -295,13 +295,15 @@ final class Static_Site_Importer_Site_Plan_Persistence {
 			}
 			$state['rollback']['theme_runtime_registration'] = Static_Site_Importer_Generated_Runtime_Package::registration_snapshot( $package, $state['theme_dir'] );
 			$result = Static_Site_Importer_Generated_Runtime_Package::register( $package, $state['theme_dir'] );
-			if ( is_wp_error( $result ) ) {
+			// The registry check below degrades blocks whose metadata failed to register.
+			if ( is_wp_error( $result ) && 'static_site_importer_theme_runtime_registration_incomplete' !== $result->get_error_code() ) {
 				return self::failed_receipt_from_error( $state, $result );
 			}
 		}
 		Static_Site_Importer_Materialize_Timings::enter( 'materialize.block_validation' );
 		try {
-			Static_Site_Importer_Site_Plan_Preparation::validate_materialized_block_documents( $state['resolved'], $state['applied']['runtime_declarations']['entity_bindings'], $state['diagnostics'] );
+			Static_Site_Importer_Site_Plan_Preparation::admit_block_documents( $state );
+			Static_Site_Importer_Site_Plan_Preparation::sync_admitted_pages( $state );
 		} catch ( InvalidArgumentException $error ) {
 			$state['failure_reason'] = $error->getMessage();
 			return is_array( $runtime_payload ) || ! empty( $resolutions ) ? self::failed_receipt( $state, $error->getMessage() ) : Static_Site_Importer_Site_Plan_Receipt::receipt( 'rejected', $state );

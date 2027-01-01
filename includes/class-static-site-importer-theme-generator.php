@@ -172,6 +172,10 @@ class Static_Site_Importer_Theme_Generator {
 		if ( ! class_exists( 'Static_Site_Importer_Site_Plan_Preparation' ) ) {
 			require_once __DIR__ . '/class-static-site-importer-site-plan-preparation.php';
 		}
+		// The first admission precedes companion installation and theme scoping.
+		if ( is_array( $companion_payload ) ) {
+			$args['declared_pending_block_names'] = Static_Site_Importer_Companion_Plugin::generated_block_names( $companion_payload, array_column( $companion_payload['blocks'] ?? array(), 'name' ) );
+		}
 		$prepared = Static_Site_Importer_Site_Plan_Preparation::prepare_for_materialization( $plan, $args );
 		if ( 'prepared' !== ( $prepared['status'] ?? '' ) ) {
 			$receipt = isset( $prepared['receipt'] ) && is_array( $prepared['receipt'] ) ? $prepared['receipt'] : array();

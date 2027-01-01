@@ -88,7 +88,9 @@ final class Static_Site_Importer_Prepared_Plan_Application {
 			// composition's own runtime files are not evidence of use.
 			$site_documents           = is_array( $prepared['resolved'] ?? null ) ? $prepared['resolved'] : array();
 			$site_documents['writes'] = array_values( array_filter( is_array( $site_documents['writes'] ?? null ) ? $site_documents['writes'] : array(), static fn( $write ): bool => ! is_array( $write ) || ! str_starts_with( (string) ( $write['target_path'] ?? '' ), Static_Site_Importer_Generated_Runtime_Package::DIRECTORY . '/' ) ) );
-			$runtime_payload          = Static_Site_Importer_Generated_Runtime_Package::scoped_payload( $runtime_payload, array( $site_documents, $prepared['args']['classic_theme_projection'] ?? array() ), $lifecycle );
+			$runtime_scope            = array( $site_documents, $prepared['args']['classic_theme_projection'] ?? array() );
+			$unscoped_runtime_payload = $runtime_payload;
+			$runtime_payload          = Static_Site_Importer_Generated_Runtime_Package::scoped_payload( $runtime_payload, $runtime_scope, $lifecycle );
 
 			$package = Static_Site_Importer_Generated_Runtime_Package::theme( $runtime_payload, (string) $prepared['theme']['slug'] );
 			if ( is_wp_error( $package ) ) {
@@ -212,6 +214,38 @@ final class Static_Site_Importer_Prepared_Plan_Application {
 			);
 		}
 		$prepared['args']['runtime_entity_bindings'] = self::resolve_binding_asset_references( $bindings, $prepared['plan'] ?? array(), $prepared['resolved'] ?? array() );
+		// Provider callbacks can emit a declared block that no earlier document or
+		// manifest references. Scope again with the actual replacement fragments.
+		if ( $theme_owned && $bindings ) {
+			$runtime_scope[] = $bindings;
+			$updated_payload = Static_Site_Importer_Generated_Runtime_Package::scoped_payload( $unscoped_runtime_payload, $runtime_scope, $lifecycle );
+			if ( ( $updated_payload['blocks'] ?? array() ) !== ( $runtime_payload['blocks'] ?? array() ) ) {
+				$updated_package = Static_Site_Importer_Generated_Runtime_Package::theme( $updated_payload, (string) $prepared['theme']['slug'] );
+				$package_error   = is_wp_error( $updated_package ) ? $updated_package : Static_Site_Importer_Generated_Runtime_Package::preflight_blocks( $updated_package, $prepared['theme_dir'] );
+				if ( is_wp_error( $package_error ) ) {
+					return self::lifecycle_failure( array(
+						'code'    => $package_error->get_error_code(),
+						'message' => $package_error->get_error_message(),
+					), $lifecycle, $dependencies, $entities, 'runtime_entity_bindings' );
+				}
+				$prepared['base_resolved']['writes'] = array_values( array_filter( $prepared['base_resolved']['writes'], static fn( array $write ): bool => ! isset( $package['files'][ $write['target_path'] ] ) ) );
+				try {
+					$prepared['base_resolved'] = Static_Site_Importer_Generated_Runtime_Package::with_writes( $prepared['base_resolved'], $updated_package );
+				} catch ( InvalidArgumentException $error ) {
+					// ssi-error-class: propagated
+					return self::lifecycle_failure( array(
+						'code'    => $error->getMessage(),
+						'message' => 'Source writes collide with the generated runtime package.',
+					), $lifecycle, $dependencies, $entities, 'runtime_entity_bindings' );
+				}
+				$package                                       = $updated_package;
+				$runtime_payload                               = $updated_payload;
+				$prepared['args']['theme_runtime_payload']     = $runtime_payload;
+				$prepared['prepared_resolved_projection_hash'] = Static_Site_Importer_Site_Plan_Preparation::prepared_resolved_projection_hash( $prepared['base_resolved'] );
+				$companion['block_names']                      = $package['block_names'];
+				$companion['shipped_files']                    = Static_Site_Importer_Generated_Runtime_Package::shipped_files( $package );
+			}
+		}
 		if ( $classic ) {
 			$classic_bindings = Static_Site_Importer_Entity_Materializer_Registry::classic_bindings( $lifecycle, $entities );
 			if ( is_wp_error( $classic_bindings ) ) {
@@ -241,7 +275,7 @@ final class Static_Site_Importer_Prepared_Plan_Application {
 			}
 			$prepared['args']['classic_theme_projection'] = $projection;
 			$prepared['base_resolved']                    = Static_Site_Importer_Classic_Theme_Projection::with_projection_writes( $prepared['base_resolved'], $projection, (string) $prepared['theme']['uri'], (string) ( ( $prepared['theme']['name'] ?? '' ) !== '' ? $prepared['theme']['name'] : ( $prepared['args']['name'] ?? $prepared['theme']['slug'] ) ), isset( $args['artifact_provenance'] ) && is_array( $args['artifact_provenance'] ) ? $args['artifact_provenance'] : array() );
-			if ( $theme_owned ) {
+			if ( isset( $package ) ) {
 				// The earlier composition owns these writes. Classic projection
 				// replaces the bootstrap; recompose its loader without duplicating files.
 				$prepared['base_resolved']['writes'] = array_values( array_filter( $prepared['base_resolved']['writes'], static fn( array $write ): bool => ! isset( $package['files'][ $write['target_path'] ] ) ) );

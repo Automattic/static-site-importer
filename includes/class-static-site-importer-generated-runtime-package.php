@@ -71,6 +71,10 @@ final class Static_Site_Importer_Generated_Runtime_Package {
 			$declared = is_string( $block['block_json']['name'] ?? null ) ? $block['block_json']['name'] : '';
 			$name     = '' !== $declared ? $declared : $namespace . '/' . ( is_string( $block['name'] ?? null ) ? $block['name'] : '' );
 			if ( isset( $used_blocks[ $name ] ) ) {
+				// Filtering can remove the declaration that supplied the fallback namespace.
+				if ( '' === $declared ) {
+					$block['block_json']['name'] = $name;
+				}
 				$blocks[] = $block;
 			}
 		}
