@@ -215,6 +215,52 @@ $result = $import( $swap );
 $assert( str_contains( wp_json_encode( $result ), 'static_site_importer_original_html_page_protected' ), 'a page the owner protects stops the import' );
 delete_option( 'static_site_importer_protected_pages' );
 
+// All pages share one header, whatever marks the design gives each. The front end keeps them.
+$top = static function ( string $at, string $over = '' ): string {
+	$item = static fn( string $file, string $name ): string => '<li' . ( $file === $at ? ' class="now"' : '' ) . '><a class="link' . ( $file === $at ? ' on" aria-current="page' : '' ) . '" href="' . $file . '">' . $name . '</a></li>';
+	return '<header class="top' . $over . '"><a href="' . ( 'index.html' === $at ? '#start' : 'index.html' ) . '">Mill</a><nav><ul>' . $item( 'index.html', 'Home' ) . $item( 'bread.html', 'Bread' ) . $item( 'jam.html', 'Jam' ) . '</ul></nav></header>';
+};
+$marked = array( 'index.html' => $top( 'index.html', ' over' ), 'bread.html' => $top( 'bread.html' ), 'jam.html' => $top( 'jam.html' ), 'terms.html' => $top( '' ) );
+$sheets = array();
+foreach ( $marked as $file => $html ) {
+	$sheets[] = array( 'path' => $file, 'content' => '<!doctype html><html><head><title>' . $file . '</title></head><body>' . $html . '<main><section id="start"><h1>' . $file . '</h1><p>Words</p></section></main>' . ( 'terms.html' === $file ? '<footer><p>Other</p></footer>' : $footer ) . '</body></html>' );
+}
+$result = $import( array( 'slug' => 'marks', 'source' => array( 'type' => 'files', 'entrypoint' => 'index.html', 'files' => $sheets ) ) + $request );
+wp_cache_flush();
+$rows = array_column( $result['diagnostics'] ?? array(), null, 'code' );
+$assert( ! empty( $result['success'] ) && array( 'footer-terms.html', 'footer.html', 'header.html' ) === array_map( 'basename', glob( get_theme_file_path( 'parts/*.html' ) ) ), 'pages that mark their own link share one header: ' . wp_json_encode( $result['error'] ?? glob( get_theme_file_path( 'parts/*.html' ) ) ) );
+$assert( array( 'terms.html' ) === ( $rows['original_html_parts_differ']['source_paths'] ?? null ) && '' !== ( $rows['original_html_parts_differ']['advice'] ?? '' ), 'a footer that differs is named with its page: ' . wp_json_encode( $rows['original_html_parts_differ'] ?? null ) );
+// The same tags with the same attributes, in whatever order.
+$tree = static function ( string $html ): array {
+	$tags = array();
+	$tag  = new WP_HTML_Tag_Processor( $html );
+	while ( $tag->next_tag() ) {
+		$has = array();
+		foreach ( $tag->get_attribute_names_with_prefix( '' ) as $name ) {
+			$has[ $name ] = $tag->get_attribute( $name );
+		}
+		ksort( $has );
+		$tags[] = array( $tag->get_tag(), $has );
+	}
+	return $tags;
+};
+$top_of = static fn( string $html ): string => preg_match( '~<header.*</header>~s', $html, $found ) ? $found[0] : '';
+$linked = static fn( string $html ): string => strtr( $html, array( '"index.html"' => '"/"', '"bread.html"' => '"/bread/"', '"jam.html"' => '"/jam/"' ) );
+foreach ( $marked as $file => $html ) {
+	$id   = 'index.html' === $file ? (int) get_option( 'page_on_front' ) : get_page_by_path( basename( $file, '.html' ) )->ID;
+	$seen = $top_of( $show( $id ) );
+	$assert( $tree( $linked( $html ) ) === $tree( $seen ), $file . ' shows its own marks: ' . $seen );
+}
+$seen = $top_of( $show( $later, '$_SERVER["REQUEST_URI"]="/later/";' ) );
+$assert( $tree( $linked( $top( '' ) ) ) === $tree( $seen ), 'a page made later has no mark: ' . $seen );
+// Someone adds a link to the shared header: every page has it, and its own mark.
+$part = get_theme_file_path( 'parts/header.html' );
+file_put_contents( $part, preg_replace( '~<li~', '<li><a href="/new/">New</a></li><li', file_get_contents( $part ), 1 ) );
+foreach ( array( 'bread', 'jam' ) as $name ) {
+	$seen = $top_of( $show( get_page_by_path( $name )->ID ) );
+	$assert( str_contains( $seen, 'href="/new/"' ) && 1 === substr_count( $seen, 'class="now"' ) && 1 === preg_match( '~class="now"><a (?=[^>]*aria-current="page")(?=[^>]*class="link on")[^>]*href="/' . $name . '/"~', $seen ), 'a change to the menu reaches ' . $name . ': ' . $seen );
+}
+
 // What the mode cannot do yet is done the normal way, and said.
 $ask = array( 'operation' => 'plan' ) + $request;
 for ( $turn = 0; $turn < 40; ++$turn ) {

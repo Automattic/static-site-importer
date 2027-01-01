@@ -62,7 +62,7 @@ $assert( is_file( $file ) && ! is_file( get_theme_file_path( 'frames.json' ) ) &
 
 // The address of a page that is not public says nothing of it.
 wp_update_post( array( 'ID' => $members, 'post_password' => '' ) );
-$missing = static fn( int $user ) => (string) $run( 'wp_set_current_user(' . $user . '); wp("pagename=members"); ob_start(); wp_head(); wp_footer(); $s=ob_get_clean(); echo wp_json_encode((is_404()?"404":"shown").wp_get_document_title().wp_json_encode(array(imported_design_frame(),imported_design_current_links(),imported_design_description())).$s);' );
+$missing = static fn( int $user ) => (string) $run( 'wp_set_current_user(' . $user . '); wp("pagename=members"); ob_start(); wp_head(); wp_footer(); $s=ob_get_clean(); echo wp_json_encode((is_404()?"404":"shown").wp_get_document_title().wp_json_encode(array(imported_design_frame(),imported_design_part_attributes(file_get_contents(get_theme_file_path("parts/header.html")),"header"),imported_design_description())).$s);' );
 $asked   = $missing( 0 );
 $assert( str_starts_with( $asked, 'shown' ) && str_contains( $asked, 'ONLY-members' ), 'a public page is shown with its own scripts' );
 foreach ( array( 'draft', 'private' ) as $status ) {

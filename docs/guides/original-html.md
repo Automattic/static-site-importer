@@ -10,7 +10,7 @@ wp static-site-importer import design.zip --conversion=original_html --slug=litt
 
 - **Pages.** Each section is one `core/html` block with the design's own HTML. Headings, paragraphs, lists and photos inside it are core blocks, so they can be edited in place. No block type is added.
 - **A small theme.** It prints each page's own `<head>`, styles and scripts, and takes off what core adds around the blocks. It works without this plugin.
-- **Header and footer** as shared template parts. The link of the page being viewed is marked per page.
+- **Header and footer** as shared template parts, and so is a menu above the content that is in no header, when several pages have it. Pages share one when its structure and words are the same and its links go to the same places. What a page marks differently, such as the class of its own link or of a header over a photo, and a short link such as `#menu` to a section of that page, is put back on that page. A page made later gets what most pages have. Where words or parts differ, the pages keep their own, and the report names them (`original_html_parts_differ`): a change to one does not reach the others.
 - **Photos** used in the pages go to the Media Library. Everything else stays a file of the theme.
 - **Styles and scripts** stay files, or stand in the page's head and foot. They are never in the page content, where WordPress changes characters such as `&&`.
 
@@ -23,7 +23,7 @@ In the editor a page looks as it does on the site, apart from what only a script
 An article of the design becomes a post. It keeps its HTML and looks the same; only its place in WordPress differs.
 
 - A page counts as an article when the site's RSS or Atom feed lists it (the feed is read but not published), when its structured data calls it one (`BlogPosting`, `Article`, `NewsArticle`), or when its structure shows it: one main heading, one date, enough text to read, an `article` or `time` element, and a list that gives the same dates for it and for pages like it, newest first. Names of sections, folders and pages are never used.
-- Everything else stays a page, and so does what is not clear: a page that gives a price, a time of day, several dates or a booking form, or whose list starts with the oldest. The report says why (`original_html_article_unclear`).
+- Everything else stays a page, and so does what is not clear: a page that gives a price, a time of day, several dates or a booking form, or whose list starts with the oldest. The report says why (`original_html_article_unclear`). It also names pages that look like articles but give a date that cannot be read for certain, such as 04/03/2026 or one without a year (`original_html_articles_undated`).
 - The post gets the design's date. Categories and tags come from the feed, structured data, `rel="category"` and `rel="tag"` links, the buttons the design's list is filtered by, or labels beside the dates that group the articles. An author's name stays in the page and is reported (`original_html_article_author`); no user is made.
 - Its address follows the site's permalinks, and every link of the design, also those in its scripts, goes there. With permalinks that hold a post's number, category or author, or a date still to come, the article stays a page (`static_site_importer_original_html_article_kept_as_page`).
 - The design's list of articles stays as it was written. A post made later is not added to it. The report names the pages that have such a list (`original_html_article_lists_fixed`).
@@ -54,6 +54,7 @@ A form that sends the site's owner something is marked `data-send="wordpress"`. 
 - A form made to go to a server of the design's own, such as `/api/subscribe`, is received by WordPress instead, and the report says so (`original_html_form_server_missing`).
 - A form that asks for no email address or phone number is reported when it is connected, as nobody can be answered (`original_html_form_without_reply`).
 - Every other form stays with the design's script: a basket or calculator, but also a message that gives no such sign. The report names it with the reason (`original_html_form_left_alone`). To have WordPress receive it, add `data-send="wordpress"` to its `<form>` tag in the page, and to go back, take it off.
+- A form whose only button is `type="button"` sends nothing by itself, so it is left alone too (`no_send_button`). Fields for an email address, a phone number or a text with a button but without a `<form>` around them are reported (`original_html_fields_without_form`).
 - A required field the design hides or switches off does not stop a message. One the visitor can see and use does. A form with `novalidate` keeps it, and WordPress checks the required fields when the message arrives.
 - The form is sent to the address being shown, also on a list of articles or in a search.
 
@@ -61,7 +62,7 @@ Many designs say near the button that nothing is sent, which is not true once th
 
 ## Open points
 
-Where the import could not be sure, it takes the careful way and says so. A row of the report's `diagnostics` with `advice` is such a point: `code` says what kind, `source_path` and `selector` where, `excerpt` the first words of the form, `message` what was done, and `advice` what to do about it. They are forms left alone, words near connected forms, and pages that became posts by their structure alone (`original_html_articles_by_structure`) or stayed pages while they look somewhat like an article (`original_html_article_unclear`).
+Where the import could not be sure, it takes the careful way and says so. A row of the report's `diagnostics` with `advice` is such a point: `code` says what kind, `source_path` and `selector` where, `excerpt` the first words of the form, `message` what was done, and `advice` what to do about it. They are forms left alone, fields without a form, words near connected forms, headers and footers that differ between pages, pages that became posts by their structure alone (`original_html_articles_by_structure`) or stayed pages while they look somewhat like an article (`original_html_article_unclear`, `original_html_articles_undated`), and pages with almost nothing in their HTML because a script draws them in the browser (`original_html_page_drawn_by_script`): in those there is nothing to edit.
 
 ## Blocks' settings
 
