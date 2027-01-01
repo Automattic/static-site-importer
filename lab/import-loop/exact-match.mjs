@@ -722,7 +722,7 @@ async function lookInWindows(page, frame, clip, places = []) {
 export async function editorVisual({ wpUrl, site, wpCli, routes, importedRoutes = new Map(), width = 1440, height = 900, concurrency = 3, shots = null }) {
   const check = 'editor_visual', remaining = [], unmeasured = [];
   const wp = wordpressRunner(site, wpCli), key = (route) => decodeURIComponent(route).replace(/(.)\/$/, '$1');
-  const pages = new Map(JSON.parse(wp('post', 'list', '--post_type=page', '--post_status=publish', '--fields=ID,url', '--format=json')).map(({ ID, url }) => [key(new URL(url).pathname), ID]));
+  const pages = new Map(JSON.parse(wp('post', 'list', '--post_type=page,post', '--post_status=publish', '--fields=ID,url', '--format=json')).map(({ ID, url }) => [key(new URL(url).pathname), ID]));
   // A post type without a block editor, such as a shop's product, has none to compare.
   const without = routes.map((route) => importedRoutes.get(route) ?? route).filter((route) => !pages.has(key(route)));
   const noEditor = new Set(without.length ? JSON.parse(wp('eval', `require_once ABSPATH . 'wp-admin/includes/post.php'; echo wp_json_encode( array_values( array_filter( json_decode( '${JSON.stringify(without).replace(/['\\]/g, '\\$&')}' ), static function ( $route ) { $id = url_to_postid( home_url( $route ) ); return $id > 0 && ! use_block_editor_for_post( $id ); } ) ) );`)) : []);

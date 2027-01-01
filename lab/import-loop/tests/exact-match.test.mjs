@@ -294,7 +294,8 @@ test('the editor canvas is compared with the front end', async (t) => {
   const wpUrl = `http://127.0.0.1:${admin.address().port}`;
   const wp = path.join(root, 'wp.mjs');
   fs.writeFileSync(wp, `const [, , , command, action] = process.argv;
-if (command === 'post') console.log(JSON.stringify(${JSON.stringify(options.routes)}.map((route, i) => ({ ID: i + 1, url: '${wpUrl}' + route }))));
+// The recolored one is a blog post.
+if (command === 'post') console.log(JSON.stringify(${JSON.stringify(options.routes)}.map((route, i) => ({ ID: i + 1, url: '${wpUrl}' + route })).filter(({ url }) => !url.endsWith('/recolored/') || process.argv.some((arg) => /^--post_type=.*\\bpost\\b/.test(arg)))));
 else if (command === 'eval' && action.includes('use_block_editor_for_post')) console.log(JSON.stringify(['/product/']));
 else if (command === 'eval') console.log(JSON.stringify({ user: 1, token: 'token', cookies: [{ name: 'session', value: 'value' }] }));`);
   const { remaining, unmeasured } = await editorVisual({ ...options, routes: [...options.routes, '/product/', '/lost/'], wpUrl, site: root, wpCli: `node ${wp}` });
