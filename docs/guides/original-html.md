@@ -89,4 +89,4 @@ An import that was cut off half-way can be repeated with `overwrite`. Until an i
 
 Files the earlier import wrote and the new design does not have are removed. Files the owner added to the theme stay, and so does a header or footer changed in the Site Editor, which is reported (`static_site_importer_original_html_part_kept`). If the new design has a file at the same place, the import stops before anything is written and names it (`static_site_importer_original_html_file_not_ours`). A page keeps the status it has, so one the owner made private or a draft stays that, unless the request gives a `post_status`. A page the new design has no more stays too and is reported (`static_site_importer_original_html_page_left`); with `stale_page_action: "draft"` it becomes a draft.
 
-An import that fails part-way is undone, and can be tried again.
+An import that fails part-way has its pages, posts and theme put back, and can be tried again. A plugin it installed or switched on, such as Jetpack, may stay.
