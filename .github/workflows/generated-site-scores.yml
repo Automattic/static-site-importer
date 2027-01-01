@@ -84,7 +84,7 @@ jobs:
       HOMEBOY_SHA256: 968a4b021c999d5067ec2e7e5205ab389b0e527731de9f9f62c0110fc83f718c
       HOMEBOY_EXTENSIONS_REF: b63623e9fc579a5076dd429a82cfc890bb3134e8
       WP_CODEBOX_VERSION: 0.65.7
-      WP_CODEBOX_SHA256: ae0651d57c3da506aac1b066e02b4de729b44cdfe801ae4d4ef898439279989f
+      WP_CODEBOX_SHA256: 855c1e6e21c44d3bdd2a9c31bada6eea2f5a38f0fa50e78cd3ac388e4c17f73c
     steps:
       - uses: actions/checkout@v7
         with:
