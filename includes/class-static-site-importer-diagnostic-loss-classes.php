@@ -316,9 +316,19 @@ class Static_Site_Importer_Diagnostic_Loss_Classes {
 			'unit'         => 'page',
 			'owning_layer' => self::OWNING_LAYER_BLOCKS_ENGINE,
 		),
+		'original_html_articles_undated'                  => array(
+			'loss_class'   => self::DEGRADED_UNIT,
+			'unit'         => 'page',
+			'owning_layer' => self::OWNING_LAYER_BLOCKS_ENGINE,
+		),
 		'original_html_base_address_ignored'              => array(
 			'loss_class'   => self::DEGRADED_UNIT,
 			'unit'         => 'page',
+			'owning_layer' => self::OWNING_LAYER_BLOCKS_ENGINE,
+		),
+		'original_html_fields_without_form'               => array(
+			'loss_class'   => self::DEGRADED_UNIT,
+			'unit'         => 'item',
 			'owning_layer' => self::OWNING_LAYER_BLOCKS_ENGINE,
 		),
 		'original_html_form_left_alone'                   => array(
@@ -344,6 +354,11 @@ class Static_Site_Importer_Diagnostic_Loss_Classes {
 		'original_html_form_with_upload_not_sent'         => array(
 			'loss_class'   => self::DEGRADED_UNIT,
 			'unit'         => 'item',
+			'owning_layer' => self::OWNING_LAYER_BLOCKS_ENGINE,
+		),
+		'original_html_page_drawn_by_script'              => array(
+			'loss_class'   => self::DEGRADED_UNIT,
+			'unit'         => 'page',
 			'owning_layer' => self::OWNING_LAYER_BLOCKS_ENGINE,
 		),
 		'static_site_importer_original_html_article_kept_as_page' => array(

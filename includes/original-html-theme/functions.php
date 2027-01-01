@@ -272,36 +272,71 @@ add_filter(
 );
 
 /**
- * The links to mark as the current page in a header or footer.
+ * Give a shared header or footer what this page has on its tags instead: the mark on its own link, or a class of its own.
  *
- * All pages share one header. An imported page's link is marked as the design
- * marked it; for a page made later, a link to its address is.
- *
- * @return array{by_path:bool,rows:array<int,array<string,mixed>>}
+ * A tag is known by its name, the link it is or comes before, and its number among those with the same. What someone has
+ * changed in the part since the import is left as it is. A page made later has only its own link marked, where the design
+ * tells browsers which page is shown.
  */
-function imported_design_current_links(): array {
-	$frame = imported_design_own_frame( imported_design_shown() );
-	if ( null !== $frame ) {
-		return array(
-			'by_path' => false,
-			'rows'    => $frame['current'] ?? array(),
-		);
-	}
-	$here = untrailingslashit( (string) wp_parse_url( esc_url_raw( wp_unslash( $_SERVER['REQUEST_URI'] ?? '' ) ), PHP_URL_PATH ) );
-	$rows = array();
-	foreach ( imported_design_frames() as $other ) {
-		foreach ( $other['current'] ?? array() as $row ) {
-			$rows[ $row['area'] . $row['class'] ] = array(
-				'href'  => $here,
-				'value' => 'page',
-				'nth'   => 0,
-			) + $row;
+function imported_design_part_attributes( string $html, string $slug ): string {
+	$frame  = imported_design_own_frame( imported_design_shown() );
+	$frames = null === $frame ? imported_design_frames() : array( $frame );
+	$rows   = array();
+	foreach ( $frames as $one ) {
+		foreach ( $one['part_attributes'] ?? array() as $row ) {
+			if ( $slug === $row['slug'] && ( null !== $frame || isset( $row['set']['aria-current'] ) ) ) {
+				$rows[ strtoupper( $row['tag'] ) . '|' . $row['link'] . '|' . $row['nth'] ] = $row['set'];
+			}
 		}
 	}
-	return array(
-		'by_path' => true,
-		'rows'    => array_values( $rows ),
-	);
+	if ( ! $rows ) {
+		return $html;
+	}
+	$text = static fn( $value ): string => is_string( $value ) ? trim( (string) preg_replace( '/\s+/', ' ', $value ) ) : '';
+	$tags = array();
+	$tag  = new WP_HTML_Tag_Processor( $html );
+	while ( $tag->next_tag() ) {
+		$tags[] = array( (string) $tag->get_tag(), 'A' === $tag->get_tag() ? $tag->get_attribute( 'href' ) : null, $text( $tag->get_attribute( 'class' ) ) );
+	}
+	$link = '';
+	$keys = array();
+	for ( $at = count( $tags ) - 1; $at >= 0; --$at ) {
+		$link        = is_string( $tags[ $at ][1] ) ? $tags[ $at ][1] : $link;
+		$keys[ $at ] = $tags[ $at ][0] . '|' . ( 0 === $at && 'A' !== $tags[ $at ][0] ? '' : $link ) . '|';
+	}
+	$seen  = array();
+	$marks = array();
+	foreach ( array_keys( $tags ) as $at ) {
+		$seen[ $keys[ $at ] ] = ( $seen[ $keys[ $at ] ] ?? -1 ) + 1;
+		$keys[ $at ]         .= $seen[ $keys[ $at ] ];
+		if ( null === $frame && isset( $rows[ $keys[ $at ] ] ) ) {
+			$marks[ $tags[ $at ][2] ] = true;
+		}
+	}
+	$path = static fn( string $address ): string => untrailingslashit( (string) wp_parse_url( $address, PHP_URL_PATH ) );
+	$here = $path( esc_url_raw( wp_unslash( $_SERVER['REQUEST_URI'] ?? '' ) ) );
+	$tag  = new WP_HTML_Tag_Processor( $html );
+	for ( $at = 0; $tag->next_tag(); ++$at ) {
+		if ( null === $frame ) {
+			$link = $tags[ $at ][1];
+			if ( is_string( $link ) && isset( $marks[ $tags[ $at ][2] ] ) && ! str_contains( $link, '#' ) && $path( $link ) === $here ) {
+				$tag->set_attribute( 'aria-current', 'page' );
+			}
+			continue;
+		}
+		foreach ( $rows[ $keys[ $at ] ] ?? array() as $name => list( $shared, $own ) ) {
+			$has = $tag->get_attribute( $name );
+			if ( 'class' === $name ? $text( $has ) !== (string) $shared : ( true === $has ? '' : $has ) !== $shared ) {
+				continue;
+			}
+			if ( null === $own ) {
+				$tag->remove_attribute( $name );
+			} else {
+				$tag->set_attribute( $name, $own );
+			}
+		}
+	}
+	return $tag->get_updated_html();
 }
 
 /** The ids in a piece of a page. @return array<string,true> */
@@ -348,30 +383,8 @@ add_filter(
 	'render_block_core/template-part',
 	static function ( $html, $block ) {
 		// The part's own wrapper is not in the design.
-		$html    = trim( (string) preg_replace( '~^\s*<(\w+) class="[^"]*wp-block-template-part[^"]*">(.*)</\1>\s*$~s', '$2', $html ) );
-		$html    = imported_design_section_links( $html );
-		$current = imported_design_current_links();
-		$rows    = array_filter( $current['rows'], static fn( array $row ): bool => ( $block['attrs']['area'] ?? '' ) === $row['area'] );
-		if ( ! $rows ) {
-			return $html;
-		}
-		$seen = array();
-		$tag  = new WP_HTML_Tag_Processor( $html );
-		while ( $tag->next_tag( array( 'tag_name' => 'a' ) ) ) {
-			$href = (string) $tag->get_attribute( 'href' );
-			if ( $current['by_path'] ) {
-				$href = str_contains( $href, '#' ) ? '#' : untrailingslashit( (string) wp_parse_url( $href, PHP_URL_PATH ) );
-			}
-			$class                        = (string) $tag->get_attribute( 'class' );
-			$nth                          = ( $seen[ $href . '|' . $class ] ?? -1 ) + 1;
-			$seen[ $href . '|' . $class ] = $nth;
-			foreach ( $rows as $row ) {
-				if ( $row['nth'] === $nth && html_entity_decode( $row['href'] ) === $href && html_entity_decode( $row['class'] ) === $class ) {
-					$tag->set_attribute( 'aria-current', $row['value'] );
-				}
-			}
-		}
-		return $tag->get_updated_html();
+		$html = trim( (string) preg_replace( '~^\s*<(\w+) class="[^"]*wp-block-template-part[^"]*">(.*)</\1>\s*$~s', '$2', $html ) );
+		return imported_design_part_attributes( imported_design_section_links( $html ), (string) ( $block['attrs']['slug'] ?? '' ) );
 	},
 	10,
 	2

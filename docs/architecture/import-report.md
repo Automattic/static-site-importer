@@ -46,12 +46,15 @@ Degrade codes SSI and Blocks Engine own are classified by code, before any expli
 | `overlapping_provider_binding` | `omitted_unit` | `control` | `static-site-importer` |
 | `original_html_article_lists_fixed` | `degraded_unit` | `site` | `blocks-engine` |
 | `original_html_article_unclear` | `degraded_unit` | `page` | `blocks-engine` |
+| `original_html_articles_undated` | `degraded_unit` | `page` | `blocks-engine` |
 | `original_html_base_address_ignored` | `degraded_unit` | `page` | `blocks-engine` |
+| `original_html_fields_without_form` | `degraded_unit` | `item` | `blocks-engine` |
 | `original_html_form_left_alone` | `degraded_unit` | `item` | `blocks-engine` |
 | `original_html_form_notice_to_check` | `degraded_unit` | `item` | `blocks-engine` |
 | `original_html_form_own_ending_left_out` | `degraded_unit` | `item` | `blocks-engine` |
 | `original_html_form_server_missing` | `degraded_unit` | `item` | `blocks-engine` |
 | `original_html_form_with_upload_not_sent` | `degraded_unit` | `item` | `blocks-engine` |
+| `original_html_page_drawn_by_script` | `degraded_unit` | `page` | `blocks-engine` |
 | `static_site_importer_original_html_article_kept_as_page` | `degraded_unit` | `page` | `static-site-importer` |
 | `static_site_importer_original_html_forms_not_connected` | `degraded_unit` | `item` | `static-site-importer` |
 | `static_site_importer_original_html_icon_only_in_theme` | `degraded_unit` | `asset` | `static-site-importer` |
