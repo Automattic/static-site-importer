@@ -803,24 +803,27 @@ final class Static_Site_Importer_Direct_Artifact_Import {
 						// Measure the mandatory page before committing time to any optional pages.
 						$batch_ids = array( $entry_id );
 					} elseif ( null !== $compile_deadline ) {
-						$compiled    = count( $run['refs']['receipts'] ?? array() );
-						$rate        = (float) ( $run['timings']['compile_pages_seconds'] ?? 0 ) / max( 1, $compiled );
-						$now         = (float) call_user_func( $clock );
-						$fit         = count( $batch_ids );
-						$sample      = 1 === $compiled && 'fanout' === $policy['compile_mode'];
-						$finish_cost = $policy['import_finish_seconds_per_page'];
+						$receipts       = $run['refs']['receipts'] ?? array();
+						$compiled       = count( $receipts );
+						$rate           = (float) ( $run['timings']['compile_pages_seconds'] ?? 0 ) / max( 1, $compiled );
+						$page_times     = array_intersect_key( $run['page_compile_ms'] ?? array(), $receipts );
+						$worker_seconds = empty( $page_times ) ? null : array_sum( $page_times ) / count( $page_times ) / 1000;
+						$now            = (float) call_user_func( $clock );
+						$fit            = count( $batch_ids );
+						$sample         = 1 === $compiled && 'fanout' === $policy['compile_mode'];
+						$finish_cost    = $policy['import_finish_seconds_per_page'];
 						if ( $sample ) {
 							// Sample two waves before planning the rest: the entrypoint compiles
 							// alone and its cost includes startup, unlike the full worker queue.
 							$fit = min( $fit, 2 * $policy['compile_workers'] * $policy['compile_shard_pages'] );
 						}
 						// Reserve for existing receipts and the whole batch before dispatching workers.
-						while ( 0 < $fit && $now + $rate * $fit >= $compile_deadline - self::project_finish_seconds( $compiled + $fit, $rate, $finish_cost ) ) {
+						while ( 0 < $fit && $now + $rate * $fit >= $compile_deadline - self::project_finish_seconds( $compiled + $fit, $worker_seconds, $rate, $finish_cost ) ) {
 							--$fit;
 						}
 						// Even if the entrypoint rate predicts no fit, let one optional worker
 						// sample the available compile window without using the finishing reserve.
-						if ( 0 === $fit && $sample && $now < $compile_deadline - self::project_finish_seconds( $compiled + 1, $rate, $finish_cost ) ) {
+						if ( 0 === $fit && $sample && $now < $compile_deadline - self::project_finish_seconds( $compiled + 1, $worker_seconds, $rate, $finish_cost ) ) {
 							$fit = 1;
 						}
 						if ( 0 === $fit ) {
@@ -828,7 +831,7 @@ final class Static_Site_Importer_Direct_Artifact_Import {
 							break;
 						}
 						$batch_ids        = array_slice( $batch_ids, 0, $fit );
-						$worker_deadline -= self::project_finish_seconds( $compiled + $fit, $rate, $finish_cost );
+						$worker_deadline -= self::project_finish_seconds( $compiled + $fit, $worker_seconds, $rate, $finish_cost );
 					}
 					if ( ! $mandatory && self::deadline_reached( $deadline, $clock ) ) {
 						break;
@@ -2651,21 +2654,23 @@ final class Static_Site_Importer_Direct_Artifact_Import {
 	}
 
 	/**
-	 * Reserve 12 s for shared work in atomic compose. The measurements in #4771
-	 * ranged from 0.7 to 7.5 s/page for compile and 0.5 to 6.3 s/page for compose:
-	 * compose took 0.7 to 1.4 times the same import's wall-clock compile rate.
-	 * Allow 1.5 times that rate for headroom, with a 1 s/page floor so a tiny
-	 * compile sample does not leave compose with effectively no per-page time.
+	 * Reserve 12 s for shared work in atomic compose, with a 1 s/page floor.
+	 * Across the 15 newest Lab runs for #4842, compose beyond the shared cost
+	 * needed at most 0.471 times the average worker time per page. Round up to
+	 * 0.5, independent of how many workers ran in parallel. Keep the previous
+	 * wall-rate estimate until a page has a recorded worker time.
 	 *
-	 * @param int   $pages                    Receipts already compiled plus the next batch.
-	 * @param float $compile_seconds_per_page Observed wall-clock compile cost per receipt.
+	 * @param int        $pages          Receipts already compiled plus the next batch.
+	 * @param float|null $worker_seconds Mean worker seconds per timed receipt, if known.
+	 * @param float      $wall_rate      Batch wall-clock compile seconds per receipt.
 	 */
-	private static function project_compose_seconds( int $pages, float $compile_seconds_per_page ): float {
-		return 12.0 + $pages * max( 1.0, 1.5 * $compile_seconds_per_page );
+	private static function project_compose_seconds( int $pages, ?float $worker_seconds, float $wall_rate ): float {
+		$per_page = null === $worker_seconds ? 1.5 * $wall_rate : 0.5 * $worker_seconds;
+		return 12.0 + $pages * max( 1.0, $per_page );
 	}
 
-	private static function project_finish_seconds( int $pages, float $compile_seconds_per_page, float $host_seconds_per_page ): float {
-		return self::project_compose_seconds( $pages, $compile_seconds_per_page ) + $pages * $host_seconds_per_page;
+	private static function project_finish_seconds( int $pages, ?float $worker_seconds, float $wall_rate, float $host_seconds_per_page ): float {
+		return self::project_compose_seconds( $pages, $worker_seconds, $wall_rate ) + $pages * $host_seconds_per_page;
 	}
 
 	private static function deadline_reached( float $deadline, callable $clock ): bool {
