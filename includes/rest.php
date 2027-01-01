@@ -699,7 +699,7 @@ function static_site_importer_source_runtime( array $source, ?object $payload_re
 	// A declared entry page the archive skipped at a limit is not replaced by another page.
 	foreach ( $archive_skipped as $finding ) {
 		if ( '' !== $entrypoint && 'static_site_importer_archive_entry_skipped' === ( $finding['code'] ?? '' ) && ( $finding['path'] ?? '' ) === $entrypoint ) {
-			return static_site_importer_rest_archive_limit_error( (string) $finding['reason_code'] );
+			return static_site_importer_rest_archive_limit_error( (string) $finding['reason_code'], $finding['metrics']['measured'], $finding['metrics']['limit'] );
 		}
 	}
 	if ( '' === $entrypoint || ! in_array( $entrypoint, array_column( $files, 'path' ), true ) ) {
@@ -771,13 +771,15 @@ function static_site_importer_rest_archive_files( array $archive, ?array &$skipp
 
 	$encoded_content = isset( $archive['content_base64'] ) ? (string) $archive['content_base64'] : '';
 	$limits          = static_site_importer_rest_archive_limits();
-	if ( strlen( $encoded_content ) > $limits['max_encoded_bytes'] ) {
-		return static_site_importer_rest_archive_limit_error( 'encoded_bytes_exceeded' );
+	$encoded_bytes   = strlen( $encoded_content );
+	if ( $encoded_bytes > $limits['max_encoded_bytes'] ) {
+		return static_site_importer_rest_archive_limit_error( 'encoded_bytes_exceeded', $encoded_bytes, $limits['max_encoded_bytes'] );
 	}
 
 	// This upper bound is calculated without allocating the decoded archive.
-	if ( intdiv( strlen( $encoded_content ) + 3, 4 ) * 3 > $limits['max_decoded_bytes'] ) {
-		return static_site_importer_rest_archive_limit_error( 'decoded_bytes_exceeded' );
+	$decoded_bytes = intdiv( $encoded_bytes + 3, 4 ) * 3;
+	if ( $decoded_bytes > $limits['max_decoded_bytes'] ) {
+		return static_site_importer_rest_archive_limit_error( 'decoded_bytes_exceeded', $decoded_bytes, $limits['max_decoded_bytes'] );
 	}
 
 	// phpcs:ignore WordPress.PHP.DiscouragedPHPFunctions.obfuscation_base64_decode -- Decodes uploaded ZIP archive payload content after its encoded and decoded sizes are bounded.
@@ -830,9 +832,10 @@ function static_site_importer_staged_archive_path( array $archive ) {
 		return new WP_Error( 'static_site_importer_staged_archive_invalid', __( 'The staged ZIP archive is unavailable.', 'static-site-importer' ), array( 'status' => 400 ) );
 	}
 
-	$size = filesize( $real_path );
-	if ( false === $size || $size > static_site_importer_staged_archive_limits()['max_archive_bytes'] ) {
-		return static_site_importer_rest_archive_limit_error( 'staged_bytes_exceeded' );
+	$size  = filesize( $real_path );
+	$limit = static_site_importer_staged_archive_limits()['max_archive_bytes'];
+	if ( false === $size || $size > $limit ) {
+		return static_site_importer_rest_archive_limit_error( 'staged_bytes_exceeded', false === $size ? null : $size, $limit );
 	}
 
 	return $real_path;
@@ -933,14 +936,15 @@ function static_site_importer_archive_files_from_path( string $archive_path, arr
 		return new WP_Error( 'static_site_importer_archive_open_failed', __( 'Uploaded ZIP archive could not be opened.', 'static-site-importer' ), array( 'status' => 400 ) );
 	}
 
-	if ( $zip->numFiles > $limits['max_entries'] ) {
+	$count_error = static_site_importer_archive_count_error( $zip, $limits['max_entries'] );
+	if ( null !== $count_error ) {
 		$cleanup( $zip );
-		return static_site_importer_rest_archive_limit_error( 'entry_count_exceeded' );
+		return $count_error;
 	}
 
 	// The receipt is read under the same per-entry limits as every other entry.
 	$receipt_stat    = $zip->statName( 'capture-receipt.json' );
-	$receipt         = is_array( $receipt_stat ) && '' === static_site_importer_rest_archive_entry_limit( $receipt_stat, $limits ) ? Static_Site_Importer_Request_Bundle::capture_archive_receipt( $archive_path ) : null;
+	$receipt         = is_array( $receipt_stat ) && null === static_site_importer_rest_archive_entry_limit( $receipt_stat, $limits ) ? Static_Site_Importer_Request_Bundle::capture_archive_receipt( $zip ) : null;
 	$receipt_reports = null !== $receipt && null === $reports ? Static_Site_Importer_Request_Bundle::capture_receipt_reports( $receipt ) : null;
 	$report_paths    = null === $receipt ? array() : ( $reports ?? $receipt_reports ?? array() );
 
@@ -964,11 +968,11 @@ function static_site_importer_archive_files_from_path( string $archive_path, arr
 		$entry_uncompressed_bytes = (int) $stat['size'];
 		$entry_compressed_bytes   = (int) $stat['comp_size'];
 		$entry_limit              = static_site_importer_rest_archive_entry_limit( $stat, $limits );
-		if ( '' !== $entry_limit ) {
+		if ( null !== $entry_limit ) {
 			$entry_path = $entry_paths[ $i ];
 			if ( '' !== $entry_path && Static_Site_Importer_Content_Policy::fails_closed( $entry_path, '', $has_html_home ) ) {
 				$cleanup( $zip );
-				return static_site_importer_rest_archive_limit_error( $entry_limit );
+				return static_site_importer_rest_archive_limit_error( $entry_limit['reason'], $entry_limit['measured'], $entry_limit['limit'] );
 			}
 			$oversize[ $i ] = true;
 			if ( '' !== $entry_path ) {
@@ -980,14 +984,16 @@ function static_site_importer_archive_files_from_path( string $archive_path, arr
 					'stage'       => 'archive_intake',
 					'source_path' => $entry_path,
 					'path'        => $entry_path,
-					'reason_code' => $entry_limit,
+					'reason_code' => $entry_limit['reason'],
 					'metrics'     => array(
+						'measured'                     => $entry_limit['measured'],
+						'limit'                        => $entry_limit['limit'],
 						'uncompressed_bytes'           => $entry_uncompressed_bytes,
 						'compressed_bytes'             => $entry_compressed_bytes,
 						'max_entry_uncompressed_bytes' => (int) $limits['max_entry_uncompressed_bytes'],
 						'max_compression_ratio'        => (int) $limits['max_compression_ratio'],
 					),
-					'message'     => sprintf( 'Skipped %1$s: the archive entry exceeds the %2$s limit, so references to it are unresolved.', $entry_path, str_replace( '_exceeded', '', $entry_limit ) ),
+					'message'     => sprintf( 'Skipped %1$s: the archive entry exceeds the %2$s limit, so references to it are unresolved.', $entry_path, str_replace( '_exceeded', '', $entry_limit['reason'] ) ),
 				);
 			}
 			continue;
@@ -996,7 +1002,7 @@ function static_site_importer_archive_files_from_path( string $archive_path, arr
 		$total_uncompressed_bytes += $entry_uncompressed_bytes;
 		if ( $total_uncompressed_bytes > $limits['max_total_uncompressed_bytes'] ) {
 			$cleanup( $zip );
-			return static_site_importer_rest_archive_limit_error( 'total_uncompressed_bytes_exceeded' );
+			return static_site_importer_rest_archive_limit_error( 'total_uncompressed_bytes_exceeded', $total_uncompressed_bytes, $limits['max_total_uncompressed_bytes'] );
 		}
 	}
 
@@ -1050,20 +1056,56 @@ function static_site_importer_archive_files_from_path( string $archive_path, arr
 }
 
 /**
- * The per-entry limit a ZIP entry exceeds, or ''.
+ * Check raw entries first, then count non-directory entries using ZIP metadata only.
+ *
+ * @param ZipArchive $zip       Open ZIP archive.
+ * @param int        $max_files Configured file limit for this reader.
+ */
+function static_site_importer_archive_count_error( ZipArchive $zip, int $max_files ): ?WP_Error {
+	$entries     = $zip->numFiles;
+	$max_entries = static_site_importer_staged_archive_limits()['max_raw_entries'];
+	if ( $entries > $max_entries ) {
+		return static_site_importer_rest_archive_limit_error( 'entry_count_exceeded', $entries, $max_entries, true );
+	}
+
+	$files = 0;
+	for ( $i = 0; $i < $entries; $i++ ) {
+		if ( ! str_ends_with( (string) $zip->getNameIndex( $i ), '/' ) ) {
+			++$files;
+		}
+	}
+
+	return $files > $max_files ? static_site_importer_rest_archive_limit_error( 'entry_count_exceeded', $files, $max_files ) : null;
+}
+
+/**
+ * The per-entry limit a ZIP entry exceeds, with its measured and allowed values.
  *
  * @param array<string,mixed> $stat   ZIP entry stat.
  * @param array<string,int>   $limits Bounded archive policy.
- * @return string
+ * @return array{reason:string,measured:int|float|null,limit:int}|null Null when the entry is within limits.
  */
-function static_site_importer_rest_archive_entry_limit( array $stat, array $limits ): string {
+function static_site_importer_rest_archive_entry_limit( array $stat, array $limits ): ?array {
 	$uncompressed = (int) $stat['size'];
 	$compressed   = (int) $stat['comp_size'];
 	if ( $uncompressed > $limits['max_entry_uncompressed_bytes'] ) {
-		return 'entry_uncompressed_bytes_exceeded';
+		return array(
+			'reason'   => 'entry_uncompressed_bytes_exceeded',
+			'measured' => $uncompressed,
+			'limit'    => $limits['max_entry_uncompressed_bytes'],
+		);
 	}
 
-	return ( 0 === $compressed ? $uncompressed > 0 : $uncompressed / $compressed > $limits['max_compression_ratio'] ) ? 'compression_ratio_exceeded' : '';
+	$ratio = 0 === $compressed ? ( $uncompressed > 0 ? null : 0 ) : $uncompressed / $compressed;
+	if ( null === $ratio || $ratio > $limits['max_compression_ratio'] ) {
+		return array(
+			'reason'   => 'compression_ratio_exceeded',
+			'measured' => $ratio,
+			'limit'    => $limits['max_compression_ratio'],
+		);
+	}
+
+	return null;
 }
 
 /**
@@ -1170,6 +1212,10 @@ function static_site_importer_staged_archive_limits(): array {
 		$limits[ $key ] = min( $maximum, max( 1, $candidate ) );
 	}
 
+	// 5,000 files plus 5,000 containing directories and one shared top-level
+	// directory need 10,001 raw entries. This cap is not filterable; max_entries limits files.
+	$limits['max_raw_entries'] = 10001;
+
 	return $limits;
 }
 
@@ -1199,16 +1245,45 @@ function static_site_importer_staged_archive_compiler_limits(): array {
 /**
  * Build a stable archive-policy error without exposing archive contents.
  *
- * @param string $reason Policy reason code.
+ * @param string         $reason      Policy reason code.
+ * @param int|float|null $measured    Measured value, or null if size or ratio cannot be computed.
+ * @param int            $limit       Configured limit.
+ * @param bool           $raw_entries Whether the count includes directories.
  * @return WP_Error
  */
-function static_site_importer_rest_archive_limit_error( string $reason ): WP_Error {
+function static_site_importer_rest_archive_limit_error( string $reason, int|float|null $measured, int $limit, bool $raw_entries = false ): WP_Error {
 	$code = 'static_site_importer_archive_' . $reason;
+
+	$message = match ( $reason ) {
+		'entry_count_exceeded'                => $raw_entries
+			/* translators: 1: ZIP entry count including directories, 2: maximum ZIP entry count. */
+			? __( 'The ZIP archive contains %1$d entries including folders. The limit is %2$d entries.', 'static-site-importer' )
+			/* translators: 1: ZIP file count excluding directories, 2: maximum ZIP file count. */
+			: __( 'The ZIP archive contains %1$d files. The limit is %2$d files.', 'static-site-importer' ),
+		/* translators: 1: encoded size in bytes, 2: maximum encoded size in bytes. */
+		'encoded_bytes_exceeded'              => __( 'The encoded ZIP upload is %1$d bytes. The limit is %2$d bytes.', 'static-site-importer' ),
+		/* translators: 1: estimated decoded size in bytes, 2: maximum decoded size in bytes. */
+		'decoded_bytes_exceeded'              => __( 'The estimated decoded ZIP size is %1$d bytes. The limit is %2$d bytes.', 'static-site-importer' ),
+		'staged_bytes_exceeded'               => null === $measured
+			/* translators: %2$d: maximum staged ZIP size in bytes. */
+			? __( 'The staged ZIP size could not be measured. The limit is %2$d bytes.', 'static-site-importer' )
+			/* translators: 1: staged ZIP size in bytes, 2: maximum staged ZIP size in bytes. */
+			: __( 'The staged ZIP is %1$d bytes. The limit is %2$d bytes.', 'static-site-importer' ),
+		/* translators: 1: uncompressed entry size in bytes, 2: maximum uncompressed entry size in bytes. */
+		'entry_uncompressed_bytes_exceeded'   => __( 'A ZIP entry is %1$d bytes when uncompressed. The per-entry limit is %2$d bytes.', 'static-site-importer' ),
+		'compression_ratio_exceeded'          => null === $measured
+			/* translators: %2$d: maximum compression ratio. */
+			? __( 'A nonempty ZIP entry reports zero compressed bytes. The compression ratio limit is %2$d to 1.', 'static-site-importer' )
+			/* translators: 1: compression ratio, 2: maximum compression ratio. */
+			: __( 'A ZIP entry has a compression ratio of %1$s to 1. The limit is %2$d to 1.', 'static-site-importer' ),
+		/* translators: 1: measured uncompressed total in bytes, 2: maximum uncompressed total in bytes. */
+		default                               => __( 'The measured uncompressed ZIP total is %1$d bytes. The limit is %2$d bytes.', 'static-site-importer' ),
+	};
 
 	// ssi-error-class: operational
 	return new WP_Error(
 		$code,
-		__( 'The ZIP archive exceeds the configured safety limit.', 'static-site-importer' ),
+		sprintf( $message, $measured, $limit ),
 		array(
 			'status'     => 400,
 			'diagnostic' => array( 'code' => $code ),
