@@ -8,7 +8,8 @@
  * it from the design's own review of the message (review.js), with
  * `data-send-label` on the button there.
  * While Jetpack Forms cannot receive it, the form looks as the design made it, and
- * whoever sends it reads that the message was not sent.
+ * whoever sends it reads that the message was not sent. One that goes to the visitor's
+ * mail app, by its address or its script (`data-send-else="mail"`), still goes there.
  *
  * Nothing a visitor sends is dropped. What is not in the form's HTML, such as a
  * row the design's script added, goes along in one field of its own. A form that
@@ -551,6 +552,10 @@ function imported_design_form( string $form ): string {
 		return $tag->get_updated_html();
 	}
 	$jetpack = imported_design_forms_available() ? imported_design_jetpack_form( $fields ) : array( 'hash' => '' );
+	if ( '' === $jetpack['hash'] && 'mail' === $tag->get_attribute( 'data-send-else' ) ) {
+		$tag->remove_attribute( 'data-send' );
+		return $tag->get_updated_html();
+	}
 	wp_enqueue_script( 'imported-design-message', get_theme_file_uri( 'message.js' ), array(), (string) filemtime( __DIR__ . '/message.js' ), true );
 	if ( '' === $jetpack['hash'] ) {
 		$tag->remove_attribute( 'data-send' );
@@ -680,12 +685,12 @@ add_filter(
 // It must not stop the real sending. Pressing twice sends once. What the script added comes before WordPress' own fields,
 // and the names of all but secret fields go with it, however it is sent. Which ones a visitor saw can only be seen here,
 // as the design may have hidden fields or switched them off. Where WordPress cannot receive the form, the visitor is told
-// so and the design's script hears nothing of it, as it may say thank you.
+// so and the design's script hears nothing of it, as it may say thank you. A form to a mail address opens the mail app.
 add_action(
 	'wp_head',
 	static function (): void {
 		// phpcs:ignore WordPress.WP.CapitalPDangit.MisspelledInText -- The value of an attribute.
-		echo "<script>(function(){var secret='[type=password],[autocomplete*=\"cc-\" i],[autocomplete~=username i],[autocomplete~=current-password i],[autocomplete~=new-password i],[autocomplete~=one-time-code i]',bare=function(c){return c.name.replace(/\[.*$/,'')},asked=window.importedDesignAsked=function(f){var all=Array.from(f.elements).filter(function(c){return c.name}),no=all.filter(function(c){return c.matches(secret)}).map(bare);return JSON.stringify(all.filter(function(c){return !c.matches(':disabled')&&no.indexOf(bare(c))<0&&!c.closest('[data-imported]')}).map(function(c){return c.getClientRects().length&&getComputedStyle(c).visibility!=='hidden'?c.name:[c.name]}))},gone=new WeakSet();window.addEventListener('pageshow',function(e){if(e.persisted)gone=new WeakSet()});window.addEventListener('formdata',function(e){var f=e.target,d=e.formData,a=f.elements['" . esc_js( IMPORTED_DESIGN_ASKED_FIELD ) . "'],all=Array.from(d),ours;if(f.dataset.send!=='wordpress'||!a)return;ours=all.splice(all.findIndex(function(p){return p[0]==='" . esc_js( IMPORTED_DESIGN_FORM_FIELD ) . "'}),a.parentNode.querySelectorAll('input:enabled').length).concat([[a.name,asked(f)]]);all.concat(ours).map(function(p){d.delete(p[0]);return p}).forEach(function(p){d.append(p[0],p[1])})},true);window.addEventListener('click',function(e){var b=e.target.closest&&e.target.closest('button,input'),f=b&&b.form;if(f&&/^(submit|image)$/.test(b.type)&&(f.dataset.unsent||f.dataset.send==='wordpress'&&f.dataset.sendStep!=='review'))e.stopImmediatePropagation()},true);window.addEventListener('submit',function(e){var f=e.target;if(f.dataset.unsent){e.preventDefault();e.stopImmediatePropagation();window.importedDesignMessage.say(f.dataset.unsent,f.dataset.unsentClose,f);return}if(f.dataset.send!=='wordpress')return;if(f.dataset.sendStep==='review'&&window.importedDesignReview&&window.importedDesignReview(e))return;e.stopImmediatePropagation();if(gone.has(f)){e.preventDefault();return}gone.add(f)},true)})()</script>\n";
+		echo "<script>(function(){var secret='[type=password],[autocomplete*=\"cc-\" i],[autocomplete~=username i],[autocomplete~=current-password i],[autocomplete~=new-password i],[autocomplete~=one-time-code i]',bare=function(c){return c.name.replace(/\[.*$/,'')},asked=window.importedDesignAsked=function(f){var all=Array.from(f.elements).filter(function(c){return c.name}),no=all.filter(function(c){return c.matches(secret)}).map(bare);return JSON.stringify(all.filter(function(c){return !c.matches(':disabled')&&no.indexOf(bare(c))<0&&!c.closest('[data-imported]')}).map(function(c){return c.getClientRects().length&&getComputedStyle(c).visibility!=='hidden'?c.name:[c.name]}))},gone=new WeakSet();window.addEventListener('pageshow',function(e){if(e.persisted)gone=new WeakSet()});window.addEventListener('formdata',function(e){var f=e.target,d=e.formData,a=f.elements['" . esc_js( IMPORTED_DESIGN_ASKED_FIELD ) . "'],all=Array.from(d),ours;if(f.dataset.send!=='wordpress'||!a)return;ours=all.splice(all.findIndex(function(p){return p[0]==='" . esc_js( IMPORTED_DESIGN_FORM_FIELD ) . "'}),a.parentNode.querySelectorAll('input:enabled').length).concat([[a.name,asked(f)]]);all.concat(ours).map(function(p){d.delete(p[0]);return p}).forEach(function(p){d.append(p[0],p[1])})},true);window.addEventListener('click',function(e){var b=e.target.closest&&e.target.closest('button,input'),f=b&&b.form;if(f&&/^(submit|image)$/.test(b.type)&&(f.dataset.unsent||f.dataset.send==='wordpress'&&f.dataset.sendStep!=='review'))e.stopImmediatePropagation()},true);window.addEventListener('submit',function(e){var f=e.target;if(f.dataset.unsent){e.stopImmediatePropagation();if(/^\s*mailto:/i.test(f.getAttribute('action')))return;e.preventDefault();window.importedDesignMessage.say(f.dataset.unsent,f.dataset.unsentClose,f);return}if(f.dataset.send!=='wordpress')return;if(f.dataset.sendStep==='review'&&window.importedDesignReview&&window.importedDesignReview(e))return;e.stopImmediatePropagation();if(gone.has(f)){e.preventDefault();return}gone.add(f)},true)})()</script>\n";
 	},
 	1
 );
