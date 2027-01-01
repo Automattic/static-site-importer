@@ -55,7 +55,7 @@ test('confirm lands confirmed Cook PRs and records partial ship results', (t) =>
     else if (a[0] === 'pr' && a[1] === 'view') {
       const n = Number(a[2].split('/').at(-1));
       const sha = n.toString(16).repeat(40);
-      console.log(JSON.stringify({ headRefOid: n === 8 ? 'moved' : sha }));
+      console.log(JSON.stringify({ headRefOid: n === 8 ? 'moved' : sha, comments: [] }));
     } else if (a[0] === 'issue' && a[1] === 'view' && a[3] === '--json' && a[4] === 'comments') {
       const n = Number(a[2].split('/').at(-1));
       if (n === 11) {
@@ -115,7 +115,7 @@ test('confirm lands confirmed Cook PRs and records partial ship results', (t) =>
     const outcome = output.landing.find((v) => v.pr === pr(n));
     assert.deepEqual([outcome.state, outcome.reason], [state, reason], `landing outcome for PR ${n}`);
   }
-  assert.deepEqual(history.filter((url) => !historyCases.some(({ n }) => url === pr(n))), [2, 3, 4, 10, 11].map(pr));
+  assert.deepEqual(history.filter((url) => !historyCases.some(({ n }) => url === pr(n))), [2, 3, 4].map(pr));
   const batches = calls.filter((a) => a[1] === 'ship');
   assert.equal(batches.length, 1);
   assert.deepEqual(batches[0], [
@@ -172,7 +172,7 @@ test('confirm ships a client head without posting its corpus status, but posts t
     const a = process.argv.slice(2), pulls = ${JSON.stringify(pulls)};
     if (a[0] === 'api' && a.includes('user')) console.log('loop-author');
     else if (a[0] === 'pr' && a[1] === 'list') console.log(JSON.stringify(pulls.filter(pr => a.includes(pr.github))));
-    else if (a[0] === 'pr' && a[1] === 'view') console.log(JSON.stringify(pulls.find(pr => pr.url === a[2])));
+    else if (a[0] === 'pr' && a[1] === 'view') console.log(JSON.stringify({ ...pulls.find(pr => pr.url === a[2]), comments: [] }));
     else if (a[0] === 'issue' && a[1] === 'view' && a[4] === 'comments') console.log(JSON.stringify({ comments: [] }));
     else if (a[0] === 'api' && a[1].includes('/statuses/')) require('node:fs').appendFileSync(${JSON.stringify(log)}, JSON.stringify(a) + '\\n');
     else throw Error(a.join(' '));
@@ -212,6 +212,93 @@ test('confirm ships a client head without posting its corpus status, but posts t
   assert.equal(ship[ship.indexOf('--required-check') + 1], 'import-loop/corpus');
   assert.equal(ship[ship.indexOf('--timeout-seconds') + 1], '6300');
   assert.ok(ship.includes(`cook-1=${client.url}`));
+});
+
+test('live holds block only the affected draft until a trusted release', (t) => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'loop-confirm-hold-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  for (const repo of Object.values(repos)) execFileSync('git', ['init', '-q', path.join(root, 'clones', repo.github.split('/')[1])]);
+  const url = 'https://startbootstrap.github.io/startbootstrap-agency/';
+  const triage = path.join(root, 'triage.json'), work = path.join(root, 'confirm');
+  fs.writeFileSync(triage, JSON.stringify({ url, reimport: { capture: root }, tracked: [1, 2].map((n) => ({
+    signature: `finding-${n}`, issue_url: issue(n), repo: 'static-site-importer', lane: 'tools',
+    tools_check: { head: head(n), verdict: { pass: true } },
+  })) }));
+  const data = path.join(root, 'comments.json'), log = path.join(root, 'writes.jsonl');
+  const fake = (name, source) => fs.writeFileSync(path.join(root, name), `#!${process.execPath}
+    const fs = require('node:fs'), a = process.argv.slice(2);
+    const record = () => fs.appendFileSync(${JSON.stringify(log)}, JSON.stringify(a) + '\\n');
+    ${source}`, { mode: 0o755 });
+  fake('gh', `
+    const login = 'loop-author';
+    const comments = (url) => {
+      const value = JSON.parse(fs.readFileSync(${JSON.stringify(data)}))[url] ?? [];
+      if (value === 'unreadable') process.exit(1);
+      return value;
+    };
+    if (a[0] === 'api' && a.includes('user')) console.log(login);
+    else if (a[0] === 'pr' && a[1] === 'list') console.log(JSON.stringify([1, 2].map(n => ({
+      number: n, url: ${JSON.stringify(origin)} + '/pull/' + n, headRefOid: String(n).repeat(40),
+      headRefName: 'fix-issue-' + n + '-loop', author: { login }, isCrossRepository: false,
+      headRepositoryOwner: { login: ${JSON.stringify(github.split('/')[0])} },
+    }))));
+    else if (a[1] === 'view' && a[4] === 'comments') console.log(JSON.stringify({ comments: comments(a[2]) }));
+    else if (a[0] === 'pr' && a[1] === 'view') console.log(JSON.stringify({ isDraft: true, headRefOid: a[2].at(-1).repeat(40) }));
+    else if (a[0] === 'pr' && a[1] === 'ready') record();
+    else throw Error(a.join(' '));
+  `);
+  fake('homeboy', `
+    record();
+    const result = (data) => console.log(JSON.stringify({ data }));
+    if (a[1] === 'history') result({ entries: [{ cook_id: 'cook-' + a.at(-1).at(-1), pr_url: a.at(-1), outcome: 'published' }] });
+    else if (a[1] === 'ship') result({ children: a.flatMap((arg, i) => {
+      if (arg !== '--child') return [];
+      const [cook_id, pr] = a[i + 1].split('=');
+      return [{ pr, cook_id, state: 'merged' }];
+    }) });
+    else throw Error(a.join(' '));
+  `);
+  const run = (comments, expected, reason, landing = true) => {
+    fs.writeFileSync(data, JSON.stringify(comments));
+    fs.writeFileSync(log, '');
+    execFileSync(process.execPath, [fileURLToPath(new URL('confirm.mjs', loop)), '--triage', triage,
+      '--blocks-engine', path.join(root, 'clones', 'blocks-engine'), '--work', work, ...(landing ? ['--merge', '1'] : [])],
+    { env: { ...process.env, PATH: `${root}${path.delimiter}${process.env.PATH}`, HOMEBOY_STEP_OUTPUT: path.join(root, 'step.json'),
+      HOMEBOY_NOTIFICATION_TRANSPORT: '', HOMEBOY_NOTIFICATION_ROUTE: '' }, stdio: 'pipe', timeout: 15_000 });
+    const output = JSON.parse(fs.readFileSync(path.join(work, 'confirm.json')));
+    const calls = fs.readFileSync(log, 'utf8').trim().split('\n').map(JSON.parse);
+    assert.deepEqual(calls, [
+      ...expected.flatMap((n) => [['pr', 'ready', pr(n)], ...(landing ? [['agent-task', 'history', '--task-url', pr(n)]] : [])]),
+      ...(landing ? [['agent-task', 'ship', '--required-check', 'import-loop/corpus', '--timeout-seconds', '3000',
+        ...expected.flatMap((n) => ['--child', `cook-${n}=${pr(n)}`])]] : []),
+    ]);
+    assert.deepEqual(output.merge.map(({ number }) => number), expected);
+    assert.deepEqual(output.merged, landing ? expected.map((n) => `${github}#${n}`) : []);
+    if (reason && landing) {
+      const blocked = output.landing.find(({ pr: pull }) => pull === pr(1));
+      assert.equal(blocked.state, 'blocked');
+      assert.match(blocked.reason, reason);
+    }
+  };
+  const comment = (body, day, author = { login: 'loop-author' }) => ({ body, author, createdAt: `2026-01-0${day}T00:00:00Z` });
+  run({}, [1, 2]);
+  run({ [pr(1)]: [comment('Decision: hold https://other.test/', 1)] }, [1, 2]);
+  for (const [on, scope] of [[issue(1), ` ${url}`], [pr(1), ` ${url}`], [pr(1), '']]) {
+    const hold = comment(`Decision: hold${scope}`, 1);
+    const release = comment(`Decision: release${scope}`, 2);
+    run({ [on]: [hold] }, [2], /hold on/);
+    // A release on another thread or by an untrusted commenter lifts nothing.
+    run({ [on]: [hold, { ...release, author: { login: 'outsider' } }], [on === pr(1) ? issue(1) : pr(1)]: [release] }, [2], /hold on/);
+    run({ [on]: [release, hold] }, [1, 2]);
+  }
+  for (const on of [issue(1), pr(1)]) run({ [on]: 'unreadable' }, [2], /could not read comments/);
+  const globalHold = comment('Decision: hold', 1);
+  run({ [pr(1)]: [globalHold, comment(`Decision: release ${url}`, 2)] }, [2], /hold on/);
+  run({ [pr(1)]: [globalHold] }, [2], undefined, false);
+  const { url: _site, ...withoutSite } = JSON.parse(fs.readFileSync(triage));
+  fs.writeFileSync(triage, JSON.stringify(withoutSite));
+  run({ [pr(1)]: [globalHold] }, [2], /hold on/);
+  run({ [pr(1)]: [globalHold, comment('Decision: release', 2)] }, [1, 2]);
 });
 
 // SSI#3668: the loop runs confirm from triage's staged gate-tools copy, which is

@@ -296,7 +296,7 @@ esac`);
   assert.deepEqual(fs.readFileSync(env.LAUNCH_ARGS, 'utf8').trimEnd().split('\n'), ['--by', 'supervisor', url, `${site}-s2`]);
 });
 
-test('the supervisor treats a merged owning-repo fix linking an excepted issue as guidance', (t) => {
+test('the supervisor watches excepted issues for owning-repo fixes and held PRs for releases', (t) => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'supervisor-owner-fix-'));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   const old = '2001-01-01T00:00:00Z';
@@ -317,6 +317,7 @@ test('the supervisor treats a merged owning-repo fix linking an excepted issue a
   "issue view") echo '{"state":"OPEN","comments":[]}' ;;
   "release view") echo '{"tagName":"v1","publishedAt":"${old}"}' ;;
   "api --hostname") echo bot ;;
+  "pr view") cat '${root}/pr-comments.json' ;;
   "pr list")
     if [ "$4" = '${github}' ]; then
       [ "$5 $6 $7 $8" = '--state merged --base trunk' ] || exit 1
@@ -354,5 +355,21 @@ esac`);
       assert.equal(decision.slug, 'site-s31', name);
       assert.ok(decision.message.includes(`${pr} links ${issue}`), name);
     }
+  }
+
+  fs.writeFileSync(pulls, '[]');
+  fs.writeFileSync(path.join(triage, 'triage.json'), JSON.stringify({ continue: false, tracked: [{ ...item, held_on: [pr] }] }));
+  for (const [body, login, createdAt, action] of [
+    ['Decision: hold', 'bot', after, 'report'],
+    ['Decision: release', 'outsider', after, 'report'],
+    ['Decision: release', 'bot', old, 'report'],
+    ['Decision: release', 'bot', after, 'launch'],
+  ]) {
+    fs.writeFileSync(path.join(root, 'pr-comments.json'), JSON.stringify({ comments: [{ body, author: { login }, createdAt }] }));
+    fs.writeFileSync(path.join(runs, '.supervisor.json'), JSON.stringify({ sites: {}, reported: [] }));
+    execFileSync('node', [path.join(tools, 'supervise.mjs'), '--sites', 'site', '--runs', runs, '--launcher', path.join(root, 'launch'), '--repo', root], { env });
+    const [decision] = JSON.parse(fs.readFileSync(out, 'utf8')).decisions;
+    assert.equal(decision.action, action, `${body} by ${login} at ${createdAt}`);
+    if (action === 'launch') assert.ok(decision.message.includes(`release on ${pr}`));
   }
 });

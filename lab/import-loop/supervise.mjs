@@ -61,7 +61,7 @@
 import { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { args, CAP_NOTICE, COOK_NOTE, DESIGN_NOTICE, LOOP_COOK_NOTE, gh, isHold, NEAR_MISS, owningPulls, REROUTE_NOTICE, REWORK_NOTE, toolsFixesSince, toolsPulls, trustedAccounts } from './lib.mjs';
+import { args, CAP_NOTICE, COOK_NOTE, DESIGN_NOTICE, LOOP_COOK_NOTE, gh, isHold, isRelease, NEAR_MISS, owningPulls, REROUTE_NOTICE, REWORK_NOTE, toolsFixesSince, toolsPulls, trustedAccounts, trustedComment } from './lib.mjs';
 import { TOOLS_LANE } from './decide.mjs';
 import { isEntry } from './entry.mjs';
 import { gitNetwork } from './git-network.mjs';
@@ -376,6 +376,18 @@ function changesSince(chain, runs, repo, cancelled = null) {
     if (issue.state === 'CLOSED' && Date.parse(issue.closedAt) > since) changes.push(`${url} closed`);
     if (issue.comments.some((c) => Date.parse(c.createdAt) > since && isGuidance(c.body))) { changes.push(`guidance on ${url}`); guided = true; }
   }
+  // A chain can stop with every finding held. A release on a held PR is
+  // new guidance just as a release on the issue is.
+  const heldPulls = new Set((record?.tracked ?? []).flatMap(({ held_on }) => (held_on ?? [])
+    .filter((url) => /^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+$/.test(url))));
+  const allowlist = issues.length || heldPulls.size ? trustedAccounts() : [];
+  for (const pr of heldPulls) {
+    const { comments } = JSON.parse(gh('pr', 'view', pr, '--json', 'comments'));
+    if (comments.some((c) => Date.parse(c.createdAt) > since && trustedComment(c, allowlist) && isRelease(c.body))) {
+      changes.push(`release on ${pr}`);
+      guided = true;
+    }
+  }
   const repos = JSON.parse(fs.readFileSync(new URL('./repos.json', import.meta.url), 'utf8'));
   // Merged fixes that link a stopped chain's issues are guidance. Tools fixes
   // must be in origin/main; owning-branch fixes count only for exceptions.
@@ -383,7 +395,7 @@ function changesSince(chain, runs, repo, cancelled = null) {
     for (const { pr, issue } of toolsFixesSince(urls, pulls, since)) { changes.push(`${label} ${pr} links ${issue}`); guided = true; }
   };
   gitNetwork(['-C', repo, 'fetch', '-q', 'origin']);
-  if (issues.length) noteFixes('tools fix', issues, toolsPulls(repos[TOOLS_LANE.repo].github, trustedAccounts(), { clone: repo, base: 'origin/main' }));
+  if (issues.length) noteFixes('tools fix', issues, toolsPulls(repos[TOOLS_LANE.repo].github, allowlist, { clone: repo, base: 'origin/main' }));
   const exceptions = (record?.tracked || []).filter((item) => item.excepted && item.issue_url);
   for (const owner of new Set(exceptions.map((item) => item.repo))) {
     const target = repos[owner];
