@@ -18,6 +18,7 @@ const php = ( words ) =>
 		eval( 'namespace Automattic\\\\Jetpack\\\\Forms\\\\ContactForm; class Contact_Form {}' );
 		function shortcode_exists() { return true; }
 		function esc_html( $text ) { return htmlspecialchars( $text, ENT_QUOTES, 'UTF-8', false ); }
+		function esc_js( $text ) { return $text; }
 		class WP_HTML_Tag_Processor { public function __construct( $html ) {} public function next_tag() { return false; } }
 		require '${ theme }forms.php';
 		imported_design_put_message( '<form>', $argv[1] );

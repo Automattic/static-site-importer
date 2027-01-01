@@ -6,6 +6,8 @@
  * stays in view. Those move down by the toolbar's height. Visitors who are not
  * signed in never get this file.
  */
+
+/* global getComputedStyle, MutationObserver */
 ( function () {
 	const bar = document.getElementById( 'wpadminbar' );
 	const root = document.documentElement;
@@ -18,14 +20,14 @@
 	// The value as the design has it, such as `auto` or `50%`, not the pixels it comes to.
 	const set = ( node, name ) => String( node.computedStyleMap?.().get( name ) ?? styles( node )[ name ] );
 
-	/** Whether what is placed by the window or the page is placed by this element instead. */
+	// Whether what is placed by the window or the page is placed by this element instead.
 	const holds = ( style, fixed ) =>
 		( ! fixed && style.position !== 'static' ) ||
 		[ 'transform', 'translate', 'rotate', 'scale', 'perspective', 'filter', 'backdropFilter' ].some( ( name ) => style[ name ] && style[ name ] !== 'none' ) ||
 		/paint|layout|strict|content/.test( style.contain ) ||
 		/transform|translate|rotate|scale|perspective|filter/.test( style.willChange );
 
-	/** How an element is placed by the top of the window ('fixed', 'sticky') or the page ('absolute'), if it is. */
+	// How an element is placed by the top of the window ('fixed', 'sticky') or the page ('absolute'), if it is.
 	function placed( node ) {
 		const { position, zIndex } = styles( node );
 		if ( ! [ 'absolute', 'fixed', 'sticky' ].includes( position ) || node.matches( ':modal,:popover-open' ) ) {

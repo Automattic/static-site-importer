@@ -6,6 +6,8 @@
  * the message. Which part it is, is seen from what appears on the page. If
  * nothing to use appears, the message goes at that press.
  */
+
+/* global getComputedStyle, HTMLFormElement */
 ( function () {
 	const forms = new WeakMap();
 	const asked = 'imported-design-asked';
@@ -22,10 +24,8 @@
 
 	const seen = () => [ ...document.body.querySelectorAll( '*' ) ].filter( isSeen );
 
-	/**
-	 * Take the fields WordPress needs out of the form until it is sent. A design
-	 * that lists everything in its form would show them to the visitor.
-	 */
+	// Take the fields WordPress needs out of the form until it is sent. A design
+	// that lists everything in its form would show them to the visitor.
 	function stateOf( form ) {
 		let state = forms.get( form );
 		if ( ! state ) {
@@ -38,7 +38,7 @@
 		return state;
 	}
 
-	/** Everything the visitor has filled in, then ours, with the names of the choices the form offers. */
+	// Everything the visitor has filled in, then ours, with the names of the choices the form offers.
 	function values( form, state ) {
 		state.asked = state.asked || window.importedDesignAsked( form );
 		return [ ...new FormData( form ) ]
@@ -72,7 +72,7 @@
 		HTMLFormElement.prototype.submit.call( post );
 	}
 
-	/** Buttons and links of a part. One in the middle of a sentence or in a corner, such as a cross, is no neighbour. */
+	// Buttons and links of a part. One in the middle of a sentence or in a corner, such as a cross, is no neighbour.
 	function controls( part, own ) {
 		return [ ...part.querySelectorAll( 'button,a[href]' ) ].filter(
 			( node ) =>
@@ -91,7 +91,7 @@
 		return button;
 	}
 
-	/** Look like the form's own button, which other rules of the design may apply to. */
+	// Look like the form's own button, which other rules of the design may apply to.
 	function dress( button, form ) {
 		const model = form.querySelector( 'button:not([type=button]):not([type=reset]),input[type=submit]' );
 		if ( ! model ) {
@@ -109,16 +109,13 @@
 		button.remove();
 		const near = controls( part, button );
 		const last = near.pop();
-		const widths = () => [ ...near, last ].map( ( node ) => Math.round( node?.getBoundingClientRect().width ) ).join();
-		const was = widths();
 		const text = part.querySelector( 'textarea[readonly]' );
-		if ( last ) {
-			last.after( button );
-		} else if ( text && isSeen( text ) ) {
-			( text.closest( 'label' ) || text ).after( button );
-		} else {
+		if ( ! last && ! ( text && isSeen( text ) ) ) {
 			return false;
 		}
+		const widths = () => [ ...near, last ].map( ( node ) => Math.round( node?.getBoundingClientRect().width ) ).join();
+		const was = widths();
+		( last || text.closest( 'label' ) || text ).after( button );
 		button.style.cssText = 'margin:0;width:auto;max-width:100%;position:static;float:none';
 		button.style.flexShrink = '0';
 		dress( button, form );
@@ -143,7 +140,7 @@
 		return isSeen( button );
 	}
 
-	/** Whether this form is sent from its review. Called when it is submitted, before the design's script. */
+	// Whether this form is sent from its review. Called when it is submitted, before the design's script.
 	window.importedDesignReview = function ( event ) {
 		const form = event.target;
 		const state = stateOf( form );
