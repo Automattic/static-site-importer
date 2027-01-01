@@ -250,6 +250,9 @@ test( 'a form nobody receives says so at every press, and the design\'s script d
 		'on the click': [ '<p class="note" role="status">Ready</p>', `send.addEventListener('click',(e)=>{e.preventDefault();${ thank }})` ],
 		'anywhere on the page': [ '<p class="note" role="status"></p>', `document.addEventListener('submit',(e)=>{e.preventDefault();${ thank }},true)` ],
 		'in a line of more parts': [ '<div class="note" role="status"><b>Ready</b></div>', `ask.onsubmit=(e)=>{e.preventDefault();${ thank }}` ],
+		'by opening the mail app': [ '<p class="note" role="status"></p>', `ask.onsubmit=(e)=>{e.preventDefault();location.href='mailto:a@example.com';${ thank }}` ],
+		'with that commented out': [ '<p class="note" role="status"></p>', `ask.onsubmit=(e)=>{e.preventDefault();/* location.href='mailto:a@example.com'; */${ thank }}` ],
+		'with that only for a ticked box': [ '<p class="note" role="status"></p>', `ask.onsubmit=(e)=>{e.preventDefault();if(document.querySelector('#copy:checked'))location.href='mailto:a@example.com';${ thank }}` ],
 		'without a line': [ '', `ask.onsubmit=(e)=>{e.preventDefault();ask.hidden=true;document.title='${ said }'}` ],
 		'in a pop-up': [ '', `pop.showModal()`, true ],
 	} ) ) {

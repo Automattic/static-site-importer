@@ -115,10 +115,6 @@ foreach ( array( 'without Jetpack Forms' => '', 'without a form it knows' => str
 	$seen = $show( $ask, $before );
 	$assert( preg_match( '~<FORM (?=[^>]*data-unsent="Your message was not sent\.[^"]*")(?=[^>]*data-unsent-close="Close")[^>]*ACTION="/go"~', $seen ) && ! preg_match( '~data-send=|contact-form-hash|name="imported-design-form"~', $seen ) && str_contains( $seen, 'message.js' ) && str_contains( $seen, 'dataset.unsent' ), $when . ' the visitor will be told: ' . $seen );
 }
-foreach ( array( '' => false, $jetpack => true ) as $before => $taken ) {
-	$html = $run( $before . 'echo wp_json_encode(imported_design_connect_forms(' . var_export( '<form data-send="wordpress" data-send-else="mail"><input name="a"><button>Ask</button></form>', true ) . '));' );
-	$assert( $taken === str_contains( $html, 'contact-form-hash' ) && $taken === str_contains( $html, 'data-send="wordpress"' ) && ! str_contains( $html, 'data-unsent' ), 'a script that opens the mail app does so only while WordPress cannot receive the form: ' . $html );
-}
 $html = $run( 'echo wp_json_encode(imported_design_connect_forms("<form data-send=\"wordpress\"><input type=\"password\" name=\"p\"></form><form id=\"sum\"><input name=\"n\"></form>"));' );
 $assert( ! str_contains( $html, 'data-unsent' ), 'a form that is left alone stays with the design: ' . $html );
 

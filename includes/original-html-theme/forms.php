@@ -8,8 +8,8 @@
  * it from the design's own review of the message (review.js), with
  * `data-send-label` on the button there.
  * While Jetpack Forms cannot receive it, the form looks as the design made it, and
- * whoever sends it reads that the message was not sent. One that goes to the visitor's
- * mail app, by its address or its script (`data-send-else="mail"`), still goes there.
+ * whoever sends it reads that the message was not sent. One with a `mailto:` address
+ * still opens the visitor's mail app.
  *
  * Nothing a visitor sends is dropped. What is not in the form's HTML, such as a
  * row the design's script added, goes along in one field of its own. A form that
@@ -552,10 +552,6 @@ function imported_design_form( string $form ): string {
 		return $tag->get_updated_html();
 	}
 	$jetpack = imported_design_forms_available() ? imported_design_jetpack_form( $fields ) : array( 'hash' => '' );
-	if ( '' === $jetpack['hash'] && 'mail' === $tag->get_attribute( 'data-send-else' ) ) {
-		$tag->remove_attribute( 'data-send' );
-		return $tag->get_updated_html();
-	}
 	wp_enqueue_script( 'imported-design-message', get_theme_file_uri( 'message.js' ), array(), (string) filemtime( __DIR__ . '/message.js' ), true );
 	if ( '' === $jetpack['hash'] ) {
 		$tag->remove_attribute( 'data-send' );
