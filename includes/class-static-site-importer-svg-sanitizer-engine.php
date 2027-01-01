@@ -20,6 +20,9 @@ if ( ! defined( 'ABSPATH' ) ) {
  */
 final class Static_Site_Importer_Svg_Sanitizer_Engine extends \enshrined\svgSanitize\Sanitizer {
 
+	/** Whether the parent sanitizer is checking an image, not a link. */
+	private bool $checking_image = false;
+
 	/**
 	 * Also keep SMIL `from` and `to`, and the `feDropShadow` filter effect.
 	 *
@@ -42,6 +45,43 @@ final class Static_Site_Importer_Svg_Sanitizer_Engine extends \enshrined\svgSani
 		parent::__construct();
 		$this->allowedAttrs = array_values( array_unique( array_merge( $this->allowedAttrs, array( 'from', 'to', 'startoffset' ) ) ) );
 		$this->allowedTags  = array_values( array_unique( array_merge( $this->allowedTags, array( 'fedropshadow' ) ) ) );
+	}
+
+	/** Use the raster policy for image hrefs, retaining namespace and case checks. */
+	protected function cleanHrefAttributes( \DOMElement $element, string $prefix = '' ): void {
+		$this->checking_image = 'image' === strtolower( $element->tagName );
+		try {
+			parent::cleanHrefAttributes( $element, $prefix );
+		} finally {
+			$this->checking_image = false;
+		}
+	}
+
+	/** Keep the new attribute only where SVG defines it, not globally. */
+	protected function cleanAttributesOnWhitelist( \DOMElement $element ) {
+		$tag                  = strtolower( $element->tagName );
+		$this->checking_image = 'image' === $tag;
+		$previous             = $this->allowedAttrs;
+		$this->allowedAttrs   = array_merge( $previous, Static_Site_Importer_Svg_Sanitizer::DRAWING_ATTRIBUTES[ $tag ] ?? array() );
+		if ( $this->checking_image ) {
+			$this->allowedAttrs = array_diff( $this->allowedAttrs, array( 'src', 'srcset' ) );
+		}
+		try {
+			parent::cleanAttributesOnWhitelist( $element );
+		} finally {
+			$this->allowedAttrs   = $previous;
+			$this->checking_image = false;
+		}
+	}
+
+	/** Special-case raster image references; keep the library's policy elsewhere. */
+	protected function isHrefSafeValue( $value ) {
+		return $this->checking_image ? self::is_raster_reference( $value ) : parent::isHrefSafeValue( $value );
+	}
+
+	private static function is_raster_reference( string $value ): bool {
+		return 1 === preg_match( Static_Site_Importer_Svg_Sanitizer::RASTER_DATA_URL, $value )
+			|| 1 === preg_match( Static_Site_Importer_Svg_Sanitizer::LOCAL_RASTER_URL, $value );
 	}
 
 	/** Set up the document without dropping or adding whitespace. */

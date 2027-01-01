@@ -62,6 +62,9 @@ test('triage precedence and what re-arms a Cook', async (t) => {
     ['changed head is confirmed', { pr: { ...pr, headRefOid: 'b' }, previous: { pr: pr.url, head: 'a', bases } }, { type: 'confirm_existing', pr: pr.url }],
     ['changed base measures again', { pr, previous: { pr: pr.url, head: 'a', bases: { ...bases, [importer]: 'old' } } }, { type: 'confirm_existing' }],
     ['accepted exception', { history: { accepted: true }, pr, refuted: {} }, { type: 'except', reason: 'accepted by design round' }],
+    ['a site hold excepts a product finding before measurement deferral or confirm', { history: { held: true }, recordHistory: { failed: 1, held: false }, measurementPending: true, pr }, { type: 'except', held: true, reason: 'held by comment for this site', failed_cooks: 1 }],
+    ['a site hold excepts a tools finding before a tools Cook', { history: { held: true }, corpusMissing: true }, { type: 'except', held: true }, { measured: false }],
+    ['a released finding can cook again', { history: cookHistory([{ body: 'Decision: hold https://a.test/' }, { body: 'Decision: release https://a.test/' }], 'https://a.test/') }, { type: 'cook', held: undefined }],
     ['failed rounds exhaust design budget', { history: { failed: 2, designs: 2 } }, { type: 'except', reason: '2 design rounds failed' }],
     ['linked healthy head before dispatch', { pr }, { type: 'confirm_existing', pr: pr.url }],
     ['unmeasured finding waits on the repair of its recorded error', { sharedRepair: 'https://github.com/x/y/issues/9', budgetSpent: true }, { type: 'wait', shared_with: 'https://github.com/x/y/issues/9', deferred: undefined }, { measured: false }],
@@ -92,6 +95,7 @@ test('triage precedence and what re-arms a Cook', async (t) => {
     const action = decide(input, data);
     assert.deepEqual(Object.fromEntries(Object.keys(expected).map((key) => [key, action[key]])), expected);
     assert.deepEqual(decide(input, data), action);
+    if (action.held && data.pr) assert.deepEqual(headPlan(input, data, [data.pr], new Map(), true), { skipped: [] });
     if (data.pr && data.previous) {
       const measurement = headPlan(input, data, [data.pr], new Map([[data.pr.url, data.previous]]), true);
       assert.equal(measurement.measure, expected.type === 'wait' ? undefined : 'product');
@@ -177,6 +181,8 @@ test('triage precedence and what re-arms a Cook', async (t) => {
     const decision = (extra) => decide({ owner_repo: engine }, { ...facts, ...extra }).type;
     assert.equal(decision(stoppedCook(outcome, [{ body: '<!-- import-loop:regressed-by -->', createdAt: '2026-01-02' }])), 'design');
     assert.equal(decision(stoppedCook(outcome, [{ body: 'Try a smaller fix.', createdAt: '2026-01-02' }])), 'cook');
+    assert.equal(decision(stoppedCook(outcome, [{ body: 'Decision: hold https://a.test/', createdAt: '2026-01-02' }])), 'design');
+    assert.equal(decision(stoppedCook(outcome, [{ body: 'Decision: release https://a.test/', createdAt: '2026-01-02' }])), 'cook');
     assert.equal(decision(stoppedCook(outcome, toolsFixNotes(issue.url, [{ url: 'https://github.com/Automattic/static-site-importer/pull/9', mergedAt: '2026-01-02', closes: [{ url: issue.url, body: '' }] }]))), 'cook');
     const previous = previousRefutations(pass).get('x').get(pr.url);
     assert.equal(decision({ pr, previous }), 'wait');

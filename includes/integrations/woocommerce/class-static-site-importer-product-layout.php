@@ -236,6 +236,64 @@ final class Static_Site_Importer_Product_Layout {
 		return is_string( $menu ) && '' !== $menu && $neutral( $menu );
 	}
 
+	/**
+	 * The largest box around saved menus that a frame repeats from its captured
+	 * page. Everything else a frame keeps shows the current product or already
+	 * references a template part.
+	 *
+	 * @param string[] $documents Served product documents.
+	 */
+	public static function repeated_menu_box( string $frame, array $documents ): ?string {
+		$largest = null;
+		foreach ( self::menu_boxes( parse_blocks( $frame ) ) as $block ) {
+			$box = serialize_block( $block );
+			if ( strlen( $box ) > strlen( (string) $largest ) && array_filter( $documents, static fn( string $document ): bool => str_contains( $document, $box ) ) ) {
+				$largest = $box;
+			}
+		}
+		return $largest;
+	}
+
+	/** Outermost blocks that show saved menus and nothing else. */
+	private static function menu_boxes( array $blocks ): array {
+		$boxes = array();
+		foreach ( $blocks as $block ) {
+			if ( ! self::count_field( array( $block ), 'core/navigation' ) ) {
+				continue;
+			}
+			$others = 0;
+			foreach ( array_diff( self::LIVE_BLOCKS, array( 'core/navigation' ) ) as $field ) {
+				$others += self::count_field( array( $block ), $field );
+			}
+			$boxes = array_merge( $boxes, $others ? self::menu_boxes( $block['innerBlocks'] ) : array( $block ) );
+		}
+		return $boxes;
+	}
+
+	/**
+	 * Reference a template part the way the page references its other parts, with
+	 * the class that keeps the part's own element out of the layout. Null when
+	 * the page has no such reference: a plain wrapper could move the box.
+	 */
+	public static function part_reference( string $slug, string $document ): ?string {
+		preg_match_all( '/<!-- wp:template-part (\{.*?\}) \/-->/s', $document, $references );
+		foreach ( $references[1] as $json ) {
+			$attrs = json_decode( $json, true );
+			if ( 'div' === ( $attrs['tagName'] ?? '' ) && ! empty( $attrs['className'] ) ) {
+				return get_comment_delimited_block_content(
+					'core/template-part',
+					array(
+						'slug'      => $slug,
+						'tagName'   => 'div',
+						'className' => $attrs['className'],
+					),
+					''
+				);
+			}
+		}
+		return null;
+	}
+
 	private static function count_field( array $blocks, string $name ): int {
 		$count = 0;
 		foreach ( $blocks as $block ) {

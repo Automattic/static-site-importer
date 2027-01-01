@@ -39,7 +39,7 @@ $assert( $font_plan['plan_identity'] === ( $font_receipt['plan_identity'] ?? nul
 $assert( ! file_exists( $font_root . '/assets/css/fonts.css' ), 'typed font contracts omit the external stylesheet projection' );
 $font_css = (string) file_get_contents( $font_root . '/assets/css/embedded-fonts.css' );
 $assert( 1 === preg_match( '#src:url\(\.\./fonts/([a-f0-9]{64}\.woff2)\)#', $font_css, $font_asset_match ) && 'font-payload' === file_get_contents( $font_root . '/assets/fonts/' . $font_asset_match[1] ), 'font stylesheet references its materialized local font asset' );
-$assert( str_contains( (string) file_get_contents( $font_root . '/functions.php' ), "wp_enqueue_style( 'static-site-importer-embedded-fonts'" ) && str_contains( (string) file_get_contents( $font_root . '/functions.php' ), "add_editor_style( 'assets/css/embedded-fonts.css' )" ), 'generated theme loads its self-contained font stylesheet on the frontend and in the editor' );
+$assert( str_contains( Static_Site_Importer_Theme_Bootstrap_Files::source( $font_root ), "wp_enqueue_style( 'static-site-importer-embedded-fonts'" ) && str_contains( Static_Site_Importer_Theme_Bootstrap_Files::source( $font_root ), "add_editor_style( 'assets/css/embedded-fonts.css' )" ), 'generated theme loads its self-contained font stylesheet on the frontend and in the editor' );
 $font_svg_files = array_values( array_filter( $font_receipt['completed']['font_materialization']['files'] ?? array(), static fn( array $file ): bool => str_ends_with( (string) ( $file['target_path'] ?? '' ), '.svg' ) ) );
 $assert( ! empty( $font_svg_files ) && array() === array_filter( $font_svg_files, static fn( array $file ): bool => ! str_contains( (string) file_get_contents( $font_root . '/' . $file['target_path'] ), 'data:font/woff2;base64,' ) ), 'legacy font plans retain self-contained generated SVGs when typed consumers are unavailable' );
 $assert( 2 === count( $GLOBALS['ssi_plan_font_requests'] ), 'font materialization fetches one declared stylesheet and one unique payload' );
@@ -393,7 +393,7 @@ $font_without_svg_root    = $GLOBALS['ssi_plan_root'] . '/font-site-plan-without
 $assert( 'completed' === $font_without_svg_receipt['status'], 'canonical font materialization completes without SVG consumers' );
 $font_without_svg_css = (string) file_get_contents( $font_without_svg_root . '/assets/css/embedded-fonts.css' );
 $assert( 1 === preg_match( '#src:url\(\.\./fonts/([a-f0-9]{64}\.woff2)\)#', $font_without_svg_css, $font_without_svg_asset_match ) && 'font-payload' === file_get_contents( $font_without_svg_root . '/assets/fonts/' . $font_without_svg_asset_match[1] ), 'page fonts materialize locally without SVG consumers' );
-$assert( str_contains( (string) file_get_contents( $font_without_svg_root . '/functions.php' ), "wp_enqueue_style( 'static-site-importer-embedded-fonts'" ), 'page fonts load without SVG consumers' );
+$assert( str_contains( Static_Site_Importer_Theme_Bootstrap_Files::source( $font_without_svg_root ), "wp_enqueue_style( 'static-site-importer-embedded-fonts'" ), 'page fonts load without SVG consumers' );
 // Includes the deferred report-publication import above: it resolves the same
 // typed stylesheet and payload once before streaming the receipt.
 $assert( array(

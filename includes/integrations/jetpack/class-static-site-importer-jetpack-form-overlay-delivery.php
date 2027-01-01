@@ -20,6 +20,7 @@ final class Static_Site_Importer_Jetpack_Form_Overlay_Delivery {
 		$targets = var_export( $form_targets, true ); // phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_var_export -- Encode the generated scope-to-stylesheet map as a PHP literal.
 		return <<<PHP
 
+/* Static Site Importer form styles. */
 \$ssi_form_overlay_targets = {$targets};
 \$ssi_rendered_form_scopes = array();
 add_filter( 'jetpack_contact_form_html', static function ( string \$html ) use ( \$ssi_form_overlay_targets, &\$ssi_rendered_form_scopes ): string {

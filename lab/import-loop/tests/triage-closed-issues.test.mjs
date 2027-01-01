@@ -9,7 +9,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { DESIGN_NOTICE, LOOP_DISCLOSURE, REROUTE_NOTICE, designScope, loopCookNote, rerouteScope } from '../lib.mjs';
+import { DESIGN_NOTICE, LOOP_DISCLOSURE, REROUTE_NOTICE, designScope, failureRecord, loopCookNote, ownIssue, rerouteScope } from '../lib.mjs';
+import { declareSite } from '../public-text.mjs';
 
 const here = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const repos = JSON.parse(fs.readFileSync(path.join(here, 'repos.json'), 'utf8'));
@@ -68,6 +69,7 @@ case "$1 $2" in
   'issue view') echo "$3" >> '${root}/views'; if [ -f "${root}/view-$(basename "$3").json" ]; then cat "${root}/view-$(basename "$3").json"; exit; fi
     echo '{"comments":[],"closedByPullRequestsReferences":[{"url":"${fix}","repository":{"name":"${importer}"}}]}' ;;
   'pr view')
+    if [ "$5" = comments ] && [ -f '${root}/pr-comments.json' ]; then cat '${root}/pr-comments.json'; exit; fi
     if [ "$5" = 'url,state,mergeCommit,mergedAt' ] && [ -f '${root}/poll-state' ]; then
       if [ ! -f '${root}/gate-child' ]; then echo '{"state":"OPEN"}'; exit; fi
       state=$(cat '${root}/poll-state'); echo "$state" >> '${root}/polls'
@@ -292,6 +294,91 @@ test('triage keeps one loop issue as a first-divergence finding changes', async 
       assert.ok(closures[index].includes(url(picked)));
     }
   });
+});
+
+test('triage tracks check-only findings by their measured failures', async (t) => {
+  const { root, triage } = triagePass(t);
+  const page = path.join(root, new URL(site).hostname, 'website', 'index.html');
+  fs.mkdirSync(path.dirname(page), { recursive: true });
+  fs.writeFileSync(page, '<h1>Demo</h1>');
+  const check = 'editor_block_controls';
+  const finding = (failing) => ({
+    signature, stage: 'editability', check, subject: check, owner_repo: importer, severity: 'blocker', measured: true,
+    occurrences: [{ route: '/', width: 1440, evidence: failing ? { count: failing.length, failing } : { count: 1 } }],
+  });
+  const paragraph = (n) => ({ name: 'core/paragraph', className: `demo-content-${n} intro`, missing: [`text color rgb(0, 0, 0) on <strong class="demo-text-${n}">`] });
+  const heading = { name: 'core/heading', className: 'demo-title', missing: ['font-size 32px'] };
+  const both = finding([paragraph(2), heading]);
+  const remaining = finding([paragraph(7)]);
+  const unrelated = hand(11, 'open');
+  const view = (issue, comments) => fs.writeFileSync(path.join(root, `view-${issue.number}.json`), JSON.stringify({ ...issue, comments }));
+  const note = (body) => ({ body, author: { login: 'loop-bot' }, createdAt: '2026-12-24T15:10:00Z' });
+  view(unrelated, [note(loopCookNote('cook-1', 'No fix.')), note(loopCookNote('cook-2', 'Still no fix.'))]);
+  const first = triage([both], { dryRun: false });
+  const body = (work) => fs.readFileSync(path.join(work, signature, 'issue-facts.md'), 'utf8');
+  const own = { ...loop(99, 'open'), body: body(first.work) };
+  const otherSite = 'https://b.test/';
+  declareSite({ site: otherSite, runs: root });
+  const other = hit(12, 'open', failureRecord(both, otherSite)?.marker, LOOP_DISCLOSURE);
+  declareSite({ site, runs: root });
+  const planned = `planned:${repos[importer].github}/${signature}`;
+  for (const [name, current, hits, expected, related] of [
+    ['a hand-written issue does not lend its Cook cap', both, [unrelated], planned, unrelated.url],
+    ['one surviving fault keeps the issue after class renumbering', remaining, [own], own.url],
+    ['a record from another site is only related', both, [other], planned, other.url],
+    ['a finding with no failure list still uses the signature', finding(), [unrelated], unrelated.url],
+    ['a previous record for a different fault does not lend history', finding([{ ...heading, missing: ['padding-top 0px'] }]), [own], planned, own.url],
+  ]) await t.test(name, () => {
+    const record = failureRecord(current, site);
+    assert.equal(ownIssue(hits, signature, site, [importer], ['loop-bot'], undefined, record)?.url ?? planned, expected);
+    const result = triage([current], { hits });
+    assert.equal(result.decisions[0].issue_url, expected);
+    if (related) {
+      assert.ok(body(result.work).includes(related));
+      assert.notEqual(result.decisions[0].type, 'design');
+    }
+  });
+
+  await t.test('a named reroute stays tracked on the next pass', () => {
+    const target = { ...unrelated, body: 'The same fault in a hand-written issue.' };
+    view(own, [note(loopCookNote('wf-cook-i1-n0-a1', `Decision: reroute ${target.url}`, { site, instance: 'wf' }))]);
+    view(target, []);
+    assert.equal(triage([both], { hits: [own] }).decisions[0].issue_url, target.url);
+    view(target, [note(`${REROUTE_NOTICE}\n${rerouteScope({ site, from: own.url, signature })}`)]);
+    // The original issue may be missing from search results on a later pass.
+    assert.equal(triage([remaining], { dryRun: false }).tracked[0].issue_url, target.url);
+    const edited = fs.readFileSync(path.join(root, 'edited-body'), 'utf8');
+    assert.ok(edited.includes(failureRecord(remaining, site).marker));
+    assert.ok(!edited.includes(failureRecord(both, site).marker));
+  });
+});
+
+test('triage neither confirms nor cooks a finding with a held pull request', (t) => {
+  const { root, triage } = triagePass(t);
+  const issue = loop(7, 'open');
+  const pr = { url: issue.url.replace('/issues/', '/pull/'), number: 7, headRefName: 'fix/issue-7-demo', headRefOid: 'a'.repeat(40),
+    author: { login: 'loop-bot' }, isCrossRepository: false, headRepositoryOwner: { login: repos[importer].github.split('/')[0] } };
+  // Confirm, not triage, measures bounded performance fixes.
+  const finding = { signature, stage: 'performance', check: 'page_compile', subject: 'page compile',
+    owner_repo: importer, severity: 'blocker', measured: true, occurrences: [{ evidence: { page: '/', measure: { limit: 100 } } }] };
+  const run = (...bodies) => {
+    fs.writeFileSync(path.join(root, 'pr-comments.json'), JSON.stringify({ comments: bodies.map((body, i) => ({
+      body, author: pr.author, createdAt: `2026-01-0${i + 1}T00:00:00Z`,
+    })) }));
+    const { work, ...plan } = triage([finding], { hits: [issue], pulls: [pr] });
+    return { ...plan, tracked: JSON.parse(fs.readFileSync(path.join(work, 'triage.json'), 'utf8')).tracked };
+  };
+  for (const scope of ['', ` ${site}`]) {
+    const hold = `Decision: hold${scope}`;
+    const held = run(hold);
+    assert.deepEqual(held.tracked[0].held_on, [pr.url]);
+    assert.equal(held.decisions[0].held, true);
+    assert.equal(held.tracked[0].head_check, undefined);
+    assert.deepEqual(held.cook_items, []);
+    const released = run(hold, `Decision: release${scope}`);
+    assert.equal(released.tracked[0].held_on, undefined);
+    assert.equal(released.decisions[0].type, 'confirm_existing');
+  }
 });
 
 // SSI#4115: one cause left two checks unmeasured with the same error, and each

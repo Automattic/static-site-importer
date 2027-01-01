@@ -633,7 +633,8 @@ final class Static_Site_Importer_Prepared_Plan_Application {
 		foreach ( $assets as $asset ) {
 			foreach ( is_array( $asset ) && is_array( $asset['references'] ?? null ) ? $asset['references'] : array() as $reference ) {
 				$page = (string) ( $reference['source_path'] ?? '' );
-				if ( 'img' === ( $reference['element'] ?? '' ) && '' !== $page && preg_match( '/\.(?:png|jpe?g|webp|avif)$/i', (string) $asset['target_path'] ) ) {
+				// A picture's `source` names the file another device shows.
+				if ( in_array( $reference['element'] ?? '', array( 'img', 'source' ), true ) && '' !== $page && preg_match( '/\.(?:png|jpe?g|webp|avif)$/i', (string) $asset['target_path'] ) ) {
 					$pages[ $asset['target_path'] ][ $page ] = true;
 					$shown[ $page ][ $asset['target_path'] ] = true;
 				}

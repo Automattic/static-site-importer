@@ -191,7 +191,7 @@ final class Static_Site_Importer_Generated_Runtime_Package {
 
 	/** Compose trusted file writes into the resolved projection, keeping normal conflict/journal protections. */
 	public static function with_writes( array $resolved, array $package ): array {
-		$bootstrap = "\nrequire_once get_theme_file_path( 'ssi-runtime/runtime.php' );\n";
+		$bootstrap = "\n/* Static Site Importer block runtime. */\nrequire_once get_theme_file_path( 'ssi-runtime/runtime.php' );\n";
 		$found     = false;
 		$targets   = array();
 		foreach ( $resolved['writes'] as &$write ) {

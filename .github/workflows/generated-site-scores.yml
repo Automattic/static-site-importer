@@ -1,0 +1,193 @@
+name: Generated Site Scores
+
+# Imports the sites in Blocks Engine's fixtures/generated-sites and scores each
+# against its source at two widths. Report only: it never blocks a pull request.
+# Compare only runs of this workflow with each other.
+on:
+  schedule:
+    - cron: '0 22 * * *'
+  workflow_dispatch:
+    inputs:
+      importer-ref:
+        description: Static Site Importer branch, tag, SHA or refs/pull/N/head. It must contain this workflow's matrix options.
+        default: main
+        type: string
+      engine-ref:
+        description: Blocks Engine branch, tag, SHA or refs/pull/N/head
+        default: trunk
+        type: string
+      sites:
+        description: Comma-separated site names; empty scores all
+        default: ''
+        type: string
+      scripts:
+        description: The design's own scripts. An import by a user removes them.
+        default: removed
+        type: choice
+        options: [removed, kept]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: generated-site-scores-${{ inputs.importer-ref || 'main' }}-${{ inputs.engine-ref || 'trunk' }}-${{ inputs.sites }}-${{ inputs.scripts || 'removed' }}
+  cancel-in-progress: true
+
+env:
+  IMPORTER_REF: ${{ inputs.importer-ref || 'main' }}
+  ENGINE_REF: ${{ inputs.engine-ref || 'trunk' }}
+  SCRIPTS: ${{ inputs.scripts || 'removed' }}
+
+jobs:
+  plan:
+    name: Pick the sites
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      importer: ${{ steps.refs.outputs.importer }}
+      engine: ${{ steps.refs.outputs.engine }}
+      groups: ${{ steps.refs.outputs.groups }}
+    steps:
+      - id: refs
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SITES: ${{ inputs.sites }}
+        run: |
+          sha() { gh api "repos/$1/commits/$(jq -rn --arg ref "$2" '$ref | @uri')" --jq .sha; }
+          engine=$(sha Automattic/blocks-engine "$ENGINE_REF")
+          # The sites are always those of trunk, so two versions meet the same ones.
+          all=$(gh api 'repos/Automattic/blocks-engine/contents/fixtures/generated-sites?ref=trunk' --jq '[.[] | select(.type == "dir") | .name]')
+          groups=$(jq -cn --argjson all "$all" --arg only "$SITES" '
+            ($only | split(",") | map(select(length > 0))) as $only
+            | [$all[] | select(($only | length) == 0 or (. as $site | $only | index($site)))]
+            | [range(0; length; 2) as $i | .[$i:$i + 2] | join(",")]')
+          [ "$groups" != "[]" ] || { echo "::error::No site matches: $SITES"; exit 1; }
+          {
+            echo "importer=$(sha Automattic/static-site-importer "$IMPORTER_REF")"
+            echo "engine=$engine"
+            echo "groups=$groups"
+          } >> "$GITHUB_OUTPUT"
+
+  score:
+    name: Score ${{ matrix.sites }}
+    needs: plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      # Leaves runners for the checks of open pull requests.
+      max-parallel: 20
+      matrix:
+        sites: ${{ fromJSON(needs.plan.outputs.groups) }}
+    env:
+      HOMEBOY_VERSION: v0.575.25
+      HOMEBOY_SHA256: 968a4b021c999d5067ec2e7e5205ab389b0e527731de9f9f62c0110fc83f718c
+      HOMEBOY_EXTENSIONS_REF: b63623e9fc579a5076dd429a82cfc890bb3134e8
+      WP_CODEBOX_VERSION: 0.65.9
+      WP_CODEBOX_SHA256: 5709cf08f22cf08931257975da32094001f8aa59fcd8a68ea2395db6bb541ff2
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          repository: Automattic/static-site-importer
+          ref: ${{ needs.plan.outputs.importer }}
+          path: static-site-importer
+      - uses: actions/checkout@v7
+        with:
+          repository: Automattic/blocks-engine
+          ref: ${{ needs.plan.outputs.engine }}
+          path: blocks-engine
+          sparse-checkout: php-transformer
+      - uses: actions/checkout@v7
+        with:
+          repository: Automattic/blocks-engine
+          ref: trunk
+          path: sites
+          sparse-checkout: fixtures/generated-sites
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: static-site-importer/package-lock.json
+      # Playground runtimes resolve the runner's own Node; see solved-site-promotion.yml.
+      - run: for tool in node npm npx; do sudo ln -sf "$(command -v "$tool")" "/usr/local/bin/$tool"; done
+      - uses: shivammathur/setup-php@f3e473d116dcccaddc5834248c87452386958240 # 2.37.2
+        with:
+          php-version: '8.3'
+          coverage: none
+          tools: composer:v2
+      - name: Install the importer
+        working-directory: static-site-importer
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          composer install --no-interaction --prefer-dist --no-progress
+      - id: tools
+        uses: actions/cache@v6
+        with:
+          path: ~/score-tools
+          key: generated-site-scores-${{ runner.os }}-${{ env.HOMEBOY_VERSION }}-${{ env.WP_CODEBOX_VERSION }}
+      - name: Install Homeboy and WP Codebox
+        if: steps.tools.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p ~/score-tools/homeboy ~/score-tools/wp-codebox
+          fetch() { curl --fail --silent --show-error --location --retry 8 --retry-delay 15 --retry-all-errors --output "$1" "$2"; echo "$3  $1" | sha256sum --check --status; }
+          fetch "$RUNNER_TEMP/homeboy.tar.xz" "https://github.com/Extra-Chill/homeboy/releases/download/$HOMEBOY_VERSION/homeboy-x86_64-unknown-linux-gnu.tar.xz" "$HOMEBOY_SHA256"
+          tar --extract --xz --file "$RUNNER_TEMP/homeboy.tar.xz" --directory ~/score-tools/homeboy --strip-components=1
+          fetch "$RUNNER_TEMP/wp-codebox.tgz" "https://github.com/Automattic/wp-codebox/releases/download/v$WP_CODEBOX_VERSION/wp-codebox-workspace-$WP_CODEBOX_VERSION.tgz" "$WP_CODEBOX_SHA256"
+          npm install --global --prefix ~/score-tools/wp-codebox "$RUNNER_TEMP/wp-codebox.tgz"
+      - name: Set up Homeboy and the browser
+        run: |
+          chmod +x ~/score-tools/homeboy/homeboy
+          echo "$HOME/score-tools/homeboy" >> "$GITHUB_PATH"
+          for id in nodejs wordpress; do ~/score-tools/homeboy/homeboy extension install https://github.com/Extra-Chill/homeboy --id "$id" --ref "$HOMEBOY_EXTENSIONS_REF"; done
+          node ~/score-tools/wp-codebox/lib/node_modules/wp-codebox-workspace/node_modules/playwright/cli.js install --with-deps chromium
+          # The importer's own Playwright presses the buttons; it can want another version.
+          node static-site-importer/node_modules/playwright/cli.js install chromium
+      - name: Score
+        env:
+          SITES: ${{ matrix.sites }}
+        run: |
+          echo "ARTIFACT=scores-${SITES//,/-}" >> "$GITHUB_ENV"
+          export HOMEBOY_WP_CODEBOX_BIN="$HOME/score-tools/wp-codebox/bin/wp-codebox"
+          node static-site-importer/lab/fixture-matrix/score-sites.mjs \
+            --sites "$GITHUB_WORKSPACE/sites/fixtures/generated-sites" --only "$SITES" \
+            --importer "$GITHUB_WORKSPACE/static-site-importer" --engine "$GITHUB_WORKSPACE/blocks-engine" \
+            --wp-codebox-bin "$HOMEBOY_WP_CODEBOX_BIN" --out "$GITHUB_WORKSPACE/scores" --images "$GITHUB_WORKSPACE/images" --scripts "$SCRIPTS"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: ${{ env.ARTIFACT }}
+          path: scores
+          if-no-files-found: error
+          retention-days: 3
+      # Source, import and difference at each width, and the editor.
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: images-${{ env.ARTIFACT }}
+          path: images
+          retention-days: 7
+
+  report:
+    name: Report
+    needs: [plan, score]
+    if: ${{ !cancelled() && needs.plan.result == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.plan.outputs.importer }}
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: scores-*
+          path: parts
+          merge-multiple: false
+      - run: |
+          # A single artifact is unpacked into the folder itself.
+          find parts -name '*.jsonl' -exec cat {} + > scores.jsonl
+          node lab/fixture-matrix/score-sites.mjs --table scores.jsonl >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: generated-site-scores
+          path: scores.jsonl
+          retention-days: 90

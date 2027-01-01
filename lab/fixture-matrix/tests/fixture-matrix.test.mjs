@@ -857,6 +857,8 @@ test('builds a generic WP Codebox recipe with SSI-owned plugin defaults', () => 
     assert.match(step.args[0], /--client-script-provenance=fixture-matrix:[^ ]+:simple-site/);
     assert.match(step.args[0], /--client-script-isolated/);
   }
+  const released = buildFixtureMatrixRecipe({ matrix, staticSiteImporterPath: '/tmp/static-site-importer', clientScriptPolicy: 'inert' });
+  assert.ok(released.workflow.steps.every((step) => !(step.args ?? []).some((arg) => arg.includes('--client-script'))), 'an inert import passes no script flags, like an import by a user');
   assert.match(recipe.workflow.steps[2].args[0], /--lifecycle-receipt=/);
   assert.match(recipe.workflow.steps[2].args[0], /--format=fixture-matrix/);
   assert.match(recipe.workflow.steps[2].args[0], /--receipt-sidecar=\/wordpress\/wp-content\/uploads\/static-site-importer-fixture-matrix\/simple-site\/materialization-receipt--[A-Za-z0-9-]+\.json/);

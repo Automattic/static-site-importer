@@ -7,7 +7,7 @@
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { args, canonicalSiteUrl, waitingLandings, unreleasedFix, cellsAtHead, checkHeads, gh, repoClone, linkedPullRequests, prHealth, CORPUS_CONTEXT, collateralAtHead, containsCommit, cookHistory, servedNote, passInstance, withPullRequestNotes, toolsFixNotes, toolsPulls as toolsPullsOf, designScope, ownIssue, relatedIssues, findingSignature, scoredParity, divergenceRecord, divergenceMatches, nearMiss, ownNotCounted, refusalFeedback, trustedAccounts, trustedAuthor, trustedComment, trustedPullRequest, untrustedData, signatureHits, LOOP_DISCLOSURE, PR_TRUST_FIELDS, CAP_NOTICE, DESIGN_NOTICE, NEAR_MISS, REWORK_NOTE, UNREPRODUCED_NOTE } from './lib.mjs';
+import { args, canonicalSiteUrl, carriesScope, waitingLandings, unreleasedFix, cellsAtHead, checkHeads, gh, repoClone, linkedPullRequests, prHealth, CORPUS_CONTEXT, collateralAtHead, containsCommit, cookHistory, servedNote, passInstance, withPullRequestNotes, toolsFixNotes, toolsPulls as toolsPullsOf, designScope, ownIssue, relatedIssues, findingSignature, scoredParity, failureRecord, failureMatches, sharedFailures, nearMiss, ownNotCounted, pullRequestHeld, refusalFeedback, trustedAccounts, trustedAuthor, trustedPullRequest, untrustedData, signatureHits, LOOP_DISCLOSURE, PR_TRUST_FIELDS, CAP_NOTICE, DESIGN_NOTICE, NEAR_MISS, REWORK_NOTE, UNREPRODUCED_NOTE } from './lib.mjs';
 
 import { measuredBases } from './bases.mjs';
 import { captureDir } from './capture-dir.mjs';
@@ -24,7 +24,7 @@ import { toolsHead, toolsGateCommand } from './gates/tools.mjs';
 import { TOOLS_PATHS } from './tools-paths.mjs';
 import { importedNames } from './imported-names.mjs';
 import { contentRule, declareSite, namingRule, publicId } from './public-text.mjs';
-import { keep, keptComments, keptText, reasonFacts, recordFile } from './finding-record.mjs';
+import { keep, keptText, reasonFacts, recordFile, trustedComments as readTrustedComments } from './finding-record.mjs';
 import { corpusRefutation, namesRefutation } from './corpus-check.mjs';
 import { hostPathsAsText, promptComments } from './prompt-comments.mjs';
 import { STRUCTURAL_CHECKS, attemptLines, earlierAttempts, targetPrompt, worstCell } from './wrapper-census.mjs';
@@ -97,30 +97,35 @@ function issueCandidates(finding) {
   // Fetch matching records without selecting a destination here.
   const search = (signature) => signatureHits(signature);
   const hits = search(finding.signature);
-  const record = divergenceRecord(finding, result.url);
+  const record = failureRecord(finding, result.url);
+  // A named reroute may only carry the signature in a scoped comment. The
+  // site's finding record remembers those targets as well as its own issues.
+  const savedUrls = readJson(recordFile(finding.signature))?.issues ?? [];
+  const savedIssues = (known) => savedUrls
+    .filter((url) => !known.some((hit) => hit.url === url) && repoNames.some((repo) => url.startsWith(`https://github.com/${repos[repo].github}/issues/`)))
+    .map(trackedIssue).filter(Boolean);
+  if (record) hits.push(...savedIssues(hits));
   const pick = (names) => ownIssue(hits, finding.signature, result.url, names, allowlist, unreleasedOf, record);
   const byRepo = Object.fromEntries(repoNames.map((repo) => [repo, pick([repo])]));
   let issue = pick(repoNames);
-  const related = relatedIssues(hits, finding.signature, repoNames, allowlist);
-  if (!issue && finding.check === 'theme_css_weight' && finding.evidence?.measured_owner === 'static-site-importer') {
+  const matching = record && failureMatches(hits, finding.signature, result.url, repoNames, allowlist, record);
+  const related = relatedIssues(hits, finding.signature, repoNames, allowlist, matching);
+  if (!record && !issue && finding.check === 'theme_css_weight' && finding.evidence?.measured_owner === 'static-site-importer') {
     const legacy = findingSignature(finding.stage, finding.check, 'blocks-engine', finding.subject);
     const legacyHits = search(legacy);
     const legacyRepos = repoNames.filter((name) => name !== 'static-site-importer');
     issue = ownIssue(legacyHits, legacy, result.url, legacyRepos, allowlist, unreleasedOf);
     related.push(...relatedIssues(legacyHits, legacy, legacyRepos, allowlist));
   }
-  const duplicates = record ? divergenceMatches(hits, finding.signature, result.url, repoNames, allowlist, record).filter((hit) => hit.state === 'open') : [];
+  const duplicates = matching?.filter((hit) => hit.state === 'open') ?? [];
   const matches = record ? duplicates : hits.filter((hit) => ownIssue([hit], finding.signature, result.url, repoNames, allowlist, unreleasedOf));
   const records = [...new Map([issue, ...Object.values(byRepo), ...matches].filter(Boolean).map((hit) => [hit.url, hit])).values()];
-  // Named reroutes can track this site in a comment without putting the
-  // signature in the target's body. The site's finding record remembers them.
-  for (const url of readJson(recordFile(finding.signature))?.issues ?? []) {
-    if (records.some((hit) => hit.url === url)) continue;
-    if (!repoNames.some((repo) => url.startsWith(`https://github.com/${repos[repo].github}/issues/`))) continue;
-    const hit = trackedIssue(url);
-    if (hit) records.push(hit);
+  for (const hit of savedIssues(records)) {
+    // A remembered signature alone must not revive another fault's history.
+    if (!record || trustedComments(hit).some(({ body }) => matching.some(({ url: from }) =>
+      [undefined, TOOLS_LANE.path].some((lane) => carriesScope(body, { site: result.url, from, signature: finding.signature, path: lane }))))) records.push(hit);
   }
-  return { issue, byRepo, records, related: [...new Set(related)], divergence: record, duplicates };
+  return { issue, byRepo, records, related: [...new Set(related)], failures: record, duplicates };
 }
 const trackedIssues = new Map();
 function trackedIssue(url) {
@@ -136,7 +141,7 @@ function trackedIssue(url) {
 }
 const issueComments = new Map();
 // A trusted comment as the loop wrote it: the full text its public one stands for.
-const trustedComments = ({ comments }) => keptComments(comments.filter((comment) => trustedComment(comment, allowlist)));
+const trustedComments = (record) => readTrustedComments(record, allowlist);
 const pullComments = new Map();
 const prComments = (url) => {
   if (!pullComments.has(url)) pullComments.set(url, trustedComments(JSON.parse(gh('pr', 'view', url, '--json', 'comments'))));
@@ -156,7 +161,7 @@ const linkedOf = (url) => {
   return linked.get(url);
 };
 
-const { reroute, servedBy, reduceAndFile, acceptanceRepro, unresolvedRoute, reconcileDivergence } = issueEffects({ here, args, result, repos, trunk, transformer, reimport, dryRun, log, disclosure, allowlist, unreleased: unreleasedOf });
+const { reroute, servedBy, reduceAndFile, acceptanceRepro, unresolvedRoute, reconcileFailureRecord } = issueEffects({ here, args, result, repos, trunk, transformer, reimport, dryRun, log, disclosure, allowlist, unreleased: unreleasedOf });
 
 const { stageTools, acceptanceGate, performanceGate } = cookGateEffects({ here, args, bases, reimport, result, studioInstall, trunkTransformer });
 
@@ -445,6 +450,7 @@ const actionEffects = {
   except({ item, issueComments }, action) {
     const { reason, failed_cooks, designs } = action;
     item.excepted = { reason, failed_cooks, designs };
+    if (action.held) return;
     if (!dryRun && !issueComments.at(-1)?.body.startsWith(CAP_NOTICE)) {
       gh('issue', 'comment', item.issue_url, '--body', `${[CAP_NOTICE, passInstance(process.env.HOMEBOY_WORKFLOW_INSTANCE)].filter(Boolean).join('\n')}\nThe import loop has stopped cooking this issue: ${reason}. It counts as an accepted exception to ${result.url}'s import. Comment with guidance, or merge a loop tools change that links this issue, and the next pass cooks it again.\n\n${disclosure}`);
     }
@@ -474,16 +480,19 @@ const inOrder = (notes) => notes.toSorted((a, b) => String(a.createdAt ?? '').lo
 const readHistory = (issue, prs) => {
   const visible = (comments) => replayBefore ? comments.filter((comment) => comment.createdAt < replayBefore) : comments;
   const comments = issue ? visible(commentsOf(issue.url)) : [];
-  const notes = withPullRequestNotes(comments, prs.map((pr) => visible(prComments(pr.url))), issue ? merges.filter((merge) => merge.issue === issue.url) : [], issue ? visible(toolsFixNotes(issue.url, toolsPulls())) : []);
+  const pullNotes = prs.map((pr) => visible(prComments(pr.url)));
+  const notes = withPullRequestNotes(comments, pullNotes, issue ? merges.filter((merge) => merge.issue === issue.url) : [], issue ? visible(toolsFixNotes(issue.url, toolsPulls())) : []);
   // A replay sees only what was completed before the pass it replays.
   const history = cookHistory(notes, result.url, fixInPass, (url, at) => { const served = servedBy(url, at); return served && visible([{ createdAt: served.at }]).length ? served : null; }, issue);
   const served = history.rerouted?.served;
-  return { issueComments: comments, comments: served ? inOrder([...notes, servedNote(served)]) : notes, history };
+  const heldOn = [...(issue?.state === 'open' && history.held ? [issue.url] : []),
+    ...prs.filter((_, index) => pullRequestHeld(pullNotes[index], result.url)).map((pr) => pr.url)];
+  return { issueComments: comments, comments: served ? inOrder([...notes, servedNote(served)]) : notes, history, heldOn };
 };
 function prepare(finding) {
   const saved = archived.get(finding.signature);
   const archiveIssue = saved?.issue_url ? { url: saved.issue_url, repository: { name: saved.repo }, state: saved.reopened || saved.awaiting_release ? 'closed' : 'open', number: saved.number, ...(saved.lane === 'tools' ? { lane: 'tools' } : {}) } : null;
-  const { related, divergence, duplicates, records = archiveIssue ? [archiveIssue] : [], ...candidates } = replay ? { issue: archiveIssue } : issueCandidates(finding);
+  const { related, failures, duplicates, records = archiveIssue ? [archiveIssue] : [], ...candidates } = replay ? { issue: archiveIssue } : issueCandidates(finding);
   const measuredOwner = finding.evidence?.measured_owner ?? null;
   // A closed record whose merged fix this pass's measured base does not
   // contain waits for the release instead of reopening (unreleasedFix).
@@ -499,7 +508,9 @@ function prepare(finding) {
     const all = active.map((issue) => histories.get(issue.url).history);
     const newest = all.toSorted((a, b) => String(b.routingAt ?? '').localeCompare(String(a.routingAt ?? '')))[0];
     facts.routingAt = newest?.routingAt;
+    facts.heldOn = [...new Set(active.flatMap((issue) => histories.get(issue.url).heldOn))];
     facts.history = { rerouted: newest?.rerouted,
+      held: facts.heldOn.length > 0,
       reroutedFrom: all.flatMap((history) => history.reroutedFrom ?? []),
       designs: all.reduce((count, history) => count + history.designs, 0),
       reroutedDesigns: all.reduce((count, history) => count + (history.reroutedDesigns ?? 0), 0),
@@ -524,10 +535,10 @@ function prepare(finding) {
   const record = replay ? () => saved || { status: 'untracked', reason: 'no retained measurement' }
     : route.record === 'file' ? owned
       : () => unresolvedRoute(owned) ?? (repos[route.repo] ? recordEffects[route.record](owned, route.issue, route.reroute ?? pendingFix(route.issue, facts)) : { status: 'untracked', reason: `no repository config for ${route.repo}` });
-  return { finding, facts, owned, route, histories, pullRequestsFor, record, divergence, duplicates };
+  return { finding, facts, owned, route, histories, pullRequestsFor, record, failures, duplicates };
 }
 
-async function finish({ finding, facts, owned, route, histories, pullRequestsFor, divergence, duplicates }, entry) {
+async function finish({ finding, facts, owned, route, histories, pullRequestsFor, failures, duplicates }, entry) {
   // A reroute that tracks an existing issue (named by the decision, or filed
   // this pass for the same cause) reads that issue's pull requests and history.
   const recordIssue = !route.reroute ? route.issue
@@ -543,10 +554,22 @@ async function finish({ finding, facts, owned, route, histories, pullRequestsFor
   const item = { signature: finding.signature, stage: finding.stage, check: finding.check, subject: finding.subject, ...entry, ...lane, repo: route.repo };
   // Archived output is evidence, not a decision; remove the old annotations.
   if (replay) for (const key of ['design', 'excepted', 'deferred', 'intermittent', 'closed_pr', 'near_miss', 'uncooked']) delete item[key];
+  facts.heldOn = [...new Set([...facts.heldOn, ...context.heldOn])];
+  facts.history.held = facts.heldOn.length > 0;
+  if (facts.history.held) item.held_on = facts.heldOn;
+  else delete item.held_on;
   if (!replay && item.status === 'tracked') {
-    if (divergence) {
-      const survivor = route.issue?.url === item.issue_url ? route.issue : duplicates.find((hit) => hit.url === item.issue_url);
-      if (entry.filed || survivor) reconcileDivergence(divergence, duplicates, item.issue_url, survivor, entry.rerouted_from, commentsOf);
+    if (failures) {
+      duplicates = duplicates.filter(({ url }) => !facts.heldOn.includes(url) || url === item.issue_url);
+      const survivor = route.issue?.url === item.issue_url && sharedFailures(route.issue, failures)
+        ? route.issue : duplicates.find((hit) => hit.url === item.issue_url);
+      if (entry.filed || survivor) reconcileFailureRecord(failures, duplicates, item.issue_url, survivor, entry.rerouted_from, commentsOf);
+      // A named target need not be loop-filed. Keep the marker current on the
+      // matching source record, not on the hand-written issue it points to.
+      const source = entry.rerouted_from ? route.issue : facts.history.rerouted?.source;
+      if (!entry.filed && source?.url !== item.issue_url && duplicates.some((hit) => hit.url === source?.url)) {
+        reconcileFailureRecord(failures, [], source.url, source, null, commentsOf);
+      }
     }
     const body = recordIssue?.body ?? (entry.tracks_existing && recordIssue ? gh('issue', 'view', recordIssue.url, '--json', 'body', '--jq', '.body') : undefined);
     // The page saved with the issue, from its record or, before there was one, its body.
@@ -664,7 +687,7 @@ for (const context of ordered) await measureHead(context);
 const keys = new Map(ordered.map((context) => [context, new Set(repairKeys(context.finding))]));
 const sharing = (context) => keys.get(context).size ? ordered.filter((other) =>
   other !== context && other.finding.owner_repo === context.finding.owner_repo && other.item.repo === context.item.repo
-  && other.item.status === 'tracked' && !other.item.awaiting_release && [...keys.get(other)].some((key) => keys.get(context).has(key))) : [];
+  && other.item.status === 'tracked' && !other.item.awaiting_release && !other.item.held_on && [...keys.get(other)].some((key) => keys.get(context).has(key))) : [];
 for (const context of ordered) {
   const { item, facts, finding } = context;
   const shared = sharing(context);
@@ -704,7 +727,7 @@ if (!dryRun) {
 
 // Nothing to Cook, judge or land: this pass ends the chain's work for now
 // (decide.mjs idlePass). The heads it skipped are what the supervisor watches.
-const heads = contexts.filter(({ item }) => item.status === 'tracked')
+const heads = contexts.filter(({ item }) => item.status === 'tracked' && !item.held_on)
   .flatMap(({ prs, measurement }) => prs.map((pr) => ({ pr: pr.url, head: pr.headRefOid, skipped: measurement.skipped.some((prior) => prior.pr === pr.url) })));
 const idle = tracked.some((item) => !item.excepted) && idlePass({ cooks: cook_items.length, decisions, heads, landings: replay ? 0 : waitingLandings(cloneRoot).length })
   ? { heads: heads.map(({ pr, head }) => ({ pr, head })) } : null;

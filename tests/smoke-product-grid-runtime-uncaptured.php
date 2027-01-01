@@ -33,6 +33,14 @@ function __return_true(): bool {
 function get_posts( array $args ): array {
 	return '_static_site_importer_source_route' === $args['meta_key'] ? $GLOBALS['ssi_test_imported_products'] : array();
 }
+/** Stored options. */
+function get_option( string $name, mixed $fallback = false ): mixed {
+	return $GLOBALS['ssi_test_options'][ $name ] ?? $fallback;
+}
+/** The active theme. */
+function get_template(): string {
+	return 'imported-theme';
+}
 /** Core charset stub. */
 function is_utf8_charset(): bool {
 	return true;
@@ -401,6 +409,37 @@ foreach ( array(
 	$cut_card = parse_blocks( Static_Site_Importer_Woo_Product_Grid_Materializer::binding_block_markup( $grid, array( 'status' => 'mapped' ) ) )[0]['innerBlocks'][0]['innerBlocks'][0]['innerBlocks'][0]['innerBlocks'][0]['attrs'] ?? array();
 	$assert( 'cover' === ( $cut_card['scale'] ?? '' ) && ( $cut_card['metadata']['staticSiteImporterFieldPresentation']['photoShape'] ?? null ) === $expected_shape, 'cut card photo, ' . $case . ' ' . json_encode( $cut_card ) );
 }
+// The card repeats which file the source shows by device: its size, for every product.
+$GLOBALS['card_photo_sizes'] = array();
+foreach ( array(
+	275 => 'card',
+	560 => 'phone',
+) as $side => $name ) {
+	$GLOBALS['card_photo_sizes'][ "ssi-source-{$side}x{$side}" ] = array(
+		'file'       => $name . '-1.jpg',
+		'width'      => $side,
+		'height'     => $side,
+		'ssi-source' => 'assets/' . $name . '.jpg',
+	);
+}
+$phone_choice = array(
+	array(
+		'media' => '(max-width:320px)',
+		'size'  => '560x560',
+	),
+);
+foreach ( array(
+	'its phone file' => array( 'https://shop.test/theme/assets/phone.jpg', $phone_choice ),
+	'another photo'  => array( 'https://shop.test/theme/assets/telephone.jpg', null ),
+	'several files'  => array( 'https://shop.test/theme/assets/phone.jpg 1x, https://shop.test/theme/assets/card.jpg 2x', null ),
+) as $case => list( $srcset, $expected ) ) {
+	$selection   = '{"metadata":{"blocksEngineImageSelection":{"sources":[{"media":"(max-width:320px)","srcset":"' . $srcset . '"}]}}}';
+	$device_grid = $grid;
+	$device_grid['items'][1]['slots']['image']['markup'] = '<!-- wp:image ' . $selection . ' --><figure class="wp-block-image"><img src="/card.jpg"/></figure><!-- /wp:image -->';
+
+	$device_card = parse_blocks( Static_Site_Importer_Woo_Product_Grid_Materializer::binding_block_markup( $device_grid, array( 'status' => 'mapped' ) ) )[0]['innerBlocks'][0]['innerBlocks'][0]['innerBlocks'][0]['innerBlocks'][0]['attrs']['metadata']['staticSiteImporterFieldPresentation'] ?? array();
+	$assert( '275/275' === ( $device_card['photoShape'] ?? '' ) && ( $device_card['photoDevices'] ?? null ) === $expected, 'card photo by device, ' . $case . ' ' . json_encode( $device_card ) );
+}
 unset( $GLOBALS['card_photo'] );
 // Card images padded to one canvas keep that shape when WooCommerce draws the
 // product's own, differently shaped image. Images of different shapes, a single
@@ -524,8 +563,11 @@ if ( $failures ) {
 Static_Site_Importer_Product_Grid_Runtime::register();
 // WooCommerce's gallery block does this when it renders.
 add_filter( 'woocommerce_single_product_zoom_enabled', '__return_true' );
-foreach ( array( array( array( 7 ), false ), array( array(), true ) ) as list( $imported, $zoom ) ) {
+// The setting outlives the imported products themselves.
+$store_record = array( 'static_site_importer_store_documents' => array( 'imported-theme' => array( 'id' => 11, 'identity' => str_repeat( 'a', 64 ), 'route' => '/products/alpha' ) ) );
+foreach ( array( array( array( 7 ), array(), false ), array( array(), $store_record, false ), array( array(), array(), true ) ) as list( $imported, $options, $zoom ) ) {
 	$GLOBALS['ssi_test_imported_products'] = $imported;
+	$GLOBALS['ssi_test_options']           = $options;
 	if ( apply_filters( 'woocommerce_single_product_zoom_enabled', true ) !== $zoom ) {
 		fwrite( STDERR, 'FAIL: hover zoom with imported products ' . wp_json_encode( $imported ) . ".\n" );
 		exit( 1 );

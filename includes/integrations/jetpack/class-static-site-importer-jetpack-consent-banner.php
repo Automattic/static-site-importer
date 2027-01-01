@@ -100,8 +100,7 @@ final class Static_Site_Importer_Jetpack_Consent_Banner {
 
 	/** Whether the written theme carries the script behind the close control. */
 	private static function delivers_close( array $state ): bool {
-		$path = ( $state['theme_dir'] ?? '' ) . '/functions.php';
-		return is_file( $path ) && str_contains( (string) file_get_contents( $path ), self::CLOSE_MARKER ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- Reads the generated theme file.
+		return str_contains( Static_Site_Importer_Theme_Bootstrap_Files::source( (string) ( $state['theme_dir'] ?? '' ) ), self::CLOSE_MARKER );
 	}
 
 	/**

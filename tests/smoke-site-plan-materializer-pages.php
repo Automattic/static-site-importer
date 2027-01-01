@@ -490,7 +490,7 @@ foreach ( array( 'source-title' => $title_html, 'meta-description' => str_replac
 	$expected_tagline = 'source-title' === $title_case ? 'Example tagline' : ( 'meta-description' === $title_case ? 'Example description.' : '' );
 	$assert( $expected_tagline === get_option( 'blogdescription', '' ), $title_case . ' native tagline' );
 	if ( 'source-title' === $title_case ) {
-		$bootstrap = file_get_contents( $GLOBALS['ssi_plan_root'] . '/' . $title_case . '/functions.php' );
+		$bootstrap = Static_Site_Importer_Theme_Bootstrap_Files::source( $GLOBALS['ssi_plan_root'] . '/' . $title_case );
 		$assert( str_contains( $bootstrap, "add_filter( 'document_title_separator', static fn() => '|' )" ), 'imported theme declares the source separator' );
 		preg_match( "/add_filter\\( 'document_title_separator', static fn\\(\\) => '[^']+' \\);/", $bootstrap, $separator_filter );
 		eval( $separator_filter[0] );

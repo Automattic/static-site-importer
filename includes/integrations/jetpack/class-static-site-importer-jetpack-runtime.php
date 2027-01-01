@@ -26,6 +26,11 @@ final class Static_Site_Importer_Jetpack_Runtime {
 				return new WP_Error( 'static_site_importer_jetpack_activation_failed', 'Jetpack module activation failed.', array( 'module' => $module ) );
 			}
 		}
+		// Activation asks the next admin page to open Jetpack's welcome screen. The
+		// person who imports a site did not install Jetpack and has a page to see.
+		if ( function_exists( 'delete_transient' ) ) {
+			delete_transient( 'activated_jetpack' );
+		}
 		return true;
 	}
 

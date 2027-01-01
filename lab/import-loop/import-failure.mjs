@@ -357,7 +357,7 @@ async function cookFailure({ args, lib, here, work, failure, signature, owner, i
   // An open fix that still fails the frozen import is refuted: its Cook reworks it.
   const pr = prs[0] ?? null;
   let refuted = null;
-  if (pr && at && !dryRun) {
+  if (pr && at && !dryRun && !history.held) {
     const outcome = lib.importAtHead(item, pr, at);
     if (outcome.exit !== 'imported') refuted = { pr: pr.url, head: pr.headRefOid, reason: outcome.reason };
     // One confirm refused for naming the site (public-text.mjs) is reworked too.
@@ -371,7 +371,8 @@ async function cookFailure({ args, lib, here, work, failure, signature, owner, i
   const comment = (body) => { if (!dryRun && real) lib.gh('issue', 'comment', issue.url, '--body', `${body}\n\n${lib.LOOP_DISCLOSURE}`); };
   if (decision.type === 'except') {
     item.excepted = { reason: decision.reason, failed_cooks: decision.failed_cooks, designs: decision.designs };
-    if (!issueComments.at(-1)?.body?.startsWith(lib.CAP_NOTICE)) comment(`${[lib.CAP_NOTICE, lib.passInstance(process.env.HOMEBOY_WORKFLOW_INSTANCE)].filter(Boolean).join('\n')}\nThe import loop has stopped cooking this import failure: ${decision.reason}. It counts as an accepted exception to ${failure.url}'s import. Comment with guidance, or merge a loop tools change that links this issue, and the next pass cooks it again.`);
+    if (decision.held) item.held_on = [issue.url];
+    else if (!issueComments.at(-1)?.body?.startsWith(lib.CAP_NOTICE)) comment(`${[lib.CAP_NOTICE, lib.passInstance(process.env.HOMEBOY_WORKFLOW_INSTANCE)].filter(Boolean).join('\n')}\nThe import loop has stopped cooking this import failure: ${decision.reason}. It counts as an accepted exception to ${failure.url}'s import. Comment with guidance, or merge a loop tools change that links this issue, and the next pass cooks it again.`);
   }
   if (!['cook', 'design'].includes(decision.type)) return { decision, cook_items: [], item: frozen ? item : null, frozen };
   const gateTools = path.join(work, 'gate-tools');
