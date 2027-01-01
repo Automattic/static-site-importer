@@ -1,11 +1,14 @@
 // Scores a folder of sites: imports each once, compares it at every width, and
-// keeps one row per site and width in <out>/<importer>+<engine>.jsonl. A run that stops continues with
-// the missing rows. `--compare <old.jsonl> <new.jsonl>` lists what changed.
+// keeps one row per site and width in its mode's JSONL. A run that stops
+// continues with the missing rows. `--compare <old.jsonl> <new.jsonl>` lists
+// what changed; `--table <removed.jsonl> <browser.jsonl>` pairs the modes.
 import { execFileSync, spawnSync } from 'node:child_process';
-import { appendFileSync, chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { parse } from 'parse5';
+import { resolveStaticPage } from '../import-loop/upload.mjs';
 
 const matrix = path.join(path.dirname(fileURLToPath(import.meta.url)), 'run-fixture-matrix.mjs');
 
@@ -41,11 +44,12 @@ export function scoreRow(site, width, summary, editor = {}, rendering = null) {
 /** What got worse and better between two score files, ignoring drawing noise. */
 export function compareScores(before, after, tolerance = 0.001) {
   const key = (row) => `${row.site}@${row.width}`;
-  const old = new Map(before.map((row) => [key(row), row]));
+  const lane = (row) => row.scripts ?? 'removed';
+  const old = new Map(before.map((row) => [`${lane(row)}:${key(row)}`, row]));
   const worse = [], better = [];
   let compared = 0;
   for (const row of after) {
-    const was = old.get(key(row));
+    const was = old.get(`${lane(row)}:${key(row)}`);
     if (!was) continue;
     compared++;
     const change = `${key(row)}: ${describe(was)} -> ${describe(row)}`;
@@ -85,12 +89,14 @@ export function keepImages(site, from, to) {
   }
 }
 
+const percent = (row) => !row ? '' : row.status === 'error' ? 'did not run' : `${(row.mismatch * 100).toFixed(2)}%${row.invalid_blocks ? `, ${row.invalid_blocks} invalid blocks` : ''}`;
+const worst = (rows) => Math.max(-1, ...rows.map((row) => row.status === 'error' ? 2 : row.mismatch ?? 0));
+
 /** A Markdown table with one line per site, the largest difference first. */
 export function table(rows) {
   const widths = [...new Set(rows.map((row) => row.width))].sort((a, b) => a - b);
   const sites = Map.groupBy(rows, (row) => row.site);
-  const worst = ([, of]) => Math.max(...of.map((row) => row.status === 'error' ? 2 : row.mismatch ?? 0));
-  const percent = (row) => !row ? '' : row.status === 'error' ? 'did not run' : `${(row.mismatch * 100).toFixed(2)}%${row.invalid_blocks ? `, ${row.invalid_blocks} invalid blocks` : ''}`;
+  const showOpened = rows.some((row) => row.opened);
   const all = [...sites.values()];
   const count = (test) => all.filter(test).length;
   return [
@@ -104,10 +110,75 @@ export function table(rows) {
     '',
     'The widths and the editor compare the page at rest. Buttons: how many of those that do something in the original also do it in the import. The editor check only finds large differences from the published page.',
     '',
-    `| Site | ${widths.map((width) => `${width} px`).join(' | ')} | Editor | Buttons |`,
-    `| --- |${' ---: |'.repeat(widths.length)} --- | --- |`,
-    ...[...sites].sort((a, b) => worst(b) - worst(a)).map(([site, of]) => `| ${site} | ${widths.map((width) => percent(of.find((row) => row.width === width))).join(' | ')} | ${describeEditor(of[0])} | ${describeButtons(of)} |`),
+    `| Site | ${widths.map((width) => `${width} px`).join(' | ')} | Editor | Buttons |${showOpened ? ' Opened |' : ''}`,
+    `| --- |${' ---: |'.repeat(widths.length)} --- | --- |${showOpened ? ' --- |' : ''}`,
+    ...[...sites].sort(([, a], [, b]) => worst(b) - worst(a)).map(([site, of]) => `| ${site} | ${widths.map((width) => percent(of.find((row) => row.width === width))).join(' | ')} | ${describeEditor(of[0])} | ${describeButtons(of)} |${showOpened ? ` ${of[0].opened ?? ''} |` : ''}`),
   ].join('\n');
+}
+
+export function combinedTable(removed, browser) {
+  const widths = [...new Set([...removed, ...browser].map((row) => row.width))].sort((a, b) => a - b);
+  const raw = Map.groupBy(removed, (row) => row.site);
+  const opened = Map.groupBy(browser, (row) => row.site);
+  const sites = [...new Set([...raw.keys(), ...opened.keys()])].sort((a, b) => worst(opened.get(b) ?? []) - worst(opened.get(a) ?? []) || a.localeCompare(b));
+  const cells = (rows) => widths.map((width) => percent(rows?.find((row) => row.width === width))).join(' | ');
+  const columns = ['Removed', 'Browser'].flatMap((mode) => widths.map((width) => `${mode} ${width} px`));
+  return [
+    `${sites.length} sites, importer ${(browser[0] ?? removed[0])?.importer}, engine ${(browser[0] ?? removed[0])?.engine}.`,
+    '',
+    'Mismatch against the original site. Blank cells have no score row.',
+    '',
+    `| Site | ${columns.join(' | ')} | Opened |`,
+    `| --- |${' ---: |'.repeat(columns.length)} --- |`,
+    ...sites.map((site) => `| ${site} | ${cells(raw.get(site))} | ${cells(opened.get(site))} | ${opened.get(site)?.[0].opened ?? ''} |`),
+  ].join('\n');
+}
+
+const scriptType = /^(?:module|(?:application|text)\/(?:x-)?(?:java|ecma)script|text\/(?:javascript1\.[0-5]|jscript|livescript))$/i;
+function runsScript(node) {
+  if (node.tagName === 'script') {
+    const type = node.attrs.find(({ name }) => name === 'type')?.value.trim();
+    if ((!type || scriptType.test(type)) && (node.attrs.some(({ name, value }) => name === 'src' && value.trim()) || node.childNodes.some((child) => child.value?.trim()))) return true;
+  }
+  return node.childNodes?.some(runsScript);
+}
+
+/** Keep the raw fixture for the comparison; override only the import bytes. */
+export function prepareScoreImport(source, work, scripts, client) {
+  if (scripts !== 'browser') return {};
+  try {
+    const root = realpathSync(source);
+    const pages = readdirSync(root, { recursive: true, withFileTypes: true })
+      .filter((entry) => entry.isFile() && /\.html?$/i.test(entry.name))
+      .map((entry) => path.join(entry.parentPath, entry.name));
+    if (!pages.some((file) => runsScript(parse(readFileSync(file, 'utf8'))))) return { opened: 'no_scripts' };
+    const output = path.join(work, 'capture');
+    const upload = fileURLToPath(new URL('../import-loop/upload.mjs', import.meta.url));
+    const run = spawnSync(process.execPath, [upload, 'serve', root, process.execPath, path.resolve(client), '{origin}', '--output', output, '--trusted-origin', '{origin}', '--time-budget', '120000', '--route-reserve', '0', '--json'], { encoding: 'utf8', maxBuffer: 8 * 1024 * 1024, timeout: 180_000 });
+    if (run.status !== 0) throw new Error(run.error?.message || run.stderr.trim().split('\n').find((line) => /error/i.test(line)) || `client exited ${run.status}`);
+    const { websiteDir, receipt } = JSON.parse(run.stdout);
+    const website = realpathSync(websiteDir);
+    if (!website.startsWith(realpathSync(output) + path.sep) || path.basename(website) !== 'website') throw new Error('invalid captured website directory');
+    const { source: capturedSource, routes } = JSON.parse(readFileSync(receipt, 'utf8'));
+    const origin = new URL(capturedSource.url).origin;
+    const covered = new Set();
+    for (const route of routes) {
+      const url = new URL(route.url);
+      const exported = path.resolve(path.dirname(website), route.path);
+      if (url.origin !== origin || !exported.startsWith(website + path.sep) || !statSync(exported, { throwIfNoEntry: false })?.isFile()) continue;
+      // The exported path may differ (e.g. /about becomes about/index.html).
+      // Resolve the receipt URL as the original loopback host did instead.
+      const supplied = resolveStaticPage(root, decodeURIComponent(url.pathname));
+      if (supplied) covered.add(supplied.file);
+    }
+    if (!pages.every((file) => covered.has(file)) || !statSync(path.join(website, 'index.html'), { throwIfNoEntry: false })?.isFile()) return { opened: 'incomplete' };
+    const importFixtureRoot = path.join(work, 'imports');
+    cpSync(website, path.join(importFixtureRoot, path.basename(source)), { recursive: true });
+    return { opened: 'captured', importFixtureRoot };
+  } catch (error) {
+    console.warn(`${path.basename(source)}: browser capture failed: ${error.message}`);
+    return { opened: 'failed' };
+  }
 }
 
 function lastJson(text) {
@@ -117,7 +188,7 @@ function lastJson(text) {
 
 function main(argv) {
   if (argv[0] === '--table') {
-    console.log(table(readScores(argv[1])));
+    console.log(argv[2] ? combinedTable(readScores(argv[1]), readScores(argv[2])) : table(readScores(argv[1])));
     return;
   }
   if (argv[0] === '--compare') {
@@ -129,10 +200,12 @@ function main(argv) {
   for (let i = 0; i < argv.length; i += 2) options[argv[i].replace(/^--/, '')] = argv[i + 1];
   for (const name of ['sites', 'importer', 'engine', 'wp-codebox-bin', 'out']) if (!options[name]) throw new Error(`--${name} is required`);
   const head = (dir) => execFileSync('git', ['-C', dir, 'rev-parse', '--short=12', 'HEAD'], { encoding: 'utf8' }).trim();
-  if (!['removed', 'kept'].includes(options.scripts)) throw new Error('--scripts is removed or kept');
+  if (!['removed', 'kept', 'browser'].includes(options.scripts)) throw new Error('--scripts is removed, kept or browser');
+  if (options.scripts === 'browser' && !options['capture-client']) throw new Error('--capture-client is required for --scripts browser');
+  const suffix = { removed: '', kept: '+scripts', browser: '+browser' }[options.scripts];
   const versions = { scripts: options.scripts, importer: head(options.importer), engine: head(options.engine) };
   mkdirSync(options.out, { recursive: true });
-  const file = path.join(options.out, `${versions.importer}+${versions.engine}${options.scripts === 'kept' ? '+scripts' : ''}.jsonl`);
+  const file = path.join(options.out, `${versions.importer}+${versions.engine}${suffix}.jsonl`);
   const done = new Set(existsSync(file) ? readScores(file).filter((row) => row.status !== 'error').map((row) => `${row.site}@${row.width}`) : []);
   const deadline = Date.now() + Number(options.hours) * 3_600_000;
   const busy = () => options['pause-while'] && spawnSync('pgrep', ['-f', options['pause-while']]).status === 0;
@@ -147,19 +220,22 @@ function main(argv) {
     const work = mkdtempSync(path.join(tmpdir(), 'ssi-score-'));
     try {
       // The matrix only takes real directories, so the site is copied.
-      cpSync(path.join(options.sites, site), path.join(work, 'sites', site), { recursive: true });
+      const source = path.join(work, 'sites', site);
+      cpSync(path.join(options.sites, site), source, { recursive: true });
+      const { opened, importFixtureRoot } = prepareScoreImport(source, work, options.scripts, options['capture-client']);
+      if (opened) console.log(`${site}: opened ${opened}`);
       const output = path.join(work, 'workload.json');
       const runId = `score-${site}-${Date.now()}`;
       // Press the controls while the import of this run is still up.
       const controls = path.join(work, 'controls.json'), wpCodebox = path.join(work, 'wp-codebox');
       writeFileSync(wpCodebox, `#!/bin/sh\nexec ${[process.execPath, path.join(path.dirname(matrix), 'wp-codebox/press-controls.mjs'), options['wp-codebox-bin'], path.join(work, 'sites', site), controls].map((part) => `'${part.replaceAll("'", `'\\''`)}'`).join(' ')} "$@"\n`);
       chmodSync(wpCodebox, 0o755);
-      const run = spawnSync(process.execPath, [matrix, '--local', '--static-site-importer', options.importer, '--blocks-engine', options.engine, '--fixture-root', path.join(work, 'sites'), '--wp-codebox-bin', wpCodebox, '--batch-size', '1', '--concurrency', '1', '--visual-parity-viewport-width', String(widths[0]), ...(widths.length > 1 ? ['--visual-parity-extra-widths', widths.slice(1).join(',')] : []), '--visual-parity-frozen-time', options.date, '--client-script-policy', options.scripts === 'kept' ? 'isolated_preview' : 'inert', '--allow-stale-override', '--output', output, '--artifact-root', path.join(work, 'artifacts'), '--run-id', runId], { encoding: 'utf8', maxBuffer: Infinity, timeout: 1_200_000 });
+      const run = spawnSync(process.execPath, [matrix, '--local', '--static-site-importer', options.importer, '--blocks-engine', options.engine, '--fixture-root', path.join(work, 'sites'), ...(importFixtureRoot ? ['--import-fixture-root', importFixtureRoot] : []), '--wp-codebox-bin', wpCodebox, '--batch-size', '1', '--concurrency', '1', '--visual-parity-viewport-width', String(widths[0]), ...(widths.length > 1 ? ['--visual-parity-extra-widths', widths.slice(1).join(',')] : []), '--visual-parity-frozen-time', options.date, '--client-script-policy', options.scripts === 'kept' ? 'isolated_preview' : 'inert', '--allow-stale-override', '--output', output, '--artifact-root', path.join(work, 'artifacts'), '--run-id', runId], { encoding: 'utf8', maxBuffer: Infinity, timeout: 1_200_000 });
       const result = existsSync(output) ? JSON.parse(readFileSync(output, 'utf8')).data?.result?.payload?.scenarios?.[0]?.metadata?.result_summary : undefined;
       const pressed = existsSync(controls) ? JSON.parse(readFileSync(controls, 'utf8')) : null;
       if (options.images) keepImages(site, path.join(work, 'artifacts'), options.images);
       for (const scored of scoreRows(site, widths, lastJson(run.stdout), result?.editor_quality, result?.editor_rendering?.[0])) {
-        const row = { ...scored, controls: pressed?.find?.(({ width }) => width === scored.width) ?? pressed, ...versions, at: new Date().toISOString() };
+        const row = { ...scored, controls: pressed?.find?.(({ width }) => width === scored.width) ?? pressed, ...versions, ...(opened ? { opened } : {}), at: new Date().toISOString() };
         if (row.status === 'error' && !row.reasons.length) row.reasons = [run.stderr.trim().split('\n').slice(-3).join(' ').slice(0, 300)];
         appendFileSync(file, `${JSON.stringify(row)}\n`);
         console.log(`${site}@${row.width} ${describe(row)}`);

@@ -40,6 +40,7 @@
     "path_inputs": [
       "--path",
       "bench_env.SSI_FIXTURE_MATRIX_FIXTURE_ROOT",
+      "bench_env.SSI_FIXTURE_MATRIX_IMPORT_FIXTURE_ROOT",
       "bench_env.SSI_FIXTURE_MATRIX_BLOCKS_ENGINE_PHP_TRANSFORMER_PATH",
       "bench_env.SSI_FIXTURE_MATRIX_STATIC_SITE_IMPORTER_PATH"
     ],

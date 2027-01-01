@@ -21,22 +21,21 @@ on:
         default: ''
         type: string
       scripts:
-        description: The design's own scripts. An import by a user removes them.
+        description: Remove scripts, keep scripts, or open the design in a browser before importing.
         default: removed
         type: choice
-        options: [removed, kept]
+        options: [removed, kept, browser]
 
 permissions:
   contents: read
 
 concurrency:
-  group: generated-site-scores-${{ inputs.importer-ref || 'main' }}-${{ inputs.engine-ref || 'trunk' }}-${{ inputs.sites }}-${{ inputs.scripts || 'removed' }}
+  group: generated-site-scores-${{ inputs.importer-ref || 'main' }}-${{ inputs.engine-ref || 'trunk' }}-${{ inputs.sites }}-${{ github.event_name == 'schedule' && 'nightly' || inputs.scripts || 'removed' }}
   cancel-in-progress: true
 
 env:
   IMPORTER_REF: ${{ inputs.importer-ref || 'main' }}
   ENGINE_REF: ${{ inputs.engine-ref || 'trunk' }}
-  SCRIPTS: ${{ inputs.scripts || 'removed' }}
 
 jobs:
   plan:
@@ -47,11 +46,16 @@ jobs:
       importer: ${{ steps.refs.outputs.importer }}
       engine: ${{ steps.refs.outputs.engine }}
       groups: ${{ steps.refs.outputs.groups }}
+      scripts: ${{ steps.refs.outputs.scripts }}
+      capture-version: ${{ steps.refs.outputs.capture-version }}
+      capture-url: ${{ steps.refs.outputs.capture-url }}
+      capture-sha256: ${{ steps.refs.outputs.capture-sha256 }}
     steps:
       - id: refs
         env:
           GH_TOKEN: ${{ github.token }}
           SITES: ${{ inputs.sites }}
+          SCRIPTS: ${{ inputs.scripts || 'removed' }}
         run: |
           sha() { gh api "repos/$1/commits/$(jq -rn --arg ref "$2" '$ref | @uri')" --jq .sha; }
           engine=$(sha Automattic/blocks-engine "$ENGINE_REF")
@@ -62,6 +66,22 @@ jobs:
             | [$all[] | select(($only | length) == 0 or (. as $site | $only | index($site)))]
             | [range(0; length; 2) as $i | .[$i:$i + 2] | join(",")]')
           [ "$groups" != "[]" ] || { echo "::error::No site matches: $SITES"; exit 1; }
+          if [ "$GITHUB_EVENT_NAME" = schedule ]; then
+            echo 'scripts=["removed","browser"]' >> "$GITHUB_OUTPUT"
+          else
+            echo "scripts=$(jq -cn --arg mode "$SCRIPTS" '[$mode]')" >> "$GITHUB_OUTPUT"
+          fi
+          if [ "$GITHUB_EVENT_NAME" = schedule ] || [ "$SCRIPTS" = browser ]; then
+            release=$(gh api repos/Automattic/data-liberation-agent/releases/latest)
+            version=$(jq -er '.tag_name | select(test("^v[0-9]+\\.[0-9]+\\.[0-9]+$"))' <<< "$release")
+            asset=$(jq -ce --arg name "data-liberation-${version#v}.tgz" '.assets[] | select(.name == $name)' <<< "$release")
+            digest=$(jq -er '.digest | select(test("^sha256:[a-f0-9]{64}$")) | sub("^sha256:"; "")' <<< "$asset")
+            {
+              echo "capture-version=$version"
+              echo "capture-url=https://github.com/Automattic/data-liberation-agent/releases/download/$version/data-liberation-${version#v}.tgz"
+              echo "capture-sha256=$digest"
+            } >> "$GITHUB_OUTPUT"
+          fi
           {
             echo "importer=$(sha Automattic/static-site-importer "$IMPORTER_REF")"
             echo "engine=$engine"
@@ -69,7 +89,7 @@ jobs:
           } >> "$GITHUB_OUTPUT"
 
   score:
-    name: Score ${{ matrix.sites }}
+    name: Score ${{ matrix.sites }} (${{ matrix.scripts }})
     needs: plan
     runs-on: ubuntu-latest
     timeout-minutes: 30
@@ -79,6 +99,7 @@ jobs:
       max-parallel: 20
       matrix:
         sites: ${{ fromJSON(needs.plan.outputs.groups) }}
+        scripts: ${{ fromJSON(needs.plan.outputs.scripts) }}
     env:
       HOMEBOY_VERSION: v0.575.25
       HOMEBOY_SHA256: 968a4b021c999d5067ec2e7e5205ab389b0e527731de9f9f62c0110fc83f718c
@@ -142,16 +163,32 @@ jobs:
           node ~/score-tools/wp-codebox/lib/node_modules/wp-codebox-workspace/node_modules/playwright/cli.js install --with-deps chromium
           # The importer's own Playwright presses the buttons; it can want another version.
           node static-site-importer/node_modules/playwright/cli.js install chromium
+      - name: Install verified capture client and its Chromium
+        if: matrix.scripts == 'browser'
+        env:
+          CAPTURE_URL: ${{ needs.plan.outputs.capture-url }}
+          CAPTURE_SHA256: ${{ needs.plan.outputs.capture-sha256 }}
+        run: |
+          pkg="$RUNNER_TEMP/data-liberation.tgz"
+          curl --fail --silent --show-error --location --retry 8 --retry-delay 15 --retry-all-errors --output "$pkg" "$CAPTURE_URL"
+          echo "$CAPTURE_SHA256  $pkg" | sha256sum --check --status
+          npm install --prefix "$RUNNER_TEMP/capture-client" --no-audit --no-fund "$pkg"
+          node "$RUNNER_TEMP/capture-client/node_modules/playwright/cli.js" install chromium
       - name: Score
         env:
           SITES: ${{ matrix.sites }}
+          SCRIPTS: ${{ matrix.scripts }}
         run: |
-          echo "ARTIFACT=scores-${SITES//,/-}" >> "$GITHUB_ENV"
+          echo "ARTIFACT=scores-$SCRIPTS-${SITES//,/-}" >> "$GITHUB_ENV"
+          capture=()
+          if [ "$SCRIPTS" = browser ]; then
+            capture=(--capture-client "$RUNNER_TEMP/capture-client/node_modules/data-liberation/dist/cli.js")
+          fi
           export HOMEBOY_WP_CODEBOX_BIN="$HOME/score-tools/wp-codebox/bin/wp-codebox"
           node static-site-importer/lab/fixture-matrix/score-sites.mjs \
             --sites "$GITHUB_WORKSPACE/sites/fixtures/generated-sites" --only "$SITES" \
             --importer "$GITHUB_WORKSPACE/static-site-importer" --engine "$GITHUB_WORKSPACE/blocks-engine" \
-            --wp-codebox-bin "$HOMEBOY_WP_CODEBOX_BIN" --out "$GITHUB_WORKSPACE/scores" --images "$GITHUB_WORKSPACE/images" --scripts "$SCRIPTS"
+            --wp-codebox-bin "$HOMEBOY_WP_CODEBOX_BIN" --out "$GITHUB_WORKSPACE/scores" --images "$GITHUB_WORKSPACE/images" --scripts "$SCRIPTS" "${capture[@]}"
       - uses: actions/upload-artifact@v7
         if: always()
         with:
@@ -182,12 +219,36 @@ jobs:
           pattern: scores-*
           path: parts
           merge-multiple: false
-      - run: |
-          # A single artifact is unpacked into the folder itself.
-          find parts -name '*.jsonl' -exec cat {} + > scores.jsonl
-          node lab/fixture-matrix/score-sites.mjs --table scores.jsonl >> "$GITHUB_STEP_SUMMARY"
+      - env:
+          SCRIPTS: ${{ inputs.scripts || 'removed' }}
+          CAPTURE_VERSION: ${{ needs.plan.outputs.capture-version }}
+        run: |
+          mkdir scores
+          # Keep the lanes separate in the retained score artifact, too.
+          collect() {
+            local name=$1
+            shift
+            : > "scores/$name"
+            if [ -d parts ]; then find parts -name '*.jsonl' "$@" -exec cat {} + > "scores/$name"; fi
+          }
+          if [ -n "$CAPTURE_VERSION" ]; then
+            printf 'Capture client: Data Liberation Agent %s.\n\n' "$CAPTURE_VERSION" >> "$GITHUB_STEP_SUMMARY"
+          fi
+          if [ "$GITHUB_EVENT_NAME" = schedule ]; then
+            collect scores.jsonl ! -name '*+browser.jsonl'
+            collect scores+browser.jsonl -name '*+browser.jsonl'
+            node lab/fixture-matrix/score-sites.mjs --table scores/scores.jsonl scores/scores+browser.jsonl >> "$GITHUB_STEP_SUMMARY"
+          else
+            case "$SCRIPTS" in
+              removed) file=scores.jsonl ;;
+              kept) file=scores+scripts.jsonl ;;
+              browser) file=scores+browser.jsonl ;;
+            esac
+            collect "$file"
+            node lab/fixture-matrix/score-sites.mjs --table "scores/$file" >> "$GITHUB_STEP_SUMMARY"
+          fi
       - uses: actions/upload-artifact@v7
         with:
           name: generated-site-scores
-          path: scores.jsonl
+          path: scores
           retention-days: 90
