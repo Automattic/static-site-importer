@@ -43,13 +43,15 @@ $request = array(
 	'source'                => array( 'type' => 'files', 'entrypoint' => 'index.html', 'files' => $files ),
 );
 
-// A post of the owner at the same address is never replaced. In another month the name is free.
+// A post of the owner at the same address is never replaced, nor does an article get its name in another month: WordPress would rename one of them later.
 $GLOBALS['wp_rewrite']->set_permalink_structure( '/%year%/%monthnum%/%postname%/' );
 delete_option( 'rewrite_rules' );
-$taken = wp_insert_post( array( 'post_title' => 'Mine', 'post_name' => 'otters', 'post_status' => 'publish', 'post_date' => '2026-03-20 10:00:00' ) );
-$made  = $import( $request );
-$assert( str_contains( wp_json_encode( $made ), 'original_html_address_taken' ) && 'Mine' === get_post( $taken )->post_title, 'a post of the owner is not replaced' );
-wp_delete_post( $taken, true );
+foreach ( array( '2026-03-20 10:00:00', '2025-01-10 10:00:00' ) as $date ) {
+	$taken = wp_insert_post( array( 'post_title' => 'Mine', 'post_name' => 'otters', 'post_status' => 'publish', 'post_date' => $date ) );
+	$made  = $import( $request );
+	$assert( str_contains( wp_json_encode( $made ), 'original_html_address_taken' ) && str_contains( wp_json_encode( $made ), 'another post (' . $taken . ')' ) && 'Mine' === get_post( $taken )->post_title && 1 === count( get_posts( array( 'name' => 'otters', 'post_type' => 'post' ) ) ), 'a post of the owner from ' . $date . ' keeps its name: ' . wp_json_encode( $made['error'] ?? null ) );
+	wp_delete_post( $taken, true );
+}
 
 // An import that stops leaves no posts, terms or icon.
 wp_mkdir_p( WPMU_PLUGIN_DIR );

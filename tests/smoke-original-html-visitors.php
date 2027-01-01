@@ -103,6 +103,21 @@ $assert( '3' === $sent['f-slot'] && 'Tue' === $sent['f-when'] && 'Large' === $se
 $assert( "guest[]: Bo, Cy\nnote: a&b" === $sent['imported-design-other'], 'so is what the design\'s script added' );
 $sent = $run( '$_POST=array("imported-design-form"=>' . var_export( html_entity_decode( $mark[1] ), true ) . ',"contact-form-hash"=>"hash1","imported-design-asked"=>"[\\"slot\\",\\"when[]\\"]"); imported_design_receive_form("slot=3&size=Large&slot=9&slot=10&when=Tue&when%5B%5D=Wed&imported-design-form=x"); echo wp_json_encode(wp_unslash($_POST));' );
 $assert( '3' === $sent['f-slot'] && 'Tue' === $sent['f-when'] && "slot: 9, 10\nwhen: Wed" === $sent['imported-design-other'], 'more values than the form has fields of that name are kept as well: ' . wp_json_encode( $sent ) );
+// A button has no say in where the message goes or how, and one without a field that can be read is not taken.
+$html = $run( $jetpack . 'echo wp_json_encode(imported_design_connect_forms(' . var_export( '<form data-send="wordpress"><input name="a"><button formaction="/api/ask" formmethod="get">Ask</button><input type="submit" formenctype="multipart/form-data" FORMTARGET="_blank"></form>', true ) . '));' );
+$assert( str_contains( $html, 'contact-form-hash' ) && ! preg_match( '~\sform(?:action|method|enctype|target)~i', $html ), 'a button does not send the form elsewhere: ' . $html );
+foreach ( array( '' => false, 'imported-design-form=x&action=grunion-contact-form' => false, 'a=&imported-design-form=x' => true ) as $body => $taken ) {
+	$assert( $taken === $run( '$_POST=$_REQUEST=array("action"=>"grunion-contact-form","imported-design-form"=>"x"); imported_design_receive_form(' . var_export( $body, true ) . '); echo wp_json_encode(isset($_POST["action"],$_REQUEST["action"]));' ), 'a message without fields is refused: ' . $body );
+}
+
+// While nothing can receive a form it looks the same, and is marked so that the page tells whoever sends it.
+foreach ( array( 'without Jetpack Forms' => '', 'without a form it knows' => str_replace( 'contact-form-hash', 'other', $jetpack ) ) as $when => $before ) {
+	$seen = $show( $ask, $before );
+	$assert( preg_match( '~<FORM (?=[^>]*data-unsent="Your message was not sent\.[^"]*")(?=[^>]*data-unsent-close="Close")[^>]*ACTION="/go"~', $seen ) && ! preg_match( '~data-send=|contact-form-hash|name="imported-design-form"~', $seen ) && str_contains( $seen, 'message.js' ) && str_contains( $seen, 'dataset.unsent' ), $when . ' the visitor will be told: ' . $seen );
+}
+$html = $run( 'echo wp_json_encode(imported_design_connect_forms("<form data-send=\"wordpress\"><input type=\"password\" name=\"p\"></form><form id=\"sum\"><input name=\"n\"></form>"));' );
+$assert( ! str_contains( $html, 'data-unsent' ), 'a form that is left alone stays with the design: ' . $html );
+
 // Names that look alike, lists the design's script makes longer, and boxes with a value for when they are empty.
 $take = static function ( string $form, string $sent, string $asked = '' ) use ( $run, $jetpack ) {
 	$html = $run( $jetpack . 'echo wp_json_encode(imported_design_connect_forms(' . var_export( '<form data-send="wordpress">' . $form . '</form>', true ) . '));' );

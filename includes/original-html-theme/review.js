@@ -29,7 +29,7 @@
 	function stateOf( form ) {
 		let state = forms.get( form );
 		if ( ! state ) {
-			const ours = form.querySelector( '[data-imported]' );
+			const ours = form.querySelector( 'span[data-imported]' );
 			state = { turn: 0, ours: [ ...ours.children ].map( ( field ) => [ field.name, field.value ] ) };
 			ours.remove();
 			form.submit = () => send( form, state );

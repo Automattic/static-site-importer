@@ -86,7 +86,7 @@ $page = $show( $home );
 $assert( str_contains( $page, '<section class="hero"><h1>Fresh bread</h1><p>Baked -- "daily" &amp; sold here</p><img' ) && str_contains( $page, 'if (1 && 2) window.x' ), 'the page is shown as the design wrote it' );
 $assert( 1 === substr_count( $page, '<header' ) && ! str_contains( $page, 'wp-block-template-part' ) && str_contains( $page, 'href="/visit/"' ), 'the shared header is shown with working links' );
 $form = $show( $visit->ID );
-$assert( str_contains( $form, '<form action="mailto:mill@example.com">' ), 'without Jetpack Forms the form stays as it was' );
+$assert( 1 === preg_match( '~<form (?=[^>]*data-unsent="Your message was not sent)[^>]*action="mailto:mill@example.com"~', $form ) && str_contains( $form, '<label for="n">Your name</label><input id="n" name="name" required>' ), 'without Jetpack Forms the form looks as it was, and will say that nothing is sent' );
 $assert( str_contains( $form, '<p class="fine">Demo only. Nothing is sent.</p>' ), 'and so does the notice that nothing is sent' );
 $assert( str_contains( $form, '<form id="cost">' ) && str_contains( wp_json_encode( $result['diagnostics'] ?? array() ), 'original_html_form_left_alone' ), 'a calculator keeps to itself and is reported' );
 $points = array_filter( $result['diagnostics'] ?? array(), static fn( array $row ): bool => isset( $row['advice'] ) );
@@ -222,8 +222,9 @@ $top = static function ( string $at, string $over = '' ): string {
 };
 $marked = array( 'index.html' => $top( 'index.html', ' over' ), 'bread.html' => $top( 'bread.html' ), 'jam.html' => $top( 'jam.html' ), 'terms.html' => $top( '' ) );
 $sheets = array();
+$foot   = static fn( string $file ): string => '<footer><form id="news"><input type="email" name="mail"><button>Join</button></form><p class="copy' . ( 'index.html' === $file ? ' first' : '' ) . '">See you soon</p></footer>';
 foreach ( $marked as $file => $html ) {
-	$sheets[] = array( 'path' => $file, 'content' => '<!doctype html><html><head><title>' . $file . '</title></head><body>' . $html . '<main><section id="start"><h1>' . $file . '</h1><p>Words</p></section></main>' . ( 'terms.html' === $file ? '<footer><p>Other</p></footer>' : $footer ) . '</body></html>' );
+	$sheets[] = array( 'path' => $file, 'content' => '<!doctype html><html><head><title>' . $file . '</title></head><body>' . $html . '<main><section id="start"><h1>' . $file . '</h1><p>Words</p></section></main>' . ( 'terms.html' === $file ? '<footer><p>Other</p></footer>' : $foot( $file ) ) . '</body></html>' );
 }
 $result = $import( array( 'slug' => 'marks', 'source' => array( 'type' => 'files', 'entrypoint' => 'index.html', 'files' => $sheets ) ) + $request );
 wp_cache_flush();
@@ -259,6 +260,26 @@ file_put_contents( $part, preg_replace( '~<li~', '<li><a href="/new/">New</a></l
 foreach ( array( 'bread', 'jam' ) as $name ) {
 	$seen = $top_of( $show( get_page_by_path( $name )->ID ) );
 	$assert( str_contains( $seen, 'href="/new/"' ) && 1 === substr_count( $seen, 'class="now"' ) && 1 === preg_match( '~class="now"><a (?=[^>]*aria-current="page")(?=[^>]*class="link on")[^>]*href="/' . $name . '/"~', $seen ), 'a change to the menu reaches ' . $name . ': ' . $seen );
+}
+
+// Someone gives the shared header another class: each page keeps its own beside it.
+file_put_contents( $part, str_replace( 'class="top"', 'class="top sticky"', file_get_contents( $part ) ) );
+foreach ( array( 'index.html' => 'sticky top over', 'bread.html' => 'top sticky' ) as $file => $classes ) {
+	$tag = new WP_HTML_Tag_Processor( $top_of( $show( 'index.html' === $file ? (int) get_option( 'page_on_front' ) : get_page_by_path( 'bread' )->ID ) ) );
+	$tag->next_tag();
+	$assert( array() === array_diff( explode( ' ', $classes ), explode( ' ', $tag->get_attribute( 'class' ) ) ) && substr_count( $classes, ' ' ) === substr_count( $tag->get_attribute( 'class' ), ' ' ), $file . ' keeps its own class beside a new one: ' . $tag->get_attribute( 'class' ) );
+}
+// A search has the address of the home page, but is not it. A page made later that is in the menu is marked there.
+$list = static fn( string $query, string $address ): string => $top_of( (string) $fresh( '$_SERVER["REQUEST_URI"]=' . var_export( $address, true ) . '; wp(' . var_export( $query, true ) . '); echo wp_json_encode(do_blocks(file_get_contents(get_theme_file_path("templates/index.html"))));' ) );
+$assert( '' !== $list( 's=words', '/?s=words' ) && ! str_contains( $list( 's=words', '/?s=words' ), 'aria-current' ), 'a search is not the home page: ' . $list( 's=words', '/?s=words' ) );
+file_put_contents( $part, str_replace( 'href="/new/"', 'class="link" href="/later/"', file_get_contents( $part ) ) );
+$seen = $top_of( $show( $later, '$_SERVER["REQUEST_URI"]="/later/";' ) );
+$assert( 1 === substr_count( $seen, 'aria-current' ) && preg_match( '~<a (?=[^>]*aria-current="page")[^>]*href="/later/"~', $seen ), 'a page made later has its own link marked: ' . $seen );
+// What the theme writes in a form of the footer is not counted among the design's tags.
+$jetpack = 'eval("namespace Automattic\\\\Jetpack\\\\Forms\\\\ContactForm; class Contact_Form {}"); add_shortcode("contact-form",fn()=>"<form><input type=\"hidden\" name=\"contact-form-hash\" value=\"hash\"></form>"); ';
+foreach ( array( '', $jetpack, $jetpack . '$_POST=array("imported-design-form"=>"x","contact-form-hash"=>"hash");' ) as $number => $before ) {
+	$seen = (string) strstr( $show( (int) get_option( 'page_on_front' ), $before ), '<footer' );
+	$assert( ( 2 === $number ) === str_contains( $seen, 'Please try again' ) && str_contains( $seen, '<p class="copy first">' ), 'the footer keeps the page\'s own class below its form (' . $number . '): ' . $seen );
 }
 
 // What the mode cannot do yet is done the normal way, and said.

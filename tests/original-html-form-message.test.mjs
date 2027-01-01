@@ -239,3 +239,49 @@ test( 'the message goes whatever the design\'s script does, with what it added a
 		await page.close();
 	}
 } );
+
+test( 'a form nobody receives says so at every press, and the design\'s script does not get to thank', async () => {
+	const words = 'Your message was not sent. This form cannot receive messages at the moment.';
+	const said = 'Thanks, we got it!';
+	const thank = `line().textContent='${ said }'`;
+	const mark = `data-unsent="${ words }" data-unsent-close="Close"`;
+	for ( const [ name, [ line, script, pop ] ] of Object.entries( {
+		'on sending': [ '<p class="note" role="status"></p>', `ask.addEventListener('submit',(e)=>{e.preventDefault();${ thank }})` ],
+		'on the click': [ '<p class="note" role="status">Ready</p>', `send.addEventListener('click',(e)=>{e.preventDefault();${ thank }})` ],
+		'anywhere on the page': [ '<p class="note" role="status"></p>', `document.addEventListener('submit',(e)=>{e.preventDefault();${ thank }},true)` ],
+		'in a line of more parts': [ '<div class="note" role="status"><b>Ready</b></div>', `ask.onsubmit=(e)=>{e.preventDefault();${ thank }}` ],
+		'without a line': [ '', `ask.onsubmit=(e)=>{e.preventDefault();ask.hidden=true;document.title='${ said }'}` ],
+		'in a pop-up': [ '', `pop.showModal()`, true ],
+	} ) ) {
+		const page = await browser.newPage();
+		const posts = [];
+		await page.route( '**/*', ( route ) => {
+			if ( route.request().method() === 'POST' || route.request().url().includes( 'who=' ) ) {
+				posts.push( 1 );
+			}
+			const ask = `<form id="ask" ${ mark }><input name="who" required>${ line }<button id="send">Send</button></form>`;
+			return route.fulfill( { contentType: 'text/html', body: `<!doctype html>${ scripts.thanks[ 0 ] }<body>${ pop ? `<dialog id="pop">${ ask }</dialog>` : ask }<form id="sum"><button id="add">Add</button></form><script>const line=()=>document.querySelector('.note');sum.onsubmit=(e)=>{e.preventDefault();document.title='Added'};${ script }</script><script>${ file }</script>` } );
+		} );
+		await page.goto( 'http://design.test/' );
+		await page.locator( '#send' ).click();
+		assert.deepEqual( await seen( page ), line.includes( 'Ready' ) ? [ 'Ready' ] : [], `${ name }: a required field comes first` );
+		await page.locator( '[name=who]' ).fill( 'Ada' );
+		for ( const press of [ 1, 2, 3 ] ) {
+			if ( press === 3 ) {
+				await page.locator( '[name=who]' ).fill( 'Bo' );
+			}
+			await page.locator( '#send' ).click();
+			await page.waitForTimeout( 150 );
+			assert.deepEqual( ( await seen( page ) ).filter( ( text ) => text !== 'Ready' ), [ words ], `${ name }, press ${ press }` );
+		}
+		assert.equal( await page.locator( '[name=who]' ).inputValue(), 'Bo', `${ name }: what was written stays` );
+		assert.equal( await page.title(), '', name );
+		assert.equal( await page.locator( '.note b' ).count(), line.includes( '<b>' ) ? 1 : 0, `${ name }: a line of more parts stays whole` );
+		assert.deepEqual( posts, [], name );
+		if ( ! pop ) {
+			await page.locator( '#add' ).click();
+			assert.equal( await page.title(), 'Added', `${ name }: other forms are the design's` );
+		}
+		await page.close();
+	}
+} );

@@ -105,21 +105,27 @@
 		return box;
 	}
 
+	// Ends what was said before.
+	let stop = () => {};
+
 	// Say what became of the message. The design's script may write in the same
 	// place when the page starts, or a moment later, so the words are kept there
 	// until the visitor uses the form again. Then the place is the design's.
-	function say( words, close ) {
-		const form = document.querySelector( 'form[data-answered]' );
+	function say( words, close, form = document.querySelector( 'form[data-answered]' ) ) {
 		if ( ! form ) {
 			return;
 		}
-		let line = form.querySelector( '[data-message]' );
+		stop();
+		// A line with more than words in it is the design's to fill.
+		const find = () => [ ...form.querySelectorAll( '[role=status]' ) ].find( ( node ) => node !== own && ! node.children.length );
 		let last = words;
 		let left = 1000;
 		let isOver = false;
 		let isShared = false;
 		let own;
 		let box;
+		// The theme marks the line when it writes the page.
+		let line = form.querySelector( '[data-message]' ) || find();
 		const watch = new MutationObserver( () => keep() );
 
 		// Whether a line of the form can be seen once the form is.
@@ -154,7 +160,7 @@
 				return;
 			}
 			if ( ! line?.isConnected ) {
-				line = [ ...form.querySelectorAll( '[role=status]' ) ].find( ( node ) => node !== own );
+				line = find();
 			}
 			if ( line && line.textContent.trim() !== last && --left < 0 ) {
 				// Two scripts that keep correcting each other would never end. Then the words get a place of their own.
@@ -184,10 +190,7 @@
 			if ( ! event.isTrusted || ! node.closest || ! ( part.contains( node ) || node.form === form ) || ( event.type === 'click' && ! node.closest( usable + ',input[type=submit],input[type=reset],input[type=image]' ) ) ) {
 				return;
 			}
-			isOver = true;
-			watch.disconnect();
-			events.forEach( ( name ) => window.removeEventListener( name, release, true ) );
-			box?.remove();
+			stop();
 			if ( own?.isConnected && line ) {
 				const next = new MutationObserver( () => {
 					if ( line.textContent.trim() && isShown( line ) ) {
@@ -198,6 +201,13 @@
 				next.observe( line, { childList: true, characterData: true, subtree: true, attributes: true } );
 			}
 		}
+
+		stop = () => {
+			isOver = true;
+			watch.disconnect();
+			events.forEach( ( name ) => window.removeEventListener( name, release, true ) );
+			box?.remove();
+		};
 
 		const now = () => ( own?.isConnected ? own : line );
 		let isMoving = false;

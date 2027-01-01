@@ -271,12 +271,30 @@ add_filter(
 	99
 );
 
+/** Go to the next tag that the theme did not put there, such as its line under a form and the fields it adds. */
+function imported_design_next_tag( WP_HTML_Tag_Processor $tag ): bool {
+	while ( $tag->next_tag() ) {
+		if ( null === $tag->get_attribute( 'data-imported' ) ) {
+			return true;
+		}
+		if ( 'SPAN' === $tag->get_tag() ) {
+			$tag->next_tag(
+				array(
+					'tag_name'    => 'SPAN',
+					'tag_closers' => 'visit',
+				)
+			);
+		}
+	}
+	return false;
+}
+
 /**
  * Give a shared header or footer what this page has on its tags instead: the mark on its own link, or a class of its own.
  *
  * A tag is known by its name, the link it is or comes before, and its number among those with the same. What someone has
- * changed in the part since the import is left as it is. A page made later has only its own link marked, where the design
- * tells browsers which page is shown.
+ * changed in the part since the import is left as it is, but for the classes in which this page differs. A page made later
+ * has only its own link marked, where the design tells browsers which page is shown.
  */
 function imported_design_part_attributes( string $html, string $slug ): string {
 	$frame  = imported_design_own_frame( imported_design_shown() );
@@ -295,7 +313,7 @@ function imported_design_part_attributes( string $html, string $slug ): string {
 	$text = static fn( $value ): string => is_string( $value ) ? trim( (string) preg_replace( '/\s+/', ' ', $value ) ) : '';
 	$tags = array();
 	$tag  = new WP_HTML_Tag_Processor( $html );
-	while ( $tag->next_tag() ) {
+	while ( imported_design_next_tag( $tag ) ) {
 		$tags[] = array( (string) $tag->get_tag(), 'A' === $tag->get_tag() ? $tag->get_attribute( 'href' ) : null, $text( $tag->get_attribute( 'class' ) ) );
 	}
 	$link = '';
@@ -314,9 +332,12 @@ function imported_design_part_attributes( string $html, string $slug ): string {
 		}
 	}
 	$path = static fn( string $address ): string => untrailingslashit( (string) wp_parse_url( $address, PHP_URL_PATH ) );
-	$here = $path( esc_url_raw( wp_unslash( $_SERVER['REQUEST_URI'] ?? '' ) ) );
+	// A search has the address of the home page.
+	$here = is_singular() || is_home() ? $path( esc_url_raw( wp_unslash( $_SERVER['REQUEST_URI'] ?? '' ) ) ) : null;
+	$at   = -1;
 	$tag  = new WP_HTML_Tag_Processor( $html );
-	for ( $at = 0; $tag->next_tag(); ++$at ) {
+	while ( imported_design_next_tag( $tag ) ) {
+		++$at;
 		if ( null === $frame ) {
 			$link = $tags[ $at ][1];
 			if ( is_string( $link ) && isset( $marks[ $tags[ $at ][2] ] ) && ! str_contains( $link, '#' ) && $path( $link ) === $here ) {
@@ -326,7 +347,14 @@ function imported_design_part_attributes( string $html, string $slug ): string {
 		}
 		foreach ( $rows[ $keys[ $at ] ] ?? array() as $name => list( $shared, $own ) ) {
 			$has = $tag->get_attribute( $name );
-			if ( 'class' === $name ? $text( $has ) !== (string) $shared : ( true === $has ? '' : $has ) !== $shared ) {
+			if ( 'class' === $name && $text( $has ) !== (string) $shared ) {
+				// Someone gave the tag other classes. Those this page differs in still come and go.
+				list( $before, $after ) = array( explode( ' ', (string) $shared ), explode( ' ', (string) $own ) );
+				array_map( array( $tag, 'remove_class' ), array_diff( $before, $after ) );
+				array_map( array( $tag, 'add_class' ), array_filter( array_diff( $after, $before ) ) );
+				continue;
+			}
+			if ( 'class' !== $name && ( true === $has ? '' : $has ) !== $shared ) {
 				continue;
 			}
 			if ( null === $own ) {
