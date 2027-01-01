@@ -688,10 +688,12 @@ export async function openStateVisual({ wpUrl, captureRoot, routes, routeForUrl,
 }
 
 // A session for the first administrator, ended by `end`. The editor's welcome
-// guide and settings sidebar would cover or narrow the canvas (editor.mjs).
+// guide and settings sidebar would cover or narrow the canvas (editor.mjs). A
+// blog post is opened with its template shown, as its page shows it; the editor
+// does so by itself only for types whose theme support asks for it.
 function editorSession(wp) {
-  const { user, token, cookies } = JSON.parse(wp('eval', `$user = get_users( array( 'role' => 'administrator', 'number' => 1 ) )[0]; $until = time() + 6 * HOUR_IN_SECONDS; $token = WP_Session_Tokens::get_instance( $user->ID )->create( $until ); $cookies = array(); foreach ( array( 'auth' => AUTH_COOKIE, 'secure_auth' => SECURE_AUTH_COOKIE, 'logged_in' => LOGGED_IN_COOKIE ) as $scheme => $name ) $cookies[] = array( 'name' => $name, 'value' => wp_generate_auth_cookie( $user->ID, $until, $scheme, $token ) ); echo wp_json_encode( array( 'user' => $user->ID, 'token' => $token, 'cookies' => $cookies ) );`));
-  const preferences = JSON.stringify({ 'core/edit-post': { welcomeGuide: false }, core: { isComplementaryAreaVisible: false } });
+  const { user, theme, token, cookies } = JSON.parse(wp('eval', `$user = get_users( array( 'role' => 'administrator', 'number' => 1 ) )[0]; $until = time() + 6 * HOUR_IN_SECONDS; $token = WP_Session_Tokens::get_instance( $user->ID )->create( $until ); $cookies = array(); foreach ( array( 'auth' => AUTH_COOKIE, 'secure_auth' => SECURE_AUTH_COOKIE, 'logged_in' => LOGGED_IN_COOKIE ) as $scheme => $name ) $cookies[] = array( 'name' => $name, 'value' => wp_generate_auth_cookie( $user->ID, $until, $scheme, $token ) ); echo wp_json_encode( array( 'user' => $user->ID, 'theme' => get_stylesheet(), 'token' => $token, 'cookies' => $cookies ) );`));
+  const preferences = JSON.stringify({ 'core/edit-post': { welcomeGuide: false }, core: { isComplementaryAreaVisible: false, renderingModes: { [theme]: { post: 'template-locked' } } } });
   wp('user', 'meta', 'update', String(user), 'wp_persisted_preferences', preferences, '--format=json');
   return { cookies, end: () => wp('eval', `WP_Session_Tokens::get_instance( ${Number(user)} )->destroy( '${token}' );`) };
 }
@@ -722,7 +724,7 @@ async function lookInWindows(page, frame, clip, places = []) {
 export async function editorVisual({ wpUrl, site, wpCli, routes, importedRoutes = new Map(), width = 1440, height = 900, concurrency = 3, shots = null }) {
   const check = 'editor_visual', remaining = [], unmeasured = [];
   const wp = wordpressRunner(site, wpCli), key = (route) => decodeURIComponent(route).replace(/(.)\/$/, '$1');
-  const pages = new Map(JSON.parse(wp('post', 'list', '--post_type=page', '--post_status=publish', '--fields=ID,url', '--format=json')).map(({ ID, url }) => [key(new URL(url).pathname), ID]));
+  const pages = new Map(JSON.parse(wp('post', 'list', '--post_type=page,post', '--post_status=publish', '--fields=ID,url', '--format=json')).map(({ ID, url }) => [key(new URL(url).pathname), ID]));
   // A post type without a block editor, such as a shop's product, has none to compare.
   const without = routes.map((route) => importedRoutes.get(route) ?? route).filter((route) => !pages.has(key(route)));
   const noEditor = new Set(without.length ? JSON.parse(wp('eval', `require_once ABSPATH . 'wp-admin/includes/post.php'; echo wp_json_encode( array_values( array_filter( json_decode( '${JSON.stringify(without).replace(/['\\]/g, '\\$&')}' ), static function ( $route ) { $id = url_to_postid( home_url( $route ) ); return $id > 0 && ! use_block_editor_for_post( $id ); } ) ) );`)) : []);
