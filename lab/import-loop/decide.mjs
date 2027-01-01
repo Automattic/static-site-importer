@@ -125,6 +125,7 @@ const table = {
     [() => true, (finding) => ({ repo: finding.owner_repo })],
   ],
   action: [
+    [(_, f) => f.history.held, (_, f) => ({ ...except('held by comment for this site', f), held: true })],
     [(_, f) => !f.repos.includes(f.repo), () => wait('no repository config')],
     // A closed issue whose merged fix the measured base does not contain yet:
     // keep tracking it, without reopening or cooking, until a pass measures it.
@@ -157,6 +158,7 @@ const table = {
 // Plan the fact-gathering work before the final action. For a linked head
 // with no candidate adapter, still collect CI and mergeability facts.
 export function headPlan(finding, facts, prs, past, checkable) {
+  if (facts.history?.held ?? facts.recordHistory?.held) return { skipped: [] };
   const skipped = prs.flatMap((pr) => {
     const prior = past?.get(pr.url);
     return unchangedRefutation(pr, prior, facts.bases, refutationTools(finding, facts)) ? [prior] : [];
@@ -201,6 +203,7 @@ export function destination(finding, facts) {
 export function decide(finding, facts, route = destination(finding, facts)) {
   const { issue, returned, ...record } = route;
   const history = { ...facts.history, ...facts.recordHistory,
+    held: facts.history?.held ?? facts.recordHistory?.held,
     designs: facts.history?.designs ?? facts.recordHistory?.designs,
     reroutedDesigns: facts.history?.reroutedDesigns ?? facts.recordHistory?.reroutedDesigns,
     rerouted: facts.history?.rerouted,
@@ -230,9 +233,10 @@ export function idlePass({ cooks = 0, decisions = [], heads = [], landings = 0 }
 export function draftClosures(contexts, drafts, now, hours) {
   const tracked = contexts.filter(({ item }) => item.status === 'tracked');
   const working = new Set(tracked.map(({ pr }) => pr?.url));
-  const issues = new Set(tracked.map(({ item }) => item.issue_url));
+  const issues = new Set(tracked.flatMap(({ item }) => [item.issue_url, ...(item.held_on ?? [])]));
   const closes = new Map();
   for (const { prs, pr, item } of tracked) {
+    if (item.held_on?.length) continue;
     for (const other of prs.slice(1)) {
       if (other.isDraft && !working.has(other.url)) closes.set(other.url, { pr: other.url, reason: `${pr.url} is the open fix this pass works for ${item.issue_url}` });
     }

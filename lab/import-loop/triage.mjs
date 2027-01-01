@@ -450,6 +450,7 @@ const actionEffects = {
   except({ item, issueComments }, action) {
     const { reason, failed_cooks, designs } = action;
     item.excepted = { reason, failed_cooks, designs };
+    if (action.held) return;
     if (!dryRun && !issueComments.at(-1)?.body.startsWith(CAP_NOTICE)) {
       gh('issue', 'comment', item.issue_url, '--body', `${[CAP_NOTICE, passInstance(process.env.HOMEBOY_WORKFLOW_INSTANCE)].filter(Boolean).join('\n')}\nThe import loop has stopped cooking this issue: ${reason}. It counts as an accepted exception to ${result.url}'s import. Comment with guidance, or merge a loop tools change that links this issue, and the next pass cooks it again.\n\n${disclosure}`);
     }
@@ -504,7 +505,9 @@ function prepare(finding) {
     const all = active.map((issue) => histories.get(issue.url).history);
     const newest = all.toSorted((a, b) => String(b.routingAt ?? '').localeCompare(String(a.routingAt ?? '')))[0];
     facts.routingAt = newest?.routingAt;
+    facts.heldOn = active.filter((issue) => issue.state === 'open' && histories.get(issue.url).history.held).map((issue) => issue.url);
     facts.history = { rerouted: newest?.rerouted,
+      held: facts.heldOn.length > 0,
       reroutedFrom: all.flatMap((history) => history.reroutedFrom ?? []),
       designs: all.reduce((count, history) => count + history.designs, 0),
       reroutedDesigns: all.reduce((count, history) => count + (history.reroutedDesigns ?? 0), 0),
@@ -548,8 +551,13 @@ async function finish({ finding, facts, owned, route, histories, pullRequestsFor
   const item = { signature: finding.signature, stage: finding.stage, check: finding.check, subject: finding.subject, ...entry, ...lane, repo: route.repo };
   // Archived output is evidence, not a decision; remove the old annotations.
   if (replay) for (const key of ['design', 'excepted', 'deferred', 'intermittent', 'closed_pr', 'near_miss', 'uncooked']) delete item[key];
+  if (recordIssue?.state === 'open' && context.history.held && !facts.heldOn.includes(recordIssue.url)) facts.heldOn.push(recordIssue.url);
+  facts.history.held = facts.heldOn.length > 0;
+  if (facts.history.held) item.held_on = facts.heldOn;
+  else delete item.held_on;
   if (!replay && item.status === 'tracked') {
     if (failures) {
+      duplicates = duplicates.filter(({ url }) => !facts.heldOn.includes(url) || url === item.issue_url);
       const survivor = route.issue?.url === item.issue_url && sharedFailures(route.issue, failures)
         ? route.issue : duplicates.find((hit) => hit.url === item.issue_url);
       if (entry.filed || survivor) reconcileFailureRecord(failures, duplicates, item.issue_url, survivor, entry.rerouted_from, commentsOf);
@@ -676,7 +684,7 @@ for (const context of ordered) await measureHead(context);
 const keys = new Map(ordered.map((context) => [context, new Set(repairKeys(context.finding))]));
 const sharing = (context) => keys.get(context).size ? ordered.filter((other) =>
   other !== context && other.finding.owner_repo === context.finding.owner_repo && other.item.repo === context.item.repo
-  && other.item.status === 'tracked' && !other.item.awaiting_release && [...keys.get(other)].some((key) => keys.get(context).has(key))) : [];
+  && other.item.status === 'tracked' && !other.item.awaiting_release && !other.item.held_on && [...keys.get(other)].some((key) => keys.get(context).has(key))) : [];
 for (const context of ordered) {
   const { item, facts, finding } = context;
   const shared = sharing(context);
@@ -716,7 +724,7 @@ if (!dryRun) {
 
 // Nothing to Cook, judge or land: this pass ends the chain's work for now
 // (decide.mjs idlePass). The heads it skipped are what the supervisor watches.
-const heads = contexts.filter(({ item }) => item.status === 'tracked')
+const heads = contexts.filter(({ item }) => item.status === 'tracked' && !item.held_on)
   .flatMap(({ prs, measurement }) => prs.map((pr) => ({ pr: pr.url, head: pr.headRefOid, skipped: measurement.skipped.some((prior) => prior.pr === pr.url) })));
 const idle = tracked.some((item) => !item.excepted) && idlePass({ cooks: cook_items.length, decisions, heads, landings: replay ? 0 : waitingLandings(cloneRoot).length })
   ? { heads: heads.map(({ pr, head }) => ({ pr, head })) } : null;

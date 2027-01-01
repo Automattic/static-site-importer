@@ -61,7 +61,7 @@
 import { execFileSync, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { args, CAP_NOTICE, COOK_NOTE, DESIGN_NOTICE, LOOP_COOK_NOTE, gh, NEAR_MISS, owningPulls, REROUTE_NOTICE, REWORK_NOTE, toolsFixesSince, toolsPulls, trustedAccounts } from './lib.mjs';
+import { args, CAP_NOTICE, COOK_NOTE, DESIGN_NOTICE, LOOP_COOK_NOTE, gh, isHold, NEAR_MISS, owningPulls, REROUTE_NOTICE, REWORK_NOTE, toolsFixesSince, toolsPulls, trustedAccounts } from './lib.mjs';
 import { TOOLS_LANE } from './decide.mjs';
 import { isEntry } from './entry.mjs';
 import { gitNetwork } from './git-network.mjs';
@@ -74,7 +74,7 @@ const FAILED = new Set(['failed', 'budget_exhausted']);
 // mechanics. Only the latter can be retried, scored or not.
 export const stoppedOnPurpose = (tail) => tail?.status === 'cancelled';
 const LOOP_NOTES = [COOK_NOTE, LOOP_COOK_NOTE, CAP_NOTICE, DESIGN_NOTICE, NEAR_MISS, REROUTE_NOTICE, REWORK_NOTE];
-export const isGuidance = (body = '') => !LOOP_NOTES.some((marker) => body.startsWith(marker)) && !body.includes('<!-- import-loop:');
+export const isGuidance = (body = '') => !isHold(body) && !LOOP_NOTES.some((marker) => body.startsWith(marker)) && !body.includes('<!-- import-loop:');
 export const STRIKES = 2;
 export const TOOLS_CHANGED = 'loop tools changed';
 export const HOMEBOY_UPGRADED = 'Homeboy upgraded';
