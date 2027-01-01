@@ -85,9 +85,9 @@ function static_site_importer_playground_demo_render_block(): string {
 		? __( 'Capture a public site, upload a static site, ZIP, folder, or Figma file, or paste HTML. Static Site Importer will compile it into a block theme.', 'static-site-importer' )
 		: __( 'Capture a public site, upload a static site, ZIP, or folder, or paste HTML. Static Site Importer will compile it into a block theme.', 'static-site-importer' );
 
-	$keeps_html      = static_site_importer_playground_demo_keeps_html();
-	$samples         = static_site_importer_playground_demo_samples();
-	$kept            = $keeps_html && isset( $_GET['conversion'] ) && 'original_html' === $_GET['conversion']; // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Only preselects a choice in the form.
+	$keeps_html = static_site_importer_playground_demo_keeps_html();
+	$samples    = static_site_importer_playground_demo_samples();
+	$kept       = $keeps_html && isset( $_GET['conversion'] ) && 'original_html' === $_GET['conversion']; // phpcs:ignore WordPress.Security.NonceVerification.Recommended -- Only preselects a choice in the form.
 
 	ob_start();
 	?>
