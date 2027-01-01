@@ -9,17 +9,18 @@ import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { cp, mkdir, mkdtemp, readFile, readdir, rm, stat, utimes, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
-import { tmpdir } from 'node:os';
+import { connect } from 'node:net';
+import { networkInterfaces, tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildDevelopmentPackage, runCommand } from './build-dev-package.mjs';
 import { buildHostAcceptance } from './build-host-acceptance.mjs';
 
 const root = path.resolve(import.meta.dirname, '..');
-const PLUGIN = 'static-site-importer';
-const DEMO = 'static-site-importer-playground-demo';
+export const PLUGIN = 'static-site-importer';
+export const DEMO = 'static-site-importer-playground-demo';
 const PROFILE = 'website-artifact-import';
-const SAMPLES = 'fixtures/generated-sites';
+export const SAMPLES = 'fixtures/generated-sites';
 const PLAYGROUND_CLI = '@wp-playground/cli@3.1.72';
 // Packages with the same files get the same checksum, whenever they are built.
 const ZIP_DATE = new Date('2000-01-01T00:00:00Z');
@@ -209,6 +210,20 @@ export function serveFiles(directory, port) {
   return new Promise((resolve, reject) => server.once('error', reject).listen(port, '127.0.0.1', () => resolve(server)));
 }
 
+/** This computer's network addresses that answer on a port, where another computer would get in too. */
+export async function openToNetwork(port) {
+  const addresses = Object.values(networkInterfaces()).flat().filter((item) => !item.internal && !item.address.startsWith('fe80:')).map((item) => item.address);
+  const answers = await Promise.all(addresses.map((host) => new Promise((resolve) => {
+    const socket = connect({ host, port, timeout: 2000 });
+    const end = (answered) => {
+      socket.destroy();
+      resolve(answered);
+    };
+    socket.once('connect', () => end(true)).once('error', () => end(false)).once('timeout', () => end(false));
+  })));
+  return addresses.filter((_address, index) => answers[index]);
+}
+
 /** Start a local Playground on the built files, and wait until it answers. */
 export async function startTestLink(directory, port) {
   const files = await serveFiles(directory, port + 1);
@@ -216,7 +231,11 @@ export async function startTestLink(directory, port) {
   const blueprint = path.join(local, 'blueprint.json');
   await writeFile(blueprint, await blueprintAt(directory, `http://127.0.0.1:${port + 1}`));
   // Its own process group: npx starts Playground as a child, and both must stop.
-  const playground = spawn('npx', ['--yes', PLAYGROUND_CLI, 'server', `--port=${port}`, '--php=8.5', `--blueprint=${blueprint}`], { detached: true, stdio: ['ignore', 'pipe', 'pipe'] });
+  const playground = spawn('npx', ['--yes', PLAYGROUND_CLI, 'server', `--port=${port}`, '--php=8.5', `--blueprint=${blueprint}`], {
+    detached: true,
+    stdio: ['ignore', 'pipe', 'pipe'],
+    env: { ...process.env, NODE_OPTIONS: `${process.env.NODE_OPTIONS ?? ''} --require "${path.join(root, 'tools/listen-on-this-computer.cjs')}"` },
+  });
   let output = '';
   const exited = new Promise((resolve) => playground.once('exit', resolve));
   const stop = async () => {
@@ -235,7 +254,12 @@ export async function startTestLink(directory, port) {
     }
   });
   const limit = new Promise((resolve) => setTimeout(resolve, 300_000, false).unref());
-  if (await Promise.race([ready, limit, exited.then(() => false)])) return { stop };
+  if (await Promise.race([ready, limit, exited.then(() => false)])) {
+    const open = [...await openToNetwork(port), ...await openToNetwork(port + 1)];
+    if (!open.length) return { stop };
+    await stop();
+    throw new Error(`Playground could be opened from other computers, at ${open.join(', ')}, so it was stopped.`);
+  }
   await stop();
   throw new Error(`Playground did not start:\n${output.slice(-4000)}`);
 }

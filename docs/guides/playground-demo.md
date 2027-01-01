@@ -32,4 +32,14 @@ npm run test:playground-test-link -- --hosted # playground.wordpress.net, with t
 - The blueprint comes from `docs/playground/blueprint.json`, without the **Move to WordPress.com** plugin. The form opens with the original HTML choice selected.
 - The samples are listed in `demos/playground-importer/samples.json` and come from `fixtures/generated-sites` in Blocks Engine. A demo package without their ZIPs shows no samples.
 - Jetpack is installed from WordPress.org when a design has a form. Messages are stored under **Jetpack → Forms**. Playground does not send email, and the demo says so.
-- While it runs, the local Playground also answers other computers on your network, and everyone who opens it is its administrator.
+- The local Playground can be opened from this computer only.
+
+### From public branches, with nothing to host
+
+Once both branches are on GitHub, this prints a link that loads the importer, Blocks Engine, the demo and the samples straight from them. It follows the branches: whoever opens it gets their newest commit.
+
+```bash
+npm run playground:branch-link -- --importer-branch <branch> --blocks-engine-branch <branch>
+```
+
+`--importer-repo` and `--blocks-engine-repo` name a fork. Without options the link uses `main` and `trunk`. Composer does not run in Playground, so Figma files and Markdown do not work there.

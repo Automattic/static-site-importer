@@ -25,6 +25,7 @@
     "loop:doctor": "node lab/import-loop/doctor.mjs",
     "build:dev-package": "node tools/build-dev-package.mjs",
     "build:playground-test-link": "node tools/build-playground-test-link.mjs",
+    "playground:branch-link": "node tools/playground-branch-link.mjs",
     "test:playground-test-link": "node tools/verify-playground-test-link.mjs",
     "test:dev-package": "node --test tools/build-dev-package.test.mjs",
     "test:js-block-validation": "node tests/smoke-generated-theme-block-validation.cjs",

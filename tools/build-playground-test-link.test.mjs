@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import test from 'node:test';
+import { execFileSync } from 'node:child_process';
+import { createRequire } from 'node:module';
+import { branchBlueprint, branchLink, loadSources, parseArguments as parseBranches } from './playground-branch-link.mjs';
 import { parseArguments, playgroundLink, profileFiles, testLinkBlueprint } from './build-playground-test-link.mjs';
 
 test('the blueprint installs the two built packages from one place, with their checksums', async () => {
@@ -36,4 +39,31 @@ test('files are expected at the given address, or next to a local Playground', (
   assert.equal(parseArguments(['--serve'], '/work/ssi').serve, 9100);
   assert.throws(() => parseArguments(['--serve', '--base-url', 'https://files.example'], '/work/ssi'), /one place/);
   assert.equal(playgroundLink('https://files.example/a b.json'), 'https://playground.wordpress.net/?php=8.5&blueprint-url=https%3A%2F%2Ffiles.example%2Fa%20b.json');
+});
+
+test('a branch link names its branches and needs no hosted file', async () => {
+  const template = await readFile(new URL('../docs/playground/blueprint.json', import.meta.url), 'utf8');
+  const options = parseBranches(['--importer-branch', 'feat/a', '--blocks-engine-branch', 'feat/b']);
+  const blueprint = branchBlueprint(template, options, await loadSources());
+  const trees = blueprint.steps.flatMap((step) => step.filesTree ?? []);
+  assert.deepEqual(trees.filter((tree) => tree.url.endsWith('/static-site-importer')).map((tree) => [tree.ref, tree.path]), [['feat/a', '/'], ['feat/a', 'demos/playground-importer']]);
+  assert.deepEqual(trees.filter((tree) => tree.url.endsWith('/blocks-engine')).map((tree) => [tree.ref, tree.path]), [
+    ['feat/b', 'php-transformer'],
+    ['feat/b', 'fixtures/generated-sites/chatgpt-08'],
+    ['feat/b', 'fixtures/generated-sites/claude-26'],
+    ['feat/b', 'fixtures/generated-sites/chatgpt-10'],
+  ]);
+  assert.doesNotMatch(JSON.stringify(blueprint), /\{\{|"resource":"url"/);
+  assert.match(blueprint.steps.at(-1).code, /static-site-importer\/importer/, 'The importer page comes last');
+  assert.deepEqual(JSON.parse(Buffer.from(branchLink(blueprint).split('#')[1], 'base64')), blueprint);
+  assert.throws(() => parseBranches(['--importer-branch']), /requires a value/);
+});
+
+test('a local Playground is not given to other computers', () => {
+  const preload = createRequire(import.meta.url).resolve('./listen-on-this-computer.cjs');
+  const script = `const http = require('node:http');
+    const listen = (...args) => new Promise((done) => { const server = http.createServer(); server.once('listening', () => { done(server.address().address); server.close(); }); server.listen(...args); });
+    (async () => console.log(JSON.stringify([await listen(0), await listen(0, () => {}), await listen(0, undefined, () => {}), await listen({ port: 0 })])))();`;
+  const output = execFileSync(process.execPath, ['--require', preload, '-e', script], { encoding: 'utf8' });
+  assert.deepEqual(JSON.parse(output), Array(4).fill('127.0.0.1'));
 });
