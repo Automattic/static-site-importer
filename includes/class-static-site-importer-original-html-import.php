@@ -1152,7 +1152,7 @@ final class Static_Site_Importer_Original_Html_Import {
 			'count'       => $count,
 			'message'     => $this->forms_stored
 				? sprintf( 'Forms connected: %d. WordPress stores their messages and mails them to the site owner. The words near them and on their buttons are as the design wrote them, so check that they are still true: the report lists those nearby.', $count )
-				: sprintf( 'Forms not connected: %d. They look as the design made them, but WordPress does not receive their messages, and visitors who send one are told so, unless the form opens their mail app: %s', $count, $reason ),
+				: sprintf( 'Forms not connected: %d. They look as the design made them, but WordPress does not receive their messages, and visitors who send one are told so, unless the form has a mail address to go to: %s', $count, $reason ),
 		);
 	}
 
