@@ -352,7 +352,10 @@ export const aloneRecord = (site) => path.join(site, '.studio-import', 'page-com
 // group, report the heaviest first (including for older, complete records).
 function pagesOverBudget(pages, clock, alone) {
   return pages.filter(({ value }) => value > QUALITY.page_compile_ms)
-    .map((page) => (clock === 'cpu' && alone[page.page] > 0 ? { ...page, alone_cpu_ms: alone[page.page], value: alone[page.page] } : page))
+    .map((page) => {
+      const reading = alone[page.page];
+      return clock === 'cpu' && reading?.cpu_ms > 0 ? { ...page, alone_cpu_ms: reading.cpu_ms, value: reading.cpu_ms, reading } : page;
+    })
     .filter(({ value }) => value > QUALITY.page_compile_ms)
     .sort((a, b) => Number(b.alone_cpu_ms !== undefined) - Number(a.alone_cpu_ms !== undefined) || b.value - a.value);
 }
@@ -373,13 +376,24 @@ export function importTimeFindings(site) {
   if (time.wall_ms > QUALITY.import_wall_ms) {
     finding('import_wall', importTimeOwner(time.phase_ms), 'import_wall', { wall_ms: time.wall_ms, pages: time.pages, phase_ms: time.phase_ms, slowest_steps: { compose: slowest(step_timings.compose), compile: slowest(step_timings.compile), ...(step_timings.materialize.length ? { materialize: slowest(step_timings.materialize) } : {}), ...(step_timings.compose_progress.length ? { compose_progress: slowest(step_timings.compose_progress) } : {}) }, measure: { value: time.wall_ms, limit: QUALITY.import_wall_ms } });
   }
-  const alone = readJson(aloneRecord(site));
-  if (alone && time.page_compile) time.page_compile.alone_cpu_ms = alone;
-  const over = time.page_compile ? pagesOverBudget(time.run.page_compiles, time.page_compile.clock, alone ?? {}) : [];
+  const recorded = readJson(aloneRecord(site));
+  // A retained run may have recorded just the CPU time for each page.
+  const alone = Object.fromEntries(Object.entries(recorded ?? {}).map(([page, reading]) => [page, typeof reading === 'number' ? { cpu_ms: reading } : reading]));
+  if (recorded && time.page_compile) {
+    time.page_compile.alone_cpu_ms = Object.fromEntries(Object.entries(alone).map(([page, reading]) => [page, reading?.cpu_ms]));
+  }
+  const over = time.page_compile ? pagesOverBudget(time.run.page_compiles, time.page_compile.clock, alone) : [];
   if (over.length) {
-    const [{ page, ms, cpu_ms, alone_cpu_ms, value }] = over;
+    const [{ page, ms, cpu_ms, alone_cpu_ms, reading, value }] = over;
+    const { instructions, readings } = reading ?? {};
     const route = receiptRoute(page);
-    finding('page_compile', 'blocks-engine', 'page_compile', { page, route, ms, ...(cpu_ms === undefined ? {} : { cpu_ms }), ...(alone_cpu_ms === undefined ? {} : { alone_cpu_ms }), clock: time.page_compile.clock, pages_over: over.length, pages: time.page_compile.pages, measure: { value, limit: QUALITY.page_compile_ms } }, route);
+    finding('page_compile', 'blocks-engine', 'page_compile', {
+      page, route, ms, ...(cpu_ms === undefined ? {} : { cpu_ms }),
+      ...(alone_cpu_ms === undefined ? {} : { alone_cpu_ms }),
+      ...(instructions === undefined ? {} : { instructions }),
+      ...(readings === undefined ? {} : { readings }),
+      clock: time.page_compile.clock, pages_over: over.length, pages: time.page_compile.pages, measure: { value, limit: QUALITY.page_compile_ms },
+    }, route);
   }
   if (peak && peak.max > QUALITY.peak_memory_bytes) {
     finding('peak_memory', peak.phase ? phaseOwner(peak.phase) : 'static-site-importer', 'peak_memory', { phase: peak.phase, max_bytes: peak.max, by_phase: peak.by_phase, measure: { value: peak.max, limit: QUALITY.peak_memory_bytes } });

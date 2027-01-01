@@ -111,7 +111,7 @@ refuse() {
 [ -e "$site/.maintenance" ] && refuse "$site/.maintenance exists after import; every page would serve the Maintenance screen"
 # Re-time over-budget pages while the site still has the importer
 # (page-compile-alone.mjs). For pages not re-timed, the import's time stands.
-node "$here/../page-compile-alone.mjs" "$site" "bash $here/../studio.sh wp" >&2 ||
+node "$here/../page-compile-alone.mjs" "$site" >&2 ||
   echo 'page_compile: a page over the limit was not timed on its own' >&2
 if [ "$imported" = 0 ]; then
   if ! { studio wp --path="$site" plugin deactivate static-site-importer --quiet &&
