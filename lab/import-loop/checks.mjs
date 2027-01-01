@@ -27,6 +27,7 @@ import { capturedTabsFindings } from './captured-tabs.mjs';
 import { deadControlsFindings } from './dead-controls.mjs';
 import { sourcePlatformFindings } from './source-platform.mjs';
 import { remeasureTemplateEconomy } from './template-economy.mjs';
+import { checkInertUploadText } from './inert-upload-text.mjs';
 
 import { SOURCE_UNOBSERVED, WIDTHS, compareInvocation, visualCells } from './visual.mjs';
 import { logSourceObservations, sourceObservationsDir, sourceObservationsFor } from './source-observations.mjs';
@@ -991,7 +992,9 @@ async function measureImport(args, getClient, freezeReference, measureSolved) {
     const identity = createHash('sha256').update(JSON.stringify([receipt, measured.reference])).digest('hex');
     for (const cell of visual) cell.capture_identity = identity;
   }
-  observeCaptureParity(visual.filter((cell) => !priorVisual.has(cellKey(cell)) && !drifted.has(cellKey(cell))), { capture, clientEntry, out: args.out, timeoutMs });
+  const freshVisual = visual.filter((cell) => !priorVisual.has(cellKey(cell)) && !drifted.has(cellKey(cell)));
+  observeCaptureParity(freshVisual, { capture, clientEntry, out: args.out, timeoutMs });
+  await checkInertUploadText(freshVisual, { capture, url: args.url, reference: measured.reference });
   timings.visual_parity = Date.now() - mark; mark = Date.now();
   // Compare scores are keyed by the frozen reference route, not by the
   // WordPress permalink that the page predicates need for frontend probes.
