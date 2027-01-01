@@ -41,6 +41,7 @@ import { liveSource } from './live-source.mjs';
 import { inheritRoutes, routeOf, servedDigests as routeDigests } from './changed-routes.mjs';
 import { renderedDigests as renderRoutes } from './rendered-digests.mjs';
 import { fileDigest } from './evaluation-cache.mjs';
+import { remeasureInertTypography } from './inert-typography.mjs';
 export { WIDTHS } from './visual.mjs';
 const compareClient = JSON.parse(fs.readFileSync(new URL('./compare-client.json', import.meta.url), 'utf8'));
 const slugStem = (slug) => slug.replace(/-[0-9a-f]{64}$/, '');
@@ -991,7 +992,11 @@ async function measureImport(args, getClient, freezeReference, measureSolved) {
     const identity = createHash('sha256').update(JSON.stringify([receipt, measured.reference])).digest('hex');
     for (const cell of visual) cell.capture_identity = identity;
   }
-  observeCaptureParity(visual.filter((cell) => !priorVisual.has(cellKey(cell)) && !drifted.has(cellKey(cell))), { capture, clientEntry, out: args.out, timeoutMs });
+  const freshVisual = visual.filter((cell) => !priorVisual.has(cellKey(cell)) && !drifted.has(cellKey(cell)));
+  observeCaptureParity(freshVisual, { capture, clientEntry, out: args.out, timeoutMs });
+  await remeasureInertTypography(freshVisual, {
+    capture: captureRoot, reference: measured.reference, scriptPolicy: importReport?.client_script_policy?.policy,
+  });
   timings.visual_parity = Date.now() - mark; mark = Date.now();
   // Compare scores are keyed by the frozen reference route, not by the
   // WordPress permalink that the page predicates need for frontend probes.
