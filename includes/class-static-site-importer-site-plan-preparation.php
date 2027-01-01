@@ -1551,7 +1551,11 @@ final class Static_Site_Importer_Site_Plan_Preparation {
 				if ( ! empty( $document['skip_materialization'] ) ) {
 					continue;
 				}
-				$markup   = (string) ( $document['materialized_block_markup'] ?? $document['resolved_block_markup'] ?? '' );
+				$markup = (string) ( $document['materialized_block_markup'] ?? $document['resolved_block_markup'] ?? '' );
+				if ( 'pages' === $group && true === ( $document['empty_source_body'] ?? null ) && '' === trim( $markup ) ) {
+					// A proven empty source body has no block document to admit.
+					continue;
+				}
 				$template = in_array( $group, array( 'templates', 'template_parts' ), true );
 				$target   = $document['target_path'] ?? ( 'templates' === $group ? 'templates/' : 'parts/' ) . ( $document['slug'] ?? '' ) . '.html';
 				$source   = (string) ( $document['source_path'] ?? ( $template ? 'wordpress-site-plan/' . $target : '' ) );

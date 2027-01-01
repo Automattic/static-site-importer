@@ -496,6 +496,9 @@ function wp_parse_args( $args, array $defaults = array() ): array {
 
 require_once __DIR__ . '/wordpress-block-registry.inc';
 
+// WordPress registers core navigation before admitting plans with shared menus.
+WP_Block_Type_Registry::get_instance()->register( 'core/navigation' );
+
 require dirname( __DIR__, 2 ) . '/includes/class-static-site-importer-font-materializer.php';
 require dirname( __DIR__, 2 ) . '/includes/class-static-site-importer-viewport-metadata.php';
 require dirname( __DIR__, 2 ) . '/includes/class-static-site-importer-artifact-diagnostics-adapter.php';
