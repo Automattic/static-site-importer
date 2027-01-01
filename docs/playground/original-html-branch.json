@@ -1,0 +1,141 @@
+{
+  "$schema": "https://playground.wordpress.net/blueprint-schema.json",
+  "landingPage": "/import/?conversion=original_html",
+  "preferredVersions": {
+    "php": "8.5",
+    "wp": "latest"
+  },
+  "features": {
+    "networking": true
+  },
+  "steps": [
+    {
+      "step": "login"
+    },
+    {
+      "step": "writeFile",
+      "path": "/wordpress/wp-content/mu-plugins/static-site-importer-demo-policy.php",
+      "data": "<?php add_filter( 'static_site_importer_retain_response_artifacts', '__return_false' );"
+    },
+    {
+      "step": "writeFiles",
+      "writeToPath": "/wordpress/wp-content/plugins/static-site-importer",
+      "filesTree": {
+        "resource": "git:directory",
+        "url": "https://github.com/Automattic/static-site-importer",
+        "ref": "feat/playground-original-html",
+        "refType": "branch",
+        "path": "/"
+      }
+    },
+    {
+      "step": "mkdir",
+      "path": "/wordpress/wp-content/plugins/static-site-importer/vendor"
+    },
+    {
+      "step": "mkdir",
+      "path": "/wordpress/wp-content/plugins/static-site-importer/vendor/automattic"
+    },
+    {
+      "step": "mkdir",
+      "path": "/wordpress/wp-content/plugins/static-site-importer/vendor/enshrined"
+    },
+    {
+      "step": "writeFiles",
+      "writeToPath": "/wordpress/wp-content/plugins/static-site-importer/vendor/automattic/blocks-engine-php-transformer",
+      "filesTree": {
+        "resource": "git:directory",
+        "url": "https://github.com/Automattic/blocks-engine",
+        "ref": "feat/original-html-mode",
+        "refType": "branch",
+        "path": "php-transformer"
+      }
+    },
+    {
+      "step": "writeFiles",
+      "writeToPath": "/wordpress/wp-content/plugins/static-site-importer/vendor/enshrined/svg-sanitize",
+      "filesTree": {
+        "resource": "git:directory",
+        "url": "https://github.com/darylldoyle/svg-sanitizer.git",
+        "ref": "1976ff93c8d8a234cdd3ff99626bd43ecf11bf49",
+        "refType": "commit",
+        "path": "/"
+      }
+    },
+    {
+      "step": "writeFiles",
+      "writeToPath": "/wordpress/wp-content/plugins/static-site-importer-playground-demo",
+      "filesTree": {
+        "resource": "git:directory",
+        "url": "https://github.com/Automattic/static-site-importer",
+        "ref": "feat/playground-original-html",
+        "refType": "branch",
+        "path": "demos/playground-importer"
+      }
+    },
+    {
+      "step": "mkdir",
+      "path": "/wordpress/wp-content/plugins/static-site-importer-playground-demo/samples"
+    },
+    {
+      "step": "writeFiles",
+      "writeToPath": "/wordpress/wp-content/plugins/static-site-importer-playground-demo/samples/chatgpt-08",
+      "filesTree": {
+        "resource": "git:directory",
+        "url": "https://github.com/Automattic/blocks-engine",
+        "ref": "feat/original-html-mode",
+        "refType": "branch",
+        "path": "fixtures/generated-sites/chatgpt-08"
+      }
+    },
+    {
+      "step": "writeFiles",
+      "writeToPath": "/wordpress/wp-content/plugins/static-site-importer-playground-demo/samples/claude-26",
+      "filesTree": {
+        "resource": "git:directory",
+        "url": "https://github.com/Automattic/blocks-engine",
+        "ref": "feat/original-html-mode",
+        "refType": "branch",
+        "path": "fixtures/generated-sites/claude-26"
+      }
+    },
+    {
+      "step": "writeFiles",
+      "writeToPath": "/wordpress/wp-content/plugins/static-site-importer-playground-demo/samples/chatgpt-10",
+      "filesTree": {
+        "resource": "git:directory",
+        "url": "https://github.com/Automattic/blocks-engine",
+        "ref": "feat/original-html-mode",
+        "refType": "branch",
+        "path": "fixtures/generated-sites/chatgpt-10"
+      }
+    },
+    {
+      "step": "writeFiles",
+      "writeToPath": "/wordpress/wp-content/plugins/static-site-importer-playground-demo/samples/chatgpt-50",
+      "filesTree": {
+        "resource": "git:directory",
+        "url": "https://github.com/Automattic/blocks-engine",
+        "ref": "feat/original-html-mode",
+        "refType": "branch",
+        "path": "fixtures/generated-sites/chatgpt-50"
+      }
+    },
+    {
+      "step": "runPHP",
+      "code": "<?php foreach ( glob( '/wordpress/wp-content/plugins/static-site-importer-playground-demo/samples/*', GLOB_ONLYDIR ) as $site ) { $zip = new ZipArchive(); if ( true !== $zip->open( $site . '.zip', ZipArchive::CREATE | ZipArchive::OVERWRITE ) ) { throw new RuntimeException( 'A sample design could not be packed.' ); } foreach ( new RecursiveIteratorIterator( new RecursiveDirectoryIterator( $site, FilesystemIterator::SKIP_DOTS ) ) as $file ) { $zip->addFile( $file->getPathname(), substr( $file->getPathname(), strlen( $site ) + 1 ) ); } $zip->close(); }"
+    },
+    {
+      "step": "activatePlugin",
+      "pluginPath": "static-site-importer/static-site-importer.php"
+    },
+    {
+      "step": "activatePlugin",
+      "pluginPath": "static-site-importer-playground-demo/static-site-importer-playground-demo.php"
+    },
+    {
+      "step": "runPHP",
+      "code": "<?php require_once '/wordpress/wp-load.php';\n$page = get_page_by_path( 'import', OBJECT, 'page' );\n$content = '<!-- wp:static-site-importer/importer /-->';\n$post = array(\n    'post_title' => 'Import Static Site',\n    'post_name' => 'import',\n    'post_type' => 'page',\n    'post_status' => 'publish',\n    'post_content' => $content,\n    'comment_status' => 'closed',\n    'ping_status' => 'closed',\n);\nif ( $page instanceof WP_Post ) {\n    $post['ID'] = $page->ID;\n    wp_update_post( $post );\n} else {\n    wp_insert_post( $post );\n}\nupdate_option( 'static_site_importer_protected_pages', array( 'import' ), false );\n// Adding this page made WordPress look used, and an import then keeps its sample page.\nupdate_option( 'fresh_site', '1' );\n?>"
+    }
+  ]
+}
