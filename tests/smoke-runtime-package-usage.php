@@ -115,6 +115,15 @@ $assert( in_array( 'ssi-runtime/blocks/live-clock/block.json', $used_files, true
 $used_runtime = is_wp_error( $used_package ) ? '' : $used_package['files']['ssi-runtime/runtime.php'];
 $assert( str_contains( $used_runtime, "require_once __DIR__ . '/includes/internal-link-runtime.php';" ) && str_contains( $used_runtime, "require_once __DIR__ . '/includes/product-listing-runtime.php';" ) && ! str_contains( $used_runtime, 'provider-form-runtime-v1.php' ), 'runtime-requires-exactly-shipped-includes' );
 
+// A synced pattern can be the only consumer of a block whose name inherits
+// the namespace of an unused declaration. Filtering must not rename it.
+$pattern_payload                                 = $payload;
+$pattern_payload['blocks'][0]['block_json']['name'] = 'captured-site/motion-sequence';
+unset( $pattern_payload['blocks'][1]['block_json']['name'] );
+$pattern_scope = array( 'synced_patterns' => array( array( 'canonical_block_markup' => '<!-- wp:captured-site/live-clock /-->' ) ) );
+$pattern_package = Static_Site_Importer_Generated_Runtime_Package::theme( Static_Site_Importer_Generated_Runtime_Package::scoped_payload( $pattern_payload, $pattern_scope ), 'photo-studio' );
+$assert( ! is_wp_error( $pattern_package ) && array( 'captured-site/live-clock' ) === $pattern_package['block_names'], 'pattern-only generated block retains its name after theme scoping' );
+
 // A dropped generated block's declaration does not ship its runtime.
 $dropped_package = Static_Site_Importer_Generated_Runtime_Package::theme( Static_Site_Importer_Generated_Runtime_Package::scoped_payload( $declaring, array( $resolved ), array() ), 'photo-studio' );
 $assert( ! is_wp_error( $dropped_package ) && ! isset( $dropped_package['files']['ssi-runtime/includes/product-grid-runtime.php'] ), 'dropped-block-declaration-ships-nothing' );

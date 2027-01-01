@@ -29,7 +29,7 @@ final class Static_Site_Importer_Synced_Pattern_Materializer {
 			$token    = is_string( $identity ) ? 'pattern-' . substr( $identity, 0, 16 ) : '';
 			if ( ! is_string( $identity ) || ! preg_match( '/^[a-f0-9]{64}$/', $identity ) || isset( $entities[ $token ] )
 				|| ( $pattern['source_path'] ?? null ) !== self::SOURCE_PREFIX . $token
-				|| '' === trim( self::content( $pattern ) ) || str_contains( self::content( $pattern ), self::TOKEN_PREFIX ) ) {
+				|| ( '' === trim( self::content( $pattern ) ) && empty( $pattern['block_fallback_emptied_pattern'] ) ) || str_contains( self::content( $pattern ), self::TOKEN_PREFIX ) ) {
 				return new WP_Error( 'synced_pattern_declaration_invalid', 'Synced pattern declarations must have unique valid identities, source paths and content.' );
 			}
 			$entities[ $token ] = 0;

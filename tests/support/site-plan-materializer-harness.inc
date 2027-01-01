@@ -359,7 +359,7 @@ function sanitize_title( string $value ): string {
 function wp_kses_post( string $value ): string {
 	return $value; }
 function post_type_exists( string $type ): bool {
-	return in_array( $type, array( 'product', 'wp_navigation' ), true ); }
+	return in_array( $type, array( 'product', 'wp_navigation', 'wp_block' ), true ); }
 function taxonomy_exists( string $taxonomy ): bool {
 	return in_array( $taxonomy, array( 'product_cat', 'category', 'post_tag' ), true ); }
 function term_exists( string $term, string $taxonomy ) {

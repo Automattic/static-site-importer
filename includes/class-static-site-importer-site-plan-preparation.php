@@ -306,7 +306,6 @@ final class Static_Site_Importer_Site_Plan_Preparation {
 				'asset_publication' => Static_Site_Importer_Asset_Publication::asset_publication_receipt( $destination, $theme_dir, $theme_uri, '' ),
 			);
 			require_once __DIR__ . '/class-static-site-importer-existing-theme-styles.php';
-			Static_Site_Importer_Existing_Theme_Styles::diagnose( $state );
 			if ( is_array( $args['existing_theme_runtime_payload'] ?? null ) ) {
 				$projection = Static_Site_Importer_Existing_Theme_Runtime::project( $args['existing_theme_runtime_payload'] );
 				if ( is_wp_error( $projection ) ) {
@@ -315,7 +314,11 @@ final class Static_Site_Importer_Site_Plan_Preparation {
 					throw new InvalidArgumentException( (string) $projection->get_error_code() );
 				}
 			}
+			$state['args']                     = $args;
 			$state['quality_budget_admission'] = Static_Site_Importer_Quality_Budget_Admission::evaluate( $plan, $resolved, $args );
+			self::mark_native_archive_routes( $state );
+			self::admit_block_documents( $state, self::pending_block_names( $state ) );
+			Static_Site_Importer_Existing_Theme_Styles::diagnose( $state );
 			self::preflight_state( $state, ! empty( $args['overwrite'] ), (string) ( $args['import_run_id'] ?? '' ) );
 		} catch ( InvalidArgumentException $error ) {
 			return self::rejected_preparation( $state, $error );
@@ -640,7 +643,8 @@ final class Static_Site_Importer_Site_Plan_Preparation {
 			self::mark_native_archive_routes( $state );
 			// Only validated destination declarations may await installation. Persistence
 			// repeats admission against the real registry before writing any documents.
-			self::validate_materialized_block_documents( $state['resolved'], $state['applied']['runtime_declarations']['entity_bindings'], $state['diagnostics'], self::pending_block_names( $state ) );
+			$state['block_admission_cache'] = $prepared['block_admission_cache'] ?? array();
+			self::admit_block_documents( $state, self::pending_block_names( $state ) );
 			self::preflight_state( $state, ! empty( $args['overwrite'] ), (string) ( $args['import_run_id'] ?? '' ) );
 		} catch ( InvalidArgumentException $error ) {
 			return self::rejected_preparation( $state, $error );
@@ -718,6 +722,9 @@ final class Static_Site_Importer_Site_Plan_Preparation {
 				foreach ( array( 'resolved_block_markup', 'materialized_block_markup', 'document_metadata' ) as $field ) {
 					if ( array_key_exists( $field, $page ) ) {
 						$planned[ $field ] = $page[ $field ];
+					} elseif ( 'materialized_block_markup' === $field ) {
+						// Replay the admitted fallback against the newly bound source.
+						unset( $planned[ $field ] );
 					}
 				}
 				if ( isset( $page['metadata']['post_meta'] ) ) {
@@ -726,18 +733,10 @@ final class Static_Site_Importer_Site_Plan_Preparation {
 				$resolved['pages'][ $index ] = $planned;
 			}
 			$resolved['operations'] = $state['resolved']['operations'];
-			$pages                  = array_column( $resolved['pages'], null, 'source_path' );
-			$state['ordered_pages'] = array_map( static fn( array $page ): array => $pages[ $page['source_path'] ], $state['ordered_pages'] );
-
-			// Documents that media left alone were admitted before it was uploaded.
-			$changed = $resolved;
-			foreach ( array( 'pages', 'templates', 'template_parts', 'synced_patterns' ) as $group ) {
-				$admitted          = $state['resolved'][ $group ] ?? array();
-				$changed[ $group ] = array_filter( $resolved[ $group ] ?? array(), static fn( array $document, int|string $index ): bool => self::document_markup( $document ) !== self::document_markup( $admitted[ $index ] ?? array() ), ARRAY_FILTER_USE_BOTH );
-			}
-			$state['resolved'] = $resolved;
+			$state['resolved']      = $resolved;
 			self::admit_quality_budget( $state );
-			self::validate_materialized_block_documents( $changed, $state['applied']['runtime_declarations']['entity_bindings'], $state['diagnostics'], self::pending_block_names( $state ) );
+			self::admit_block_documents( $state, self::pending_block_names( $state ), $binding );
+			self::sync_admitted_pages( $state );
 			// Overlays composed from the unbound writes are stale. Provider layout
 			// reads only stylesheets and the bootstrap, which media often leaves alone.
 			unset( $state['font_overlay'], $state['internal_link_overlay'] );
@@ -748,6 +747,7 @@ final class Static_Site_Importer_Site_Plan_Preparation {
 		} catch ( InvalidArgumentException $error ) {
 			return self::rejected_preparation( $state, $error );
 		}
+		$known = array_values( array_filter( $known, static fn( array $row ): bool => 'unregistered_block_degraded' !== ( $row['reason_code'] ?? '' ) ) );
 		foreach ( $state['diagnostics'] as $diagnostic ) {
 			if ( ! in_array( $diagnostic, $known, true ) ) {
 				$known[] = $diagnostic;
@@ -765,11 +765,6 @@ final class Static_Site_Importer_Site_Plan_Preparation {
 	 */
 	private static function stylesheet_and_bootstrap_hashes( array $writes ): array {
 		return array_filter( array_column( $writes, 'payload_hash', 'target_path' ), static fn( string $target ): bool => 'functions.php' === $target || str_ends_with( $target, '.css' ), ARRAY_FILTER_USE_KEY );
-	}
-
-	/** Final block markup of a resolved document. */
-	private static function document_markup( array $document ): ?string {
-		return $document['materialized_block_markup'] ?? $document['resolved_block_markup'] ?? null;
 	}
 
 	/**
@@ -794,8 +789,9 @@ final class Static_Site_Importer_Site_Plan_Preparation {
 	 * @throws InvalidArgumentException When the runtime package is rejected.
 	 */
 	private static function pending_block_names( array &$state ): array {
+		$declared = $state['args']['declared_pending_block_names'] ?? array();
 		if ( ! is_array( $state['args']['theme_runtime_payload'] ?? null ) ) {
-			return array();
+			return $declared;
 		}
 		require_once __DIR__ . '/class-static-site-importer-generated-runtime-package.php';
 		$package = Static_Site_Importer_Generated_Runtime_Package::theme( $state['args']['theme_runtime_payload'], (string) $state['theme']['slug'] );
@@ -804,7 +800,7 @@ final class Static_Site_Importer_Site_Plan_Preparation {
 			// ssi-error-class: propagated
 			throw new InvalidArgumentException( (string) $package->get_error_code() ); // phpcs:ignore WordPress.Security.EscapeOutput.ExceptionNotEscaped -- Internal reason code, never rendered here.
 		}
-		return $package['block_names'];
+		return array_values( array_unique( array_merge( $declared, $package['block_names'] ) ) );
 	}
 
 	/** @param array $state */
@@ -1532,46 +1528,202 @@ final class Static_Site_Importer_Site_Plan_Preparation {
 	}
 
 	/**
-	 * Admit each post document after runtime dependencies and bindings are ready.
+	 * Admit the final documents, without mutating the pristine binding anchors.
+	 * Reuse byte splices when refresh or attachment binding rebuilds that projection.
+	 * Persistence checks the resulting projection again, without pending names.
 	 *
-	 * @param array<string,mixed> $plan        Resolved plan with runtime replacements.
-	 * @param array<string,mixed> $bindings    Binding reports keyed by reconciliation identity.
-	 * @param array<int,mixed>    $diagnostics Admission diagnostics.
-	 * @return void
+	 * @param array<string,mixed>                         $state          Prepared state.
+	 * @param string[]                                    $pending_blocks Validated names awaiting registration.
+	 * @param Static_Site_Importer_Attachment_Binding|null $media          Attachment projection, if rebuilding with media.
 	 */
-	public static function validate_materialized_block_documents( array $plan, array $bindings, array &$diagnostics, array $pending_blocks = array() ): void {
-		$template_parts = array_values( array_filter( array_merge( $plan['templates'] ?? array(), $plan['template_parts'] ?? array() ), static fn( $part ): bool => is_array( $part ) && isset( $part['materialized_block_markup'] ) ) );
-		foreach ( array_merge( $plan['pages'] ?? array(), $template_parts, array_values( $plan['synced_patterns'] ?? array() ) ) as $page ) {
-			if ( ! is_array( $page ) || ! empty( $page['skip_materialization'] ) ) {
-				continue;
-			}
-			$markup        = (string) ( $page['materialized_block_markup'] ?? $page['resolved_block_markup'] ?? '' );
-			$source_path   = (string) ( $page['source_path'] ?? '' );
-			$page_bindings = array_values(
-				array_filter(
-					$bindings,
-					static fn ( $binding ): bool => is_array( $binding ) && ( $binding['source_path'] ?? '' ) === $source_path
-				)
-			);
-			if ( ! self::is_complete_block_document( $markup ) ) {
-				$diagnostic = array(
-					'reason_code' => 'runtime_entity_bound_block_document_invalid',
-					'source_path' => $source_path,
-				);
-				if ( array() !== $page_bindings ) {
-					$diagnostic['binding_reconciliation_identities'] = array_values( array_filter( array_column( $page_bindings, 'reconciliation_identity' ), 'is_string' ) );
+	public static function admit_block_documents( array &$state, array $pending_blocks = array(), ?Static_Site_Importer_Attachment_Binding $media = null ): void {
+		$plan                             = &$state['resolved'];
+		$state['block_admission_cache'] ??= array();
+		$cache                            = &$state['block_admission_cache'];
+		$losses                           = array();
+		$writes                           = array_flip( array_column( $plan['writes'], 'target_path' ) );
+		if ( ! class_exists( 'WP_Block_Type_Registry' ) ) {
+			// ssi-error-class: operational
+			throw new InvalidArgumentException( 'block_editor_admission_unavailable' );
+		}
+		foreach ( array( 'pages', 'templates', 'template_parts', 'synced_patterns' ) as $group ) {
+			foreach ( $plan[ $group ] ?? array() as $index => $document ) {
+				if ( ! empty( $document['skip_materialization'] ) ) {
+					continue;
 				}
-				$diagnostics[] = $diagnostic;
-				// ssi-error-class: integrity
-				throw new InvalidArgumentException( 'runtime_entity_bound_block_document_invalid' );
-			}
-			$admission   = self::block_document_editor_admission( $markup, $source_path, $pending_blocks );
-			$diagnostics = array_merge( $diagnostics, $admission['diagnostics'] );
-			if ( ! $admission['admitted'] ) {
-				// ssi-error-class: representability:block
-				throw new InvalidArgumentException( 'unsupported_persisted_block' );
+				$markup   = (string) ( $document['materialized_block_markup'] ?? $document['resolved_block_markup'] ?? '' );
+				$template = in_array( $group, array( 'templates', 'template_parts' ), true );
+				$target   = $document['target_path'] ?? ( 'templates' === $group ? 'templates/' : 'parts/' ) . ( $document['slug'] ?? '' ) . '.html';
+				$source   = (string) ( $document['source_path'] ?? ( $template ? 'wordpress-site-plan/' . $target : '' ) );
+				$validate = ! $template || isset( $document['materialized_block_markup'] );
+				if ( $validate && ! self::is_complete_block_document( $markup ) ) {
+					$bindings = array_filter( $state['applied']['runtime_declarations']['entity_bindings'], static fn( array $binding ): bool => $source === $binding['source_path'] );
+					$row      = array(
+						'reason_code' => 'runtime_entity_bound_block_document_invalid',
+						'source_path' => $source,
+					);
+					if ( $bindings ) {
+						$row['binding_reconciliation_identities'] = array_column( $bindings, 'reconciliation_identity' );
+					}
+					$state['diagnostics'][]   = $row;
+					$state['failure_message'] = sprintf( 'Invalid block document on %s.', $source );
+					// ssi-error-class: integrity
+					throw new InvalidArgumentException( 'runtime_entity_bound_block_document_invalid' );
+				}
+				$snapshot = $cache[ $group ][ $index ] ?? null;
+				$write    = $template ? ( $writes[ $target ] ?? null ) : null;
+				$payload  = null === $write ? null : ( $plan['writes'][ $write ]['payload']['data'] ?? null );
+				$known    = array();
+				if ( $snapshot && $markup === $snapshot['input'] && $payload === $snapshot['payload'] ) {
+					$known    = $snapshot['losses'];
+					$admitted = $snapshot['output'];
+					$portable = $snapshot['portable'];
+				} elseif ( $snapshot && $media && $markup === $media->bind_admitted_markup( $snapshot['input'] ) ) {
+					$known    = $snapshot['losses'];
+					$admitted = $media->bind_admitted_markup( $snapshot['output'] );
+					$portable = is_string( $snapshot['portable'] ) ? $media->bind_admitted_markup( $snapshot['portable'], true ) : null;
+				} else {
+					if ( ( $snapshot['output'] ?? null ) === $markup ) {
+						$known = $snapshot['losses'];
+					} else {
+						unset( $cache[ $group ][ $index ] );
+					}
+					$edits    = self::unknown_block_edits( $markup, $pending_blocks, $known );
+					$admitted = self::apply_block_edits( $markup, $edits );
+					$portable = $edits && is_string( $payload ) ? self::splice_canonical_markup( $plan, $markup, $payload, $edits ) : $payload;
+				}
+				if ( $markup !== $admitted ) {
+					$cache[ $group ][ $index ]                             = array(
+						'input'    => $markup,
+						'output'   => $admitted,
+						'payload'  => $payload,
+						'portable' => $portable,
+						'losses'   => $known,
+					);
+					$plan[ $group ][ $index ]['materialized_block_markup'] = $admitted;
+					if ( 'synced_patterns' === $group && '' === trim( $admitted ) ) {
+						$plan[ $group ][ $index ]['block_fallback_emptied_pattern'] = true;
+					}
+					if ( null !== $write && is_string( $portable ) && $payload !== $portable ) {
+						$plan['writes'][ $write ]['payload']['data'] = $portable;
+						$plan['writes'][ $write ]['payload_hash']    = hash( 'sha256', $portable );
+					}
+				}
+				foreach ( $known as $name => $class ) {
+					if ( count( $losses ) >= self::BLOCK_PROVENANCE_LIMIT ) {
+						break;
+					}
+					$losses[ $source . '|' . $name ] = array(
+						'code'         => 'unregistered_block_degraded',
+						'reason_code'  => 'unregistered_block_degraded',
+						'severity'     => 'error',
+						'loss_class'   => $class,
+						'unit'         => 'block',
+						'owning_layer' => 'static-site-importer',
+						'source_path'  => $source,
+						'block_name'   => $name,
+						'message'      => sprintf( 'Unregistered block %1$s on %2$s was %3$s.', $name, $source, 'omitted_unit' === $class ? 'omitted' : 'degraded' ),
+					);
+				}
+				// Preserve hierarchy checks against the original parent/child relationships.
+				if ( $validate ) {
+					$original             = ( $snapshot['output'] ?? null ) === $markup ? $snapshot['input'] : $markup;
+					$state['diagnostics'] = array_merge( $state['diagnostics'], self::block_document_editor_admission( $original, $source ) );
+				}
 			}
 		}
+		$diagnostics          = array_filter( $state['diagnostics'], static fn( array $row ): bool => 'unregistered_block_degraded' !== ( $row['reason_code'] ?? '' ) );
+		$state['diagnostics'] = array_values( array_unique( array_merge( $diagnostics, $losses ), SORT_REGULAR ) );
+	}
+
+	/** Update the ordered page projection without replanning routes or parentage. */
+	public static function sync_admitted_pages( array &$state ): void {
+		$pages                  = array_column( $state['resolved']['pages'], null, 'reconciliation_identity' );
+		$state['ordered_pages'] = array_map( static fn( array $page ): array => $pages[ $page['reconciliation_identity'] ] ?? $page, $state['ordered_pages'] );
+	}
+
+	/** Find non-overlapping edits; unchanged blocks keep their original delimiters and attributes. */
+	private static function unknown_block_edits( string $markup, array $pending_blocks, array &$losses ): array {
+		$registry = WP_Block_Type_Registry::get_instance();
+		$index    = new BlockMarkupIndex( $markup );
+		$tokens   = array_column( $index->tokens(), null, 'offset' );
+		$closers  = array();
+		foreach ( $tokens as $token ) {
+			if ( $token['closing'] ) {
+				$closers[ $token['offset'] + strlen( $token['token'] ) ] = $token['offset'];
+			}
+		}
+		$visit = static function ( array $range, bool $need_html = false ) use ( &$visit, $index, $tokens, $closers, $markup, $registry, $pending_blocks, &$losses ): array {
+			/** @var array{offset: int, length: int} $range */
+			$offset     = $range['offset'];
+			$token      = $tokens[ $offset ];
+			$name       = str_contains( $token['name'], '/' ) ? $token['name'] : 'core/' . $token['name'];
+			$unknown    = ! $registry->is_registered( $name ) && ! in_array( $name, $pending_blocks, true );
+			$children   = $index->children( $range );
+			$cursor     = $offset + strlen( $token['token'] );
+			$end        = $offset + $range['length'];
+			$edits      = array();
+			$own_html   = '';
+			$html       = '';
+			$inner      = '';
+			$inner_html = '';
+			foreach ( $children as $child ) {
+				$result = $visit( $child, $unknown || $need_html );
+				array_push( $edits, ...$result['edits'] );
+				if ( $unknown || $need_html ) {
+					$gap       = substr( $markup, $cursor, $child['offset'] - $cursor );
+					$own_html .= $gap;
+					$html     .= $gap . $result['html'];
+				}
+				if ( $unknown ) {
+					$inner_html .= $result['html'];
+					$inner      .= self::apply_block_edits( substr( $markup, $child['offset'], $child['length'] ), $result['edits'], $child['offset'] );
+				}
+				$cursor = $child['offset'] + $child['length'];
+			}
+			if ( $unknown || $need_html ) {
+				$close     = $closers[ $end ] ?? $end;
+				$tail      = substr( $markup, $cursor, $close - $cursor );
+				$own_html .= $tail;
+				$html     .= $tail;
+			}
+			if ( $unknown ) {
+				// Strip only structural tags: images, embeds, controls, etc. are content even without text.
+				$wrapper     = $children && '' === trim( html_entity_decode( (string) preg_replace( '~</?(?:div|span|section|article|main|aside|header|footer|nav|figure|ul|ol|li|p)(?:\s+(?:"[^"]*"|\x27[^\x27]*\x27|[^"\x27>])*)?>~i', '', $own_html ), ENT_QUOTES | ENT_HTML5 ), " \t\n\r\xc2\xa0" );
+				$replacement = $wrapper ? $inner : ( '' === trim( $html ) ? '' : '<!-- wp:html -->' . $html . '<!-- /wp:html -->' );
+				if ( ( isset( $losses[ $name ] ) || count( $losses ) < self::BLOCK_PROVENANCE_LIMIT ) && 'degraded_unit' !== ( $losses[ $name ] ?? null ) ) {
+					$losses[ $name ] = '' === $replacement ? 'omitted_unit' : 'degraded_unit';
+				}
+				$edits = array(
+					array(
+						'offset'      => $offset,
+						'search'      => substr( $markup, $offset, $range['length'] ),
+						'replacement' => $replacement,
+					),
+				);
+				if ( $wrapper ) {
+					// A wrapping fallback higher up needs the saved HTML without this wrapper, too.
+					$html = $inner_html;
+				}
+			}
+			return array(
+				'edits' => $edits,
+				'html'  => $html,
+			);
+		};
+		$edits = array();
+		foreach ( $index->topLevel() as $range ) {
+			array_push( $edits, ...$visit( $range )['edits'] );
+		}
+		return $edits;
+	}
+
+	/** Apply byte edits from right to left, including to a substring of the indexed document. */
+	private static function apply_block_edits( string $markup, array $edits, int $base = 0 ): string {
+		foreach ( array_reverse( $edits ) as $edit ) {
+			$markup = substr_replace( $markup, $edit['replacement'], $edit['offset'] - $base, strlen( $edit['search'] ) );
+		}
+		return $markup;
 	}
 
 	/**
@@ -1592,36 +1744,21 @@ final class Static_Site_Importer_Site_Plan_Preparation {
 	}
 
 	/**
-	 * Verify that the editor can load every persisted block without a name allowlist.
+	 * Report hierarchy mismatches for registered blocks.
 	 *
-	 * @return array{admitted:bool,diagnostics:array<int,array<string,mixed>>}
+	 * @return array<int,array<string,mixed>>
 	 */
-	public static function block_document_editor_admission( string $markup, string $source_path, array $pending_blocks = array() ): array {
-		if ( ! class_exists( 'WP_Block_Type_Registry' ) ) {
-			// ssi-error-class: operational
-			throw new InvalidArgumentException( 'block_editor_admission_unavailable' );
-		}
+	private static function block_document_editor_admission( string $markup, string $source_path ): array {
 		$registry    = WP_Block_Type_Registry::get_instance();
 		$diagnostics = array();
-		$unsupported = false;
-		$inspect     = static function ( array $blocks, ?string $parent_name = null ) use ( &$inspect, $registry, $source_path, &$diagnostics, &$unsupported, $pending_blocks ): void {
+		$inspect     = static function ( array $blocks, ?string $parent_name = null ) use ( &$inspect, $registry, $source_path, &$diagnostics ): void {
 			foreach ( $blocks as $block ) {
 				if ( ! is_array( $block ) || ! is_string( $block['blockName'] ?? null ) || '' === $block['blockName'] ) {
 					continue;
 				}
 				$name       = $block['blockName'];
 				$block_type = $registry->get_registered( $name );
-				if ( ! $block_type && ! in_array( $name, $pending_blocks, true ) ) {
-					$unsupported = true;
-					if ( self::BLOCK_PROVENANCE_LIMIT > count( $diagnostics ) ) {
-						$diagnostics[] = array(
-							'reason_code'          => 'unsupported_persisted_block',
-							'source_path'          => $source_path,
-							'block_name'           => $name,
-							'block_classification' => 'unsupported',
-						);
-					}
-				} elseif ( $block_type ) {
+				if ( $block_type ) {
 					$classification = str_starts_with( $name, 'core/' ) ? 'registered_core' : 'registered_provider';
 					$owners         = $GLOBALS['static_site_importer_companion_block_owners'] ?? array();
 					if ( 'registered_provider' === $classification && is_array( $owners ) && isset( $owners[ $name ] ) && is_array( $owners[ $name ] ) ) {
@@ -1655,10 +1792,7 @@ final class Static_Site_Importer_Site_Plan_Preparation {
 			}
 		};
 		$inspect( ( new Blocks_Engine_WordPress_Runtime() )->parseBlocks( $markup ) );
-		return array(
-			'admitted'    => ! $unsupported,
-			'diagnostics' => $diagnostics,
-		);
+		return $diagnostics;
 	}
 
 	/** @param array<array-key,mixed> $blocks @return bool */

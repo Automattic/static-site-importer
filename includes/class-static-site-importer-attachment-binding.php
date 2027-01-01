@@ -135,6 +135,12 @@ final class Static_Site_Importer_Attachment_Binding {
 		return $bindings;
 	}
 
+	/** Bind a previously admitted projection without rebuilding its block fallbacks. */
+	public function bind_admitted_markup( string $markup, bool $portable = false ): string {
+		$canonical = $portable ? $markup : strtr( $markup, $this->theme_urls );
+		return $this->references_upload( $canonical ) ? WordPressSitePlanResolver::resolveMarkup( $canonical, $this->references, $this->attachments, $portable ) : $markup;
+	}
+
 	/** Bind attachment URLs and IDs in block markup that holds tokens or theme URLs. */
 	private function markup( string $markup ): string {
 		return WordPressSitePlanResolver::resolveMarkup( strtr( $markup, $this->theme_urls ), $this->references, $this->attachments );
