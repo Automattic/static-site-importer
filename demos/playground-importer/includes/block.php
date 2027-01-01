@@ -160,6 +160,7 @@ function static_site_importer_playground_demo_render_block(): string {
 				</details>
 
 				<p class="ssi-importer__capability-notice"><?php esc_html_e( 'This is a temporary WordPress in your browser. It is gone when you close or reload the tab, and it does not send email.', 'static-site-importer' ); ?></p>
+				<p class="ssi-importer__capability-notice"><?php esc_html_e( 'Importing a design again replaces its pages here, with the changes you made in them.', 'static-site-importer' ); ?></p>
 				<button type="button" class="ssi-importer__submit" data-static-site-importer-submit><?php esc_html_e( 'Generate WordPress Website', 'static-site-importer' ); ?></button>
 			</form>
 		</section>

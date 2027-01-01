@@ -194,3 +194,39 @@ test('a design whose address is taken by an earlier one points to an empty WordP
     page.window.close();
   }
 });
+
+test('dropped files replace what was chosen before, and are named', async () => {
+  const page = importer(conversion('original_html') + sample('shop') + '<input type="file" data-static-site-importer-source-files><fieldset data-static-site-importer-dropzone></fieldset><p hidden data-static-site-importer-selected></p>', finished());
+  const { window } = page;
+  const drop = async (files) => {
+    const event = new window.Event('drop', { cancelable: true });
+    event.dataTransfer = { files };
+    page.find('dropzone').dispatchEvent(event);
+    assert.equal(event.defaultPrevented, true);
+    await new Promise((resolve) => setTimeout(resolve, 5));
+  };
+  try {
+    const input = page.find('source-files');
+    let chosen = [new window.File(['zip'], 'first.zip')];
+    Object.defineProperty(input, 'files', { get: () => chosen });
+    Object.defineProperty(input, 'value', { set: () => { chosen = []; } });
+    input.dispatchEvent(new window.Event('change'));
+    assert.equal(page.find('selected').textContent, 'Chosen: first.zip');
+    await drop([]);
+    assert.equal(page.find('selected').textContent, 'Chosen: first.zip', 'Dropping something else changes nothing');
+    await drop([new window.File(['<h1>A</h1>'], 'index.html'), new window.File(['a{}'], 'site.css')]);
+    assert.equal(page.find('selected').textContent, '2 files chosen: index.html, site.css');
+    assert.equal(page.find('selected').hidden, false);
+    assert.equal(page.find('sample').checked, false);
+    await page.submit();
+    assert.deepEqual(page.sent[0].source.files.map((file) => file.path), ['index.html', 'site.css']);
+    assert.equal(page.sent[0].source.archive, null, 'The ZIP chosen before is not sent');
+  } finally {
+    window.close();
+  }
+});
+
+test('the demo says next to its button that importing again replaces edits', async () => {
+  const block = await readFile(new URL('../demos/playground-importer/includes/block.php', import.meta.url), 'utf8');
+  assert.match(block, /replaces its pages here, with the changes you made in them[^\n]*\n\s*<button[^>]*data-static-site-importer-submit/);
+});

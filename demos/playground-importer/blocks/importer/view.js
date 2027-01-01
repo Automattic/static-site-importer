@@ -298,12 +298,12 @@
 		const notice = root.querySelector( '[data-static-site-importer-kept-notice]' );
 
 		const showSelected = function () {
-			const names = selectedInputFiles( uploads ).map( function ( upload ) {
+			const names = selectedInputFiles( uploads, root ).map( function ( upload ) {
 				return upload.path;
 			} );
 			if ( selected ) {
 				selected.hidden = ! names.length;
-				selected.textContent = names.length > 1 ? names.length + ' files chosen' : 'Chosen: ' + names.join();
+				selected.textContent = names.length > 1 ? names.length + ' files chosen: ' + names.slice( 0, 3 ).join( ', ' ) + ( names.length > 3 ? ', …' : '' ) : 'Chosen: ' + names.join();
 			}
 		};
 		const clear = function ( inputs ) {
@@ -337,7 +337,17 @@
 		} );
 		const dropzone = root.querySelector( '[data-static-site-importer-dropzone]' );
 		if ( dropzone ) {
-			dropzone.addEventListener( 'drop', clearSamples );
+			dropzone.addEventListener( 'drop', async function ( event ) {
+				event.preventDefault();
+				const files = await droppedFiles( event.dataTransfer );
+				if ( ! files.length ) {
+					return;
+				}
+				clear( uploads );
+				clearSamples();
+				setDroppedFiles( root, files );
+				showSelected();
+			} );
 		}
 
 		const showConversion = function () {
@@ -384,11 +394,6 @@
 			dropzone.addEventListener( eventName, function () {
 				dropzone.classList.remove( 'ssi-importer__dropzone--dragging' );
 			} );
-		} );
-
-		dropzone.addEventListener( 'drop', async function ( event ) {
-			event.preventDefault();
-			setDroppedFiles( root, await droppedFiles( event.dataTransfer ) );
 		} );
 	};
 
