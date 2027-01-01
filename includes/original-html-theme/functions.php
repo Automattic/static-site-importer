@@ -350,7 +350,7 @@ function imported_design_part_attributes( string $html, string $slug ): string {
 			if ( 'class' === $name && $text( $has ) !== (string) $shared ) {
 				// Someone gave the tag other classes. Those this page differs in still come and go.
 				list( $before, $after ) = array( explode( ' ', (string) $shared ), explode( ' ', (string) $own ) );
-				array_map( array( $tag, 'remove_class' ), array_diff( $before, $after ) );
+				array_map( array( $tag, 'remove_class' ), array_filter( array_diff( $before, $after ) ) );
 				array_map( array( $tag, 'add_class' ), array_filter( array_diff( $after, $before ) ) );
 				continue;
 			}
