@@ -1,4 +1,5 @@
 import test from 'node:test';
+import { createHash } from 'node:crypto';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -225,6 +226,40 @@ test('template economy counts the same copies of current-item fields as the scor
     // A recounted finding carries only the counts, not the list of copies.
     for (const finding of findings) assert.ok(!('current_item_copies' in finding.evidence.measured), name);
   }
+});
+
+test('shared shell counts a verified front-page header only when the content slot renders it', () => {
+  const slug = 'orchard';
+  const header = '<!-- wp:template-part {"slug":"masthead"} /-->';
+  const footer = '<!-- wp:template-part {"slug":"colophon"} /-->';
+  const content = `<!-- wp:group -->${header}<!-- /wp:group --><!-- wp:paragraph --><p>Pick up a seed packet.</p><!-- /wp:paragraph -->`;
+  const snapshot = { slug, id: 24, content, parts: { masthead: 'header', colophon: 'footer' } };
+  const report = {
+    source_of_truth: { generated_theme: { slug }, desired: { pages: [{
+      materialized_post_id: 24, content_hash: createHash('sha256').update(content).digest('hex'),
+    }] } },
+    finding_packets: { packets: [{
+      type: 'block_theme_scorecard_check', owner: 'blocks-engine/php-transformer',
+      observed: { reason_code: 'block_theme_scorecard_shared_shell', measured: {
+        templates_missing_shell: ['front-page'], header_variants: 1, footer_variants: 1, retained_shell_areas: 0,
+      } },
+      expected: { pass_threshold: { templates_missing_shell: 0, retained_shell_areas: 0 } },
+    }] },
+  };
+  const check = (template, overrides) => scorecardFindings(report, undefined, () => ({ ...snapshot, template, ...overrides }));
+  const slot = '<!-- wp:post-content /-->';
+  const saved = scorecardFindings(report);
+  assert.deepEqual(check(footer), saved, 'a part in unrendered content does not count');
+  assert.deepEqual(check(slot + footer, { id: 25 }), saved, 'the page must belong to the saved import');
+  assert.deepEqual(check(slot + footer, { content: `${content}\n` }), saved, 'an edited page cannot verify the old report');
+  assert.deepEqual(check(slot + footer, { parts: { colophon: 'footer' } }), saved, 'a dangling reference does not count');
+  assert.deepEqual(check(slot + footer), []);
+  const measured = report.finding_packets.packets[0].observed.measured;
+  measured.templates_missing_shell.push('single');
+  measured.retained_shell_areas = 1;
+  const [remaining] = check(slot + footer);
+  assert.deepEqual(remaining.evidence.measured, { ...measured, templates_missing_shell: ['single'] });
+  assert.deepEqual(remaining.evidence.measure, { value: 2, limit: 0 });
 });
 
 test('a report without scorecard findings reports none', () => {
