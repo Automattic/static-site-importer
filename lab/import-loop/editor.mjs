@@ -20,6 +20,7 @@ import { themeChecks } from './theme.mjs';
 import { imageSubject } from './image-subject.mjs';
 import { frontendImagePaths } from './image-paths.mjs';
 import { duplicatedContentOnPage } from './duplicated-content.mjs';
+import { routeDocument } from './lib.mjs';
 import { measureWrappers } from './wrapper-census.mjs';
 import { sampleCanvas, canvasParityMismatches, canvasParityEvidence, templatePartsRendered, renderingModeSettled, showsEmptyCart, setCartViews, EMPTY_CART_VIEW } from './canvas-parity.mjs';
 
@@ -703,8 +704,10 @@ export async function editorPages(wpUrl, site, wpCli, report = () => {}, cells, 
         ? await measureWrappers(browser, new URL(`${route}${new URL(url).search}`, wpUrl).href, original) : undefined;
       let duplicates;
       if (!retry) try {
-        const reference = referenceByRoute.get(routeKey(sourceRoutes.get(route) ?? route));
-        duplicates = await duplicatedContentOnPage(browser, url, original, widths, reference);
+        const sourceRoute = sourceRoutes.get(route) ?? route;
+        const reference = referenceByRoute.get(routeKey(sourceRoute));
+        const source = captureRoot && routeDocument(join(captureRoot, 'website'), sourceRoute);
+        duplicates = await duplicatedContentOnPage(browser, url, original, widths, reference, source ? readFileSync(source, 'utf8') : undefined);
       }
       catch (error) { duplicates = { error: String(error.message || error) }; }
       // The subject is the check, so a finding's signature stays stable across

@@ -100,6 +100,30 @@ test('a duplicate is one blocker per owner and route, linked to any source devic
   assert.equal(duplicatedContentFindings({ error: 'boom' }, '/')[0].measured, false);
 });
 
+test('device copies already present in the capture do not count as import duplication', async (t) => {
+  let browser;
+  try { browser = await (await import('playwright')).chromium.launch(); } catch (error) { t.skip(`chromium unavailable: ${error.message.split('\n')[0]}`); return; }
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'dup-provenance-'));
+  try {
+    const inherited = 'Sourdough baking schedule', introduced = 'Saturday pastry selection';
+    const imported = group('mobile-only', heading(inherited) + heading(introduced))
+      + group('desktop-only', heading(inherited) + heading(introduced));
+    const capture = `<main><div ${deviceOnly}="mobile"><h2>${inherited}</h2></div>
+      <section data-blocks-engine-capture-device-hide="mobile"><h2>${inherited}</h2></section>
+      <h2>${introduced}</h2><h2>${introduced}</h2></main>`;
+    const file = path.join(dir, 'fixture.html');
+    fs.writeFileSync(file, rendered(imported));
+    const result = await duplicatedContentOnPage(browser, `file://${file}`, imported, WIDTHS, [], capture);
+    const [finding] = duplicatedContentFindings(result, '/fixture/');
+    assert.equal(finding.owner_repo, 'blocks-engine');
+    assert.deepEqual(finding.evidence.duplicates.map(({ text, occurrences }) => [text, occurrences]), [[introduced.toLowerCase(), 2]]);
+    assert.deepEqual(result.unmeasured, []);
+  } finally {
+    await browser.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('rendered fixtures distinguish user-agent and breakpoint copies from repeated cards', async (t) => {
   let browser;
   try { browser = await (await import('playwright')).chromium.launch(); } catch (error) { t.skip(`chromium unavailable: ${error.message.split('\n')[0]}`); return; }
