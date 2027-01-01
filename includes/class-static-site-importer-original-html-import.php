@@ -510,9 +510,16 @@ final class Static_Site_Importer_Original_Html_Import {
 		return trim( strtr( $format, array_combine( array( '%year%', '%monthnum%', '%day%', '%hour%', '%minute%', '%second%' ), (array) preg_split( '/[-: ]/', $date ) ) + array( '%postname%' => $slug ) ), '/' );
 	}
 
-	/** The page or post at an address, also one that is not public yet. */
-	private static function holder( string $path, string $slug ): ?WP_Post {
+	/**
+	 * The page or post at an address, also one that is not public yet.
+	 *
+	 * For a post that is any other of its name: WordPress renames one of the two when it is saved again, whatever their dates.
+	 */
+	private static function holder( string $path, string $slug, bool $is_post = false ): ?WP_Post {
 		$post = Static_Site_Importer_Route_Occupant::find( $slug, 'post' );
+		if ( $is_post && $post ) {
+			return $post;
+		}
 		return Static_Site_Importer_Route_Occupant::find( $path, 'page' ) ?? ( $post && self::post_path( self::post_format(), $post->post_date, $slug ) === $path ? $post : null );
 	}
 
@@ -553,7 +560,7 @@ final class Static_Site_Importer_Original_Html_Import {
 			$existing = $own[ $source ];
 			$path     = (string) $page['path'];
 			$slug     = '' === $path ? self::front_slug( $existing, $wanted, $own ) : (string) $page['slug'];
-			$holder   = '' === $path ? null : self::holder( $path, $slug );
+			$holder   = '' === $path ? null : self::holder( $path, $slug, null !== $page['article'] );
 			$reason   = 'reconciliation_identity_match';
 			// A page of this design that has the address now gets its own back further on. A photo is shown nowhere by its name.
 			if ( $holder && ! in_array( (int) $holder->ID, $own, true ) ) {
@@ -561,7 +568,9 @@ final class Static_Site_Importer_Original_Html_Import {
 				if ( $existing || ! ( isset( $converted[ $holder->ID ] ) || $is_seed ) ) {
 					return new WP_Error(
 						'static_site_importer_original_html_address_taken',
-						sprintf( 'The address /%s/ already belongs to another page (%d).', $path, $holder->ID ),
+						null !== $page['article'] && 'post' === $holder->post_type
+							? sprintf( 'The name %s already belongs to another post (%d). Two posts cannot have the same name, also when their dates differ.', $slug, $holder->ID )
+							: sprintf( 'The address /%s/ already belongs to another page (%d).', $path, $holder->ID ),
 						array(
 							'path'    => $source,
 							'post_id' => $holder->ID,
@@ -1116,8 +1125,8 @@ final class Static_Site_Importer_Original_Html_Import {
 	/**
 	 * Make sure something receives the forms' messages.
 	 *
-	 * The pages do not depend on it: without Jetpack Forms each form stays as the
-	 * design made it. So a missing provider is a warning here and not a failure.
+	 * The pages do not depend on it: without Jetpack Forms each form looks as the
+	 * design made it, and tells visitors that their message was not sent. So a missing provider is a warning here and not a failure.
 	 */
 	private function connect_forms( int $count ): void {
 		if ( 0 === $count ) {
@@ -1143,7 +1152,7 @@ final class Static_Site_Importer_Original_Html_Import {
 			'count'       => $count,
 			'message'     => $this->forms_stored
 				? sprintf( 'Forms connected: %d. WordPress stores their messages and mails them to the site owner. The words near them and on their buttons are as the design wrote them, so check that they are still true: the report lists those nearby.', $count )
-				: sprintf( 'Forms not connected: %d. They look and work as the design made them, but WordPress does not receive their messages: %s', $count, $reason ),
+				: sprintf( 'Forms not connected: %d. They look as the design made them, but WordPress does not receive their messages, and visitors who send one are told so: %s', $count, $reason ),
 		);
 	}
 

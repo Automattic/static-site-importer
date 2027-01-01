@@ -7,7 +7,8 @@
  * `data-sent` gives the words to show afterwards. `data-send-step="review"` sends
  * it from the design's own review of the message (review.js), with
  * `data-send-label` on the button there.
- * Without Jetpack Forms the form stays as the design made it.
+ * While Jetpack Forms cannot receive it, the form looks as the design made it, and
+ * whoever sends it reads that the message was not sent.
  *
  * Nothing a visitor sends is dropped. What is not in the form's HTML, such as a
  * row the design's script added, goes along in one field of its own. A form that
@@ -215,7 +216,7 @@ function imported_design_receive_form( string $sent ): void {
 			$passed = true;
 		} elseif ( $passed ) {
 			$jetpack[ $name ] = true;
-		} else {
+		} elseif ( '' !== $name ) {
 			if ( imported_design_is_card_number( $value ) ) {
 				imported_design_has_card( true );
 				$value = '';
@@ -249,8 +250,8 @@ function imported_design_receive_form( string $sent ): void {
 		}
 	}
 	$_POST[ IMPORTED_DESIGN_OTHER_FIELD ] = wp_slash( implode( "\n", $other ) );
-	if ( imported_design_has_card() ) {
-		// Without this word Jetpack takes no message, and the page shows the form again.
+	if ( imported_design_has_card() || ! $names ) {
+		// Without this word Jetpack takes no message, and the page shows the form again. One without a field it can read would arrive empty.
 		unset( $_POST['action'], $_REQUEST['action'] );
 	}
 	// phpcs:enable WordPress.Security.NonceVerification.Missing
@@ -261,8 +262,7 @@ imported_design_receive_form( isset( $_POST[ IMPORTED_DESIGN_FORM_FIELD ] ) ? (s
 add_filter(
 	'contact_form_to',
 	static function ( $to ) {
-		// phpcs:ignore WordPress.Security.NonceVerification.Missing -- Only says whose form it is.
-		return isset( $_POST[ IMPORTED_DESIGN_FORM_FIELD ] ) ? array( get_option( 'admin_email' ) ) : $to;
+		return imported_design_marks() ? array( get_option( 'admin_email' ) ) : $to;
 	},
 	5
 );
@@ -536,7 +536,7 @@ function imported_design_put_message( string $form, string $message ): string {
 		$line->remove_attribute( 'hidden' );
 		return substr( $form, 0, $start ) . $line->get_updated_html() . esc_html( imported_design_words( $message ) ) . substr( $form, $tag->place()[0] );
 	}
-	return $form . '<p data-message role="status">' . esc_html( imported_design_words( $message ) ) . '</p>';
+	return $form . '<p data-message data-imported role="status">' . esc_html( imported_design_words( $message ) ) . '</p>';
 }
 
 /** One form of the design, without its closing tag, ready to be sent. */
@@ -545,10 +545,17 @@ function imported_design_form( string $form ): string {
 	$fields = imported_design_form_fields( $form );
 	$tag    = new WP_HTML_Tag_Processor( $form );
 	$tag->next_tag( array( 'tag_name' => 'form' ) );
-	$thanks  = (string) $tag->get_attribute( 'data-sent' );
-	$jetpack = imported_design_is_private( $form ) ? array( 'hash' => '' ) : imported_design_jetpack_form( $fields );
+	$thanks = (string) $tag->get_attribute( 'data-sent' );
+	if ( imported_design_is_private( $form ) ) {
+		$tag->remove_attribute( 'data-send' );
+		return $tag->get_updated_html();
+	}
+	$jetpack = imported_design_forms_available() ? imported_design_jetpack_form( $fields ) : array( 'hash' => '' );
+	wp_enqueue_script( 'imported-design-message', get_theme_file_uri( 'message.js' ), array(), (string) filemtime( __DIR__ . '/message.js' ), true );
 	if ( '' === $jetpack['hash'] ) {
 		$tag->remove_attribute( 'data-send' );
+		$tag->set_attribute( 'data-unsent', __( 'Your message was not sent. This form cannot receive messages at the moment.', 'imported-design' ) ); // phpcs:ignore WordPress.WP.I18n.TextDomainMismatch -- The generated theme's own domain.
+		$tag->set_attribute( 'data-unsent-close', __( 'Close', 'imported-design' ) ); // phpcs:ignore WordPress.WP.I18n.TextDomainMismatch -- The generated theme's own domain.
 		return $tag->get_updated_html();
 	}
 	// phpcs:disable WordPress.Security.NonceVerification, WordPress.Security.ValidatedSanitizedInput -- The nonce is checked here, and the form sent is only compared with this one.
@@ -592,11 +599,15 @@ function imported_design_form( string $form ): string {
 		$kind = $tag->get_tag();
 		if ( in_array( $kind, array( 'INPUT', 'SELECT', 'TEXTAREA' ), true ) ) {
 			$key = imported_design_field_key( (string) $tag->get_attribute( 'name' ) );
-		} elseif ( 'OPTION' !== $kind ) {
+		} elseif ( 'OPTION' !== $kind && 'BUTTON' !== $kind ) {
 			continue;
 		}
+		// A button may send the form elsewhere, or in a way WordPress cannot read.
+		foreach ( array( 'formaction', 'formmethod', 'formenctype', 'formtarget' ) as $attribute ) {
+			$tag->remove_attribute( $attribute );
+		}
 		$field = $fields[ $key ] ?? null;
-		if ( null === $field || ( 'INPUT' === $kind && ! imported_design_is_field( $kind, strtolower( (string) $tag->get_attribute( 'type' ) ) ) ) ) {
+		if ( null === $field || 'BUTTON' === $kind || ( 'INPUT' === $kind && ! imported_design_is_field( $kind, strtolower( (string) $tag->get_attribute( 'type' ) ) ) ) ) {
 			continue;
 		}
 		$type   = strtolower( (string) $tag->get_attribute( 'type' ) );
@@ -614,7 +625,6 @@ function imported_design_form( string $form ): string {
 		}
 	}
 	$html = $tag->get_updated_html();
-	wp_enqueue_script( 'imported-design-message', get_theme_file_uri( 'message.js' ), array(), (string) filemtime( __DIR__ . '/message.js' ), true );
 	if ( '' !== $message ) {
 		$html = imported_design_put_message( $html, $message );
 	}
@@ -661,17 +671,7 @@ function imported_design_connect_forms( string $html ): string {
 add_filter(
 	'render_block_core/html',
 	static function ( $html ) {
-		if ( ! str_contains( $html, 'data-send' ) ) {
-			return $html;
-		}
-		if ( imported_design_forms_available() ) {
-			return imported_design_connect_forms( $html );
-		}
-		$tag = new WP_HTML_Tag_Processor( $html );
-		while ( $tag->next_tag( array( 'tag_name' => 'form' ) ) ) {
-			$tag->remove_attribute( 'data-send' );
-		}
-		return $tag->get_updated_html();
+		return str_contains( $html, 'data-send' ) ? imported_design_connect_forms( $html ) : $html;
 	},
 	30
 );
@@ -679,14 +679,13 @@ add_filter(
 // The design's own script may show a preview or open a mail app instead, when the form is sent or its button is clicked.
 // It must not stop the real sending. Pressing twice sends once. What the script added comes before WordPress' own fields,
 // and the names of all but secret fields go with it, however it is sent. Which ones a visitor saw can only be seen here,
-// as the design may have hidden fields or switched them off.
+// as the design may have hidden fields or switched them off. Where WordPress cannot receive the form, the visitor is told
+// so and the design's script hears nothing of it, as it may say thank you.
 add_action(
 	'wp_head',
 	static function (): void {
-		if ( imported_design_forms_available() ) {
-			// phpcs:ignore WordPress.WP.CapitalPDangit.MisspelledInText -- The value of an attribute.
-			echo "<script>(function(){var secret='[type=password],[autocomplete*=\"cc-\" i],[autocomplete~=username i],[autocomplete~=current-password i],[autocomplete~=new-password i],[autocomplete~=one-time-code i]',bare=function(c){return c.name.replace(/\[.*$/,'')},asked=window.importedDesignAsked=function(f){var all=Array.from(f.elements).filter(function(c){return c.name}),no=all.filter(function(c){return c.matches(secret)}).map(bare);return JSON.stringify(all.filter(function(c){return !c.matches(':disabled')&&no.indexOf(bare(c))<0&&!c.closest('[data-imported]')}).map(function(c){return c.getClientRects().length&&getComputedStyle(c).visibility!=='hidden'?c.name:[c.name]}))},gone=new WeakSet();window.addEventListener('pageshow',function(e){if(e.persisted)gone=new WeakSet()});window.addEventListener('formdata',function(e){var f=e.target,d=e.formData,a=f.elements['" . esc_js( IMPORTED_DESIGN_ASKED_FIELD ) . "'],all=Array.from(d),ours;if(f.dataset.send!=='wordpress'||!a)return;ours=all.splice(all.findIndex(function(p){return p[0]==='" . esc_js( IMPORTED_DESIGN_FORM_FIELD ) . "'}),a.parentNode.querySelectorAll('input:enabled').length).concat([[a.name,asked(f)]]);all.concat(ours).map(function(p){d.delete(p[0]);return p}).forEach(function(p){d.append(p[0],p[1])})},true);window.addEventListener('click',function(e){var b=e.target.closest&&e.target.closest('button,input'),f=b&&b.form;if(f&&/^(submit|image)$/.test(b.type)&&f.dataset.send==='wordpress'&&f.dataset.sendStep!=='review')e.stopImmediatePropagation()},true);window.addEventListener('submit',function(e){var f=e.target;if(f.dataset.send!=='wordpress')return;if(f.dataset.sendStep==='review'&&window.importedDesignReview&&window.importedDesignReview(e))return;e.stopImmediatePropagation();if(gone.has(f)){e.preventDefault();return}gone.add(f)},true)})()</script>\n";
-		}
+		// phpcs:ignore WordPress.WP.CapitalPDangit.MisspelledInText -- The value of an attribute.
+		echo "<script>(function(){var secret='[type=password],[autocomplete*=\"cc-\" i],[autocomplete~=username i],[autocomplete~=current-password i],[autocomplete~=new-password i],[autocomplete~=one-time-code i]',bare=function(c){return c.name.replace(/\[.*$/,'')},asked=window.importedDesignAsked=function(f){var all=Array.from(f.elements).filter(function(c){return c.name}),no=all.filter(function(c){return c.matches(secret)}).map(bare);return JSON.stringify(all.filter(function(c){return !c.matches(':disabled')&&no.indexOf(bare(c))<0&&!c.closest('[data-imported]')}).map(function(c){return c.getClientRects().length&&getComputedStyle(c).visibility!=='hidden'?c.name:[c.name]}))},gone=new WeakSet();window.addEventListener('pageshow',function(e){if(e.persisted)gone=new WeakSet()});window.addEventListener('formdata',function(e){var f=e.target,d=e.formData,a=f.elements['" . esc_js( IMPORTED_DESIGN_ASKED_FIELD ) . "'],all=Array.from(d),ours;if(f.dataset.send!=='wordpress'||!a)return;ours=all.splice(all.findIndex(function(p){return p[0]==='" . esc_js( IMPORTED_DESIGN_FORM_FIELD ) . "'}),a.parentNode.querySelectorAll('input:enabled').length).concat([[a.name,asked(f)]]);all.concat(ours).map(function(p){d.delete(p[0]);return p}).forEach(function(p){d.append(p[0],p[1])})},true);window.addEventListener('click',function(e){var b=e.target.closest&&e.target.closest('button,input'),f=b&&b.form;if(f&&/^(submit|image)$/.test(b.type)&&(f.dataset.unsent||f.dataset.send==='wordpress'&&f.dataset.sendStep!=='review'))e.stopImmediatePropagation()},true);window.addEventListener('submit',function(e){var f=e.target;if(f.dataset.unsent){e.preventDefault();e.stopImmediatePropagation();window.importedDesignMessage.say(f.dataset.unsent,f.dataset.unsentClose,f);return}if(f.dataset.send!=='wordpress')return;if(f.dataset.sendStep==='review'&&window.importedDesignReview&&window.importedDesignReview(e))return;e.stopImmediatePropagation();if(gone.has(f)){e.preventDefault();return}gone.add(f)},true)})()</script>\n";
 	},
 	1
 );
