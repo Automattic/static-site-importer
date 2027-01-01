@@ -19,8 +19,8 @@
 # "next_pass": <whether the next pass runs it>, "reason": "..."}.
 #
 # Every loop site is a Studio site: the current Studio nightly CLI is
-# installed (studio-install.sh) once per build under
-# <runs>/loops/studio-nightly-<build> and linked as the pin's .studio-cli, which
+# installed (studio-install.sh) once per nightly ID under
+# <runs>/loops/studio-nightly-YYYY.MM.N and linked as the pin's .studio-cli, which
 # studio.sh runs. IMPORT_LOOP_STUDIO (a Studio CLI the caller supplies) skips the
 # install.
 set -euo pipefail
@@ -117,13 +117,13 @@ if [ -z "${IMPORT_LOOP_TOOLS_PINNED:-}" ] && ! cmp -s "$0" "$own_tools"; then
   exit
 fi
 # The pin's Studio CLI: the current Studio nightly when the pin is made, kept for
-# the pin's life. Shared per build, installed as dependencies are. A nightly that
+# the pin's life. Shared per nightly ID, installed as dependencies are. A nightly that
 # cannot be installed fails the pin; the next pass tries again.
 if [ -z "${IMPORT_LOOP_STUDIO:-}" ]; then
   if [ ! -e "$pinned/.studio-cli/node_modules/wp-studio/dist/cli/main.mjs" ]; then
-    archive=$(bash "$pinned/$loop/studio-install.sh" --latest)
-    build=${archive##*-}
-    studio="$runs/loops/studio-nightly-${build%.tgz}"
+    nightly=$(bash "$pinned/$loop/studio-install.sh" --latest-with-id)
+    IFS=$'\t' read -r archive id <<< "$nightly"
+    studio="$runs/loops/studio-nightly-$id"
     if [ ! -e "$studio/node_modules/wp-studio/dist/cli/main.mjs" ]; then
       staged="$studio.tmp.$$"
       bash "$pinned/$loop/studio-install.sh" "$staged" "$archive" || { rm -rf "$staged"; exit 1; }
