@@ -1,7 +1,7 @@
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { cookNoteOf, isCookNote } from './lib.mjs';
+import { cookNoteOf, isCookNote, isHold } from './lib.mjs';
 import { mostLeft } from './performance-replay.mjs';
 
 export function readJson(file) {
@@ -113,7 +113,7 @@ export function stoppedCook(outcome, comments, rerouteAt) {
   return {
     stopped: { terminal: outcome.terminal, bases: evidence?.bases ?? prior?.bases,
       ...(evidence || finding ? { measuredOwner: evidence?.measuredOwner ?? finding?.evidence?.measured_owner ?? null } : {}) },
-    guidanceAfterStop: rerouteAt > at || comments.some(({ body, createdAt }) => createdAt > at && !isCookNote(body) && !/^<!-- import-loop:(?!(?:tools-fix|reroute-served) )/.test(body)),
+    guidanceAfterStop: rerouteAt > at || comments.some(({ body, createdAt }) => createdAt > at && !isCookNote(body) && !isHold(body) && !/^<!-- import-loop:(?!(?:tools-fix|reroute-served) )/.test(body)),
   };
 }
 

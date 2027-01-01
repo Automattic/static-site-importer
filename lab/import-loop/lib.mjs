@@ -529,6 +529,8 @@ export const servedNote = ({ url, at, fixes = [] }) => ({
 });
 // The site a cap notice names as excepted (triage's `except` effect).
 const capSite = (body) => body.match(/exception to (\S+?)'s import/)?.[1];
+const holdDecision = (body) => body.match(/^Decision:[ \t]+(hold|release)[ \t]+(https?:\/\/\S+|site-[0-9a-f]{12})[ \t]*\r?$/im);
+export const isHold = (body = '') => holdDecision(body)?.[1].toLowerCase() === 'hold';
 // The workflow instance (pass) that posted a loop notice, so history can resolve
 // the tools that pass measured with (cookHistory `contains`).
 export const passInstance = (instance) => (instance ? `<!-- import-loop:pass-instance ${JSON.stringify(instance)} -->` : '');
@@ -571,7 +573,7 @@ const instanceOf = (body) => { const found = body.match(/<!-- import-loop:pass-i
 // applying guidance and tools fixes to the record they were posted on.
 export const cookHistory = (comments, site, contains = null, servedBy = () => null, issue = null) => {
   const canonical = canonicalSiteUrl(site);
-  let failed = 0, designs = 0, accepted = false, rerouted = null, reopened = false;
+  let failed = 0, designs = 0, accepted = false, rerouted = null, reopened = false, held = false;
   const scopes = [], reroutedFrom = [];
   let routingAt;
   const resetRouting = (at) => { rerouted = null; routingAt = at; };
@@ -641,6 +643,14 @@ export const cookHistory = (comments, site, contains = null, servedBy = () => nu
     }
     // Older issues still carry the loop's own `regressed-by` comments: not guidance.
     else if (!body.startsWith('<!-- import-loop:regressed-by -->') && !body.startsWith('<!-- import-loop:reopened -->')) {
+      // A hold does not reset Cook history, and only a matching release
+      // clears the hold. The release then follows the guidance path.
+      const command = holdDecision(body);
+      if (command) {
+        if (!sameSite(command[2], canonical)) continue;
+        held = command[1].toLowerCase() === 'hold';
+        if (held) continue;
+      }
       failed = 0; designs = 0; accepted = false; resetRouting(); reopened = false; pending = [];
       for (const scope of scopes) scope.counted = false;
       // Guidance that names this site and decides a reroute is that decision.
@@ -650,7 +660,7 @@ export const cookHistory = (comments, site, contains = null, servedBy = () => nu
     }
   }
   const reroutedDesigns = scopes.filter((scope) => scope.counted && scope.rerouted && !scope.served).length;
-  return { failed, designs, accepted, ...(issue ? { routingAt, reroutedDesigns, ...(!rerouted && routingAt ? { designRecord: issue } : {}) } : {}), ...(rerouted ? { rerouted } : {}), ...(reroutedFrom.length ? { reroutedFrom } : {}), ...(reopened ? { reopened } : {}) };
+  return { failed, designs, accepted, ...(held ? { held: true } : {}), ...(issue ? { routingAt, reroutedDesigns, ...(!rerouted && routingAt ? { designRecord: issue } : {}) } : {}), ...(rerouted ? { rerouted } : {}), ...(reroutedFrom.length ? { reroutedFrom } : {}), ...(reopened ? { reopened } : {}) };
 };
 
 export const predicateEnv = (subject, cell, site) => ({

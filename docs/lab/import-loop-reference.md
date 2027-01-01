@@ -468,6 +468,7 @@ linked PRs.
 
 | First applicable condition | Action |
 | --- | --- |
+| An open record holds this finding for the site | `except`; skip Cook and confirm without posting a cap notice |
 | No configured owner or no faithful acceptance cells | `wait` |
 | Record is `awaiting_release` | `wait` (`awaiting release`) |
 | The finding's own check could not measure one of its cells | `wait` |
@@ -552,7 +553,9 @@ uses: at least a fifth) or its measured value (`measures`) moved at least a
 fifth closer to its limit. When the merge closed the issue, the pass
 that measures it reopens it, or files a new one. Guidance resets the count.
 
-An `except` posts the loop's `import-loop:cook-cap` notice on the issue,
+To hold a finding in either lane, post `Decision: hold https://example.test/` on its issue from a trusted account, using the site's URL or its private `site-…` identifier. A hold on any open record excepts the finding for that site only, without posting a Cook-cap notice or counting as guidance; neither ordinary guidance nor a merged tools fix lifts it. Post `Decision: release https://example.test/` on the same issue to lift that hold and re-arm the loop with guidance. An excepted or held finding is never counted as solved.
+
+A design `except` posts the loop's `import-loop:cook-cap` notice on the issue,
 naming the site it excepts. That notice is the durable record of the
 exception (`cookHistory` in `lib.mjs`): a design decision a Cook reported on a
 pull request survives after triage closes that pull request, and a notice of
@@ -1669,8 +1672,7 @@ its own `id` (for example `import-corpus-releases`) and `--input measure=release
 The daemon keeps one registration per `id`. Each registration
 needs its own `IMPORT_LOOP_STUDIO_HOME` so its Studio registry is independent;
 both can use the same `runs_dir` and corpus and should use the same `wp_version`.
-A release-only poll with no request exits before preparing the importer or a
-baseline. For manual runs, use
+The release-only registration can poll every 3 minutes (`every.interval: "3m"`), because a poll with no request exits before preparing the importer or a baseline. For manual runs, use
 `corpus-pr.mjs --measure releases` or `--measure pull-requests` with the usual args.
 
 Each head is measured once, up to `max` per run. Heads a confirm is shipping

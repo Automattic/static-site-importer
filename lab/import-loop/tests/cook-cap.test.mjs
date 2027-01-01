@@ -14,6 +14,10 @@ test('Cook history counts failures and design rounds since guidance', () => {
   const accept = { body: `${COOK_NOTE}wf-a-cook-i1-n0-a1 -->\n**Summary:** Decision: accept — the nesting mirrors the source.` };
   const reroute = { body: `${COOK_NOTE}wf-a-cook-i1-n0-a1 -->\n**Summary:** Decision: reroute to \`Org/capture-repo\` — the badge is host residue the capture keeps.` };
   const guidance = { body: 'Root cause and architectural plan: #6160.' };
+  const hold = { body: 'Decision: hold HTTPS://A.TEST:443/#top' };
+  const release = { body: 'Decision: release https://a.test/' };
+  const elsewhereHold = { body: 'Decision: hold https://b.test/' };
+  const elsewhereRelease = { body: 'Decision: release https://b.test/' };
   const cap = { body: `${CAP_NOTICE}\nThe import loop has stopped cooking this issue.` };
   const design = { body: `${DESIGN_NOTICE}\n${designScope({ site: 'https://a.test/', instance: 'wf-a' })}\nDesign round 1 of 2.` };
   // A design round on another site's capture accepts nothing here.
@@ -26,6 +30,12 @@ test('Cook history counts failures and design rounds since guidance', () => {
   for (const [comments, history] of [
     [[], { failed: 0, designs: 0, accepted: false }],
     [[note, note, guidance, note], { failed: 1, designs: 0, accepted: false }],
+    [[note, hold], { failed: 1, designs: 0, accepted: false, held: true }],
+    [[note, hold, elsewhereRelease], { failed: 1, designs: 0, accepted: false, held: true }],
+    [[note, hold, guidance], { failed: 0, designs: 0, accepted: false, held: true }],
+    [[note, hold, release], { failed: 0, designs: 0, accepted: false }],
+    [[note, hold, release, note, guidance], { failed: 0, designs: 0, accepted: false }],
+    [[note, elsewhereHold], { failed: 1, designs: 0, accepted: false }],
     [[note, note, cap, note], { failed: 3, designs: 0, accepted: false }],
     [[note, note, design, ran, note, design, ran], { failed: 1, designs: 2, accepted: false }],
     [[note, note, design, accept], { failed: 1, designs: 1, accepted: true }],
@@ -96,13 +106,14 @@ test('a merged loop tools change that links an excepted issue lifts its exceptio
   const closes = (url, body = '') => [{ url, body }];
   const accepted = { failed: 1, designs: 1, accepted: true };
   const recooks = { failed: 0, designs: 1, accepted: false, reopened: true };
-  for (const [name, pulls, history] of [
+  for (const [name, pulls, history, after = []] of [
     ['no tools change keeps the exception', [], accepted],
+    ['a linking tools PR leaves a site hold in place', [tools(3601, closes(excepted))], { ...recooks, held: true }, [at('06', `Decision: hold ${site}`)]],
     ['a tools PR closing the issue re-cooks', [tools(3601, closes(excepted))], recooks],
     ['a tools PR closing a tools issue rerouted from it re-cooks', [tools(3603, closes('https://github.com/Automattic/static-site-importer/issues/3597', `${rerouteScope({ site, from: excepted })}\n## Rerouted`))], recooks],
     ['an unrelated tools PR stays excepted', [tools(3604, closes('https://github.com/Automattic/static-site-importer/issues/3590', 'Unrelated check timeout.'))], accepted],
     ['a tools PR merged before the exception lifts nothing', [{ ...tools(3607, closes(excepted)), mergedAt: '2026-12-05T08:00:00Z' }], accepted],
-  ]) assert.deepEqual(cookHistory(withPullRequestNotes(comments, [], [], toolsFixNotes(excepted, pulls)), site), history, name);
+  ]) assert.deepEqual(cookHistory(withPullRequestNotes([...comments, ...after], [], [], toolsFixNotes(excepted, pulls)), site), history, name);
 });
 
 test('a tools fix reopens the design decision: the next design Cook on the site re-accepts it', () => {

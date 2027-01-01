@@ -4,7 +4,12 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { cancelledAt, decide, resolvePending, stopChanges, toolsChangeSince } from '../supervise.mjs';
+import { cancelledAt, decide, isGuidance, resolvePending, stopChanges, toolsChangeSince } from '../supervise.mjs';
+
+test('a site hold is not supervisor guidance, but a release is', () => {
+  assert.equal(isGuidance('Decision: hold https://a.test/'), false);
+  assert.equal(isGuidance('Decision: release https://a.test/'), true);
+});
 
 test('the supervisor relaunches a stopped chain only on change, and stops after two relaunches without progress', () => {
   const last = { at: '2026-11-29T18:09:05.035Z', instance: 'wf-a', iteration: 4, solved: false, blocker_count: 1, occurrences: 20 };
