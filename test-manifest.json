@@ -151,6 +151,7 @@
     { "path": "tests/smoke-shared-part-form.php", "environment": "standalone-php" },
     { "path": "tests/smoke-form-control-box-shell.php", "environment": "standalone-php" },
     { "path": "tests/smoke-form-id-only-root.php", "environment": "standalone-php" },
+    { "path": "tests/smoke-form-kept-page-box.php", "environment": "standalone-php" },
     { "path": "tests/smoke-form-steps.php", "environment": "standalone-php" },
     { "path": "tests/smoke-form-flex-control-shell.php", "environment": "standalone-php" },
     { "path": "tests/smoke-form-control-box-frame-paint.php", "environment": "standalone-php" },
