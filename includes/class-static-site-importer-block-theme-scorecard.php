@@ -447,6 +447,27 @@ final class Static_Site_Importer_Block_Theme_Scorecard {
 		}
 		$required_areas = array_filter( $variants );
 		$source_missing = self::source_missing_shell_templates( $template_blocks, $routes, $context );
+		$route_areas    = array();
+		foreach ( $routes as $key => $route ) {
+			$served = self::served_template( $route, $template_blocks, $context );
+			if ( null === $served ) {
+				continue;
+			}
+			$areas = array();
+			foreach ( self::part_references( $template_blocks[ $served ], $parts, array(), $route_blocks[ $key ] ) as $block ) {
+				$part                = (string) ( $block['attrs']['slug'] ?? '' );
+				$references[ $part ] = true;
+				$area                = self::part_area( $part, $json, $block['attrs']['area'] ?? '', true );
+				if ( isset( $variants[ $area ], $parts[ $part ] ) ) {
+					$areas[ $area ]             = true;
+					$variants[ $area ][ $part ] = true;
+				}
+			}
+			// Generic fallbacks must still supply a shell for future content.
+			if ( self::is_route_specific_template( $served, $route ) ) {
+				$route_areas[ $served ] = array_intersect_key( $route_areas[ $served ] ?? $areas, $areas );
+			}
+		}
 		foreach ( $template_blocks as $slug => $blocks ) {
 			$areas = array();
 			foreach ( self::part_references( $blocks, $parts ) as $block ) {
@@ -463,6 +484,7 @@ final class Static_Site_Importer_Block_Theme_Scorecard {
 					$areas[ $area ] = true;
 				}
 			}
+			$areas += $route_areas[ $slug ] ?? array();
 			$areas += $source_missing[ $slug ] ?? array();
 			if ( array_diff_key( $required_areas, $areas ) ) {
 				$missing_shell[] = $slug;
@@ -598,25 +620,28 @@ final class Static_Site_Importer_Block_Theme_Scorecard {
 
 	/**
 	 * Template part references a template renders: its own, and those inside
-	 * the theme parts it references, as WordPress renders a part's nested
-	 * part references in place. A frame layer stored as a part can hold the
-	 * header reference, and the template still renders that header.
+	 * the theme parts it references. When given a route's parsed content,
+	 * also follow its references where the template renders post-content.
 	 *
-	 * @param array<array-key,array<string,mixed>> $blocks Parsed template blocks.
-	 * @param array<string,string>           $parts  Theme part markup keyed by slug.
-	 * @param array<string,bool>             $seen   Parts already expanded on this path.
+	 * @param array<array-key,array<string,mixed>> $blocks       Parsed template blocks.
+	 * @param array<string,string>                $parts        Theme part markup keyed by slug.
+	 * @param array<string,bool>                  $seen         Parts already expanded on this path.
+	 * @param array<array-key,array<string,mixed>> $post_content Parsed content of the served route.
 	 * @return list<array<string,mixed>>
 	 */
-	private static function part_references( array $blocks, array $parts, array $seen = array() ): array {
+	private static function part_references( array $blocks, array $parts, array $seen = array(), array $post_content = array() ): array {
 		$references = array();
 		foreach ( self::flatten( $blocks ) as $block ) {
+			if ( 'core/post-content' === $block['blockName'] && $post_content ) {
+				array_push( $references, ...self::part_references( $post_content, $parts, $seen ) );
+			}
 			if ( 'core/template-part' !== $block['blockName'] ) {
 				continue;
 			}
 			$references[] = $block;
 			$part         = (string) ( $block['attrs']['slug'] ?? '' );
 			if ( isset( $parts[ $part ] ) && ! isset( $seen[ $part ] ) ) {
-				array_push( $references, ...self::part_references( parse_blocks( $parts[ $part ] ), $parts, $seen + array( $part => true ) ) );
+				array_push( $references, ...self::part_references( parse_blocks( $parts[ $part ] ), $parts, $seen + array( $part => true ), $post_content ) );
 			}
 		}
 		return $references;
@@ -653,7 +678,7 @@ final class Static_Site_Importer_Block_Theme_Scorecard {
 		$served = array();
 		foreach ( $routes as $key => $route ) {
 			$template = self::served_template( $route, $template_blocks, $context );
-			if ( null !== $template && ! in_array( $template, array( 'page', 'single', 'single-' . ( $route['post_type'] ?? 'page' ), 'singular', 'index' ), true ) ) {
+			if ( null !== $template && self::is_route_specific_template( $template, $route ) ) {
 				$served[ $template ][] = (string) ( $route['route'] ?? $key );
 			}
 		}
@@ -666,6 +691,11 @@ final class Static_Site_Importer_Block_Theme_Scorecard {
 			}
 		}
 		return $exempt;
+	}
+
+	/** Whether a resolved template is not a generic page or post fallback. */
+	private static function is_route_specific_template( string $template, array $route ): bool {
+		return ! in_array( $template, array( 'page', 'single', 'single-' . ( $route['post_type'] ?? 'page' ), 'singular', 'index' ), true );
 	}
 
 	/** Tags whose header or footer belongs to that section, not the site. */

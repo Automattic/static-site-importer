@@ -252,35 +252,59 @@ test('import budgets report what the hosted importer would fail on', async (t) =
       findings: over ? [{ check: 'page_compile', owner_repo: 'blocks-engine', subject: 'page_compile', route: over.route, measure: { value: over.value, limit: QUALITY.page_compile_ms } }] : [],
     })),
     ...[
-      ['stops when the first page is still over', [10_500, 10_750, 8_000], 1, { route: '/p5/', value: 10_500 }],
-      ['clears the first page and stops when the second is still over', [9_000, 10_500, 8_000], 2, { route: '/p3/', value: 10_500 }],
-      ['keeps going until all pages are cleared', [9_000, 10_000, 8_000], 3],
-    ].map(([name, alone, runs, over]) => ({
-      name: `re-timing ${name}`,
-      site: () => {
-        const cpu = [6_000, 12_000, 6_000, 13_000, 6_000, 14_000];
-        const site = importedSite(t, { pages: cpu.length, phases: fastPhases, pageMs: (i) => 20_000 - i * 1000, pageCpu: (i) => cpu[i], peak: { max: 0.5 * GiB }, sharedPlan: true });
-        const pages = ['p5', 'p3', 'p1'].map((page) => `website/${page}/index.html`);
-        const times = Object.fromEntries(pages.map((page, i) => [page, alone[i]]));
-        const wpCli = path.join(site, 'stub-wp');
-        const calls = path.join(site, 'wp-calls.log');
-        fs.writeFileSync(wpCli, `#!/usr/bin/env node
+      ['stops when the first page is still over', [[10_500, 10_750, 10_800]], [{ cpu_ms: 10_500, instructions: 300, readings: 3 }], '/p5/'],
+      ['clears the first page and stops when the second is still over', [[9_000], [11_000, 10_750, 10_500]], [{ cpu_ms: 9_000, instructions: 300, readings: 1 }, { cpu_ms: 10_500, instructions: 1200, readings: 3 }], '/p3/'],
+      ['keeps going until all pages are cleared', [[9_000], [10_500, 10_000], [8_000]], [{ cpu_ms: 9_000, instructions: 300, readings: 1 }, { cpu_ms: 10_000, instructions: 900, readings: 2 }, { cpu_ms: 8_000, instructions: 1200, readings: 1 }]],
+      ['still takes three readings without perf and omits instructions', [[10_800, 10_500, 10_750]], [{ cpu_ms: 10_500, readings: 3 }], '/p5/', false],
+    ].map(([name, times, records, route, canCount = process.platform === 'linux']) => {
+      const expected = records.map(({ cpu_ms, instructions, readings }) => ({ cpu_ms, ...(canCount ? { instructions } : {}), readings }));
+      return {
+        name: `re-timing ${name}`,
+        site: () => {
+          const cpu = [6_000, 12_000, 6_000, 13_000, 6_000, 14_000];
+          const site = importedSite(t, { pages: cpu.length, phases: fastPhases, pageMs: (i) => 20_000 - i * 1000, pageCpu: (i) => cpu[i], peak: { max: 0.5 * GiB }, sharedPlan: true });
+          const pages = ['p5', 'p3', 'p1'].map((page) => `website/${page}/index.html`);
+          const studio = path.join(site, 'stub-studio');
+          const calls = path.join(site, 'wp-calls.log');
+          fs.writeFileSync(calls, '');
+          // Stand in for Studio's PHP discovery and the compile it launches.
+          fs.writeFileSync(studio, `#!/usr/bin/env node
 const fs = require('node:fs');
-const page = process.argv.at(-1);
-fs.appendFileSync(${JSON.stringify(calls)}, page + '\\n');
-console.log(JSON.stringify({ cpu_ms: ${JSON.stringify(times)}[page] }));
+const args = process.argv.slice(2);
+if (args[2] === 'eval') {
+  const dir = args[3].match(/file_put_contents\\( '([^']+)\\/'/)[1];
+  fs.writeFileSync(dir + '/cmdline', process.argv.join('\\0') + '\\0');
+  fs.writeFileSync(dir + '/environ', 'WP_CALLS=' + process.env.WP_CALLS + '\\0');
+  fs.writeFileSync(dir + '/version', 'stub PHP');
+} else {
+  const page = args.at(-1);
+  const previous = fs.readFileSync(process.env.WP_CALLS, 'utf8').split('\\n');
+  fs.appendFileSync(process.env.WP_CALLS, page + '\\n');
+  console.log(JSON.stringify({ cpu_ms: ${JSON.stringify(Object.fromEntries(times.map((ms, i) => [pages[i], ms])))}[page]?.[previous.filter((p) => p === page).length] }));
+}
 `, { mode: 0o755 });
-        execFileSync(process.execPath, [fileURLToPath(new URL('../page-compile-alone.mjs', import.meta.url)), site, wpCli], { env: { ...process.env, IMPORT_LOOP_QUIET_WAIT_MS: '0' } });
-        const retimed = pages.slice(0, runs);
-        assert.deepEqual(fs.readFileSync(calls, 'utf8').trim().split('\n'), retimed);
-        assert.deepEqual(JSON.parse(fs.readFileSync(aloneRecord(site), 'utf8')), Object.fromEntries(retimed.map((page) => [page, times[page]])));
-        return site;
-      },
-      findings: over ? [{ check: 'page_compile', owner_repo: 'blocks-engine', subject: 'page_compile', route: over.route, measure: { value: over.value, limit: QUALITY.page_compile_ms } }] : [],
-      evidence: (by) => {
-        if (over) assert.deepEqual([by.page_compile.alone_cpu_ms, by.page_compile.pages_over], [over.value, alone.length - (runs - 1)]);
-      },
-    })),
+          fs.writeFileSync(path.join(site, 'perf'), `#!/usr/bin/env bash
+${canCount ? `if [ "$3" != -o ]; then echo '1,,instructions:u' >&2; exit; fi
+out=$4
+while [ "$1" != -- ]; do shift; done
+shift
+"$@" || exit $?
+printf '%s,,instructions:u\\n' "$((300 * $(wc -l < "$WP_CALLS")))" > "$out"` : 'exit 127'}
+`, { mode: 0o755 });
+          execFileSync(process.execPath, [fileURLToPath(new URL('../page-compile-alone.mjs', import.meta.url)), site], { env: { ...process.env, PATH: `${site}:${process.env.PATH}`, WP_CALLS: calls, IMPORT_LOOP_STUDIO: studio, IMPORT_LOOP_STUDIO_HOME: path.join(site, 'home'), IMPORT_LOOP_QUIET_WAIT_MS: '0' } });
+          assert.deepEqual(fs.readFileSync(calls, 'utf8').trim().split('\n'), times.flatMap((ms, i) => ms.map(() => pages[i])));
+          assert.deepEqual(JSON.parse(fs.readFileSync(aloneRecord(site), 'utf8')), Object.fromEntries(expected.map((record, i) => [pages[i], record])));
+          return site;
+        },
+        findings: route ? [{ check: 'page_compile', owner_repo: 'blocks-engine', subject: 'page_compile', route, measure: { value: expected.at(-1).cpu_ms, limit: QUALITY.page_compile_ms } }] : [],
+        evidence: (by) => {
+          if (!route) return;
+          const { cpu_ms, instructions, readings } = expected.at(-1);
+          assert.deepEqual([by.page_compile.alone_cpu_ms, by.page_compile.instructions, by.page_compile.readings, by.page_compile.pages_over], [cpu_ms, instructions, readings, 4 - records.length]);
+          assert.equal(Object.hasOwn(by.page_compile, 'instructions'), canCount);
+        },
+      };
+    }),
     ...[
       ['no CPU times', undefined],
       ['a CPU time missing for one page', (i) => (i === 4 ? null : 6_000)],
