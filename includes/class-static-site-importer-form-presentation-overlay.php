@@ -440,6 +440,10 @@ class Static_Site_Importer_Form_Presentation_Overlay {
 			$declarations[] = $map[ $fact ] . ':' . $value;
 			if ( $vertical ) {
 				$box_resets[] = $map[ $fact ] . ':0!important';
+			} elseif ( str_starts_with( (string) $fact, 'margin_' ) ) {
+				// The box is an item of the provider's flex form body, and core's
+				// `.is-layout-flex > *{margin:0}` outranks the box's own margin.
+				$box_resets[] = $map[ $fact ] . ':auto!important';
 			}
 		}
 		if ( array() === $declarations ) {
