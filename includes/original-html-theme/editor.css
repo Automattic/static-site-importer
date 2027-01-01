@@ -1,0 +1,25 @@
+wp-inner-block-slot,.block-library-html__edit,.block-editor-inner-content,.wp-block-template-part{display:contents!important}
+.block-library-html__no-output-marker,.editor-visual-editor__post-title-wrapper{display:none!important}
+body.block-editor-iframe__body{padding:0;margin:0}
+:is(#k,html) .is-inline-text{display:inline;margin:0;padding:0;font:inherit;color:inherit;letter-spacing:inherit;text-align:inherit}
+:is(#k,html) .is-inline-text:has(>a:only-child){display:inline-flex}
+.wp-block-image img[data-design-photo]{box-sizing:content-box;height:var(--design-photo-height,auto);max-width:none;vertical-align:baseline}
+[data-design-line]{white-space:pre!important}
+wp-inner-block-slot:has(>[data-design-row]){flex-flow:inherit;gap:inherit;align-items:inherit;justify-content:inherit;justify-items:inherit;grid-template:inherit;grid-auto-flow:inherit;grid-auto-columns:inherit;grid-auto-rows:inherit}
+:is(#k,html) .is-inline-text[data-design-row]{flex-flow:inherit;gap:inherit;align-items:inherit;justify-content:inherit;justify-items:inherit;grid-template:inherit;grid-auto-flow:inherit;grid-auto-columns:inherit;grid-auto-rows:inherit}
+:is(#k,html) .is-inline-text[data-design-row^=flex]{display:flex}
+:is(#k,html) .is-inline-text[data-design-row=grid\ alone]{display:grid;grid-area:1/1/-1/-1}
+:is(#k,html) .is-inline-text[data-design-row$=alone]{flex:1 1 auto;align-self:stretch;justify-self:stretch}
+:is(#k,html) .wp-block-image{display:contents}
+:is(#k,html) .wp-block-image>div:not(.components-placeholder){display:contents!important}
+:is(#k,html) a,:is(#k,html) button,:is(#k,html) summary{cursor:text}
+:is(#k,html) .is-hovered:is(p,h1,h2,h3,h4,h5,h6,li,ul,ol){outline:1px solid #3858e9;outline-offset:2px}
+:is(#k,html) .is-selected:is(p,h1,h2,h3,h4,h5,h6,li,ul,ol){outline:2px solid #3858e9;outline-offset:2px}
+:is(#k,html) .wp-block-image.is-selected img{outline:3px solid #3858e9;outline-offset:-3px}
+:is(#k,html) details::details-content{content-visibility:visible!important;display:block!important;block-size:auto!important}
+:is(#k,html) [hidden]:not(.components-visually-hidden){display:block!important;outline:1px dashed #b26200;outline-offset:4px;margin-top:26px;position:relative}
+:is(#k,html) [hidden]::before{content:"Hidden until opened";position:absolute;bottom:100%;left:0;font:11px/1.6 sans-serif;color:#b26200;padding-bottom:4px}
+:is(#k,html) dialog{display:block!important;position:relative!important;inset:auto!important;margin:48px auto!important;max-height:none!important;outline:1px dashed #b26200;outline-offset:4px}
+:is(#k,html) dialog::before{content:"Pop-up: visitors see this only when it opens";display:block;font:12px/2 sans-serif;color:#b26200;padding:4px 10px}
+:is(#k,html){scroll-behavior:auto!important}
+.block-editor-block-list__block.is-editing-disabled,.block-editor-block-list__block.has-block-overlay .block-editor-block-list__block{pointer-events:auto!important}

@@ -10,6 +10,11 @@ if ( ! defined( 'ABSPATH' ) ) {
 }
 
 final class Static_Site_Importer_Default_Content {
+	/** The sample page of a new WordPress.com site, with its site's number taken out. */
+	private const WPCOM_SAMPLE_PAGE = "<!-- wp:paragraph -->\n"
+		. '<p>This is an example of a page. Unlike posts, which are displayed on your blog’s front page in the order they’re published, pages are better suited for more timeless content that you want to be easily accessible, like your About or Contact information. Click the Edit link to make changes to this page or <a title="Direct link to Add New Page in your Dashboard" href="https://wordpress.com/page/SITE_ID/new/">add another page</a>.</p>'
+		. "\n<!-- /wp:paragraph -->";
+
 	/**
 	 * Capture core seed records before imported posts clear the fresh-site marker.
 	 *
@@ -77,6 +82,14 @@ final class Static_Site_Importer_Default_Content {
 		return self::core_seed_mismatch( $post, (int) $post->ID ) ?? 'not_discovered';
 	}
 
+	/** Whether the owner protects this record from the importer. */
+	private static function is_protected( $post ): bool {
+		if ( ! class_exists( 'Static_Site_Importer_Protected_Page_Policy' ) ) {
+			require_once __DIR__ . '/class-static-site-importer-protected-page-policy.php';
+		}
+		return $post instanceof WP_Post && Static_Site_Importer_Protected_Page_Policy::is_protected_page( $post );
+	}
+
 	/** Remove records that still exactly match their pre-import fingerprints. */
 	public static function remove( array $discovery ): array {
 		$report = array(
@@ -103,6 +116,14 @@ final class Static_Site_Importer_Default_Content {
 				);
 				continue;
 			}
+			if ( self::is_protected( get_post( (int) $comment->comment_post_ID ) ) ) {
+				$report['skipped'][] = array(
+					'type'   => 'comment',
+					'id'     => $id,
+					'reason' => 'protected_page',
+				);
+				continue;
+			}
 			if ( wp_delete_comment( $id, true ) ) {
 				$report['removed']['comments'][] = $id;
 			} else {
@@ -123,6 +144,14 @@ final class Static_Site_Importer_Default_Content {
 					'type'   => 'post',
 					'id'     => $id,
 					'reason' => 'record_changed',
+				);
+				continue;
+			}
+			if ( self::is_protected( $post ) ) {
+				$report['skipped'][] = array(
+					'type'   => 'post',
+					'id'     => $id,
+					'reason' => 'protected_page',
 				);
 				continue;
 			}
@@ -189,7 +218,29 @@ final class Static_Site_Importer_Default_Content {
 		return null === self::core_seed_mismatch( $post, $id );
 	}
 
+	/**
+	 * Whether page 1 is still exactly the "About" page WordPress.com puts on a new site.
+	 *
+	 * WordPress.com gives ID 1 to this page instead of core's first post. Its link
+	 * names the site, so that number is the only part that may differ. The words are
+	 * known in English only: in any other language the page counts as the owner's.
+	 */
+	private static function is_wpcom_sample_page( WP_Post $post ): bool {
+		if ( 1 !== (int) $post->ID || 'page' !== $post->post_type || 'publish' !== $post->post_status || 'about' !== $post->post_name || 'About' !== $post->post_title ) {
+			return false;
+		}
+		// Saved since creation: someone owns it.
+		if ( '' === (string) $post->post_date_gmt || (string) $post->post_modified_gmt !== (string) $post->post_date_gmt ) {
+			return false;
+		}
+		$content = preg_replace( '~(href="https://wordpress\.com/page/)[0-9]+(/new/")~', '${1}SITE_ID${2}', trim( (string) $post->post_content ), 1 );
+		return self::WPCOM_SAMPLE_PAGE === $content;
+	}
+
 	private static function core_seed_mismatch( WP_Post $post, int $id ): ?string {
+		if ( 1 === $id && self::is_wpcom_sample_page( $post ) ) {
+			return null;
+		}
 		if ( ! in_array( $id, array( 1, 2, 3 ), true ) || ( 1 === $id ? 'post' : 'page' ) !== $post->post_type || ! str_ends_with( (string) $post->guid, 1 === $id ? '/?p=1' : '/?page_id=' . $id ) ) {
 			return 'not_core_seed';
 		}

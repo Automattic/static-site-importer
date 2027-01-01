@@ -16,6 +16,7 @@ How to use the importer.
 - [Deferred media](guides/deferred-media.md): importing captures whose media is downloaded later, with `wp static-site-importer media`.
 - [Site identity and default content](guides/site-identity.md): title, tagline, logo, icon, theme naming and seed-content cleanup.
 - [Generated theme shape](guides/generated-theme.md): the pages, block or managed classic theme, navigation, synced patterns and screenshot an import writes.
+- [Keeping a design's own HTML](guides/original-html.md): the `original_html` conversion, its theme, forms and scripts.
 - [Website artifact export](guides/export.md): exporting a theme back to a portable website artifact.
 - [Browser Playground demo](guides/playground-demo.md): the separate demo plugin and the Playground blueprint.
 

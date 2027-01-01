@@ -44,6 +44,21 @@ Degrade codes SSI and Blocks Engine own are classified by code, before any expli
 | `font_producer_source_unavailable` | `omitted_unit` | `asset` | `static-site-importer` |
 | `provider_purchase_action_omitted` | `omitted_unit` | `control` | `static-site-importer` |
 | `overlapping_provider_binding` | `omitted_unit` | `control` | `static-site-importer` |
+| `original_html_article_lists_fixed` | `degraded_unit` | `site` | `blocks-engine` |
+| `original_html_article_unclear` | `degraded_unit` | `page` | `blocks-engine` |
+| `original_html_articles_undated` | `degraded_unit` | `page` | `blocks-engine` |
+| `original_html_base_address_ignored` | `degraded_unit` | `page` | `blocks-engine` |
+| `original_html_fields_without_form` | `degraded_unit` | `item` | `blocks-engine` |
+| `original_html_form_left_alone` | `degraded_unit` | `item` | `blocks-engine` |
+| `original_html_form_notice_to_check` | `degraded_unit` | `item` | `blocks-engine` |
+| `original_html_form_own_ending_left_out` | `degraded_unit` | `item` | `blocks-engine` |
+| `original_html_form_server_missing` | `degraded_unit` | `item` | `blocks-engine` |
+| `original_html_form_with_upload_not_sent` | `degraded_unit` | `item` | `blocks-engine` |
+| `original_html_page_drawn_by_script` | `degraded_unit` | `page` | `blocks-engine` |
+| `static_site_importer_original_html_article_kept_as_page` | `degraded_unit` | `page` | `static-site-importer` |
+| `static_site_importer_original_html_forms_not_connected` | `degraded_unit` | `item` | `static-site-importer` |
+| `static_site_importer_original_html_icon_only_in_theme` | `degraded_unit` | `asset` | `static-site-importer` |
+| `static_site_importer_original_html_unavailable` | `degraded_unit` | `site` | `static-site-importer` |
 | `omitted_artifact_files`, `omitted_artifact_file` | `omitted_unit` | `file` | `blocks-engine` |
 
 A source form a provider replaced on the persisted page (`fallback_resolution.state` `resolved_by_provider`, receipt role `form` or `order_lookup`) keeps its `html_form_fallback` row for audit, but the row is reported as a conversion: severity `info`, loss class and repair bucket `native_conversion`, and a message that says the provider replaced the form with a WordPress block. The message does not say the form works yet: setup that is still needed, such as a payment account for donations, is in the form's `handoff_items`. It does not count as a warning.

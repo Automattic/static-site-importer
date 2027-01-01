@@ -496,6 +496,9 @@ final class Static_Site_Importer_Import_Command {
 			'source'      => 'static-site-importer-cli-path',
 			'source_path' => '' !== $source_url ? $source_url : $real,
 		);
+		if ( isset( $assoc_args['conversion'] ) ) {
+			$input['conversion'] = (string) $assoc_args['conversion'];
+		}
 		if ( isset( $assoc_args['deadline-seconds'] ) ) {
 			$input['import_deadline_seconds'] = $assoc_args['deadline-seconds'];
 		}
@@ -593,6 +596,7 @@ final class Static_Site_Importer_Import_Command {
 			'materialize_dependencies'     => ! isset( $assoc_args['skip-dependency-materialization'] ),
 			'report'                       => isset( $assoc_args['report'] ) ? (string) $assoc_args['report'] : '',
 			'asset_materialization_policy' => isset( $assoc_args['asset-materialization-policy'] ) ? (string) $assoc_args['asset-materialization-policy'] : '',
+			'conversion'                   => isset( $assoc_args['conversion'] ) ? (string) $assoc_args['conversion'] : 'blocks',
 			'theme_materialization'        => isset( $assoc_args['theme-materialization'] ) ? (string) $assoc_args['theme-materialization'] : 'block',
 		);
 	}

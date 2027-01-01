@@ -167,7 +167,7 @@ final class Static_Site_Importer_Generated_State_Reconciliation {
 				continue;
 			}
 			$post = get_post( $post_id );
-			if ( ! $post instanceof WP_Post ) {
+			if ( ! $post instanceof WP_Post || 'trash' === $post->post_status ) {
 				$reconciliation['skipped'][] = array(
 					'post_id'     => $post_id,
 					'source_path' => $source_path,
@@ -206,8 +206,10 @@ final class Static_Site_Importer_Generated_State_Reconciliation {
 					Static_Site_Importer_Persistence_Journal::journal_receipt_post( $receipt, $post_id );
 					$result = wp_update_post(
 						array(
-							'ID'          => $post_id,
-							'post_status' => 'draft',
+							'ID'            => $post_id,
+							'post_status'   => 'draft',
+							// Left as it is: WordPress refuses one the theme does not know.
+							'page_template' => '',
 						),
 						true
 					);
@@ -244,7 +246,7 @@ final class Static_Site_Importer_Generated_State_Reconciliation {
 	}
 
 	/** @return array<string,true> */
-	private static function manifest_theme_file_paths( array $manifest ): array {
+	public static function manifest_theme_file_paths( array $manifest ): array {
 		$desired = isset( $manifest['desired'] ) && is_array( $manifest['desired'] ) ? $manifest['desired'] : array();
 		$paths   = array();
 		foreach ( $desired['files'] ?? array() as $file ) {

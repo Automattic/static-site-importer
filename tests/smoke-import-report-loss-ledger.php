@@ -436,9 +436,33 @@ $expected = array(
 	'omitted_artifact_file'                          => array( 'omitted_unit', 'file', 'blocks-engine', 'artifact_normalization' ),
 );
 
+// The conversion that keeps a design's HTML reports these. They pass through the same ledger.
+$kept = array(
+	'original_html_article_lists_fixed'      => 'site',
+	'original_html_article_unclear'          => 'page',
+	'original_html_articles_undated'         => 'page',
+	'original_html_base_address_ignored'     => 'page',
+	'original_html_fields_without_form'      => 'item',
+	'original_html_form_left_alone'          => 'item',
+	'original_html_form_notice_to_check'     => 'item',
+	'original_html_form_own_ending_left_out' => 'item',
+	'original_html_form_server_missing'      => 'item',
+	'original_html_form_with_upload_not_sent' => 'item',
+	'original_html_page_drawn_by_script'     => 'page',
+	'static_site_importer_original_html_article_kept_as_page' => 'page',
+	'static_site_importer_original_html_forms_not_connected' => 'item',
+	'static_site_importer_original_html_icon_only_in_theme' => 'asset',
+	'static_site_importer_original_html_unavailable' => 'site',
+);
+foreach ( $kept as $code => $unit ) {
+	$row = Static_Site_Importer_Diagnostic_Loss_Classes::reown_reported_loss( array( 'code' => $code ) );
+	$assert( array( 'degraded_unit', $unit, str_starts_with( $code, 'static' ) ? 'static-site-importer' : 'blocks-engine' ) === array( $row['loss_class'] ?? '', $row['unit'] ?? '', $row['owning_layer'] ?? '' ), 'reported-loss-' . $code );
+}
+
 // The registry names every ledger code, and nothing else.
+$codes = array_keys( $expected + $kept );
 $registry = Static_Site_Importer_Diagnostic_Loss_Classes::reported_loss_codes();
-$assert( array_keys( $expected ) == array_keys( $registry ), 'registry-covers-ledger-codes', implode( ',', array_diff( array_keys( $expected ), array_keys( $registry ) ) ) ); // phpcs:ignore Universal.Operators.StrictComparisons.LooseEqual -- Order-insensitive key set comparison.
+$assert( $codes == array_keys( $registry ), 'registry-covers-ledger-codes', implode( ',', array_diff( $codes, array_keys( $registry ) ) ) ); // phpcs:ignore Universal.Operators.StrictComparisons.LooseEqual -- Order-insensitive key set comparison.
 
 // Classification by code beats the contract lane and the heuristic.
 foreach ( array_merge( $plan_rows, array( $intake_row ), $more_intake_rows, array( $font_row, $font_source_row, $media_row ), array_map( array( Static_Site_Importer_Diagnostic_Loss_Classes::class, 'reown_compiler_file_drop' ), $compiler_drop_rows ) ) as $row ) {

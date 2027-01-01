@@ -21,6 +21,12 @@ class Static_Site_Importer_Website_Artifact_Import_Input {
 			'enum'    => array( 'generated_theme', 'existing_theme' ),
 			'default' => 'generated_theme',
 		),
+		'conversion'                           => array(
+			'type'        => 'string',
+			'enum'        => array( 'blocks', 'original_html' ),
+			'default'     => 'blocks',
+			'description' => 'blocks rebuilds the design from native blocks. original_html keeps the design\'s own HTML, styles and scripts, with core blocks inside. Default blocks.',
+		),
 		'pages'                                => array(
 			'type'  => 'array',
 			'items' => array( 'type' => 'string' ),
@@ -115,6 +121,7 @@ class Static_Site_Importer_Website_Artifact_Import_Input {
 		$values = array_merge(
 			array(
 				'destination'                          => 'generated_theme',
+				'conversion'                           => 'blocks',
 				'slug'                                 => '',
 				'name'                                 => '',
 				'site_title'                           => '',
@@ -157,7 +164,7 @@ class Static_Site_Importer_Website_Artifact_Import_Input {
 			}
 		}
 
-		foreach ( array( 'destination', 'slug', 'name', 'site_title', 'site_tagline', 'stale_page_action', 'runtime_lifecycle_phase', 'runtime_lifecycle_request_id', 'runtime_lifecycle_checkpoint', 'asset_materialization_policy', 'client_script_policy', 'theme_materialization' ) as $field ) {
+		foreach ( array( 'destination', 'conversion', 'slug', 'name', 'site_title', 'site_tagline', 'stale_page_action', 'runtime_lifecycle_phase', 'runtime_lifecycle_request_id', 'runtime_lifecycle_checkpoint', 'asset_materialization_policy', 'client_script_policy', 'theme_materialization' ) as $field ) {
 			$values[ $field ] = is_scalar( $values[ $field ] ) ? (string) $values[ $field ] : '';
 		}
 		foreach ( array( 'products_manifest', 'commerce_context', 'asset_map', 'compiler_options', 'source_metadata', 'validation_artifacts', 'quality_budget', 'client_script_provenance' ) as $field ) {

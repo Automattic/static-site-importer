@@ -39,6 +39,7 @@ final class Static_Site_Importer_Import_Report implements ArrayAccess, JsonSeria
 		'companion_plugin_materialization',
 		'theme_runtime',
 		'companion_plugins',
+		'conversion',
 		'conversion_fragments',
 		'design_system',
 		'diagnostic_count',
