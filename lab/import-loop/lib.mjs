@@ -642,8 +642,8 @@ export const cookHistory = (comments, site, contains = null, servedBy = () => nu
       const moved = scopeOf(body.slice(REROUTE_NOTICE.length).trimStart());
       if (moved?.from && sameSite(moved.site, canonical)) reroutedFrom.push(moved.from);
     }
-    // Older issues still carry the loop's own `regressed-by` comments: not guidance.
-    else if (!body.startsWith('<!-- import-loop:regressed-by -->') && !body.startsWith('<!-- import-loop:reopened -->')) {
+    // Loop status updates are not guidance and do not reset Cook history.
+    else if (!/^<!-- import-loop:(?:regressed-by|reopened|fixed-by-release) -->/.test(body)) {
       // A hold does not reset Cook history, and only a matching release
       // clears the hold. The release then follows the guidance path.
       const command = holdDecision(body);

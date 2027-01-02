@@ -1074,10 +1074,11 @@ async function measureImport(args, getClient, freezeReference, measureSolved) {
       needsWrapperMeasurement: (blocks) => blockStructureFindings(blocks).length > 0,
       onThemeError: (error, routes) => { themeFailure = { error, routes }; },
     });
-    if (inspect && pages.length) cover({ check: 'editor', status: 'measured' });
+    const inspected = pages.map(({ route }) => sourceRoutes.get(route) ?? route);
+    if (inspect && pages.length) cover({ check: 'editor', status: 'measured', inspected });
     else if (inspect && wholeSite('editor', 'block_duplicated_content')) report({ stage: 'editability', check: 'editor', measured: false, subject: 'block_editor', evidence: 'No published pages to inspect' });
     else if (inspect) cover({ check: 'editor', status: 'unmeasured', reason: 'No published page among the selected cells at 1440px' });
-    if (!themeFailure && runs('theme_checks')) cover({ check: 'theme_checks', status: 'measured' });
+    if (!themeFailure && runs('theme_checks')) cover({ check: 'theme_checks', status: 'measured', inspected });
     const tally = (list, key) => list.reduce((m, b) => m.set(key(b), (m.get(key(b)) || 0) + 1), new Map());
     for (const { route, blocks, duplicates, wrapperRedundancy, not_applicable: skipped } of inspect ? pages : []) {
       const sourceRoute = sourceRoutes.get(route) ?? route;
@@ -1104,11 +1105,11 @@ async function measureImport(args, getClient, freezeReference, measureSolved) {
     if (inspect) for (const finding of templateInvalidBlockFindings(pages)) report(finding);
     if (inspect && pages.length && pages.every(({ duplicates }) => duplicates && !duplicates.error)) {
       const notJudged = pages.flatMap((page) => page.duplicates.unmeasured.map((key) => ({ route: page.route, ...key })));
-      cover({ check: 'block_duplicated_content', status: 'measured', ...(notJudged.length ? { not_judged: notJudged } : {}) });
+      cover({ check: 'block_duplicated_content', status: 'measured', inspected, ...(notJudged.length ? { not_judged: notJudged } : {}) });
     }
     if (themeFailure) await runCheck({ stage: 'theme', check: 'theme_checks', subject: 'site_editor' }, 'editor', async (report, cover) => {
       await editorPages(...editorInputs, (finding) => report(withSourceRoute({ measurement: 'theme_checks', ...finding })), ...editorScope, { themeOnlyRoutes: themeFailure.routes });
-      cover({ check: 'theme_checks', status: 'measured' });
+      cover({ check: 'theme_checks', status: 'measured', inspected });
     }, { browser: true, firstError: themeFailure.error });
   }, { browser: true, measures: editorChecks });
 
