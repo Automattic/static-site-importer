@@ -10,7 +10,7 @@
 	} catch {
 		return;
 	}
-	if (!payload || typeof payload.code !== 'string' || !payload.code || !Array.isArray(payload.hooks)) {return;}
+	if (!payload || !Array.isArray(payload.code) || !payload.code.length || !payload.code.every((code) => typeof code === 'string') || !Array.isArray(payload.hooks)) {return;}
 
 	const HTML = 'http://www.w3.org/1999/xhtml';
 	const SVG = 'http://www.w3.org/2000/svg';
@@ -304,21 +304,39 @@
 		for (const name of ['RTCPeerConnection', 'webkitRTCPeerConnection', 'RTCIceGatherer', 'RTCIceTransport', 'WebTransport']) {
 			Object.defineProperty(window, name, { value: undefined, configurable: false, writable: false });
 		}
-		const standIn = (selector) => {
-			const tag = /(?:^|[\s>+~])([a-z][a-z0-9]*)[#.\[:\w-]*$/i.exec(String(selector))?.[1];
-			return real.createElement(config.htmlTags.includes(tag) ? tag : 'div');
-		};
-		const proxy = new Proxy(real, {
-			get(target, key) {
-				if (key === 'querySelector' || key === 'getElementById') {return (s) => target[key](s) || standIn(s);}
-				const value = target[key];
-				return typeof value === 'function' ? value.bind(target) : value;
-			},
-			set(target, key, value) {
-				return Reflect.set(target, key, value, target);
-			},
+		const standIns = config.unplaced.map(({ markup, ancestors }) => {
+			const template = real.createElement('template');
+			template.innerHTML = markup;
+			return { node: real.adoptNode(template.content.firstElementChild), ancestors };
 		});
-		Object.defineProperty(window, '__ssiWallDocument', { value: proxy });
+		// Split only outside quoted values, attributes, escapes and pseudo-class arguments.
+		const lastParts = (selector) => {
+			const parts = [];
+			selector = selector.trim();
+			let start = 0, nesting = 0, quote = '';
+			for (let i = 0; i < selector.length; i++) {
+				const c = selector[i];
+				if (c === '\\') {i++; continue;}
+				if (quote) {if (quote === c) {quote = '';} continue;}
+				if (c === '"' || c === "'") {quote = c; continue;}
+				if (c === '[' || c === '(') {nesting++;}
+				if (c === ']' || c === ')') {nesting--;}
+				if (nesting) {continue;}
+				if (c === ',') {parts.push(selector.slice(start, i).trim()); start = i + 1;}
+				else if (/[\s>+~]/.test(c)) {start = i + 1;}
+			}
+			return [...parts, selector.slice(start).trim()].filter(Boolean);
+		};
+		const standIn = (matches, scope) => standIns.find(({ node, ancestors }) => node &&
+			(!scope?.id || !ancestors || ancestors.includes(scope.id)) && matches(node))?.node ?? null;
+		const bySelector = (selector, scope) => {
+			const parts = lastParts(String(selector));
+			return standIn((node) => parts.some((part) => node.matches(part)), scope);
+		};
+		const elementQuery = window.Element.prototype.querySelector;
+		window.Element.prototype.querySelector = function (selector) {
+			return elementQuery.call(this, selector) || bySelector(selector, this);
+		};
 
 		const beforeStyle = real.createElement('div').style;
 		function reportStyle(node, previous) {
@@ -379,8 +397,12 @@
 				}
 				real.body.append(block);
 			}
-			const script = real.createElement('script');
-			script.textContent = '(function(document){\n' + config.code + '\n}).call(window, window.__ssiWallDocument);';
+			// Keep classic script boundaries and shared globals. The native event
+			// dispatcher isolates exceptions in handlers without stopping the bridge.
+			const query = real.querySelector.bind(real);
+			const byId = real.getElementById.bind(real);
+			real.querySelector = (selector) => query(selector) || bySelector(selector);
+			real.getElementById = (id) => byId(id) || standIn((node) => node.id === String(id));
 			observer.observe(real.body, { attributes: true, attributeOldValue: true, childList: true, subtree: true, characterData: true });
 			observer.observe(real.documentElement, { attributes: true, attributeOldValue: true });
 			let title = real.title;
@@ -389,8 +411,16 @@
 				title = real.title;
 				mirrorProperty(real.body, 'title', { value: title });
 			}).observe(real.head, { childList: true, subtree: true, characterData: true });
-			// Start as parsing finishes, before the native DOMContentLoaded and load.
-			real.head.append(script);
+			// Start before DOMContentLoaded. Each classic script has its own error
+			// boundary: keep its earlier changes and continue with the next script.
+			const quietStartupError = (event) => event.preventDefault();
+			window.addEventListener('error', quietStartupError);
+			for (const code of config.code) {
+				const script = real.createElement('script');
+				script.textContent = code;
+				real.head.append(script);
+			}
+			window.removeEventListener('error', quietStartupError);
 		});
 
 		window.addEventListener('message', ({ source, data }) => {
@@ -441,6 +471,43 @@
 			['href', 'src', 'action'].some((name) => element.hasAttribute(name) && hasNonce(element.getAttribute(name)));
 	}
 
+	const hookTargets = new Map();
+	const svgPictures = new Map();
+	for (const hook of payload.hooks.slice(0, 500)) {
+		if (!isRecord(hook) || !isString(hook.class) || !hook.class || /\s/.test(hook.class)) {continue;}
+		const matches = [...document.getElementsByClassName(hook.class)];
+		for (const carrier of Number.isInteger(hook.occurrence) ? matches.slice(hook.occurrence - 1, hook.occurrence) : matches) {
+			if (omitted(carrier)) {continue;}
+			let target = carrier;
+			if (isString(hook.tag) && carrier.localName !== hook.tag) {
+				const inner = carrier.getElementsByTagName(hook.tag);
+				if (inner.length === 1 && !omitted(inner[0])) {target = inner[0];}
+				else if (hook.tag === 'svg') {
+					const pictures = carrier.getElementsByTagName('img');
+					if (pictures.length === 1 && !omitted(pictures[0])) {target = pictures[0];}
+				}
+			}
+			if (hook.id) {
+				const wrapper = target !== carrier ? carrier : carrier.parentElement;
+				if (wrapper?.id === hook.id) {hookTargets.set(wrapper, { omitId: true });}
+			}
+			hookTargets.set(target, hook);
+		}
+	}
+	function sourceAttributes(element, hook, snapshot = true) {
+		if (isRecord(hook.attributes)) {
+			for (const [name, value] of Object.entries(hook.attributes).slice(0, 64)) {
+				const svgName = element.namespaceURI === SVG && [...svgAttrs].find((attr) => attr.toLowerCase() === name.toLowerCase());
+				const attribute = svgName || name;
+				if (snapshot || !element.hasAttribute(attribute)) {initialAttribute(element, attribute, value, snapshot);}
+			}
+		}
+		if (snapshot && isString(hook.id) && hook.id) {initialAttribute(element, 'id', hook.id, true);}
+		if (Array.isArray(hook.classes)) {
+			initialAttribute(element, 'class', hook.classes.filter(isString).join(' '), snapshot);
+		}
+	}
+
 	function copyChildren(live, copy, depth = 0) {
 		for (const node of live.childNodes) {
 			if (node.nodeType === 3) {
@@ -451,8 +518,12 @@
 				for (let ancestor = live; ancestor; ancestor = ancestor.parentElement) {pinned.add(ancestor);}
 				continue;
 			}
-			const child = inert.createElementNS(node.namespaceURI, node.localName);
+			const tag = hookTargets.get(node)?.tag;
+			const ns = tag === 'svg' ? SVG : node.namespaceURI;
+			const otherTag = tag !== node.localName && tagAllowed(ns, tag) ? tag : node.localName;
+			const child = inert.createElementNS(otherTag === tag ? ns : node.namespaceURI, otherTag);
 			indexNode(node, child);
+			if (otherTag === 'svg' && node.localName === 'img') {svgPictures.set(node, child);}
 			copyChildren(node, child, depth + 1);
 			copy.append(child);
 		}
@@ -461,15 +532,17 @@
 	indexNode(document.documentElement, inert.documentElement);
 	indexNode(liveBody, inert.body);
 	copyChildren(liveBody, inert.body);
-	for (const hook of payload.hooks.slice(0, 500)) {
-		if (!isRecord(hook) || !isString(hook.class) || !hook.class || /\s/.test(hook.class) || !isRecord(hook.attributes)) {continue;}
-		for (const element of [...document.getElementsByClassName(hook.class)]) {
-			if (!ids.has(element) || omitted(element)) {continue;}
-			for (const [name, value] of Object.entries(hook.attributes).slice(0, 64)) {initialAttribute(element, name, value);}
-		}
-	}
 	for (const [live, copy] of mirrorNodes) {
-		for (const { name, value } of live.attributes) {initialAttribute(copy, name, value, true);}
+		const hook = hookTargets.get(live);
+		for (const { name, value } of live.attributes) {
+			if (name !== 'id' || !hook?.omitId) {initialAttribute(copy, name, value, true);}
+		}
+		if (hook) {
+			// Restore source CSS selectors on the live target synchronously, before
+			// the mirror starts. Keep the block's attributes and lookup keys intact.
+			sourceAttributes(live, hook, false);
+			sourceAttributes(copy, hook);
+		}
 		if (live.namespaceURI === HTML && live.localName === 'input') {
 			setAttribute(copy, 'checked', live.checked ? '' : null);
 			// Only the HTML default is copied here, not a browser-filled current value.
@@ -481,7 +554,7 @@
 	meta.httpEquiv = 'Content-Security-Policy';
 	meta.content = `default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline' ${origin} data:; ` +
 		`img-src ${origin} data:; connect-src 'none'; font-src 'none'; frame-src 'none'; worker-src 'none'; ` +
-		`form-action 'none'; base-uri 'none'; object-src 'none'; webrtc 'block'`;
+		`form-action 'none'; base-uri 'none'; object-src 'none'`;
 	inert.head.prepend(meta);
 	const dns = inert.createElement('meta');
 	dns.httpEquiv = 'x-dns-prefetch-control';
@@ -509,7 +582,18 @@
 	const dataBlocks = Array.isArray(payload.data) ? payload.data.slice(0, 500).filter((block) =>
 		isRecord(block) && typeof block.id === 'string' && /^[^\s]+$/.test(block.id) && block.id.length <= 256 &&
 		dataTypes.has(block.type) && typeof block.text === 'string') : [];
-	const settings = { html: HTML, svg: SVG, htmlTags: [...htmlTags], svgTags: [...svgTags], dataBlocks,
+	const unplaced = [];
+	for (const row of Array.isArray(payload.unplaced) ? payload.unplaced.slice(0, 500) : []) {
+		if (!isRecord(row) || (row.tag === 'input' && /^(password|file|hidden)$/i.test(row.attributes?.type ?? ''))) {continue;}
+		const ns = row.tag === 'svg' ? SVG : HTML;
+		if (!tagAllowed(ns, row.tag)) {continue;}
+		const node = inert.createElementNS(ns, row.tag);
+		sourceAttributes(node, row);
+		if (privateInput(node)) {continue;}
+		node.textContent = isString(row.text) ? row.text : '';
+		unplaced.push({ markup: node.outerHTML, ancestors: Array.isArray(row.ancestors) ? row.ancestors.filter(isString) : null });
+	}
+	const settings = { html: HTML, svg: SVG, htmlTags: [...htmlTags], svgTags: [...svgTags], dataBlocks, unplaced,
 		firstId: FIRST_CREATED_ID, batch: MAX_BATCH, created: MAX_CREATED, depth: MAX_DEPTH, code: payload.code };
 	// The HTML parser sees only escaped JSON, never the design's script syntax.
 	bootstrap.textContent = `(${runMirror})(${JSON.stringify(settings).replace(/</g, '\\u003c')});`;
@@ -706,8 +790,24 @@
 	}
 
 	function apply(patch) {
-		const element = nodes.get(patch.id);
+		let element = nodes.get(patch.id);
 		if (!mutable(element)) {return;}
+		const picture = svgPictures.get(element);
+		if (picture) {
+			if (patch.op === 'attribute') {setAttribute(picture, patch.name, patch.value);}
+			if (patch.op === 'style') {setStyle(picture, patch.name, patch.value, patch.priority);}
+			if (patch.op !== 'children' || !patch.children.some((child) => child.ns === SVG)) {return;}
+			const svg = document.createElementNS(SVG, 'svg');
+			for (const { name, value } of picture.attributes) {
+				if (name !== 'data-ssi-wall-node' && name !== 'id') {initialAttribute(svg, name, value, true);}
+			}
+			if (element.id) {svg.id = element.id;}
+			element.replaceWith(svg);
+			nodes.set(patch.id, svg);
+			ids.set(svg, patch.id);
+			svgPictures.delete(element);
+			element = svg;
+		}
 		switch (patch.op) {
 			case 'attribute': setAttribute(element, patch.name, patch.value, false, allowedId(patch.id)); break;
 			case 'class': setAttribute(element, 'class', patch.value, false, false, null, patch.previous); break;
@@ -721,9 +821,12 @@
 				if (element instanceof window.HTMLDialogElement && !element.open) {
 					if (patch.modal) {element.showModal();}
 					else {element.show();}
-				}
+				} else if (hookTargets.get(element)?.tag === 'dialog') {element.hidden = false;}
 				break;
-			case 'close': if (element instanceof window.HTMLDialogElement) {element.close();} break;
+			case 'close':
+				if (element instanceof window.HTMLDialogElement) {element.close();}
+				else if (hookTargets.get(element)?.tag === 'dialog') {element.hidden = true;}
+				break;
 			case 'focus': element.focus({ preventScroll: true }); break;
 			case 'view': element.scrollIntoView(); break;
 			case 'scroll': element.scrollTo(patch.x, patch.y); break;
@@ -749,6 +852,27 @@
 		}
 	}, { signal });
 
+	// One owner per press. A nested icon/text node belongs to its closest
+	// interactive control, not to a second listener in the mirror.
+	function nativePress(target) {
+		const directive = (node) => node.getAttributeNames().some((name) => /^data-wp-on(?:-async)?--click(?:--|$)/.test(name));
+		const controls = 'a[href],button,input,select,textarea,summary,details,[role="button"],[tabindex]';
+		let control = null;
+		for (let node = target; node; node = node.parentElement) {
+			if (directive(node)) {return true;}
+			if (!control && node.matches(controls)) {control = node;}
+		}
+		if (!control) {return false;}
+		if (control.matches('details,summary')) {return true;}
+		if (control.matches('a[href]')) {
+			const url = address(control.getAttribute('href'));
+			const here = new URL(window.location.href);
+			return !!url && (url.origin !== here.origin || url.pathname !== here.pathname || url.search !== here.search ||
+				control.hasAttribute('download') || (control.target && control.target !== '_self'));
+		}
+		return control.type === 'submit' && !!control.form?.closest('.wp-block-jetpack-contact-form,.jetpack-contact-form,.wp-block-woocommerce-checkout,[data-ssi-provider-form]');
+	}
+
 	const navKeys = words('ArrowUp ArrowDown ArrowLeft ArrowRight Escape Enter Home End Tab PageUp PageDown');
 	function forward(eventData, target) {
 		if (!ready) {return;}
@@ -762,6 +886,7 @@
 		document.addEventListener(type, (event) => {
 			const target = event.target;
 			if (!(target instanceof window.Element)) {return;}
+			if ((type === 'click' || type.startsWith('touch') || (type.startsWith('key') && ['Enter', ' '].includes(event.key))) && nativePress(target)) {return;}
 			const forwarded = { event: type };
 			if (type === 'keydown' || type === 'keyup') {
 				if (event.key !== ' ' && !navKeys.has(event.key)) {return;}

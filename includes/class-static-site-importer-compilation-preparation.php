@@ -17,6 +17,7 @@ foreach ( array(
 	'Static_Site_Importer_Redirects_Manifest'             => 'class-static-site-importer-redirects-manifest.php',
 	'Static_Site_Importer_Content_Index'                  => 'class-static-site-importer-content-index.php',
 	'Static_Site_Importer_Client_Script_Policy'           => 'class-static-site-importer-client-script-policy.php',
+	'Static_Site_Importer_Client_Script_Policy_Report'    => 'class-static-site-importer-client-script-policy-report.php',
 	'Static_Site_Importer_Site_Identity'                  => 'class-static-site-importer-site-identity.php',
 	'Static_Site_Importer_Compiler_Diagnostic_Normalizer' => 'class-static-site-importer-compiler-diagnostic-normalizer.php',
 	'Static_Site_Importer_Report_Diagnostics'             => 'class-static-site-importer-report-diagnostics.php',
@@ -135,7 +136,7 @@ final class Static_Site_Importer_Compilation_Preparation {
 			'report'   => $args['source_metadata']['collection']['script_policy'] ?? array(),
 		) : Static_Site_Importer_Client_Script_Policy::apply( $artifact, $args );
 		$artifact                            = $script_policy['artifact'];
-		$args['client_script_policy_report'] = $script_policy['report'];
+		$args['client_script_policy_report'] = Static_Site_Importer_Client_Script_Policy_Report::with_downgrade( $script_policy['report'], $args );
 		$compiler_class                      = 'Automattic\\BlocksEngine\\PhpTransformer\\ArtifactCompiler\\ArtifactCompiler';
 		if ( ! class_exists( $compiler_class ) ) {
 			return new WP_Error( 'static_site_importer_missing_transformer', 'Blocks Engine php-transformer is required to import a website artifact.' );
@@ -204,7 +205,7 @@ final class Static_Site_Importer_Compilation_Preparation {
 			if ( null !== $script_loss && array() !== $script_loss['dropped'] ) {
 				$artifact = $script_loss['artifact'];
 				$compiled = ( new $compiler_class() )->compile( $artifact )->toWordPressSitePlanView();
-				$report   = is_array( $args['client_script_policy_report'] ) ? $args['client_script_policy_report'] : array( 'dropped' => array() );
+				$report   = $args['client_script_policy_report'];
 				foreach ( $script_loss['dropped'] as $row ) {
 					$report['dropped'][] = $row;
 				}
@@ -254,16 +255,34 @@ final class Static_Site_Importer_Compilation_Preparation {
 		$args['captured_interaction_state_count']      = $interaction_inventory['unrepresented_member_count'];
 		$args['unrendered_landmarks']                  = Static_Site_Importer_Unrendered_Landmarks::from_artifact( $artifact, $payload_reader );
 		$args['runtime_features']                      = self::declared_runtime_features( $plan );
-		$companion_payload                             = null;
-		$gutenberg_gaps                                = is_array( $compiled['gutenberg_gaps'] ?? null ) ? $compiled['gutenberg_gaps'] : array();
-		$artifact_provenance                           = null;
-		$external_metrics                              = array();
+		if ( 'walled' === ( $args['client_script_policy_report']['policy'] ?? '' ) && ! ( defined( 'REST_REQUEST' ) && REST_REQUEST ) ) {
+			foreach ( $artifact['files'] ?? array() as $file ) {
+				if ( ! is_string( $file['script_hooks'] ?? null ) || ! isset( $file['walled_data'] ) ) {
+					continue;
+				}
+				$path = $file['path'];
+				$map  = $plan['script_hooks'][ $path ] ?? array();
+				$args['_static_site_importer_walled_pages'][ $path ] = array(
+					'code'    => $file['script_hooks'],
+					'map'     => 'blocks-engine/script-hooks/v1' === ( $map['schema'] ?? '' ) ? $map : array(),
+					'data'    => $file['walled_data']['blocks'],
+					'lengths' => $file['walled_data']['lengths'],
+				);
+			}
+			if ( ! empty( $args['_static_site_importer_walled_pages'] ) ) {
+				$args['runtime_features'][] = 'walled_scripts';
+			}
+		}
+		$companion_payload   = null;
+		$gutenberg_gaps      = is_array( $compiled['gutenberg_gaps'] ?? null ) ? $compiled['gutenberg_gaps'] : array();
+		$artifact_provenance = null;
+		$external_metrics    = array();
 		foreach ( $plan['runtime_declarations'] ?? array() as $runtime_declaration ) {
 			if ( is_array( $runtime_declaration ) && 'entity_collection' === ( $runtime_declaration['kind'] ?? '' ) && 'external_metrics' === ( $runtime_declaration['type'] ?? '' ) && is_array( $runtime_declaration['payload']['entities'] ?? null ) ) {
 				$external_metrics = array_merge( $external_metrics, $runtime_declaration['payload']['entities'] );
 			}
 		}
-		if ( ! empty( $compiled['companion_plugin_payload'] ) || ! empty( $external_metrics ) ) {
+		if ( ! empty( $compiled['companion_plugin_payload'] ) || ! empty( $external_metrics ) || ! empty( $args['_static_site_importer_walled_pages'] ) ) {
 			$companion_payload = ! empty( $compiled['companion_plugin_payload'] ) ? $compiled['companion_plugin_payload'] : array(
 				'schema'    => Static_Site_Importer_Companion_Plugin::PAYLOAD_SCHEMA,
 				'site_slug' => $args['slug'],

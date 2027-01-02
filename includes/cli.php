@@ -803,7 +803,7 @@ if ( defined( 'WP_CLI' ) && class_exists( 'WP_CLI' ) ) {
 				'allow_omitted_pages'                  => isset( $assoc_args['allow-omitted-pages'] ),
 				'require_proven_dynamic_client_assets' => ! isset( $assoc_args['allow-unproven-dynamic-client-assets'] ),
 			);
-			$input = static_site_importer_cli_apply_client_script_args( $input + Static_Site_Importer_Import_Command::provider_waiver_options( $assoc_args ), $assoc_args );
+			$input = Static_Site_Importer_Import_Command::apply_client_script_args( $input + Static_Site_Importer_Import_Command::provider_waiver_options( $assoc_args ), $assoc_args );
 			if ( isset( $assoc_args['host-staged-dependencies'] ) ) {
 				$input['materialize_dependencies'] = false;
 			}
@@ -957,7 +957,7 @@ function static_site_importer_cli_artifact_input( array $assoc_args ) {
 	if ( ! is_array( $artifact ) ) {
 		return new WP_Error( 'static_site_importer_cli_artifact_invalid', 'The --artifact file must contain a JSON object.' );
 	}
-	return static_site_importer_cli_apply_client_script_args(
+	return Static_Site_Importer_Import_Command::apply_client_script_args(
 		array(
 			'artifact'  => $artifact,
 			'slug'      => isset( $assoc_args['slug'] ) ? (string) $assoc_args['slug'] : '',
@@ -967,21 +967,6 @@ function static_site_importer_cli_artifact_input( array $assoc_args ) {
 		) + Static_Site_Importer_Import_Command::provider_waiver_options( $assoc_args ),
 		$assoc_args
 	);
-}
-
-/** Apply the explicit isolated-preview script policy shared by artifact lifecycle commands. */
-function static_site_importer_cli_apply_client_script_args( array $input, array $assoc_args ): array {
-	if ( isset( $assoc_args['client-script-policy'] ) ) {
-		$input['client_script_policy'] = (string) $assoc_args['client-script-policy'];
-	}
-	if ( isset( $assoc_args['client-script-provenance'] ) ) {
-		$input['client_script_provenance'] = array( 'ref' => (string) $assoc_args['client-script-provenance'] );
-	}
-	if ( isset( $assoc_args['client-script-isolated'] ) ) {
-		$input['client_script_isolated'] = true;
-	}
-
-	return $input;
 }
 
 /**

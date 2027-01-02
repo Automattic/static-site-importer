@@ -587,7 +587,10 @@ class Static_Site_Importer_URL_Site_Collector {
 						'name'             => $script_policy,
 						'excluded_count'   => count( $script_exclusions ),
 						'excluded_scripts' => $script_exclusions,
-					),
+					) + ( 'walled' === ( $args['client_script_policy'] ?? $args['script_policy'] ?? '' ) ? array(
+						'requested_policy' => 'walled',
+						'reason'           => 'source_requires_inert',
+					) : array() ),
 					'truncated'               => array_keys( $truncated ),
 					'sitemap_urls'            => count( $sitemap_urls ),
 					'page_aliases'            => $page_aliases,
@@ -895,6 +898,9 @@ class Static_Site_Importer_URL_Site_Collector {
 
 	/** Resolve the isolated, provenance-bound script retention contract for public HTML collection. */
 	private static function script_policy( array $args ): string {
+		if ( 'walled' === ( $args['client_script_policy'] ?? '' ) ) {
+			return 'inert';
+		}
 		$policy = isset( $args['script_policy'] ) ? (string) $args['script_policy'] : 'inert';
 		return 'isolated_preview' === $policy && ! empty( $args['client_script_isolated'] ) && ! empty( $args['client_script_provenance'] ) ? 'isolated_preview' : 'inert';
 	}

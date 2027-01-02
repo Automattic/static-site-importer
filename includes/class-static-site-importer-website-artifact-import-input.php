@@ -87,7 +87,7 @@ class Static_Site_Importer_Website_Artifact_Import_Input {
 		'quality_budget'                       => array( 'type' => 'object' ),
 		'client_script_policy'                 => array(
 			'type' => 'string',
-			'enum' => array( 'inert', 'isolated_preview' ),
+			'enum' => array( 'inert', 'isolated_preview', 'walled' ),
 		),
 		'client_script_provenance'             => array( 'type' => 'object' ),
 		'client_script_isolated'               => array( 'type' => 'boolean' ),
@@ -171,6 +171,9 @@ class Static_Site_Importer_Website_Artifact_Import_Input {
 			$values[ $field ] = is_array( $values[ $field ] ) ? $values[ $field ] : array();
 		}
 
+		if ( isset( $input['_static_site_importer_forced_inert'] ) ) {
+			$values['_static_site_importer_forced_inert'] = $input['_static_site_importer_forced_inert'];
+		}
 		return $values;
 	}
 }

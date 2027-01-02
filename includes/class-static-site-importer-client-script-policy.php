@@ -51,19 +51,33 @@ class Static_Site_Importer_Client_Script_Policy {
 	 * @return array{artifact:array<string,mixed>,report:array<string,mixed>}
 	 */
 	public static function apply( array $artifact, array $args, ?object $payload_reader = null ): array {
+		if ( defined( 'REST_REQUEST' ) && REST_REQUEST ) {
+			$args = self::force_inert( $args );
+		}
 		$payload_reader = $payload_reader ?? ( is_object( $args['_static_site_importer_payload_reader'] ?? null ) ? $args['_static_site_importer_payload_reader'] : null );
 		$policy         = self::policy_name( $args );
-		$provenance     = self::provenance( $args );
-		$preserve       = 'isolated_preview' === $policy && ! empty( $args['client_script_isolated'] ) && '' !== $provenance;
-		$report         = new Static_Site_Importer_Client_Script_Policy_Report(
+		if ( 'walled' === $policy && empty( $args['_static_site_importer_forced_inert'] ) && self::walled_source( $artifact, $args ) ) {
+			return self::apply_walled( $artifact, $payload_reader );
+		}
+		if ( 'walled' === $policy || 'walled' === ( $args['_static_site_importer_forced_inert'] ?? '' ) ) {
+			unset( $artifact['script_hooks'] );
+			foreach ( $artifact['files'] ?? array() as $key => $file ) {
+				if ( is_array( $file ) ) {
+					unset( $artifact['files'][ $key ]['script_hooks'], $artifact['files'][ $key ]['walled_data'] );
+				}
+			}
+		}
+		$provenance = self::provenance( $args );
+		$preserve   = 'isolated_preview' === $policy && ! empty( $args['client_script_isolated'] ) && '' !== $provenance;
+		$report     = new Static_Site_Importer_Client_Script_Policy_Report(
 			$preserve ? 'isolated_preview' : 'inert',
 			'untrusted_imported_code',
 			$preserve ? $provenance : ''
 		);
-		$files          = isset( $artifact['files'] ) && is_array( $artifact['files'] ) ? $artifact['files'] : array();
-		$filtered       = array();
-		$rewrites       = array();
-		$startup        = $preserve ? array() : self::startup( $files, $payload_reader, $artifact['provenance']['source_url'] ?? null );
+		$files      = isset( $artifact['files'] ) && is_array( $artifact['files'] ) ? $artifact['files'] : array();
+		$filtered   = array();
+		$rewrites   = array();
+		$startup    = $preserve ? array() : self::startup( $files, $payload_reader, $artifact['provenance']['source_url'] ?? null );
 
 		foreach ( $files as $file ) {
 			if ( ! is_array( $file ) ) {
@@ -126,8 +140,240 @@ class Static_Site_Importer_Client_Script_Policy {
 		$artifact['files'] = Static_Site_Importer_Box_Tree_Binding::carry( $filtered, $rewrites, $payload_reader );
 		return array(
 			'artifact' => $artifact,
+			'report'   => Static_Site_Importer_Client_Script_Policy_Report::with_downgrade( $report->to_array(), 'walled' === $policy ? self::force_inert( $args ) : $args ),
+		);
+	}
+
+	/**
+	 * Keep a downgrade visible without changing legacy inert results.
+	 *
+	 * @param array<string,mixed> $args Import arguments.
+	 * @return array<string,mixed>
+	 */
+	public static function force_inert( array $args ): array {
+		$requested = $args['client_script_policy'] ?? $args['script_policy'] ?? '';
+		if ( 'walled' === $requested ) {
+			$args['_static_site_importer_forced_inert'] = 'walled';
+			// Original HTML is a separate mode that publishes the source scripts.
+			$args['conversion'] = 'blocks';
+		}
+		$args['client_script_policy']     = 'inert';
+		$args['client_script_isolated']   = false;
+		$args['client_script_provenance'] = array();
+		return $args;
+	}
+
+	/**
+	 * Whether this source can opt into the walled runtime.
+	 *
+	 * @param array<string,mixed> $artifact Source artifact.
+	 * @param array<string,mixed> $args Import arguments.
+	 */
+	private static function walled_source( array $artifact, array $args ): bool {
+		$live = array( 'url', 'capture', 'live_capture' );
+		return in_array( $args['_static_site_importer_source_type'] ?? 'files', array( 'files', 'zip' ), true )
+			&& empty( $args['source_metadata']['url_import_provider'] )
+			&& ! in_array( $args['source_metadata']['source_type'] ?? '', $live, true )
+			&& ! in_array( $artifact['provenance']['source_type'] ?? '', $live, true )
+			&& ! isset( $artifact['reports']['capture-receipt.json'] );
+	}
+
+	/**
+	 * Extract walled code independently of the inert policy's startup heuristics.
+	 *
+	 * @param array<string,mixed> $artifact Source artifact.
+	 * @return array{artifact:array<string,mixed>,report:array<string,mixed>}
+	 */
+	private static function apply_walled( array $artifact, ?object $reader ): array {
+		$report   = new Static_Site_Importer_Client_Script_Policy_Report( 'walled', 'untrusted_imported_code', '' );
+		$scripts  = array();
+		$filtered = array();
+		$rewrites = array();
+		unset( $artifact['script_hooks'] );
+		foreach ( $artifact['files'] ?? array() as $file ) {
+			if ( is_array( $file ) && self::is_script_file( $file ) ) {
+				$scripts[ $file['path'] ] = $file;
+			}
+		}
+		foreach ( $artifact['files'] ?? array() as $file ) {
+			if ( ! is_array( $file ) || self::is_script_file( $file ) ) {
+				continue;
+			}
+			unset( $file['script_hooks'], $file['walled_data'] );
+			$path = (string) ( $file['path'] ?? '' );
+			if ( self::is_html_file( $file ) ) {
+				$source = self::is_reference_backed( $file ) ? self::referenced_content( $file, $reader ) : self::file_content( $file );
+				if ( null === $source ) {
+					$report->record(
+						'dropped',
+						array(
+							'path'  => $path,
+							'class' => 'unreadable_document',
+							'type'  => 'document',
+						)
+					);
+					continue;
+				}
+				$page = self::walled_document( $source, $path, $scripts, $reader, $report );
+				$file = self::with_text_payload( $file, $page['html'] );
+				if ( '' !== $page['code'] ) {
+					$file['script_hooks'] = $page['code'];
+					$file['walled_data']  = array(
+						'blocks'  => $page['data'],
+						'lengths' => $page['lengths'],
+					);
+				}
+				$rewrites[ $path ] = array( hash( 'sha256', $source ), hash( 'sha256', $page['html'] ) );
+			}
+			$filtered[] = $file;
+		}
+		$artifact['files'] = Static_Site_Importer_Box_Tree_Binding::carry( $filtered, $rewrites, $reader );
+		return array(
+			'artifact' => $artifact,
 			'report'   => $report->to_array(),
 		);
+	}
+
+	/**
+	 * Collect source-ordered classic scripts and bounded, mirror-only design data.
+	 *
+	 * @param array<string,array<string,mixed>> $scripts Local script files indexed by path.
+	 * @return array{html:string,code:string,data:list<array{id:string,type:string,text:string}>,lengths:list<int>}
+	 */
+	private static function walled_document( string $html, string $path, array $scripts, ?object $reader, Static_Site_Importer_Client_Script_Policy_Report $report ): array {
+		$code    = '';
+		$data    = array();
+		$lengths = array();
+		$bytes   = 0;
+		$keep    = static function ( array $row, string $text, string $reason = '' ) use ( &$bytes, $report ): bool {
+			$size = strlen( $text );
+			if ( '' === $reason && $bytes + $size > 262144 ) {
+				$reason = 'page_byte_limit';
+			}
+			if ( '' !== $reason ) {
+				$report->record( 'dropped', $row + array( 'reason' => $reason ) );
+				return false;
+			}
+			$bytes += $size;
+			$report->record( 'preserved', $row );
+			return true;
+		};
+		$spans   = array();
+		$base    = HtmlTagScanner::scan( $html, 'base' )[0] ?? null;
+		$href    = is_array( $base ) ? trim( HtmlTagScanner::attributes( $base['tag'] )['href'] ?? '' ) : '';
+		foreach ( HtmlTagScanner::scan( $html, 'script' ) as $tag ) {
+			$attrs = HtmlTagScanner::attributes( $tag['tag'] );
+			$src   = isset( $attrs['src'] ) ? trim( $attrs['src'] ) : null;
+			$type  = strtolower( trim( $attrs['type'] ?? '' ) );
+			$id    = $attrs['id'] ?? '';
+			$text  = $tag['content'];
+			$class = self::script_class( $src, $type, $text );
+			$row   = array(
+				'path'   => $path,
+				'class'  => $class,
+				'type'   => empty( $type ) ? 'classic' : $type,
+				'sha256' => hash( 'sha256', $text ),
+			);
+			if ( null !== $src ) {
+				$row['src'] = $src;
+			}
+			$reason = '';
+			if ( ! empty( $tag['inert'] ) ) {
+				$reason = 'inert_template';
+			} elseif ( null !== $src && str_starts_with( strtolower( $src ), 'data:' ) ) {
+				$reason = 'data_url';
+			} elseif ( 'module' === $type || 'telemetry' === $class ) {
+				$reason = $class;
+			} elseif ( null === $src && in_array( $type, array( 'application/json', 'application/ld+json', 'text/template', 'text/html', 'text/x-template' ), true ) ) {
+				if ( $keep( $row, $text, self::walled_data_id( $id ) ? '' : 'missing_or_invalid_id' ) ) {
+					$data[] = compact( 'id', 'type', 'text' );
+				}
+				$spans[] = $tag;
+				continue;
+			} elseif ( '' !== $type && ! preg_match( '~^(?:text|application)/(?:x-)?(?:java|ecma)script(?:1\.[0-5])?$~', $type ) ) {
+				$reason = 'unsupported_type';
+			} elseif ( null !== $src ) {
+				$local = in_array( $href, array( '', './', '.' ), true ) ? self::startup_asset_path( $path, $src, $scripts ) : null;
+				if ( null === $local || ! empty( $scripts[ $local ]['source_url'] ) ) {
+					$reason = preg_match( '~^(?:[a-z][a-z0-9+.-]*:|//)~i', $src ) || null !== $local || '' !== $href ? 'remote' : 'missing_local_script';
+				} else {
+					$file = $scripts[ $local ];
+					$text = self::is_reference_backed( $file ) ? self::referenced_content( $file, $reader ) : self::file_content( $file );
+					if ( null === $text ) {
+						$reason = 'unreadable_local_script';
+					} elseif ( 'telemetry' === self::script_class( $src, $type, $text ) ) {
+						$reason = 'telemetry';
+					}
+				}
+			}
+			$text = (string) $text . "\n";
+			if ( $keep( $row, $text, $reason ) ) {
+				$lengths[] = strlen( $text );
+				$code     .= $text;
+			}
+			$spans[] = $tag;
+		}
+		$cursor = 0;
+		$clean  = '';
+		foreach ( $spans as $tag ) {
+			$clean .= substr( $html, $cursor, $tag['offset'] - $cursor );
+			$cursor = $tag['end_offset'];
+		}
+		$html = $clean . substr( $html, $cursor );
+		// Templates are inert data; remove them from compiler markup, including their children.
+		$html = (string) preg_replace_callback(
+			'~<template\b((?:"[^"]*"|\x27[^\x27]*\x27|[^>"\x27])*)>((?:(?!</?template\b).|(?R))*)</template\s*>~is',
+			static function ( array $matches ) use ( $path, $keep, &$data ): string {
+				$id   = HtmlTagScanner::attributes( '<template' . $matches[1] . '>' )['id'] ?? '';
+				$text = $matches[2];
+				$row  = array(
+					'path'   => $path,
+					'class'  => 'data',
+					'type'   => 'template',
+					'sha256' => hash( 'sha256', $text ),
+				);
+				if ( $keep( $row, $text, self::walled_data_id( $id ) ? '' : 'missing_or_invalid_id' ) ) {
+					$data[] = array(
+						'id'   => $id,
+						'type' => 'template',
+						'text' => $text,
+					);
+				}
+				return '';
+			},
+			$html
+		);
+		foreach ( array_reverse( HtmlTagScanner::scan( $html, '*' ) ) as $tag ) {
+			$clean = preg_replace_callback(
+				'~\s+([^\s=/>]+)(?:\s*=\s*(?:"[^"]*"|\x27[^\x27]*\x27|[^\s>]+))?~',
+				static function ( array $matches ) use ( $path, $report ): string {
+					if ( ! str_starts_with( strtolower( $matches[1] ), 'on' ) ) {
+						return $matches[0];
+					}
+					$report->record(
+						'dropped',
+						array(
+							'path'   => $path,
+							'class'  => 'handler',
+							'type'   => strtolower( $matches[1] ),
+							'reason' => 'attribute_handler',
+						)
+					);
+					return '';
+				},
+				$tag['tag']
+			);
+			if ( null !== $clean && $clean !== $tag['tag'] ) {
+				$html = substr_replace( $html, $clean, $tag['offset'], strlen( $tag['tag'] ) );
+			}
+		}
+		$html = self::filter_html( $html, $path, false, $report, false );
+		return compact( 'html', 'code', 'data', 'lengths' );
+	}
+
+	/** An addressable design data block. */
+	private static function walled_data_id( string $id ): bool {
+		return strlen( $id ) <= 256 && 1 === preg_match( '/^[^\s]+$/D', $id );
 	}
 
 	/**
@@ -359,7 +605,8 @@ class Static_Site_Importer_Client_Script_Policy {
 	}
 
 	private static function policy_name( array $args ): string {
-		return 'isolated_preview' === (string) ( $args['client_script_policy'] ?? '' ) ? 'isolated_preview' : 'inert';
+		$policy = $args['client_script_policy'] ?? '';
+		return in_array( $policy, array( 'isolated_preview', 'walled' ), true ) ? $policy : 'inert';
 	}
 
 	private static function provenance( array $args ): string {
@@ -418,11 +665,11 @@ class Static_Site_Importer_Client_Script_Policy {
 		return $records;
 	}
 
-	private static function filter_html( string $html, string $path, bool $preserve, Static_Site_Importer_Client_Script_Policy_Report $report ): string {
+	private static function filter_html( string $html, string $path, bool $preserve, Static_Site_Importer_Client_Script_Policy_Report $report, bool $keep_device = true ): string {
 		$empty_ids = null;
 		$html      = self::replace_scripts(
 			$html,
-			static function ( array $matches ) use ( $html, &$empty_ids, $path, $preserve, $report ): string {
+			static function ( array $matches ) use ( $html, &$empty_ids, $path, $preserve, $report, $keep_device ): string {
 				$attributes = $matches[1];
 				$source     = self::attribute( $attributes, 'src' );
 				$type       = strtolower( trim( (string) self::attribute( $attributes, 'type' ) ) );
@@ -439,7 +686,7 @@ class Static_Site_Importer_Client_Script_Policy {
 					self::record( $report, 'preserved', $row );
 					return $matches[0];
 				}
-				if ( null === $source && self::is_generated_device_selection_script( $attributes, $matches[2] ) ) {
+				if ( $keep_device && null === $source && self::is_generated_device_selection_script( $attributes, $matches[2] ) ) {
 					$row['class'] = 'device_selection';
 					self::record( $report, 'preserved', $row );
 					return $matches[0];

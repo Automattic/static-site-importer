@@ -532,7 +532,7 @@ class Static_Site_Importer_Companion_Plugin {
 				return true;
 			}
 		}
-		if ( ! empty( $payload['external_metrics'] ) || ! empty( $payload['post_source_routes'] ) ) {
+		if ( ! empty( $payload['external_metrics'] ) || ! empty( $payload['post_source_routes'] ) || self::declared_runtime_features( $payload, array( 'walled_scripts' ) ) ) {
 			return true; }
 
 		return false;

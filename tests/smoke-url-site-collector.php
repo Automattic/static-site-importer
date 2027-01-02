@@ -523,6 +523,10 @@ $assert( 'proven' === ( $static_plan['reference_semantics']['dynamic_client_asse
 $assert( 'inert' === ( $static_policy['source_metadata']['collection']['script_policy']['name'] ?? null ) && 4 === count( $exclusions ) && array( 'data_script_quarantined_by_inert_policy', 'script_dropped_by_inert_policy', 'script_dropped_by_inert_policy', 'script_dropped_by_inert_policy' ) === $reason_codes && 64 === strlen( (string) ( $exclusions[0]['sha256'] ?? '' ) ), 'inert-policy-records-deterministic-reason-coded-provenance' );
 $assert( in_array( 'https://policy.test/bootstrap.js', $policy_requests, true ) && in_array( 'https://policy.test/chunks/app.js', $policy_requests, true ), 'explicit-isolated-preview-policy-preserves-script-collection-behavior' );
 
+$walled_url_policy = Static_Site_Importer_URL_Site_Collector::collect( 'https://policy.test/', array( 'request_delay_ms' => 0, 'client_script_policy' => 'walled' ), $policy_fetcher );
+$walled_url_report = $walled_url_policy['source_metadata']['collection']['script_policy'] ?? array();
+$assert( 'inert' === ( $walled_url_report['name'] ?? null ) && 'walled' === ( $walled_url_report['requested_policy'] ?? null ) && 4 === ( $walled_url_report['excluded_count'] ?? null ), 'URL collection downgrades walled and reports excluded scripts' );
+
 $encoded_route = Static_Site_Importer_URL_Site_Collector::collect(
 	'https://example.test/news/category/Americana%2FCountry+Artist',
 	array( 'max_pages' => 1, 'max_assets' => 0, 'max_bytes' => PHP_INT_MAX, 'request_delay_ms' => 0, '_route_set' => array( 'https://example.test/news/category/Americana%2FCountry+Artist' ) ),

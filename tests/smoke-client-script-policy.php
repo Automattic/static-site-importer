@@ -598,4 +598,39 @@ if ( $failures ) {
 	exit( 1 );
 }
 
+$wall_source = array(
+	'files' => array(
+		array(
+			'path'    => 'index.html',
+			'content' => '<button onclick="alert(1)" title=" onclick is text">Go</button>'
+				. '<script>first()</script><script src="local.js"></script><script>last()</script>'
+				. '<script src="https://example.test/remote.js"></script><script type="module">module()</script>'
+				. '<script src="data:text/javascript,go()"></script><script>gtag("event")</script>'
+				. '<script id="json" type="application/json">{"x":1}</script>'
+				. '<script id="ld" type="application/ld+json">{"x":2}</script>'
+				. '<script id="text" type="text/template"><b>Text</b></script>'
+				. '<template id="template"><span>Template</span></template>'
+				. '<script>/*' . str_repeat( 'x', 262144 ) . '*/</script>',
+		),
+		array( 'path' => 'local.js', 'content' => 'second()' ),
+	),
+);
+$wall        = Static_Site_Importer_Client_Script_Policy::apply( $wall_source, array( 'client_script_policy' => 'walled' ) );
+$wall_page   = $wall['artifact']['files'][0];
+$assert( 'walled' === $wall['report']['policy'], 'walled policy is opt-in' );
+$assert( 1 === count( $wall['artifact']['files'] ), 'walled scripts are not published as assets' );
+$assert( "first()\nsecond()\nlast()\n" === $wall_page['script_hooks'], 'walled script hooks contain only source-ordered local classic code' );
+$assert( array( 'json', 'ld', 'text', 'template' ) === array_column( $wall_page['walled_data']['blocks'], 'id' ), 'walled design data is kept separately' );
+$assert( '<button title=" onclick is text">Go</button>' === $wall_page['content'], 'no scripts, data blocks or handlers in compiler markup' );
+$reasons = array_column( $wall['report']['dropped'], 'reason' );
+foreach ( array( 'attribute_handler', 'remote', 'module', 'data_url', 'telemetry', 'page_byte_limit' ) as $reason ) {
+	$assert( in_array( $reason, $reasons, true ), 'walled refusal reason: ' . $reason );
+}
+foreach ( array( 'url', 'live_capture' ) as $source_type ) {
+	$wall_refusal = Static_Site_Importer_Client_Script_Policy::apply( $wall_source, array( 'client_script_policy' => 'walled', 'source_metadata' => array( 'source_type' => $source_type ) ) );
+	$assert( 'inert' === $wall_refusal['report']['policy'] && 'walled' === $wall_refusal['report']['requested_policy'] && ! isset( $wall_refusal['artifact']['files'][0]['script_hooks'] ), 'walled downgrade: ' . $source_type );
+}
+$rest_refusal = Static_Site_Importer_Client_Script_Policy::apply( $wall_source, Static_Site_Importer_Client_Script_Policy::force_inert( array( 'client_script_policy' => 'walled' ) ) );
+$assert( 'inert' === $rest_refusal['report']['policy'] && 'walled' === $rest_refusal['report']['requested_policy'], 'REST downgrade is reported' );
+
 printf( "Client script policy smoke passed (%d assertions).\n", $assertions );

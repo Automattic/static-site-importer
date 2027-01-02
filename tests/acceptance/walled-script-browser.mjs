@@ -15,12 +15,12 @@ async function serve(handler) {
 	return `http://127.0.0.1:${server.address().port}`;
 }
 
-function markup(code, hooks = [], dataBlocks = []) {
+function markup(code, hooks = [], dataBlocks = [], unplaced = []) {
 	return execFileSync('php', ['-r', `
 		define('ABSPATH', __DIR__);
 		require 'includes/class-static-site-importer-walled-script.php';
 		echo Static_Site_Importer_Walled_Script::markup($argv[1], json_decode($argv[2], true), '/wall.js', json_decode($argv[3], true));
-	`, code, JSON.stringify({ hooks }), JSON.stringify(dataBlocks)], { cwd: root, encoding: 'utf8' });
+	`, code, JSON.stringify({ hooks, unplaced }), JSON.stringify(dataBlocks)], { cwd: root, encoding: 'utf8' });
 }
 
 const friendly = `
@@ -38,7 +38,7 @@ const friendly = `
 		input.id = 'added-input';
 		input.name = 'added-field';
 		get('added').append(label, input);
-		get('missing').addEventListener('click', () => {});
+		if (get('missing') !== null) throw new Error('invented a missing selector');
 		document.querySelector('[data-tab]').onclick = () => {
 			get('panel').hidden = false;
 			get('panel').className = 'open wp-block-image';
@@ -79,7 +79,7 @@ const friendly = `
 			get('filter').value = 'P';
 			get('filter').focus();
 		};
-		get('password').oninput = e => { document.body.dataset.passwordSeen = e.target.value; };
+		if (get('password') !== null) throw new Error('mirrored a password field');
 		get('filter').onkeydown = e => { if (e.key === 'ArrowDown') get('panel').dataset.key = e.key; };
 		window.onhashchange = () => { document.body.dataset.hashSeen = 'yes'; };
 		document.body.dataset.pageData = window.document.getElementById('page-data') ? 'visible' : 'omitted';
@@ -237,6 +237,26 @@ try {
 				{ id: 'caption-template', type: 'template', text: '<span>Design caption</span>' },
 				{ id: 'invalid-data-type', type: 'text/javascript', text: '' },
 			]),
+			'/stand-ins': markup(`
+				const scope = document.getElementById('panel');
+				const node = scope.querySelector('div > button[data-close]');
+				if (node?.id !== 'lost-close' || node !== document.getElementById('lost-close') ||
+					document.getElementById('slide').querySelector('button[data-close]') !== null ||
+					document.querySelectorAll('button[data-close]').length || node.isConnected) throw Error('bad stand-in');
+				document.body.dataset.standIns = 'ok';
+			`, [], [], [{ tag: 'button', id: 'lost-close', attributes: { 'data-close': '' }, ancestors: ['panel'] }]),
+			'/svg-carrier': `<figure class="image-hook"><img id="drawing" src="/picture.png" alt="Drawing" data-theme-state="block"></figure><button id="draw">Draw</button>${markup(`
+				const svg = document.querySelector('svg#source-drawing');
+				svg.setAttribute('viewBox', '0 0 10 10');
+				document.getElementById('draw').addEventListener('click', () => {
+					const circle = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
+					circle.setAttribute('r', '4');
+					svg.append(circle);
+				});
+			`, [{ class: 'image-hook', tag: 'svg', id: 'source-drawing', classes: ['source-drawing', 'wp-lightbox-container'], attributes: {
+				'data-season': 'summer', 'data-theme-state': 'source', 'data-wp-interactive': 'untrusted', alt: 'Source alt',
+			} }])}`,
+			'/startup-error': markup(`document.body.dataset.partial = 'kept'; throw Error('startup failure');`),
 			'/isolated': markup(probe),
 			'/platform': `${platformFixture}${markup(platformProbe, [{ class: 'hook-probe', attributes: {
 				...platformAttributes, 'data-hook-ready': 'yes',
@@ -289,6 +309,25 @@ try {
 	browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH || undefined });
 	const page = await browser.newPage();
 	page.setDefaultTimeout(5000);
+
+	await page.goto(`${origin}/stand-ins`);
+	await page.waitForSelector('body[data-stand-ins="ok"]');
+	assert.equal(await page.locator('#lost-close').count(), 0);
+	await page.goto(`${origin}/startup-error`);
+	await page.waitForSelector('body[data-partial="kept"]');
+	assert.equal(await page.locator('iframe[data-ssi-wall]').count(), 1);
+	console.log('PASS evidence-backed scoped stand-ins and patches before a startup error');
+	await page.goto(`${origin}/svg-carrier`);
+	const picture = page.locator('figure.image-hook img#drawing.source-drawing[data-season="summer"]');
+	await picture.waitFor();
+	assert.equal(await picture.getAttribute('data-theme-state'), 'block');
+	assert.equal(await picture.getAttribute('alt'), 'Drawing');
+	assert.equal(await picture.getAttribute('data-wp-interactive'), null);
+	assert.equal(await page.locator('.wp-lightbox-container').count(), 0);
+	await page.getByRole('button', { name: 'Draw' }).click();
+	await page.locator('figure.image-hook svg#drawing circle[r="4"]').waitFor({ state: 'attached' });
+	assert.equal(await page.locator('svg#drawing').getAttribute('viewBox'), '0 0 10 10');
+	console.log('PASS live hook attributes and classes preserve block values, IDs and platform protections; SVG replaces the inner image only after drawing');
 	await page.goto(`${origin}/friendly`);
 	await page.waitForSelector('body[data-ready=yes][data-lifecycle="interactive,DOMContentLoaded,complete,load"]');
 	assert.equal(await page.title(), 'Interactive wall');

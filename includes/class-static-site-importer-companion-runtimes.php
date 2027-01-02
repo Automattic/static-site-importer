@@ -10,7 +10,7 @@ defined( 'ABSPATH' ) || exit;
 /**
  * Companion runtime projection.
  *
- * @phpstan-type RuntimeFile array{source?:string,classes?:array<string,string>,include_paths?:array<string,string>,content?:(callable():string),enqueue?:(callable(string):list<string>),inline_capture?:bool,constants?:list<string>,register?:string,config?:string,late?:int}
+ * @phpstan-type RuntimeFile array{source?:string,classes?:array<string,string>,include_paths?:array<string,string>,content?:(callable():string),enqueue?:(callable(string):list<string>),inline_capture?:bool,constants?:list<string>,register?:string,asset_url?:string,config?:string,late?:int}
  */
 final class Static_Site_Importer_Companion_Runtimes {
 	/**
@@ -32,6 +32,18 @@ final class Static_Site_Importer_Companion_Runtimes {
 						'register'       => '_Internal_Link_Runtime',
 						'inline_capture' => true,
 					),
+				),
+			),
+			array(
+				'feature' => 'walled_scripts',
+				'files'   => array(
+					'includes/walled-script.php' => array(
+						'source'    => __DIR__ . '/class-static-site-importer-walled-script.php',
+						'classes'   => array( Static_Site_Importer_Walled_Script::class => '_Walled_Script' ),
+						'register'  => '_Walled_Script',
+						'asset_url' => 'includes/walled-script.js',
+					),
+					'includes/walled-script.js'  => array( 'source' => __DIR__ . '/walled-script.js' ),
 				),
 			),
 			array(
@@ -151,7 +163,8 @@ final class Static_Site_Importer_Companion_Runtimes {
 				$calls[]   = $configure;
 				$refresh[] = "\t" . $configure;
 			}
-			$calls[] = $class . '::register();';
+			$asset   = isset( $file['asset_url'] ) ? $fn_prefix . "_asset_uri() . '" . $file['asset_url'] . "', '" . $fn_prefix . "_is_current_owner'" : '';
+			$calls[] = $class . '::register(' . $asset . ');';
 			if ( isset( $file['late'] ) ) {
 				$late[ $file['late'] ] = array_merge( $late[ $file['late'] ] ?? array(), array( $require ), $calls );
 			} else {

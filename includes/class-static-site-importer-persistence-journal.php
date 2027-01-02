@@ -34,6 +34,7 @@ final class Static_Site_Importer_Persistence_Journal {
 				'thumbnail'                               => get_post_meta( $id, '_thumbnail_id', false ),
 				'page_template'                           => get_post_meta( $id, '_wp_page_template', false ),
 				'css_section'                             => get_post_meta( $id, '_static_site_importer_css_section', false ),
+				'walled_script'                           => get_post_meta( $id, '_static_site_importer_walled_script', false ),
 				'taxonomy_memberships'                    => get_post_meta( $id, '_static_site_importer_taxonomy_memberships', true ),
 				'taxonomy_memberships_exists'             => metadata_exists( 'post', $id, '_static_site_importer_taxonomy_memberships' ),
 			);
@@ -334,6 +335,7 @@ final class Static_Site_Importer_Persistence_Journal {
 						'thumbnail'     => '_thumbnail_id',
 						'page_template' => '_wp_page_template',
 						'css_section'   => '_static_site_importer_css_section',
+						'walled_script' => '_static_site_importer_walled_script',
 					) as $snapshot => $meta_key ) {
 						if ( ! array_key_exists( $snapshot, $before ) ) {
 							continue;
