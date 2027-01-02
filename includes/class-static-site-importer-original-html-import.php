@@ -52,6 +52,9 @@ final class Static_Site_Importer_Original_Html_Import {
 	/** @var array<string,array{format:?string,date:string}> Where articles go and their local dates, by source path. */
 	private array $articles = array();
 
+	/** The local time this import started, from which posts without a date get theirs. */
+	private string $started;
+
 	/** The design's own icon in the media library, or 0. */
 	private int $icon = 0;
 
@@ -65,7 +68,8 @@ final class Static_Site_Importer_Original_Html_Import {
 	 * @param array<string,string>              $feeds  Text of the site's feeds by path. They are read and never published.
 	 */
 	private function __construct( private readonly array $files, private readonly array $args, private readonly ?object $reader, private readonly array $feeds ) {
-		$this->state = array(
+		$this->started = current_time( 'mysql' );
+		$this->state   = array(
 			'args'        => $args,
 			'rollback'    => array(),
 			'applied'     => array(
@@ -464,16 +468,20 @@ final class Static_Site_Importer_Original_Html_Import {
 	/**
 	 * The address an article has as a post, or null when it has to stay a page.
 	 *
-	 * @param array<string,mixed> $article Article of the design: `source_path`, `slug` and `date`.
+	 * Posts of one day are a second apart, so that WordPress lists them as the design does.
+	 *
+	 * @param array<string,mixed> $article Article of the design: `source_path`, `slug`, `date`, and its `order` among all, from the oldest. One without a date may have a day `near` it.
 	 */
 	private function article_address( array $article, string $theme ): ?string {
 		$source = $article['source_path'];
 		if ( ! isset( $this->articles[ $source ] ) ) {
 			$own     = $this->own_page( $theme, $source );
 			$earlier = $own ? get_post( $own ) : null;
+			$order   = (int) ( $article['order'] ?? 0 );
+			$on      = static fn( string $day ): string => gmdate( 'Y-m-d H:i:s', strtotime( $day . ' UTC' ) + $order );
 			$date    = match ( true ) {
-				null === $article['date'] => $earlier->post_date ?? current_time( 'mysql' ),
-				10 === strlen( $article['date'] ) => $article['date'] . ' 00:00:00',
+				null === $article['date'] => 'post' === $earlier?->post_type ? $earlier->post_date : $on( $article['near'] ?? gmdate( 'Y-m-d H:i:s', strtotime( $this->started . ' UTC' ) - HOUR_IN_SECONDS ) ),
+				10 === strlen( $article['date'] ) => $on( $article['date'] ),
 				default => get_date_from_gmt( gmdate( 'Y-m-d H:i:s', (int) strtotime( $article['date'] ) ) ),
 			};
 			// A post dated later than now would be hidden from visitors. One day is a matter of time zones.

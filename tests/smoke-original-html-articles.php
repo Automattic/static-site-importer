@@ -21,6 +21,8 @@ $png   = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhg
 $text  = str_repeat( '<p>We walked along the river for most of the morning and came home with wet boots, two apples and a long story about a heron.</p>', 6 );
 $page  = static fn( string $title, string $main, string $head = '' ) => array( 'content' => '<!doctype html><html lang="fr"><head><title>' . $title . ' · Low Meadow</title><link rel="icon" href="/img/dot.png">' . $head . '</head><body><header><a href="/index.html">Low Meadow</a></header><main>' . $main . '</main></body></html>' );
 $story = static fn( string $title, string $label, string $day, string $extra = '' ) => $page( $title, '<div><b>' . $label . '</b><time datetime="' . $day . '">' . $day . '</time></div><h1>' . $title . '</h1><p>By Sam Reed</p>' . $text . $extra, '<meta name="description" content="' . $title . ' &amp; more">' );
+$trip  = static fn( string $name, string $more = '' ) => array( 'path' => 'trips/' . $name . '.html' ) + $page( ucfirst( $name ), '<h1>' . ucfirst( $name ) . '</h1><article><p>Wet boots.</p></article>', '<script type="application/ld+json">{"@context":"https://schema.org","@type":"BlogPosting"' . $more . '}</script>' );
+$home  = static fn( string $list ) => $page( 'Home', '<h1>Hello</h1>' . $list );
 $row   = static fn( string $file, string $title, string $day ) => '<li><a href="' . $file . '">' . $title . '</a> <time datetime="' . $day . '">' . $day . '</time></li>';
 $files = array(
 	array( 'path' => 'index.html' ) + $page( 'Home', '<h1>Hello</h1><img src="img/dot.png" alt="A dot"><h2>Journal</h2><ul>' . $row( 'party.html', 'The party', '2999-01-01' ) . $row( 'otters.html', 'Otters', '2026-03-04' ) . $row( 'blog/bridge.html', 'The bridge', '2026-02-11' ) . '</ul><a href="about.html">About</a>', '<meta name="description" content="A farm">' ),
@@ -107,6 +109,28 @@ update_option( 'site_icon', $other );
 $made  = $import( array( 'overwrite' => true ) + $request );
 $shown = $show( 'p=' . $otters->ID );
 $assert( ! empty( $made['success'] ) && $other === (int) get_option( 'site_icon' ) && ! str_contains( $shown, 'assets/img/dot.png"></head' ) && ! preg_match( '~<link rel="icon" href="[^"]*/themes/~', $shown ), 'an icon the owner chose is kept and shown' );
+
+// Short reports that the design marks and gives no date. They follow the order of its list, also when it gives one a date.
+$trips  = static fn( array $reports ) => array(
+	'slug'   => 'trips',
+	'source' => array(
+		'type'       => 'files',
+		'entrypoint' => 'index.html',
+		'files'      => array_merge( array( array( 'path' => 'index.html' ) + $home( '<ul><li><a href="trips/maples.html">Maples</a></li><li><a href="trips/alders.html">Alders</a></li><li><a href="trips/birches.html">Birches</a></li></ul>' ) ), $reports ),
+	),
+) + $request;
+$listed = static fn() => wp_list_pluck( get_posts( array( 'post__in' => wp_list_pluck( array_filter( array_map( $named, array( 'maples', 'alders', 'birches' ) ) ), 'ID' ), 'numberposts' => 3 ) ), 'post_name' );
+$made   = $import( $trips( array( $trip( 'alders' ), $trip( 'birches' ), $trip( 'maples' ) ) ) );
+$maples = $named( 'maples' );
+$assert( ! empty( $made['success'] ) && 'post' === $maples->post_type && array( 'maples', 'alders', 'birches' ) === $listed(), 'short marked reports without a date are posts in the order of the list: ' . wp_json_encode( $made['error'] ?? $listed() ) );
+$assert( abs( strtotime( $maples->post_date_gmt . ' UTC' ) - time() ) < DAY_IN_SECONDS && 'publish' === $maples->post_status && str_contains( wp_json_encode( $made ), 'original_html_articles_without_date' ), 'they are dated by the day of the import, and the report says so' );
+$again = $import( array( 'overwrite' => true ) + $trips( array( $trip( 'alders' ), $trip( 'birches' ), $trip( 'maples' ) ) ) );
+$assert( ! empty( $again['success'] ) && $maples->post_date === $named( 'maples' )->post_date, 'a second import keeps their dates' );
+foreach ( array( 'maples', 'alders', 'birches' ) as $name ) {
+	wp_delete_post( $named( $name )->ID, true );
+}
+$made = $import( array( 'overwrite' => true ) + $trips( array( $trip( 'alders' ), $trip( 'birches', ',"datePublished":"2026-03-04"' ), $trip( 'maples', ',"datePublished":"2026-03-04"' ) ) ) );
+$assert( ! empty( $made['success'] ) && '2026-03-04' === substr( $named( 'maples' )->post_date, 0, 10 ) && $named( 'birches' )->post_date < $named( 'maples' )->post_date && '2026-03-03' === substr( $named( 'alders' )->post_date, 0, 10 ), 'posts of one day keep their order, and one without a date is close to the one above it: ' . wp_json_encode( $made['error'] ?? $listed() ) );
 
 // Permalinks that hold what is not known beforehand.
 update_option( 'permalink_structure', '/archives/%post_id%' );
