@@ -232,8 +232,8 @@ test('corpus-pr splits the release and pull request cadences', async (t) => {
     ['releases', true, ['--budget-minutes=0', '--dry-run'], ['setup', 'scan', 'prepare']],
     ['releases', true, [], ['setup', 'scan', 'supersede', 'prepare', 'release-pending', 'release-success']],
     ['releases', false, [], ['setup', 'scan']],
-    ['pull-requests', true, [], ['setup', 'prepare', 'list', 'pr-status', 'pr-status', 'pr-status', 'pr-status', 'pr-status', 'docs-success']],
-    ['pull-requests', 'arriving', [], ['setup', 'prepare', 'list', 'pr-status', 'pr-status', 'pr-status', 'pr-status', 'pr-status']],
+    ['pull-requests', true, [], ['setup', 'list', 'pr-status', 'pr-status', 'pr-status', 'pr-status', 'pr-status', 'docs-success']],
+    ['pull-requests', 'arriving', [], ['setup', 'list', 'pr-status', 'pr-status', 'pr-status', 'pr-status', 'pr-status']],
     ['unknown', true, [], []],
   ]) {
     const calls = [];
@@ -263,7 +263,7 @@ test('corpus-pr splits the release and pull request cadences', async (t) => {
         if (measure === 'pull-requests') calls.push('pr-status');
         else if (sha === trunk) calls.push('scan');
         if (sha === superseded) return JSON.stringify([{ context: CONTEXT, state: 'error', description: 'superseded by a newer release request' }]);
-        const requested = sha === docs ? ++docsReads > 1 && requests === 'arriving' : requests;
+        const requested = sha === docs ? ++docsReads > 1 && requests === 'arriving' : Boolean(requests);
         return JSON.stringify(requested ? [{ context: CONTEXT, state: 'pending', description: 'release: measure' }] : []);
       }
       if (measure === 'pull-requests') {
@@ -412,11 +412,10 @@ test('corpus-pr runs solo heads alone and never jumps the queue', async () => {
   const releaseQueue = orderPending([shipping, other, request], [{ repo: repo.github, head: 'shipping' }]);
   assert.deepEqual(releaseQueue, [request, shipping, other]);
   const minutes = (n) => n * 60_000;
-  const tools = { tools: true }, client = { client: true }, transformer = {}, importer = {};
-  for (const [queue, budget, started, firstDeferred] of [
-    [[tools, transformer, importer], 44, [[tools]], 1],
-    [[transformer, importer, tools], 49, [[transformer, importer]], 2],
-    [[transformer, tools, importer], 80, [[transformer], [tools], [importer]], 3],
+  const client = { client: true }, transformer = {}, importer = {};
+  for (const [queue, budget, started, firstDeferred, releaseAfter] of [
+    [[client, transformer], 66, [], 0, 0],
+    [[client, transformer], 66, [[client]], 1, 1],
     [[transformer, client, importer], 66, [[transformer], [client], [importer]], 3],
     [[client, transformer], 5, [], 0],
     [releaseQueue, 29, [], 0],
@@ -426,32 +425,78 @@ test('corpus-pr runs solo heads alone and never jumps the queue', async () => {
     let clock = 0;
     const calls = [];
     const deferred = await admitHeads(queue, {
-      deadline: minutes(budget), toolsMs: minutes(20), productMs: minutes(30), concurrency: 2, now: () => clock,
-      measureTools: async (head) => { calls.push([head]); clock += minutes(15); },
-      measureClient: async (head) => { calls.push([head]); clock += minutes(6); },
-      measureProduct: async (heads) => { calls.push(heads); clock += minutes(30); },
+      deadline: minutes(budget), productMs: minutes(30), concurrency: 2, now: () => clock,
+      measureClient: async (head) => { if (calls.length === releaseAfter) return false; calls.push([head]); clock += minutes(6); },
+      measureProduct: async (heads) => { if (calls.length === releaseAfter) return false; calls.push(heads); clock += minutes(30); },
     });
     assert.deepEqual(calls, started);
     assert.deepEqual(deferred, queue.slice(firstDeferred));
   }
 });
 
-test('corpus-pr estimates tools heads from matching recent replay outputs', async () => {
-  const { toolsHeadEstimate } = await import('../corpus-pr.mjs');
-  const args = { corpus: '/demo/corpus', runs: '/demo/runs' };
-  const runHomeboy = (_runs, command, id) => command === 'list' ? { entities: [
-    { workflow: 'import-corpus-pr', status: 'succeeded', instance: 'matching' },
-    { workflow: 'import-corpus-pr', status: 'succeeded', instance: 'other' },
-  ] } : {
-    inputs: { corpus: id === 'matching' ? args.corpus : '/other/corpus', runs_dir: args.runs },
-    steps: [{ key: `${id}/replay/1/1`, status: 'succeeded', output: { measured: [
-      { description: 'tools: passed', state: 'success', seconds: id === 'matching' ? 840 : 3600 },
-      { description: 'tools: could not measure', state: 'error', seconds: 3600 },
-      { description: 'product passed', state: 'success', seconds: 3600 },
-    ] } }],
-  };
-  assert.equal(toolsHeadEstimate(args, runHomeboy), 840 * 1250);
-  assert.equal(toolsHeadEstimate(args, () => { throw new Error('no history'); }), 20 * 60_000);
+test('corpus-pr selects only eligible open heads', async (t) => {
+  const { runCorpusPr, CONTEXT } = await import('../corpus-pr.mjs');
+  const { clone, commit } = releaseRepo(t);
+  const head = commit('includes/example.php', 'head'), child = commit('README', 'descendant');
+  const repo = { github: 'Automattic/static-site-importer', branch: 'main', candidate: { slot: 'importer', paths: ['includes'] } };
+  const pr = { number: 1, headRefOid: head, baseRefName: 'main', state: 'OPEN', url: 'pr1', author: { login: 'fixture' }, isCrossRepository: false, headRepositoryOwner: { login: 'Automattic' } };
+  for (const [name, file, draft, state, descendant, named, queued, posted] of [
+    ['tools only', 'lab/import-loop/corpus-pr.mjs', false, '', '', false, 0, 'success'],
+    ['final success', 'lab/import-loop/corpus-pr.mjs', false, 'success', '', false, 0, undefined],
+    ['final failure', 'lab/import-loop/corpus-pr.mjs', false, 'failure', '', false, 0, undefined],
+    ['draft', 'includes/a.php', true, '', '', false, 0, undefined],
+    ['covered by a verdict', 'includes/a.php', false, '', 'success', false, 0, undefined],
+    ['covered by a replay', 'includes/a.php', false, '', 'pending', false, 0, undefined],
+    ['named draft with a verdict', 'includes/a.php', true, 'success', '', true, 1, 'pending,error'],
+  ]) {
+    const first = { ...pr, isDraft: draft, files: [{ path: file }] };
+    const posts = [];
+    if (named) fs.mkdirSync(path.join(clone, 'heads', `static-site-importer-1-${head.slice(0, 8)}-own-on-${head.slice(0, 8)}`), { recursive: true });
+    const result = await runCorpusPr(['--corpus', clone, '--runs', clone, '--measure', 'pull-requests', ...(named ? [`--pr=${repo.github}#1`] : ['--max=0'])], {
+      allowlist: ['fixture'], watch: (_pr, stopped) => {
+        const controller = new AbortController();
+        const timer = setImmediate(() => { controller.abort(); stopped('pull request closed'); });
+        return { signal: controller.signal, close: () => clearImmediate(timer) };
+      },
+      setup: () => ({ repos: { 'static-site-importer': repo }, trunk: head, clone: () => clone, tip: () => head, work: clone,
+        claims: { hold: (dir) => dir }, prepare: (out) => ({ release: 'v1', triage: { trunk: head, bases: { 'static-site-importer': 'v1' }, transformer: clone, reimport: { ssi_zip: path.join(out, 'zip') } } }) }),
+      github: (cmd, endpoint, ...args) => {
+        if (cmd === 'pr') return JSON.stringify(named ? first : [first, ...(descendant ? [{ ...pr, number: 2, headRefOid: child, isDraft: true }] : [])]);
+        if (endpoint.includes('/statuses?')) {
+          const prior = endpoint.includes(head) ? state : descendant;
+          return JSON.stringify(prior ? [{ context: CONTEXT, state: prior, description: prior === 'pending' ? 'replaying the frozen capture corpus' : 'verdict' }] : []);
+        }
+        if (endpoint.includes('/commits/')) return '{"commit":{"committer":{"date":"2026-01-01T00:00:00Z"}}}';
+        posts.push(args);
+      },
+    });
+    assert.equal(result.pending, queued, name);
+    assert.deepEqual(posts.map((args) => args.find((arg) => arg.startsWith('state='))), posted ? posted.split(',').map((state) => `state=${state}`) : [], name);
+    if (posted === 'success') assert.ok(posts[0].some((arg) => arg.startsWith('description=nothing to replay:')), name);
+  }
+});
+
+test('corpus-pr interrupts obsolete replays', async () => {
+  const { watchReplay } = await import('../corpus-pr.mjs');
+  const pr = { headRefOid: 'old' };
+  for (const [state, headRefOid, reason] of [
+    ['MERGED', 'old', 'pull request merged'],
+    ['CLOSED', 'old', 'pull request closed'],
+    ['OPEN', 'new', 'pull request head changed'],
+  ]) {
+    let reads = 0, stopped;
+    const { signal, close } = await watchReplay(pr, (why) => { stopped = why; }, {
+      interval: 1, read: () => reads++ ? { state, headRefOid } : { state: 'OPEN', ...pr },
+    });
+    try {
+      await requireAbort(signal);
+      assert.equal(stopped, reason);
+    } finally { close(); }
+  }
+  async function requireAbort(signal) {
+    const { once } = await import('node:events');
+    if (!signal.aborted) await once(signal, 'abort', { signal: AbortSignal.timeout(1000) });
+  }
 });
 
 // SSI#3657: a head a loop confirm is waiting to ship is replayed first, even
@@ -485,7 +530,7 @@ test('corpus-pr replays a head a confirm is shipping first, then the longest wai
   } finally { fs.rmSync(runs, { recursive: true, force: true }); }
 });
 
-test('corpus-pr orders landings, ready heads and drafts by waiting time within each group', async () => {
+test('corpus-pr orders eligible heads by landing and waiting time, not draft status', async () => {
   const { orderPending } = await import('../corpus-pr.mjs');
   const head = (id, day, isDraft, tools = false) => ({
     repo: { github: tools ? 'Automattic/static-site-importer' : 'Automattic/blocks-engine' },
@@ -498,10 +543,8 @@ test('corpus-pr orders landings, ready heads and drafts by waiting time within e
   const newerDraft = head('d', 2, true, true);
   const landings = [{ repo: landing.repo.github, head: landing.pr.headRefOid }];
   for (const { label, pending, expected } of [
-    { label: 'draft landing before a ready tools head and an older draft', pending: [olderDraft, ready, landing], expected: [landing, ready, olderDraft] },
-    { label: 'ready landing before an older ready head', pending: [olderDraft, ready, { ...landing, pr: { ...landing.pr, isDraft: false } }], expected: [landing, ready, olderDraft] },
-    { label: 'drafts alone go oldest first', pending: [newerDraft, olderDraft], expected: [olderDraft, newerDraft] },
-    { label: 'newly ready head keeps its waiting time', pending: [ready, newerDraft, { ...olderDraft, pr: { ...olderDraft.pr, isDraft: false } }], expected: [olderDraft, ready, newerDraft] },
+    { label: 'a named draft landing goes first', pending: [olderDraft, ready, landing], expected: [landing, olderDraft, ready] },
+    { label: 'a named draft keeps its wait time', pending: [newerDraft, ready, olderDraft], expected: [olderDraft, newerDraft, ready] },
   ]) {
     assert.deepEqual(orderPending(pending, landings).map(({ pr }) => pr.headRefOid), expected.map(({ pr }) => pr.headRefOid), label);
   }

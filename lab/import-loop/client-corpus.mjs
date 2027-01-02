@@ -22,11 +22,10 @@ export const clientRepo = config.owner_repo;
 export const CLIENT_HEAD_ESTIMATE_MS = 6 * 60_000;
 const CLIENT_HEAD_TIMEOUT_MS = 20 * 60_000;
 
-// DLA's published npm files plus the inputs to its package build.
+// Inputs to the installed capture client, not documentation or agent extensions.
 export const touchesClient = (files) => (files || []).some(({ path: file }) =>
-  /^(?:package(?:-lock)?\.json|tsconfig(?:\.build)?\.json|AGENTS\.md|gemini-extension\.json|\.mcp(?:\.codex)?\.json|provenance\.json|\.npmignore|\.gitattributes)$/.test(file)
-  || /^(?:readme|licen[cs]e|copying)(?:\.[^/]+)?$/i.test(file)
-  || /^(?:src|dist|scripts|skills|docs|\.claude-plugin|\.codex-plugin)\//.test(file));
+  /^(?:package(?:-lock)?\.json|tsconfig(?:\.[^/]+)?\.json|provenance\.json|\.npmignore|\.gitattributes)$/.test(file)
+  || /^(?:src|dist|scripts)\//.test(file));
 
 export function clientStatus(outcome) {
   const { sites, regressed, errors, flaky, preexisting } = outcome;
@@ -42,10 +41,12 @@ const lostPages = (base, head) => base.routes.filter((route) => !head.routes.inc
 
 // Stand-ins can substitute the two expensive steps, not the verdict or cache.
 export async function clientCorpus({ sites = path.join(here, 'client-sites'), cache, out, baseCommit, base, head, release, zip,
-  prepare = prepareClient, measure = measureSite, hold = (dir) => dir, log = () => {} }) {
+  prepare = prepareClient, measure = measureSite, hold = (dir) => dir, log = () => {}, signal: stop }) {
   const names = fs.readdirSync(sites, { withFileTypes: true }).filter((entry) => entry.isDirectory()).map(({ name }) => name).sort();
   if (!names.length) throw new Error('no local client sites');
-  const signal = AbortSignal.timeout(CLIENT_HEAD_TIMEOUT_MS);
+  const timeout = AbortSignal.timeout(CLIENT_HEAD_TIMEOUT_MS);
+  const signal = stop ? AbortSignal.any([stop, timeout]) : timeout;
+  signal.throwIfAborted();
   const work = fs.mkdtempSync(path.join(out, 'client-'));
   const inputs = { work, zip, signal };
   const results = new Map(), packages = new Map();
@@ -71,7 +72,10 @@ export async function clientCorpus({ sites = path.join(here, 'client-sites'), ca
       const key = cacheKey(['client-corpus-v1', UPLOAD_REPLAY, baseCommit, release, wordpressVersion(), config.capture_args, WIDTHS, treeDigest(folder)]);
       const dir = hold(path.join(cache, `client-base-${key}`));
       const file = path.join(dir, 'result.json');
-      const run = async (side) => measure({ ...inputs, side, site, folder, client: await client(side) });
+      const run = async (side) => {
+        signal.throwIfAborted();
+        return measure({ ...inputs, side, site, folder, client: await client(side) });
+      };
       let baseRun, after;
       try {
         let before = readCached(file);
@@ -127,7 +131,7 @@ export async function clientCorpus({ sites = path.join(here, 'client-sites'), ca
     await Promise.allSettled(packages.values());
     for (const side of packages.keys()) fs.rmSync(path.join(work, side), { recursive: true, force: true });
     // Diagnoses need the reports and logs, not an installed client or Studio site.
-    if (![...results.values()].some((r) => r.error || r.regressed?.length || r.flaky?.length)) fs.rmSync(work, { recursive: true, force: true });
+    if (stop?.aborted || ![...results.values()].some((r) => r.error || r.regressed?.length || r.flaky?.length)) fs.rmSync(work, { recursive: true, force: true });
   }
 }
 

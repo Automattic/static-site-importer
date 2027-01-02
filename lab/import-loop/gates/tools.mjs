@@ -34,7 +34,6 @@ export const toolsHeadRefusal = (files, candidatePaths, toolsPaths = TOOLS_PATHS
   if (!paths.some((file) => isToolsPath(file, toolsPaths))) return `head changes no loop tools path (${toolsPaths.join(', ')})`;
   return null;
 };
-export const touchesToolsNotCandidate = (files, candidatePaths, toolsPaths = TOOLS_PATHS) => toolsHeadRefusal(files, candidatePaths, toolsPaths) === null;
 const json = (file) => JSON.parse(fs.readFileSync(file, 'utf8'));
 const notApplicable = (result) => (result.coverage || []).filter((c) => c.status === 'not_applicable');
 const structural = (entry) => entry.reason && typeof entry.reason === 'object' && !Array.isArray(entry.reason) && Object.values(entry.reason).length > 0 && Object.values(entry.reason).every((v) => typeof v === 'boolean' || Number.isFinite(v) || (typeof v === 'string' && v.trim()));
@@ -368,9 +367,8 @@ export async function toolsGate({ base, candidate, corpus, sites, transformer, z
     }
     // A measured target's allowed change holds on every corpus site, as on the
     // pass; any other difference, or the target growing, still counts. Without
-    // `findings` (corpus-pr.mjs), `targets` are the corpus targets: the tools pull
-    // request's linked issue's (toolsTargetSignatures), each applied wherever the
-    // base measures it. Without either, the corpus compares as is.
+    // `findings`, apply explicit `targets` wherever the base measures them.
+    // Without either, the corpus compares as is.
     const allowed = findings ? (site.measured ? signatures : []) : targets;
     const replayed = await replay('tools', { corpus, sites, 'blocks-engine': transformer, 'ssi-zip': zip, jobs: '1', ...(replayOut ? { out: replayOut, 'keep-failures': true } : {}) }, ({ site: name, capture, wp, url, sourceUrl, routes, dir, env, clientEntry }) => {
       const args = { ...inputs({ capture, site: wp, url, sourceUrl, dir, wp: STUDIO_WP }),
