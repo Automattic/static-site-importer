@@ -1116,8 +1116,9 @@ async function measureImport(args, getClient, freezeReference, measureSolved) {
   await runCheck({ stage: 'editability', check: 'editor_breakage', subject: 'editor_breakage' }, 'editor_breakage', async (report, cover) => {
     const selected = routes.filter((route) => scopedCell(route, route, null, { check: 'editor_breakage' }));
     if (!selected.length) return;
-    for (const finding of await editorBreakageFindings({ wpUrl: args['wp-url'], site: args.site, wpCli: args['wp-cli'], routes: selected, importedRoutes })) report(withSourceRoute({ stage: 'editability', measurement: 'editor_breakage', owner_repo: 'blocks-engine', ...finding }));
-    cover({ check: 'editor_breakage', status: 'measured' });
+    const { findings: broken, notJudged } = await editorBreakageFindings({ wpUrl: args['wp-url'], site: args.site, wpCli: args['wp-cli'], routes: selected, importedRoutes });
+    for (const finding of broken) report(withSourceRoute({ stage: 'editability', measurement: 'editor_breakage', owner_repo: 'blocks-engine', ...finding }));
+    cover({ check: 'editor_breakage', status: 'measured', ...(notJudged.length ? { not_judged: notJudged } : {}) });
   }, { browser: true });
   timings.editor_breakage = Date.now() - mark; mark = Date.now();
   let authoring = [], authoringRoutes;

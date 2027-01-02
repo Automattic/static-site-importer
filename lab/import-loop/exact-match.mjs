@@ -726,9 +726,13 @@ async function lookInWindows(page, frame, clip, places = []) {
 async function openEditorLooks({ wpUrl, site, wpCli, routes, importedRoutes, width, height }) {
   const wp = wordpressRunner(site, wpCli), key = (route) => decodeURIComponent(route).replace(/(.)\/$/, '$1');
   const pages = new Map(JSON.parse(wp('post', 'list', '--post_type=page,post', '--post_status=publish', '--fields=ID,url', '--format=json')).map(({ ID, url }) => [key(new URL(url).pathname), ID]));
-  // A post type without a block editor, such as a shop's product, has none to compare.
-  const without = routes.map((route) => importedRoutes.get(route) ?? route).filter((route) => !pages.has(key(route)));
-  const noEditor = new Set(without.length ? JSON.parse(wp('eval', `require_once ABSPATH . 'wp-admin/includes/post.php'; echo wp_json_encode( array_values( array_filter( json_decode( '${JSON.stringify(without).replace(/['\\]/g, '\\$&')}' ), static function ( $route ) { $id = url_to_postid( home_url( $route ) ); return $id > 0 && ! use_block_editor_for_post( $id ); } ) ) );`)) : []);
+  // Other types are looked up by their address: one with a block editor is
+  // compared too, and one without, such as a shop's product, has none.
+  const others = routes.map((route) => importedRoutes.get(route) ?? route).filter((route) => !pages.has(key(route))), noEditor = new Set();
+  for (const [route, id, editable] of others.length ? JSON.parse(wp('eval', `require_once ABSPATH . 'wp-admin/includes/post.php'; $found = array(); foreach ( json_decode( '${JSON.stringify(others).replace(/['\\]/g, '\\$&')}' ) as $route ) { $id = url_to_postid( home_url( $route ) ); if ( $id > 0 ) $found[] = array( $route, $id, use_block_editor_for_post( $id ) ); } echo wp_json_encode( $found );`)) : []) {
+    if (editable) pages.set(key(route), id);
+    else noEditor.add(route);
+  }
   const session = editorSession(wp);
   const browser = await launch();
   const frontLook = async (route, places) => {
@@ -776,14 +780,15 @@ async function openEditorLooks({ wpUrl, site, wpCli, routes, importedRoutes, wid
 
 // What breaks a page's editor (editor-breakage.mjs), as findings with their
 // route and width. What a second look at both sides does not show again is
-// left out. A page that cannot be opened is a finding that says so.
+// left out. A page that cannot be opened is a finding that says so. Routes that
+// were not checked, with the reason, are in `notJudged`.
 export async function editorBreakageFindings({ wpUrl, site, wpCli, routes, importedRoutes = new Map(), width = 1440, height = 900, concurrency = 3 }) {
-  const findings = [], order = routes.map((route) => importedRoutes.get(route) ?? route);
+  const findings = [], notJudged = [], order = routes.map((route) => importedRoutes.get(route) ?? route);
   const { frontLook, canvasLook, idOf, noEditor, close } = await openEditorLooks({ wpUrl, site, wpCli, routes, importedRoutes, width, height });
   try {
     await pool(order, concurrency, async (route) => {
       const id = idOf(route);
-      if (!id) return;
+      if (!id) { notJudged.push({ route, width, reason: noEditor.has(route) ? 'post_type_without_a_block_editor' : 'not_a_page_with_a_block_editor' }); return; }
       const look = async () => { const [front, canvas] = [await frontLook(route), await canvasLook(id)]; return editorBreakage(front, canvas); };
       const twice = (error) => look().catch(() => { throw error; });
       try {
@@ -793,7 +798,8 @@ export async function editorBreakageFindings({ wpUrl, site, wpCli, routes, impor
       } catch (error) { findings.push({ check: 'editor_breakage', subject: 'editor_breakage', measured: false, evidence: reasonOf(error), route, width }); }
     });
   } finally { await close(); }
-  return findings.sort((a, b) => order.indexOf(a.route) - order.indexOf(b.route));
+  const inRouteOrder = (list) => list.sort((a, b) => order.indexOf(a.route) - order.indexOf(b.route));
+  return { findings: inRouteOrder(findings), notJudged: inRouteOrder(notJudged) };
 }
 
 // Each imported page in the block editor against its front end, at one canvas

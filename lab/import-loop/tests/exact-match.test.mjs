@@ -7,7 +7,7 @@ import test from 'node:test';
 import { PNG } from 'pngjs';
 import { showsAsLive } from '../exact-look.mjs';
 import { liveSource } from '../live-source.mjs';
-import { editorVisual, exactVisual, openStateVisual } from '../exact-match.mjs';
+import { editorBreakageFindings, editorVisual, exactVisual, openStateVisual } from '../exact-match.mjs';
 
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'exact-match-'));
 test.after(() => fs.rmSync(root, { recursive: true, force: true }));
@@ -302,7 +302,7 @@ const [, , , command, action] = process.argv;
 if (command === 'user') fs.writeFileSync('${preferences}', process.argv[process.argv.indexOf('wp_persisted_preferences') + 1]);
 // The recolored one is a blog post.
 if (command === 'post') console.log(JSON.stringify(${JSON.stringify(options.routes)}.map((route, i) => ({ ID: i + 1, url: '${wpUrl}' + route })).filter(({ url }) => !url.endsWith('/recolored/') || process.argv.some((arg) => /^--post_type=.*\\bpost\\b/.test(arg)))));
-else if (command === 'eval' && action.includes('use_block_editor_for_post')) console.log(JSON.stringify(['/product/']));
+else if (command === 'eval' && action.includes('use_block_editor_for_post')) console.log(JSON.stringify([['/product/', 9, false], ['/recipe/', 6, true]]));
 else if (command === 'eval') console.log(JSON.stringify({ user: 1, theme: 'garden', token: 'token', cookies: [{ name: 'session', value: 'value' }] }));`);
   const { remaining, unmeasured } = await editorVisual({ ...options, routes: [...options.routes, '/product/', '/lost/'], wpUrl, site: root, wpCli: `node ${wp}` });
   // A product is edited without blocks; a route with no post is not known to be.
@@ -312,6 +312,12 @@ else if (command === 'eval') console.log(JSON.stringify({ user: 1, theme: 'garde
     ['editor_visual', '/shifted/', 1440, 'Prune in March.', 'position'],
     ['editor_visual', '/recolored/', 1440, 'Garden notes', 'text_style'],
   ]);
+
+  // A post type of its own is opened too, and what was not checked is named.
+  bodies[6] = editor(page({ extra: '<div style="height:900px"></div>' }));
+  const { findings, notJudged } = await editorBreakageFindings({ routes: ['/shifted/', '/recipe/', '/product/', '/lost/'], wpUrl, site: root, wpCli: `node ${wp}` });
+  assert.deepEqual(findings.map(({ check, route }) => [check, route]), [['editor_height', '/recipe/']]);
+  assert.deepEqual(notJudged.map(({ route, reason }) => [route, reason]), [['/product/', 'post_type_without_a_block_editor'], ['/lost/', 'not_a_page_with_a_block_editor']]);
 });
 
 test('the live source is visited one page at a time, for differences only, and never again once it refuses', async (t) => {
