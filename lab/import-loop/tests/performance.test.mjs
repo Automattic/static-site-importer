@@ -7,6 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { aloneRecord, importTimeFindings, measurePage, pageWeight, pageWeightFindings, resourceProducer } from '../performance.mjs';
+import { compareImports } from '../progress.mjs';
 import { QUALITY } from '../quality.mjs';
 
 const fixture = path.join(path.dirname(fileURLToPath(import.meta.url)), 'fixtures', 'performance');
@@ -405,6 +406,10 @@ test('without a count, only a quiet host proves a page over the limit', (t) => {
   assert.deepEqual([busy.finding.evidence.measure.value, busy.finding.evidence.host], [37_500, 'busy']);
   assert.match(busy.finding.evidence.uncounted, /not counted: perf stat/);
   assert.match(busy.finding.evidence.reason, /host was busy at every reading/);
+  // An earlier blocker is neither fixed nor worse by it.
+  const state = (signature, finding) => ({ routes: ['/p5/'], visual: [], findings: [{ severity: 'blocker', ...finding, signature, occurrences: [{ route: finding.route ?? null, width: null, evidence: finding.evidence }] }] });
+  const { blockers } = compareImports(state('over', quiet.finding), state('busy', busy.finding));
+  assert.deepEqual([blockers.removed, blockers.regressed], [[], []]);
   const cleared = timeAlone(t, { ...uncounted, work: { p5: { ms: 7_000 }, p3: { ms: 6_000 }, p1: { ms: 5_000 } }, stretch: [1.3], load: 999 });
   assert.deepEqual([cleared.calls, cleared.finding], [['p5', 'p3', 'p1'], undefined]);
 });
