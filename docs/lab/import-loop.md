@@ -116,7 +116,7 @@ State both in every message that hands a site over, with the number of entries l
 A page that is published right but breaks in the block editor is a blocker (`lab/import-loop/editor-breakage.mjs`, compared at 1440 px):
 
 - `editor_unreadable_text`: text with a contrast of at least 3:1 on the page has less than 2:1 in the editor, such as a white headline whose dark banner moved away.
-- `editor_placeholder`: the editor shows a placeholder, such as an empty group's layout picker, where the page shows none.
+- `editor_placeholder`: the editor shows a placeholder, such as an empty group's layout picker, where the page shows none. One that an owner cannot see, such as in an empty background layer, does not count.
 - `editor_height`: the editor is more than 1% taller or shorter than the page, or text in it stands that much higher or lower. The generated sites' editor is judged by the same limit (`EDITOR_HEIGHT_LIMIT`).
 
 `solved` lists what stands between the two:

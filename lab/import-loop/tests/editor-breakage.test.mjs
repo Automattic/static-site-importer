@@ -3,7 +3,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { PNG } from 'pngjs';
-import { editorBreakage, EDITOR_HEIGHT_LIMIT, readPlaceholders } from '../editor-breakage.mjs';
+import { editorBreakage, EDITOR_HEIGHT_LIMIT, seenPlaceholders } from '../editor-breakage.mjs';
 
 const WIDTH = 400;
 // A page with a headline on a dark banner and a paragraph on white.
@@ -34,14 +34,17 @@ test('each fault that breaks the editor is found', () => {
   assert.deepEqual(names({ text: 1100 }), ['editor_height'], 'a section that grew above one that shrank');
 });
 
-test('a layout picker is a placeholder, and the settings form of a block without output is not', async (t) => {
+test('only a placeholder that an owner sees counts', async (t) => {
   let browser;
   try { browser = await (await import('playwright')).chromium.launch(); } catch (error) { t.skip(`chromium unavailable: ${error.message.split('\n')[0]}`); return; }
   try {
     const page = await browser.newPage();
-    await page.setContent(`<div data-type="core/group"><div class="components-placeholder">Select a layout:</div></div>
+    await page.setContent(`<div data-type="core/group"><div class="components-placeholder" style="pointer-events:none">Select a layout:</div></div>
 <div data-type="core/group"><div class="components-placeholder" style="display:none">Hidden</div></div>
+<div data-type="core/image"><div class="components-placeholder" style="height:40px;border:1px solid #888"></div></div>
+<div data-type="core/group"><div class="components-placeholder" style="width:32px;height:216px"><div style="display:none">Too narrow</div></div></div>
+<div data-type="core/group" style="position:relative"><div class="components-placeholder">Under a photo</div><div style="position:absolute;inset:0;background:#ccc"></div></div>
 <div data-type="jetpack/field-hidden"><div class="components-placeholder">Name <div class="components-base-control"><input></div></div></div>`);
-    assert.deepEqual((await page.evaluate(readPlaceholders)).map(({ text, block }) => [text, block]), [['Select a layout:', 'core/group']]);
+    assert.deepEqual((await seenPlaceholders(page.mainFrame())).map(({ text, block }) => [text, block]), [['Select a layout:', 'core/group'], ['', 'core/image']]);
   } finally { await browser.close(); }
 });

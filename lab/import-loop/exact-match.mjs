@@ -18,7 +18,7 @@ import { readCaptureHtml } from './capture-includes.mjs';
 import { CAPTURE_ORIGIN, serveCapture } from './capture-pages.mjs';
 import { DEVICES } from './captured-popups.mjs';
 import { capturedComponents, EVIDENCE, holdPage, scrollThrough } from './captured-tabs.mjs';
-import { editorBreakage, readPlaceholders } from './editor-breakage.mjs';
+import { editorBreakage, seenPlaceholders } from './editor-breakage.mjs';
 import { compareLooks, readLook, readPng, samePixel, settleLook, showsAsLive } from './exact-look.mjs';
 import { routeDocument } from './lib.mjs';
 import { liveSource } from './live-source.mjs';
@@ -743,7 +743,7 @@ async function openEditorLooks({ wpUrl, site, wpCli, routes, importedRoutes, wid
       return await lookInWindows(page, page, { x: 0, y: 0, width, height }, places);
     } finally { await context.close(); }
   };
-  const canvasLook = async (id, places) => {
+  const canvasLook = async (id, places, findPlaceholders = false) => {
     const context = await browser.newContext({ viewport: { width, height: height + 100 } });
     try {
       await context.addCookies(session.cookies.map((cookie) => ({ ...cookie, url: wpUrl })));
@@ -771,7 +771,7 @@ async function openEditorLooks({ wpUrl, site, wpCli, routes, importedRoutes, wid
       // every window of a scrolled page would show. It is outside the document.
       await page.addStyleTag({ content: '* { box-shadow: none !important; }' });
       const box = await canvas.boundingBox();
-      const placeholders = await frame.evaluate(readPlaceholders);
+      const placeholders = findPlaceholders ? await seenPlaceholders(frame) : [];
       return { ...await lookInWindows(page, frame, { x: Math.round(box.x), y: Math.round(box.y), width, height }, places), placeholders };
     } finally { await context.close(); }
   };
@@ -789,7 +789,7 @@ export async function editorBreakageFindings({ wpUrl, site, wpCli, routes, impor
     await pool(order, concurrency, async (route) => {
       const id = idOf(route);
       if (!id) { notJudged.push({ route, width, reason: noEditor.has(route) ? 'post_type_without_a_block_editor' : 'not_a_page_with_a_block_editor' }); return; }
-      const look = async () => { const [front, canvas] = [await frontLook(route), await canvasLook(id)]; return editorBreakage(front, canvas); };
+      const look = async () => { const [front, canvas] = [await frontLook(route), await canvasLook(id, [], true)]; return editorBreakage(front, canvas); };
       const twice = (error) => look().catch(() => { throw error; });
       try {
         const first = await look().catch(twice);

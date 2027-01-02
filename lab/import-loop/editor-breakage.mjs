@@ -60,12 +60,28 @@ export function editorBreakage(front, canvas) {
   return found;
 }
 
-// Runs in the canvas: every placeholder an owner sees, such as an empty group's
-// layout picker. One that holds a block's own settings form stands for a block
-// without output, such as a form's hidden field (canvas-parity.mjs).
-export function readPlaceholders() {
-  return [...document.querySelectorAll('.components-placeholder')].filter((el) => !el.querySelector('.components-base-control') && el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })).map((el) => {
-    const { x, y, width, height } = el.getBoundingClientRect();
-    return { text: el.innerText.replace(/\s+/g, ' ').trim().slice(0, 80), block: el.closest('[data-type]')?.dataset.type ?? null, rect: { x: Math.round(x), y: Math.round(y + scrollY), w: Math.round(width), h: Math.round(height) } };
-  }).filter(({ rect }) => rect.w > 1 && rect.h > 1);
+// Every placeholder an owner sees in the canvas (`frame`), such as an empty
+// group's layout picker: the picture changes without it. One that paints
+// nothing, or that lies wholly behind other content as an empty background
+// layer can, is unseen; space it takes up shows in the editor's height. One
+// that holds a block's own settings form stands for a block without output,
+// such as a form's hidden field (canvas-parity.mjs). Stops at `limit` seen ones.
+export async function seenPlaceholders(frame, limit = 40) {
+  const found = [];
+  for (const placeholder of await frame.$$('.components-placeholder')) {
+    if (found.length === limit) break;
+    const fact = await placeholder.evaluate((el) => {
+      const { x, y, width, height } = el.getBoundingClientRect();
+      if (width <= 1 || height <= 1 || el.querySelector('.components-base-control') || !el.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })) return null;
+      return { text: el.innerText.replace(/\s+/g, ' ').trim().slice(0, 80), block: el.closest('[data-type]')?.dataset.type ?? null, rect: { x: Math.round(x), y: Math.round(y + scrollY), w: Math.round(width), h: Math.round(height) } };
+    });
+    if (!fact) continue;
+    const shot = () => placeholder.screenshot({ animations: 'disabled', timeout: 10_000 });
+    const shown = await shot(), opacity = await placeholder.evaluate((el) => { const before = el.style.cssText; el.style.setProperty('opacity', '0', 'important'); return before; });
+    const without = await shot();
+    await placeholder.evaluate((el, before) => { el.style.cssText = before; }, opacity);
+    if (!shown.equals(without)) found.push(fact);
+  }
+  await frame.evaluate(() => scrollTo({ top: 0, behavior: 'instant' }));
+  return found;
 }
