@@ -2401,8 +2401,8 @@ class Static_Site_Importer_Form_Readable_Substitution {
 			// the fields below it down. The editor stylesheet hides it by this class.
 			$block = self::with_saved_class( $block, 'static-site-importer-empty-visual-group' );
 		}
-		$row = self::radio_row_wrapper( $block, $state, $source_children );
-		$block                 = null === $row ? $block : self::with_saved_class( $block, self::radio_row_wrapper_class( $state->scope, $row ) );
+		$row   = self::radio_row_wrapper( $block, $state, $source_children );
+		$block = null === $row ? $block : self::with_saved_class( $block, self::radio_row_wrapper_class( $state->scope, $row ) );
 		return self::is_radio_fieldset_wrapper( $block, $state, $source_children ) ? self::without_saved_box( $block ) : $block;
 	}
 
