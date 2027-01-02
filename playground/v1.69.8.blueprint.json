@@ -1,0 +1,94 @@
+{
+  "$schema": "https://playground.wordpress.net/blueprint-schema.json",
+  "landingPage": "/import/",
+  "preferredVersions": {
+    "php": "8.5",
+    "wp": "latest"
+  },
+  "features": {
+    "networking": true
+  },
+  "steps": [
+    {
+      "step": "login"
+    },
+    {
+      "step": "writeFile",
+      "path": "/wordpress/wp-content/mu-plugins/static-site-importer-demo-policy.php",
+      "data": "<?php add_filter( 'static_site_importer_retain_response_artifacts', '__return_false' );"
+    },
+    {
+      "step": "writeFile",
+      "path": "/tmp/static-site-importer-0ace2622863bed471947ce86d97ed565f387503909199a15e3167c00f9ec3ed2.zip",
+      "data": {
+        "resource": "url",
+        "url": "https://github.com/Automattic/static-site-importer/releases/download/v1.69.8/static-site-importer.zip"
+      }
+    },
+    {
+      "step": "runPHP",
+      "code": "<?php if ( ! hash_equals( '0ace2622863bed471947ce86d97ed565f387503909199a15e3167c00f9ec3ed2', hash_file( 'sha256', '/tmp/static-site-importer-0ace2622863bed471947ce86d97ed565f387503909199a15e3167c00f9ec3ed2.zip' ) ) ) { throw new RuntimeException( 'Static Site Importer package integrity verification failed.' ); } ?>"
+    },
+    {
+      "step": "installPlugin",
+      "pluginData": {
+        "resource": "vfs",
+        "path": "/tmp/static-site-importer-0ace2622863bed471947ce86d97ed565f387503909199a15e3167c00f9ec3ed2.zip"
+      },
+      "options": {
+        "activate": true,
+        "targetFolderName": "static-site-importer"
+      }
+    },
+    {
+      "step": "writeFile",
+      "path": "/tmp/static-site-importer-playground-demo-d66f44e7867e50c04a1dba0addc7dda5c0bc8dc32803602fb93e9f4ec51b4350.zip",
+      "data": {
+        "resource": "url",
+        "url": "https://automattic.github.io/static-site-importer/playground/v1.69.8/static-site-importer-playground-demo.zip"
+      }
+    },
+    {
+      "step": "runPHP",
+      "code": "<?php if ( ! hash_equals( 'd66f44e7867e50c04a1dba0addc7dda5c0bc8dc32803602fb93e9f4ec51b4350', hash_file( 'sha256', '/tmp/static-site-importer-playground-demo-d66f44e7867e50c04a1dba0addc7dda5c0bc8dc32803602fb93e9f4ec51b4350.zip' ) ) ) { throw new RuntimeException( 'Static Site Importer Playground demo package integrity verification failed.' ); } ?>"
+    },
+    {
+      "step": "installPlugin",
+      "pluginData": {
+        "resource": "vfs",
+        "path": "/tmp/static-site-importer-playground-demo-d66f44e7867e50c04a1dba0addc7dda5c0bc8dc32803602fb93e9f4ec51b4350.zip"
+      },
+      "options": {
+        "activate": true,
+        "targetFolderName": "static-site-importer-playground-demo"
+      }
+    },
+    {
+      "step": "writeFile",
+      "path": "/tmp/playground-to-wordpress-com-a67ee7b63c097615eb3241b18851c986e86cf699a72bb30b8e8a72fdcd6b4074.zip",
+      "data": {
+        "resource": "url",
+        "url": "https://automattic.github.io/static-site-importer/playground/v1.69.8/playground-to-wordpress-com.zip"
+      }
+    },
+    {
+      "step": "runPHP",
+      "code": "<?php if ( ! hash_equals( 'a67ee7b63c097615eb3241b18851c986e86cf699a72bb30b8e8a72fdcd6b4074', hash_file( 'sha256', '/tmp/playground-to-wordpress-com-a67ee7b63c097615eb3241b18851c986e86cf699a72bb30b8e8a72fdcd6b4074.zip' ) ) ) { throw new RuntimeException( 'Playground to WordPress.com package integrity verification failed.' ); } ?>"
+    },
+    {
+      "step": "installPlugin",
+      "pluginData": {
+        "resource": "vfs",
+        "path": "/tmp/playground-to-wordpress-com-a67ee7b63c097615eb3241b18851c986e86cf699a72bb30b8e8a72fdcd6b4074.zip"
+      },
+      "options": {
+        "activate": true,
+        "targetFolderName": "playground-to-wordpress-com"
+      }
+    },
+    {
+      "step": "runPHP",
+      "code": "<?php require_once '/wordpress/wp-load.php';\n$page = get_page_by_path( 'import', OBJECT, 'page' );\n$content = '<!-- wp:static-site-importer/importer /-->';\n$post = array(\n    'post_title' => 'Import Static Site',\n    'post_name' => 'import',\n    'post_type' => 'page',\n    'post_status' => 'publish',\n    'post_content' => $content,\n    'comment_status' => 'closed',\n    'ping_status' => 'closed',\n);\nif ( $page instanceof WP_Post ) {\n    $post['ID'] = $page->ID;\n    wp_update_post( $post );\n} else {\n    wp_insert_post( $post );\n}\nupdate_option( 'static_site_importer_protected_pages', array( 'import' ), false );\n// Adding this page made WordPress look used, and an import then keeps its sample page.\nupdate_option( 'fresh_site', '1' );\n?>"
+    }
+  ]
+}
