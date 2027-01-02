@@ -87,6 +87,7 @@ $page = $show( 'page_id=' . $about->ID, $seo );
 $assert( array( 'A farm' ) === $told( $page ) && ! str_contains( $page, 'Skip to content' ) && str_contains( $page, '"robots"' ), 'the design\'s description is the only one' );
 update_post_meta( $about->ID, 'advanced_seo_description', 'Changed "here"' );
 $assert( array( 'Changed &quot;here&quot;' ) === $told( $show( 'page_id=' . $about->ID, $seo ) ), 'one changed in WordPress is used' );
+$assert( str_contains( $page, '.screen-reader-text{' ) && ! str_contains( $page, 'wp-block-library' ), 'words for screen readers are hidden without core\'s stylesheet' );
 $assert( array( 'Theirs' ) === $told( $show( 'page_id=' . $about->ID, 'add_action("wp_head",fn()=>print("<meta name=\"description\" content=\"Theirs\">"));' ) ), 'an SEO plugin\'s own is not doubled' );
 $off = $fresh( 'wp("p=' . $otters->ID . '"); $a=array(apply_filters("sharing_show",true),apply_filters("wpl_is_likes_visible",true)); wp("page_id=' . $about->ID . '"); echo wp_json_encode(array($a,apply_filters("sharing_show",true)));' );
 $assert( array( array( false, false ), true ) === $off, 'nothing is added below an article' );
