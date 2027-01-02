@@ -18,6 +18,7 @@ import { readCaptureHtml } from './capture-includes.mjs';
 import { CAPTURE_ORIGIN, serveCapture } from './capture-pages.mjs';
 import { DEVICES } from './captured-popups.mjs';
 import { capturedComponents, EVIDENCE, holdPage, scrollThrough } from './captured-tabs.mjs';
+import { editorBreakage, readPlaceholders } from './editor-breakage.mjs';
 import { compareLooks, readLook, readPng, samePixel, settleLook, showsAsLive } from './exact-look.mjs';
 import { routeDocument } from './lib.mjs';
 import { liveSource } from './live-source.mjs';
@@ -719,10 +720,10 @@ async function lookInWindows(page, frame, clip, places = []) {
   return { ...look, png };
 }
 
-// Each imported page in the block editor against its front end, at one canvas
-// width. `routes` are source routes, as for exactVisual. Nothing is saved.
-export async function editorVisual({ wpUrl, site, wpCli, routes, importedRoutes = new Map(), width = 1440, height = 900, concurrency = 3, shots = null }) {
-  const check = 'editor_visual', remaining = [], unmeasured = [];
+// Both sides of each imported page at one canvas width: `frontLook(route)` and
+// `canvasLook(id)`, the editor of a post. `idOf` names a route's post, and
+// `noEditor` the routes of types that have no block editor. Nothing is saved.
+async function openEditorLooks({ wpUrl, site, wpCli, routes, importedRoutes, width, height }) {
   const wp = wordpressRunner(site, wpCli), key = (route) => decodeURIComponent(route).replace(/(.)\/$/, '$1');
   const pages = new Map(JSON.parse(wp('post', 'list', '--post_type=page,post', '--post_status=publish', '--fields=ID,url', '--format=json')).map(({ ID, url }) => [key(new URL(url).pathname), ID]));
   // A post type without a block editor, such as a shop's product, has none to compare.
@@ -766,12 +767,43 @@ export async function editorVisual({ wpUrl, site, wpCli, routes, importedRoutes 
       // every window of a scrolled page would show. It is outside the document.
       await page.addStyleTag({ content: '* { box-shadow: none !important; }' });
       const box = await canvas.boundingBox();
-      return await lookInWindows(page, frame, { x: Math.round(box.x), y: Math.round(box.y), width, height }, places);
+      const placeholders = await frame.evaluate(readPlaceholders);
+      return { ...await lookInWindows(page, frame, { x: Math.round(box.x), y: Math.round(box.y), width, height }, places), placeholders };
     } finally { await context.close(); }
   };
+  return { frontLook, canvasLook, idOf: (route) => pages.get(key(route)), noEditor, close: async () => { await browser.close(); session.end(); } };
+}
+
+// What breaks a page's editor (editor-breakage.mjs), as findings with their
+// route and width. What a second look at both sides does not show again is
+// left out. A page that cannot be opened is a finding that says so.
+export async function editorBreakageFindings({ wpUrl, site, wpCli, routes, importedRoutes = new Map(), width = 1440, height = 900, concurrency = 3 }) {
+  const findings = [], order = routes.map((route) => importedRoutes.get(route) ?? route);
+  const { frontLook, canvasLook, idOf, noEditor, close } = await openEditorLooks({ wpUrl, site, wpCli, routes, importedRoutes, width, height });
+  try {
+    await pool(order, concurrency, async (route) => {
+      const id = idOf(route);
+      if (!id) return;
+      const look = async () => { const [front, canvas] = [await frontLook(route), await canvasLook(id)]; return editorBreakage(front, canvas); };
+      const twice = (error) => look().catch(() => { throw error; });
+      try {
+        const first = await look().catch(twice);
+        const again = first.length ? new Set((await look()).map(({ check }) => check)) : null;
+        findings.push(...first.filter(({ check }) => again.has(check)).map((finding) => ({ ...finding, route, width })));
+      } catch (error) { findings.push({ check: 'editor_breakage', subject: 'editor_breakage', measured: false, evidence: reasonOf(error), route, width }); }
+    });
+  } finally { await close(); }
+  return findings.sort((a, b) => order.indexOf(a.route) - order.indexOf(b.route));
+}
+
+// Each imported page in the block editor against its front end, at one canvas
+// width. `routes` are source routes, as for exactVisual. Nothing is saved.
+export async function editorVisual({ wpUrl, site, wpCli, routes, importedRoutes = new Map(), width = 1440, height = 900, concurrency = 3, shots = null }) {
+  const check = 'editor_visual', remaining = [], unmeasured = [];
+  const { frontLook, canvasLook, idOf, noEditor, close } = await openEditorLooks({ wpUrl, site, wpCli, routes, importedRoutes, width, height });
   try {
     await pool(routes, concurrency, async (sourceRoute) => {
-      const route = importedRoutes.get(sourceRoute) ?? sourceRoute, where = { route, width }, id = pages.get(key(route));
+      const route = importedRoutes.get(sourceRoute) ?? sourceRoute, where = { route, width }, id = idOf(route);
       if (!id && noEditor.has(route)) return;
       if (!id) { unmeasured.push({ check, ...where, subject: 'page', reason: 'not_a_page_with_a_block_editor' }); return; }
       try {
@@ -782,6 +814,6 @@ export async function editorVisual({ wpUrl, site, wpCli, routes, importedRoutes 
         if (entries.length) saveShots(shots, shotName('editor', route, width), looks);
       } catch (error) { unmeasured.push({ check, ...where, subject: 'page', reason: reasonOf(error) }); }
     });
-  } finally { await browser.close(); session.end(); }
+  } finally { await close(); }
   return inOrder({ remaining, unmeasured }, routes.map((route) => importedRoutes.get(route) ?? route));
 }

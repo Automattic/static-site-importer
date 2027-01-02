@@ -35,7 +35,7 @@ import { assertClientBrowser, clientCommand, forCapture, installChromium, instal
 import { fixedViewports, servedCandidates, withCandidateRoutes } from './candidate-routes.mjs';
 import { loginFormRoutes } from './login-form.mjs';
 import { whileServed } from './studio.mjs';
-import { editorVisual, exactVisual, openStateVisual } from './exact-match.mjs';
+import { editorBreakageFindings, editorVisual, exactVisual, openStateVisual } from './exact-match.mjs';
 import { contentStoredPerDevice } from './per-device-content.mjs';
 import { solvedResult, solvedSummary } from './solved.mjs';
 import { liveSource } from './live-source.mjs';
@@ -964,7 +964,7 @@ async function measureImport(args, getClient, freezeReference, measureSolved) {
     pending: [...(priorParity.pending ?? []), ...(compared.parity.pending ?? [])],
   } : compared.parity;
   assertClientBrowser(run, parity, compareLog);
-  if (runs('editor', 'block_duplicated_content', 'theme_checks', 'authoring_parity', LISTING_CHECK, 'commerce_scorecard_purchase_flow', 'tabs_do_not_switch', 'popup_does_not_open', 'control_does_nothing')) installChromium();
+  if (runs('editor', 'editor_breakage', 'block_duplicated_content', 'theme_checks', 'authoring_parity', LISTING_CHECK, 'commerce_scorecard_purchase_flow', 'tabs_do_not_switch', 'popup_does_not_open', 'control_does_nothing')) installChromium();
   if (compared.failure) report({ stage: 'materialization', check: 'visual_parity', measured: false, subject: 'compare', evidence: { command: compareCommand, ...compared.failure } });
   // The reference compare scored against is the copy's: a capture that
   // deferred its reference (Studio) has it frozen by evaluate.mjs or, failing
@@ -1113,6 +1113,13 @@ async function measureImport(args, getClient, freezeReference, measureSolved) {
   }, { browser: true, measures: editorChecks });
 
   timings.editor = Date.now() - mark; mark = Date.now();
+  await runCheck({ stage: 'editability', check: 'editor_breakage', subject: 'editor_breakage' }, 'editor_breakage', async (report, cover) => {
+    const selected = routes.filter((route) => scopedCell(route, route, null, { check: 'editor_breakage' }));
+    if (!selected.length) return;
+    for (const finding of await editorBreakageFindings({ wpUrl: args['wp-url'], site: args.site, wpCli: args['wp-cli'], routes: selected, importedRoutes })) report(withSourceRoute({ stage: 'editability', measurement: 'editor_breakage', owner_repo: 'blocks-engine', ...finding }));
+    cover({ check: 'editor_breakage', status: 'measured' });
+  }, { browser: true });
+  timings.editor_breakage = Date.now() - mark; mark = Date.now();
   let authoring = [], authoringRoutes;
   await runCheck({ stage: 'editability', check: 'authoring_parity', subject: 'authoring_parity' }, 'authoring_parity', async (report, cover) => {
     // It compares pages of the import with each other, so it needs no
