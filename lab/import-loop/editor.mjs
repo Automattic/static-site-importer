@@ -289,14 +289,18 @@ export async function withoutHiddenImages(page, probes, openFront, limit = SAVED
 // of the picture, which must then differ from the one it holds: an imported
 // image can have no attachment ID, and the library does not mark its own
 // picture as selected.
-export async function replaceImage(page, { image, looped = false }, base, frontPaths, { requireDifferent = looped, save = saveEdit } = {}) {
+export async function replaceImage(page, { image, looped = false }, base, frontPaths, {
+  requireDifferent = looped, save = saveEdit,
+  readSrc = () => image.locator('img').first().getAttribute('src'),
+  openPicker = () => page.getByRole('button', { name: /replace/i }).first().click(),
+} = {}) {
   const before = requireDifferent ? await frontPaths() : [];
   await selectImage(page, image);
-  const own = requireDifferent ? await image.locator('img').first().getAttribute('src') : null;
+  const own = requireDifferent ? await readSrc() : null;
   // A notice of an earlier save can lie over the toolbar of a block near the
   // bottom of the canvas; an owner dismisses it or waits.
   await page.evaluate(() => window.wp.data.dispatch('core/notices').removeAllNotices('snackbar'));
-  await page.getByRole('button', { name: /replace/i }).first().click();
+  await openPicker();
   await page.getByRole('menuitem', { name: /media library/i }).click();
   const dialog = page.getByRole('dialog');
   await dialog.waitFor();
@@ -318,7 +322,7 @@ export async function replaceImage(page, { image, looped = false }, base, frontP
   await dialog.locator('.attachment[aria-checked="true"]').first().waitFor();
   await dialog.getByRole('button', { name: /select|replace/i }).last().click();
   await save(page);
-  const replaced = await image.locator('img').first().getAttribute('src');
+  const replaced = await readSrc();
   const path = replaced && new URL(replaced, base).pathname;
   const copies = (paths) => paths.filter((shown) => shown === path).length;
   if (!path || copies(await frontPaths()) <= copies(before)) throw new Error('Replacement image absent from frontend');

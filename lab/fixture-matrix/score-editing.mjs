@@ -5,28 +5,62 @@ import { chromium } from 'playwright';
 import { centreHit, loginEditor, openEditor, opensUnsaved, probedImages, reachable, replaceImage, saveEdit, seenText, typeIntoBlock, uncoveredPoint } from '../import-loop/editor.mjs';
 import { editorChromeTargetUrl } from './steps/editor-chrome-target.mjs';
 import { notMeasured, unmeasuredEditing } from './editing-results.mjs';
-import { checkPublishedEdit, playgroundAutoLoginCookie, publishedSnapshot } from './published-edit.mjs';
+import { checkPublishedEdit, pictureFile, playgroundAutoLoginCookie, publishedSnapshot } from './published-edit.mjs';
 
 const none = { status: 'none' };
-const short = (text) => String(text).split('\n')[0].trim().slice(0, 220).replace(/[.!?]+$/, '');
+const clean = (text) => text?.replace(/\s+/g, ' ').trim();
+const short = (text) => String(text).split('\n')[0].trim().replace(/[.!?]+$/, '');
 const reasonText = (error) => error.redirectLoop ? error.message : short(error.message || error);
 const reason = (error) => `${reasonText(error)}.`;
-const caseName = { heading: 'heading', paragraph: 'paragraph', link: 'link or button', unchanged_save: 'front page save without an edit' };
 const unavailable = (error) => !error.saveRejected && (error.unmeasured || error.name === 'TimeoutError' || /target page.*closed|browser.*disconnected|page crashed|net::ERR_/i.test(error.message));
 const save = (page) => saveEdit(page, 15_000, { requireSaveable: true });
 
-async function visibleTargets(frame, selector, { text = true, limit = 1 } = {}) {
-  const shown = [];
+async function visibleTargets(frame, selector, published, kind) {
+  const photo = kind === 'pictures';
   const candidates = frame.locator(selector).filter({ visible: true });
-  for (const target of await candidates.all()) {
+  const matches = await candidates.evaluateAll((elements, { photo, kind, published }) => {
+    const clean = (text) => text?.replace(/\s+/g, ' ').trim();
+    const file = (url) => url && new URL(url, document.baseURI).pathname.replace(/-\d+x\d+(?=\.\w+$)/, '');
+    return elements.flatMap((el, index) => {
+      const label = clean(el.innerText);
+      const { localName: tag, isContentEditable: editable } = el;
+      const block = el.closest('[data-block][data-type]');
+      const type = block?.dataset.type ?? tag;
+      const button = type === 'core/button';
+      const blockId = block?.dataset.block;
+      const urls = photo ? [el.currentSrc || el.src, ...[...getComputedStyle(el).backgroundImage.matchAll(/url\("([^"]+)"\)/g)].map(([, url]) => url)].filter(Boolean) : [];
+      const front = published.find((item) => photo ? file(item.src) && urls.some((url) => file(url) === file(item.src)) :
+        item.label?.toLowerCase() === label?.toLowerCase() && (kind !== 'link' ? tag === item.tag :
+          (item.tag === tag || (button && item.tag === 'a')) && (item.button || item.href)));
+      return front ? [{ index, front, label: photo ? el.alt || file(front.src).split('/').pop() : label, editable, type, button, blockId }] : [];
+    });
+  }, { photo, kind, published });
+  const priority = ({ front }) => (kind === 'link' && !front.href ? 2 : 0) + (front.lowPriority ? 1 : 0);
+  return matches.sort((a, b) => priority(a) - priority(b)).map(({ index, ...match }) => ({ ...match, target: candidates.nth(index) }));
+}
+
+async function firstVisible(matches, photo = false) {
+  for (const match of matches) {
+    const { target } = match;
     if (!await target.evaluate(reachable)) continue;
-    if (!await target.evaluate(text ? seenText : (img) => img.checkVisibility({ opacityProperty: true, visibilityProperty: true }))) continue;
+    if (!await target.evaluate(photo ? (el) => el.checkVisibility({ opacityProperty: true, visibilityProperty: true }) : seenText)) continue;
     await target.scrollIntoViewIfNeeded();
-    if (!await target.evaluate(text ? centreHit : uncoveredPoint)) continue;
-    shown.push(target);
-    if (shown.length === limit) break;
+    if (await target.evaluate(photo ? uncoveredPoint : centreHit)) return match;
   }
-  return shown;
+}
+
+async function groupPicker(page) {
+  const picker = page.locator('.block-editor-global-styles-background-panel__image-tools-panel-item button').filter({ visible: true }).first();
+  const options = page.getByRole('button', { name: /background size, position and repeat options/i });
+  const styles = page.getByRole('tab', { name: /^styles$/i });
+  if (!await styles.isVisible() && !await options.isVisible() && !await picker.isVisible()) {
+    const settings = page.getByRole('button', { name: /^settings$/i }).first();
+    if (await settings.isVisible() && await settings.getAttribute('aria-pressed') !== 'true') await settings.click();
+  }
+  if (await styles.isVisible()) await styles.click();
+  if (await options.isVisible()) await options.click();
+  if (!await picker.isVisible()) throw new Error('WordPress did not offer a background replacement control');
+  await picker.click();
 }
 
 async function changeLink(page, target, marker, href, button) {
@@ -85,8 +119,8 @@ async function score(url, results, record) {
       const path = window.wp.data.select('core').getEntityConfig('postType', type).baseURL;
       await window.wp.apiFetch({ path: `${path}/${id}`, method: 'POST', data: { content } });
     }, original);
-    const marker = `Edit${randomBytes(4).toString('hex')}`;
-    const href = `https://example.com/${marker}`;
+    const marker = 'edit';
+    const href = `https://example.com/edit-${randomBytes(4).toString('hex')}`;
     const frame = async () => {
       const iframe = editor.locator('iframe[name="editor-canvas"]');
       const canvas = await iframe.count() ? editor.frameLocator('iframe[name="editor-canvas"]') : editor;
@@ -106,18 +140,20 @@ async function score(url, results, record) {
         needsRestore = false;
       }
       const canvas = await frame();
-      let name = index === undefined ? caseName[kind] : `picture ${index + 1}`;
+      let name = 'front page (page block)';
       let measured = false;
+      let details;
       let result;
       try {
-        result = await action(canvas, (label) => {
-          name += label ? ` “${short(label)}”` : '';
+        result = await action(canvas, (type, label, reported) => {
+          if (type) name = `${type} block${label ? ` “${clean(label).slice(0, 40)}”` : ''}`;
+          details = reported;
           needsRestore = measured = true;
         });
       } catch (error) {
-        result = !measured || unavailable(error) ? notMeasured(reason(error)) : { status: 'failed', reason: `The ${name}: ${reason(error)}` };
+        result = !measured || unavailable(error) ? notMeasured(reason(error)) : { status: 'failed', reason: `The ${name} failed because ${reason(error)}` };
       }
-      if (index === undefined) results[kind] = result;
+      if (index === undefined) results[kind] = { ...result, ...details };
       else results.pictures[index] = result;
       record();
     };
@@ -131,48 +167,79 @@ async function score(url, results, record) {
     });
     for (const kind of ['heading', 'paragraph']) await run(kind, async (canvas, start) => {
       const tags = kind === 'heading' ? 'h1,h2,h3,h4,h5,h6' : 'p';
-      const [target] = await visibleTargets(canvas, `.is-root-container :is(${tags}):not(.block-editor-default-block-appender *)`);
-      if (!target) return none;
-      const { tag, editable } = await target.evaluate((el) => ({ tag: el.localName, editable: el.isContentEditable }));
-      const label = await target.innerText();
-      start(label);
+      const match = await firstVisible(await visibleTargets(canvas, `.is-root-container :is(${tags}):not(.block-editor-default-block-appender *)`, baseline.filter((el) => el.selectable && (kind === 'heading' ? /^h[1-6]$/.test(el.tag) : el.tag === 'p')), kind));
+      if (!match) return none;
+      const { target, front: { tag, key, label }, editable, type } = match;
+      start(type, label);
       if (!editable) throw new Error('the visible text was not directly editable');
       await typeIntoBlock(editor, target, ` ${marker}`, false);
       await save(editor);
-      checkPublishedEdit(baseline, await snapshot(), { tag, marker, label });
+      checkPublishedEdit(baseline, await snapshot(), { tag, key, marker, label });
       return { status: 'passed' };
     });
     await run('link', async (canvas, start) => {
-      const [target] = await visibleTargets(canvas, '.is-root-container :is(a[href], button, [data-type="core/button"] [contenteditable="true"]):not(.components-button, :has([contenteditable="true"]))');
-      if (!target) return none;
-      const { button, editable } = await target.evaluate((el) => ({ button: Boolean(el.closest('[data-type="core/button"]')), editable: el.isContentEditable }));
-      const label = await target.innerText();
-      start(label);
+      const controls = baseline.filter((el) => el.selectable && (el.button || (el.tag === 'a' && el.href)));
+      const addressed = controls.filter((el) => el.href);
+      const match = await firstVisible(await visibleTargets(canvas, '.is-root-container :is(a, button, [data-type="core/button"] [contenteditable="true"]):not(.components-button, :has([contenteditable="true"]))', addressed.length ? addressed : controls, 'link'));
+      if (!match) {
+        if (!addressed.length) return none;
+        const front = addressed.find((el) => !el.lowPriority) ?? addressed[0];
+        start(front.tag === 'a' ? 'link' : 'button', front.label);
+        throw new Error('the published address had no visible editor control');
+      }
+      const { target, front, button, editable, type } = match;
+      const { label } = front;
+      start(type, label, front.href ? undefined : { address: 'none' });
       if (!editable) throw new Error('the visible label was not directly editable');
-      await changeLink(editor, target, marker, href, button);
+      if (front.href) await changeLink(editor, target, marker, href, button || front.tag === 'button');
+      else await typeIntoBlock(editor, target, ` ${marker}`, false);
       await save(editor);
-      checkPublishedEdit(baseline, await snapshot(), { tag: 'a', marker, href, label });
+      checkPublishedEdit(baseline, await snapshot(), { tag: front.tag, key: front.key, marker, href: front.href ? href : undefined, label });
       return { status: 'passed' };
     });
+    const photos = baseline.filter((el) => el.photo);
+    const triedPictures = new Set();
     for (let index = 0; index < 2; index++) await run('pictures', async (canvas, start) => {
-      const shown = await visibleTargets(canvas, '.is-root-container img', { text: false, limit: index + 1 });
-      const img = shown[index];
-      if (!img) return none;
-      start(await img.getAttribute('alt') || (await img.getAttribute('src'))?.split('/').pop());
-      const id = await img.evaluate((el) => el.closest('[data-type="core/image"]')?.dataset.block);
-      const probes = id ? await probedImages(canvas, Infinity) : [];
-      const probe = probes.find((candidate) => candidate.id === id);
-      if (!probe) throw new Error('the visible picture had no replaceable Image block');
+      const remaining = photos.filter((el) => !triedPictures.has(el.key));
+      const match = await firstVisible(await visibleTargets(canvas, '.is-root-container :is(img, [data-block][data-type])', remaining, 'pictures'), true);
+      if (!match) {
+        const photo = remaining[0];
+        if (!photo) return none;
+        triedPictures.add(photo.key);
+        const type = photo.tag === 'background' ? 'background' : 'image';
+        start(type, photo.src.split('/').pop());
+        throw new Error(`WordPress did not expose this published ${type} for replacement in the editor`);
+      }
+      const { type, label, blockId, front } = match;
+      triedPictures.add(front.key);
+      start(type, label);
+      const block = blockId && canvas.locator(`[data-block="${blockId}"]:not([inert] *)`).first();
+      const probe = type === 'core/image' ? (await probedImages(canvas, Infinity)).find(({ id }) => id === blockId) : block && { image: block };
+      if (!probe || !['core/image', 'core/cover', 'core/group'].includes(type)) throw new Error('WordPress did not offer a replacement control for the picture');
+      const background = front.tag === 'background';
+      const readSrc = background ? () => block.evaluate((el) => {
+        const wp = el.ownerDocument.defaultView.parent.wp;
+        const attrs = wp.data.select('core/block-editor').getBlockAttributes(el.dataset.block);
+        return attrs?.style?.background?.backgroundImage?.url || attrs?.url;
+      }) : undefined;
+      if (background && pictureFile(new URL(await readSrc() || '/', url).pathname) !== pictureFile(front.src)) {
+        throw new Error('WordPress did not expose this published background for replacement in the block');
+      }
       let after;
       let first = true;
+      const openPicker = type === 'core/group' ? () => groupPicker(editor) : type === 'core/cover' ? async () => {
+        const replace = editor.getByRole('button', { name: /^replace$/i }).filter({ visible: true }).first();
+        if (!await replace.isVisible()) throw new Error('WordPress did not offer a Cover replacement control');
+        await replace.click();
+      } : undefined;
       const edit = await replaceImage(editor, probe, url, async () => {
         const elements = first ? baseline : (after = await snapshot());
         first = false;
         return elements.filter((el) => el.loaded).map((el) => el.src);
-      }, { requireDifferent: true, save });
-      checkPublishedEdit(baseline, after, edit);
+      }, { requireDifferent: true, save, readSrc, openPicker });
+      checkPublishedEdit(baseline, after, { ...edit, key: front.key });
       return { status: 'passed' };
-    });
+    }, index);
   } finally { await browser.close().catch(() => {}); }
 }
 

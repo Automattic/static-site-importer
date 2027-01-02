@@ -9,7 +9,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { prepareUploadImport, UPLOAD_DATE, withStaticServer } from '../import-loop/upload.mjs';
-import { describeEditing, editingCounts, unmeasuredEditing } from './editing-results.mjs';
+import { describeEditing, editingCounts, normalizeEditing, unmeasuredEditing } from './editing-results.mjs';
 
 function editingSummary(sites, browser) {
   const totals = (groups) => {
@@ -54,7 +54,7 @@ export function scoreRow(site, width, summary, editor = {}, rendering = null, ed
     native_rate: editor.native_conversion_rate ?? null,
     // The editor's canvas next to the published page, once per site.
     editor: rendering && { status: rendering.status, mismatch: rendering.mismatch_ratio ?? null, problems: rendering.problems ?? [] },
-    ...(editing && { editing }),
+    ...(editing && { editing: normalizeEditing(editing) }),
     reasons: reasons.map((reason) => `${reason.category}: ${reason.reason}`.slice(0, reason.category === 'runtime_execution_failed' ? 1200 : 300)),
   };
 }

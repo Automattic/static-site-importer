@@ -66,15 +66,31 @@ function readPublishedPage(page) {
     for (const img of document.images) if (img.loading === 'lazy') img.loading = 'eager';
     await Promise.all([document.fonts.ready, ...Array.from(document.images, (img) => img.decode().catch(() => {}))]);
     const result = [];
-    const walk = (el, key, transparent) => {
+    const photoPaths = (style) => [...style.backgroundImage.matchAll(/url\("([^"]+)"\)/g)].map(([, url]) => url);
+    const backgrounds = new Map();
+    for (const el of document.body.querySelectorAll('*')) {
+      for (const url of photoPaths(getComputedStyle(el))) {
+        if (backgrounds.has(url)) continue;
+        const img = new Image();
+        img.src = url;
+        backgrounds.set(url, img);
+      }
+    }
+    await Promise.all([...backgrounds.values()].map((img) => img.decode().catch(() => {})));
+    const path = (src) => src && new URL(src, location.href).pathname;
+    const raster = (img) => img?.naturalWidth > 0 && !/\.svgz?(?:[?#]|$)|^data:image\/svg/i.test(img.currentSrc || img.src);
+    const walk = (el, key, clip) => {
       const tag = el.localName;
       if (['script', 'style', 'noscript', 'template'].includes(tag)) return;
       const style = getComputedStyle(el);
       if (style.display === 'none' || style.contentVisibility === 'hidden') return;
-      const hidden = transparent || style.opacity === '0';
-      if (hidden) return;
+      if (style.opacity === '0') return;
       const rect = el.getBoundingClientRect();
-      const onPage = (box) => box.width && box.height && box.right > 0 && box.left < innerWidth && box.bottom > 0;
+      const visibleSize = (box) => [Math.min(box.right, clip.right) - Math.max(box.left, clip.left),
+        Math.min(box.bottom, clip.bottom) - Math.max(box.top, clip.top)];
+      const onPage = (box, min = 0) => visibleSize(box).every((side) => side > min);
+      const clipped = style.clipPath === 'inset(50%)' || /^rect\(0px, 0px, 0px, 0px\)$/.test(style.clip);
+      if (clipped) return;
       const text = Array.from(el.childNodes).filter((node) => node.nodeType === Node.TEXT_NODE && /\S/.test(node.data)).map((node) => {
         const range = document.createRange();
         range.selectNodeContents(node);
@@ -88,21 +104,48 @@ function readPublishedPage(page) {
         return node.data;
       }).join('').replace(/\s+/g, ' ').trim();
       if (style.visibility === 'visible' && onPage(rect)) {
-        result.push({ key, tag, text, label: el.innerText?.replace(/\s+/g, ' ').trim(),
-          box: [rect.left + scrollX, rect.top + scrollY, rect.width, rect.height],
-          href: tag === 'a' ? el.href : undefined,
-          src: tag === 'img' ? new URL(el.currentSrc || el.src, location.href).pathname : undefined,
-          loaded: tag === 'img' ? el.naturalWidth > 0 : undefined });
+        const label = el.innerText?.replace(/\s+/g, ' ').trim();
+        let paintedLabel = false;
+        if (label && /^(h[1-6]|p|a|button)$/.test(tag)) {
+          const range = document.createRange();
+          range.selectNodeContents(el);
+          paintedLabel = Array.from(range.getClientRects()).some((bounds) => onPage(bounds, 1));
+        }
+        const address = el.getAttribute('href') || (tag === 'button' && el.getAttribute('formaction'));
+        const urls = photoPaths(style);
+        const box = [rect.left + scrollX, rect.top + scrollY, rect.width, rect.height];
+        result.push({ key, tag, text, label, box,
+          selectable: onPage(rect, 1) && Boolean(paintedLabel) && !el.closest('.screen-reader-text,.sr-only,[inert]'),
+          lowPriority: Boolean(el.closest('[class*="skip" i]')) || /^skip\s+to\b/i.test(label) || !/\s/.test(label),
+          button: tag === 'button' || el.getAttribute('role') === 'button' || el.classList.contains('wp-block-button__link'),
+          href: address && !/^javascript:/i.test(address.trim()) ? new URL(address, location.href).href : undefined,
+          src: tag === 'img' ? path(el.currentSrc || el.src) : undefined,
+          loaded: tag === 'img' ? el.naturalWidth > 0 : undefined,
+          photo: tag === 'img' && raster(el) && onPage(rect, 79.99) });
+        urls.forEach((url, index) => {
+          result.push({ key: `${key}/background:${index}`, tag: 'background', text: '', box, src: path(url),
+            loaded: backgrounds.get(url).naturalWidth > 0, photo: raster(backgrounds.get(url)) && onPage(rect, 79.99) });
+        });
       }
       const counts = new Map();
       for (const child of el.children) {
         const name = child.localName;
         const at = (counts.get(name) ?? 0) + 1;
         counts.set(name, at);
-        walk(child, `${key}/${name}:${at}`, hidden);
+        // Positioned layers can escape an unpositioned overflow ancestor.
+        const position = getComputedStyle(child).position;
+        const clips = !['inline', 'contents'].includes(style.display) && position !== 'fixed' &&
+          (position !== 'absolute' || style.position !== 'static');
+        const limit = (axis) => clips && style[axis] !== 'visible';
+        walk(child, `${key}/${name}:${at}`, {
+          left: limit('overflowX') ? Math.max(clip.left, rect.left) : clip.left,
+          right: limit('overflowX') ? Math.min(clip.right, rect.right) : clip.right,
+          top: limit('overflowY') ? Math.max(clip.top, rect.top) : clip.top,
+          bottom: limit('overflowY') ? Math.min(clip.bottom, rect.bottom) : clip.bottom,
+        });
       }
     };
-    walk(document.body, 'body', false);
+    walk(document.body, 'body', { left: 0, right: innerWidth, top: 0, bottom: document.documentElement.scrollHeight });
     return result;
   });
 }
@@ -110,7 +153,7 @@ function readPublishedPage(page) {
 const ancestor = (parent, child) => child.startsWith(`${parent}/`);
 const close = (a, b) => Math.abs(a - b) <= 1;
 const normalize = (text) => text?.replace(/\s+/g, ' ').trim();
-const pictureFile = (path) => path?.replace(/-\d+x\d+(?=\.\w+$)/, '');
+export const pictureFile = (path) => path?.replace(/-\d+x\d+(?=\.\w+$)/, '');
 const describe = ({ tag, text, src }) => `<${tag}>${text ? ` “${text.slice(0, 60)}”` : src ? ` (${src.split('/').pop()})` : ''}`;
 
 export function checkPublishedEdit(before, after, edit) {
@@ -120,32 +163,55 @@ export function checkPublishedEdit(before, after, edit) {
   if (edit) {
     const candidates = after.filter((el) => {
       const was = old.get(el.key);
-      if (!was) return false;
-      if (edit.path) return el.tag === 'img' && el.loaded && pictureFile(was.src) === pictureFile(edit.original) && pictureFile(el.src) === pictureFile(edit.path) && pictureFile(el.src) !== pictureFile(was.src);
-      return el.tag === edit.tag && el.label?.includes(edit.marker) && !was.label?.includes(edit.marker) &&
-        normalize(el.label.replace(edit.marker, '')) === was.label && was.label === normalize(edit.label) &&
-        (!edit.href || (el.href === edit.href && was.href !== el.href));
+      if (!was || (edit.key && edit.key !== el.key)) return false;
+      if (edit.path) return el.loaded && pictureFile(was.src) === pictureFile(edit.original) && pictureFile(el.src) === pictureFile(edit.path) && pictureFile(el.src) !== pictureFile(was.src);
+      const suffixLength = edit.marker.length + 1;
+      return el.tag === edit.tag && el.label?.slice(0, -suffixLength) === was.label &&
+        el.label?.slice(-suffixLength).toLowerCase() === ` ${edit.marker.toLowerCase()}` &&
+        was.label === normalize(edit.label) &&
+        (edit.href ? el.href === edit.href && was.href !== el.href : el.href === was.href);
     });
     if (candidates.length !== 1) throw new Error(`the published page did not show exactly one intended ${edit.path ? 'picture replacement' : edit.href ? 'label and address change' : 'text edit'}`);
     [target] = candidates;
   }
   const original = target && old.get(target.key);
   const grew = target && !edit.path ? Math.max(0, target.box[3] - original.box[3]) : 0;
+  const wraps = grew ? before.filter((el) => ancestor(el.key, original.key)) : [];
+  // Read the alignment from the boxes: a bottom-aligned text run moves up
+  // when it grows, a centered one moves half as far, and a top-aligned one
+  // stays put. Only siblings inside that aligned container share its shift.
+  const topShift = grew ? Math.min(0, Math.max(-grew, target.box[1] - original.box[1])) : 0;
+  const section = wraps.findLast((el) => {
+    const now = next.get(el.key);
+    return now && now.box[1] < el.box[1] - 1;
+  });
+  const aligned = section && old.get(section.key.slice(0, section.key.lastIndexOf('/')));
+  const container = aligned ?? wraps.at(-1);
+  const sectionAfter = container && next.get(container.key);
+  const sectionGrowth = sectionAfter ? sectionAfter.box[1] + sectionAfter.box[3] - container.box[1] - container.box[3] : grew;
+  const boxText = (box) => `[${box.map((n) => Number(n.toFixed(2))).join(', ')}]`;
   for (const was of before) {
     if (was.key === target?.key) continue;
     const now = next.get(was.key);
     if (!now) throw new Error(`${describe(was)} was no longer visible`);
     const inside = target && ancestor(target.key, was.key);
-    const wraps = target && ancestor(was.key, target.key);
+    const wrapsTarget = target && ancestor(was.key, target.key);
+    const local = container && ancestor(container.key, was.key);
+    const shift = now.box[1] - was.box[1];
     const follows = grew && was.box[1] >= original.box[1] + original.box[3] - 1;
+    const locallyAligned = local && (topShift < -1
+      ? shift >= topShift - 1 && shift <= (follows ? grew + topShift : 0) + 1
+      : follows && close(shift, grew));
+    const downstream = !local && follows && sectionGrowth > 0 && sectionGrowth <= grew + 1 && close(shift, sectionGrowth) &&
+      (!container || was.box[1] >= container.box[1] + container.box[3] - 1);
     // The edited inline text can be inside a span or strong; ignore only its
     // marker and allow its own geometry to change, not that of sibling runs.
-    const editedRun = inside && edit.marker && now.text.includes(edit.marker) && now.text.replace(edit.marker, '').trim() === was.text;
+    const editedRun = inside && edit.marker && now.text !== was.text && normalize(now.text) === normalize(`${was.text} ${edit.marker}`);
     if ((!editedRun && was.text !== now.text) || was.href !== now.href || was.src !== now.src || was.loaded !== now.loaded) throw new Error(`${describe(was)} changed on the published page`);
     if (!editedRun && (!close(now.box[0], was.box[0]) || !close(now.box[2], was.box[2]) ||
-      !(close(now.box[1], was.box[1]) || (follows && close(now.box[1], was.box[1] + grew))) ||
-      !(close(now.box[3], was.box[3]) || (wraps && grew && close(now.box[3], was.box[3] + grew))))) {
-      throw new Error(`${describe(was)} moved or resized on the published page`);
+      !(close(shift, 0) || locallyAligned || downstream || (wrapsTarget && grew && shift >= topShift - 1 && shift <= 1)) ||
+      !(close(now.box[3], was.box[3]) || (wrapsTarget && grew && close(now.box[3], was.box[3] + grew))))) {
+      throw new Error(`${describe(was)} moved or resized on the published page (${boxText(was.box)} → ${boxText(now.box)}${target ? `; edited box ${boxText(original.box)} → ${boxText(target.box)}` : ''})`);
     }
   }
   for (const now of after) if (!old.has(now.key)) throw new Error(`${describe(now)} became visible on the published page`);

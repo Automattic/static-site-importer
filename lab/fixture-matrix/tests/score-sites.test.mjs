@@ -80,6 +80,17 @@ test('edit scores count once per site, excluding none and unmeasured cases from 
   assert.match(text, /Edits that work of all tried: 4 of 4/);
 });
 
+test('the report accepts legacy picture objects as well as picture arrays', () => {
+  const passed = { status: 'passed' };
+  const row = (site, pictures) => scoreRow(site, 1280, summary(), {}, null, { heading: passed, pictures });
+  const absent = row('absent', { status: 'none' });
+  assert.deepEqual(absent.editing.pictures, [{ status: 'none' }]);
+  const report = table([absent, { ...row('broken', []), editing: { heading: passed, pictures: { status: 'failed' } } }, row('skipped', [{ status: 'not measured' }])]);
+  assert.match(report, /\| absent .*\| 1 of 1 \|/);
+  assert.match(report, /\| broken .*\| 1 of 2 \|/);
+  assert.match(report, /\| skipped .*\| 1 of 1 \(1 not measured\) \|/);
+});
+
 test('a published redirect loop reports the first four document hops and only cookie names', async () => {
   const url = 'http://preview.example:3000/';
   let closed = false;
@@ -127,8 +138,24 @@ test('published edits allow text growth but not unrelated movement or changes', 
   const changed = { ...heading, label: 'Hello Edit', box: [0, 0, 100, 40] };
   const moved = { ...paragraph, box: [1, 45, 100, 20] };
   assert.doesNotThrow(() => checkPublishedEdit([heading, paragraph], [changed, moved], edit));
+  assert.doesNotThrow(() => checkPublishedEdit([heading, paragraph], [{ ...changed, label: 'Hello EDIT' }, moved], edit));
+  assert.throws(() => checkPublishedEdit([heading, paragraph], [{ ...changed, href: 'https://example.com/' }, moved], edit), /intended text edit/);
   assert.throws(() => checkPublishedEdit([heading, paragraph], [changed, { ...moved, box: [2, 45, 100, 20] }], edit), /moved or resized/);
   assert.throws(() => checkPublishedEdit([heading, paragraph], [changed, { ...moved, text: 'Lost' }], edit), /changed on the published page/);
+});
+
+test('bottom-aligned text growth stays inside its section', () => {
+  const section = { key: 'body/section:1', tag: 'section', box: [0, 0, 100, 100] };
+  const wrap = { key: `${section.key}/div:1`, tag: 'div', box: [0, 40, 100, 60] };
+  const heading = { key: `${wrap.key}/h1:1`, tag: 'h1', text: 'Hello', label: 'Hello', box: [0, 60, 100, 20] };
+  const sibling = { key: `${wrap.key}/p:1`, tag: 'p', box: [0, 40, 100, 20] };
+  const outside = { key: 'body/section:2', tag: 'section', box: [0, 100, 100, 20] };
+  const before = [section, wrap, heading, sibling, outside];
+  const after = [section, { ...wrap, box: [0, 20, 100, 80] }, { ...heading, label: 'Hello edit', box: [0, 40, 100, 40] },
+    { ...sibling, box: [0, 20, 100, 20] }, outside];
+  const edit = { tag: 'h1', marker: 'edit', label: 'Hello' };
+  assert.doesNotThrow(() => checkPublishedEdit(before, after, edit));
+  assert.throws(() => checkPublishedEdit(before, [...after.slice(0, -1), { ...outside, box: [0, 80, 100, 20] }], edit), /\[0, 100, 100, 20\] → \[0, 80, 100, 20\]/);
 });
 
 test('the combined table shows both worst scores, browser widths and counts for both modes', () => {
