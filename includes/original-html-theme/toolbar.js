@@ -24,10 +24,11 @@
 		node.computedStyleMap?.().get( name ) ?? styles( node )[ name ]
 	);
 
+	const HOLDING = [ 'transform', 'translate', 'rotate', 'scale', 'perspective', 'filter', 'backdrop-filter' ];
 	// Whether what is placed by the window or the page is placed by this element instead.
 	const holds = ( style, fixed ) =>
 		( ! fixed && style.position !== 'static' ) ||
-		[ 'transform', 'translate', 'rotate', 'scale', 'perspective', 'filter', 'backdropFilter' ].some( ( name ) => style[ name ] && style[ name ] !== 'none' ) ||
+		HOLDING.some( ( name ) => style[ name ] && style[ name ] !== 'none' ) ||
 		/paint|layout|strict|content/.test( style.contain ) ||
 		/transform|translate|rotate|scale|perspective|filter/.test( style.willChange );
 
@@ -105,8 +106,14 @@
 		}
 	} );
 	window.addEventListener( 'load', () => all( document.body ) );
-	// What grows slowly has its full height only at the end.
-	window.addEventListener( 'transitionend', ( { target, propertyName } ) => /height|top|bottom/.test( propertyName ) && place( target ) );
+	// Some things are known only at the end: the full height of what grows slowly, and what places the contents of a panel that slid in.
+	window.addEventListener( 'transitionend', ( { target, propertyName } ) => {
+		if ( HOLDING.includes( propertyName ) ) {
+			all( target );
+		} else if ( [ 'top', 'bottom', 'height', 'min-height', 'max-height' ].includes( propertyName ) ) {
+			place( target );
+		}
+	} );
 	// A menu may get its place only when it opens.
 	new MutationObserver( ( changes ) => {
 		const nodes = new Set( changes.flatMap( ( { type, target, addedNodes } ) => ( type === 'attributes' ? [ target === root ? document.body : target ] : [ ...addedNodes ].filter( ( node ) => node.nodeType === 1 ) ) ) );

@@ -126,6 +126,15 @@ test( 'a place is not measured halfway', async () => {
 	assert.deepEqual( await opened( '.menu{top:0;max-height:0}.open{max-height:100vh}' ), [ 32, 800 ], 'its greatest height' );
 } );
 
+test( 'what a panel holds is clear of the toolbar once the panel has slid in', async () => {
+	for ( const [ away, here ] of [ [ 'transform:translateX(-100%)', 'transform:none' ], [ 'translate:-100%', 'translate:none' ], [ 'filter:blur(4px)', 'filter:none' ] ] ) {
+		const page = await open( `.panel{position:fixed;inset:0;transition:all .3s linear;${ away }}.panel.open{${ here }}.close{position:fixed;top:0}`, '<div class="panel"><button class="close">Close</button></div>' );
+		await page.evaluate( () => document.querySelector( '.panel' ).classList.add( 'open' ) );
+		await page.waitForTimeout( 500 );
+		assert.deepEqual( [ await top( page, '.panel' ), await top( page, '.close' ) ], [ 32, 32 ], here );
+	}
+} );
+
 test( 'without the toolbar nothing happens', async () => {
 	const page = await browser.newPage();
 	await page.setContent( `<!doctype html><style>.top{position:fixed;top:0}</style><header class="top">Mill</header><script>${ script }</script>` );
