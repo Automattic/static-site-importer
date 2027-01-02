@@ -1,6 +1,12 @@
 #!/usr/bin/env bash
 # Usage: stage-importer.sh <php-transformer> <unzip-directory>
 set -euo pipefail
+# One list for both the replay overlay and its shipped-code fingerprint.
+engine_paths=(php-transformer.php src resources VERSION composer.json)
+if [ "$1" = --engine-paths ]; then
+  printf '%s\n' "${engine_paths[@]}"
+  exit
+fi
 mkdir -p "$2"
 # The release, with the candidate transformer in its vendor slot. PSR-4 then
 # resolves every transformer class from the candidate: drop the classmap
@@ -32,7 +38,9 @@ if [ -n "${SSI_SOURCE:-}" ]; then
 fi
 slot="$ssi/vendor/automattic/blocks-engine-php-transformer"
 rm -rf "$slot"; mkdir -p "$slot"
-cp -a "$1/php-transformer.php" "$1/src" "$1/resources" "$1/VERSION" "$1/composer.json" "$slot/"
+engine_sources=()
+for entry in "${engine_paths[@]}"; do engine_sources+=("$1/$entry"); done
+cp -a "${engine_sources[@]}" "$slot/"
 # `-i.bak` is the in-place form both GNU and BSD (macOS) sed accept.
 sed -i.bak '/blocks-engine-php-transformer\/src\//d' "$ssi/vendor/composer/autoload_classmap.php" "$ssi/vendor/composer/autoload_static.php"
 rm -f "$ssi/vendor/composer/autoload_classmap.php.bak" "$ssi/vendor/composer/autoload_static.php.bak"
