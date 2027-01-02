@@ -85,6 +85,13 @@ $assert( ! str_contains( $show( $front, $plugin_header ), 'id="imported-design-a
 $styles = file_get_contents( get_theme_file_path( 'added.css' ) );
 $assert( ! str_contains( $styles, '[class*="wp-block-"]' ) && str_contains( $styles, ':is(.imported-design-added,.wp-site-blocks main) :is(.wp-element-button' ), 'button styles only target added content' );
 $assert( 2 === substr_count( $styles, 'input:not(.wc-block-components-quantity-selector__input,' ), 'the quantity control keeps its own border and spacing' );
+$sheet = new ReflectionMethod( Static_Site_Importer_Original_Html_Import::class, 'added_css' );
+$row = static fn( string $style, string $media = '' ) => array( 'style' => $style, 'media' => $media, 'state' => '' );
+$css = wp_strip_all_tags( $sheet->invoke( null, array(
+	'title' => array( $row( 'font-weight:300' ) ),
+	'heading' => array( $row( 'font-weight:401', '(width <= 600px)' ), $row( 'font-family:"{Example}"' ), $row( 'font-weight:600' ) ),
+) ) );
+$assert( ! str_contains( $css, '401' ) && ! str_contains( $css, 'Example' ) && str_contains( $css, 'h1.wp-block-heading{font-weight:300}' ) && str_contains( $css, 'font-weight:600' ), 'leave out values that are not plain declarations and keep the title and headings distinct' );
 $paragraph = '<!-- wp:paragraph --><p>First</p><!-- /wp:paragraph -->';
 $header = '<!-- wp:template-part {"slug":"header","area":"header"} /-->';
 $middle = $paragraph . $header . str_replace( 'First', 'Last', $paragraph );

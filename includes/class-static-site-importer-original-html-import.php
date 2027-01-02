@@ -45,8 +45,12 @@ final class Static_Site_Importer_Original_Html_Import {
 			'selectors' => array( '.imported-design-added', '.wp-site-blocks main.is-layout-constrained', '.wp-site-blocks > .is-layout-constrained' ),
 			'plain'     => '',
 		),
+		'title' => array(
+			'selectors' => array( '.imported-design-added h1', '.wp-site-blocks main .wp-block-post-title', '.wp-site-blocks main h1.wp-block-heading' ),
+			'plain'     => '',
+		),
 		'heading' => array(
-			'selectors' => array( '.imported-design-added :is(h1,h2,h3,h4,h5,h6)', '.wp-site-blocks main .wp-block-post-title', '.wp-site-blocks main .wp-block-heading' ),
+			'selectors' => array( '.imported-design-added :is(h2,h3,h4,h5,h6)', '.wp-site-blocks main .wp-block-heading:not(h1,.wp-block-post-title)' ),
 			'plain'     => '',
 		),
 		'button' => array(
@@ -842,13 +846,20 @@ final class Static_Site_Importer_Original_Html_Import {
 		$css = (string) file_get_contents( self::THEME_SOURCE . '/added.css' ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- A file of this plugin.
 		$css .= ':where(' . self::SCOPE . ') :where(' . self::FIELDS . "){padding:.7em .9em}\n";
 		foreach ( self::ADDED as $name => $added ) {
-			$rules = empty( $looks[ $name ] ) ? array(
-				array(
-					'media' => '',
-					'state' => '',
-					'style' => $added['plain'],
-				),
-			) : $looks[ $name ];
+			// Leave out values that aren't plain declarations.
+			$rules = array_filter(
+				$looks[ $name ] ?? array(),
+				static fn( array $row ): bool => false === strpbrk( $row['media'] . $row['state'] . $row['style'], '{}<' )
+			);
+			if ( ! $rules ) {
+				$rules = array(
+					array(
+						'media' => '',
+						'state' => '',
+						'style' => $added['plain'],
+					),
+				);
+			}
 			foreach ( $rules as $rule ) {
 				$selector = implode( ',', array_map( static fn( string $one ): string => $one . $rule['state'], $added['selectors'] ) );
 				$css     .= '' === $rule['style'] ? '' : ( '' === $rule['media'] ? '' : '@media ' . $rule['media'] . '{' ) . $selector . '{' . $rule['style'] . '}' . ( '' === $rule['media'] ? '' : '}' ) . "\n";
