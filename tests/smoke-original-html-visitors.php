@@ -78,12 +78,26 @@ $front = (int) get_option( 'page_on_front' );
 $plain = wp_insert_post( array( 'post_type' => 'page', 'post_status' => 'publish', 'post_title' => 'Plain', 'post_content' => '<!-- wp:paragraph --><p>Plain words</p><!-- /wp:paragraph -->' ) );
 $lost  = static fn() => (string) $run( 'wp_set_current_user(0); wp("error=404"); ob_start(); wp_head(); wp_footer(); echo wp_json_encode(ob_get_clean().wp_json_encode(imported_design_frame()));' );
 $assert( str_contains( $lost(), 'SECRET-head' ) && str_contains( $show( $plain ), 'SECRET-foot' ), 'a page the design does not have borrows from a public home page' );
+$assert( ! str_contains( $show( $front ), 'id="imported-design-added"' ), 'an untouched page needs no extra stylesheet' );
+$original = get_post_field( 'post_content', $members, 'raw' );
+$without = preg_replace( '/<!-- wp:template-part \{[^}]*"area":"header"[^}]*\} \/-->/', '', $original );
+wp_update_post( wp_slash( array( 'ID' => $members, 'post_content' => $without ) ) );
+$seen = $show( $members );
+$assert( ! str_contains( $seen, '<header' ) && str_contains( $seen, '<footer' ), 'removing one part leaves it out' );
+wp_update_post( array( 'ID' => $members, 'post_content' => get_post_field( 'post_content', $plain, 'raw' ) ) );
+$seen = $show( $members );
+$assert( 1 === substr_count( $seen, '<header' ) && 1 === substr_count( $seen, '<footer' ) && str_contains( $seen, 'class="imported-design-added"' ), 'replaced content has the shared parts and width' );
+update_post_meta( $members, '_wp_page_template', 'no-header-footer' );
+$seen = $show( $members );
+$assert( ! str_contains( $seen, '<header' ) && ! str_contains( $seen, '<footer' ) && str_contains( $seen, 'Plain words' ), 'the bare template omits both parts' );
+delete_post_meta( $members, '_wp_page_template' );
+wp_update_post( wp_slash( array( 'ID' => $members, 'post_content' => $original ) ) );
 $about = '~SECRET-(?:description|shared|data)~';
 $assert( ! preg_match( $about, $show( $plain ) ) && ! preg_match( $about, $lost() ) && 3 === preg_match_all( $about, $show( $front ) ), 'but not what the home page says about itself' );
 foreach ( array( array( 'post_status' => 'draft' ), array( 'post_status' => 'private' ), array( 'post_status' => 'publish', 'post_password' => 'hay' ) ) as $closed ) {
 	wp_update_post( array( 'ID' => $front ) + $closed );
 	$seen = $lost() . $show( $plain );
-	$assert( ! str_contains( $seen, 'SECRET' ) && str_contains( $seen, '.a{color:red}' ) && str_contains( $seen, 'class="calm"' ) && preg_match( '~<main[^>]*>[^<]*<p[^>]*>Plain words~', $seen ), 'but only its looks from one that is not: ' . wp_json_encode( $closed ) . $seen );
+	$assert( ! str_contains( $seen, 'SECRET' ) && str_contains( $seen, '.a{color:red}' ) && str_contains( $seen, 'class="calm"' ) && preg_match( '~<main[^>]*>\s*<div class="imported-design-added">\s*<p[^>]*>Plain words~', $seen ), 'but only its looks from one that is not: ' . wp_json_encode( $closed ) . $seen );
 }
 wp_update_post( array( 'ID' => $front, 'post_status' => 'publish', 'post_password' => '' ) );
 $writer = wp_insert_user( array( 'user_login' => 'writer', 'user_pass' => wp_generate_password(), 'role' => 'contributor' ) );

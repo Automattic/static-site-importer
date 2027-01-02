@@ -1,0 +1,7 @@
+/* What is added to the site after the import. The import writes the design's own width, button and field below this. */
+.imported-design-added,
+.wp-site-blocks main.is-layout-constrained,
+.wp-site-blocks > .is-layout-constrained{box-sizing:content-box;width:auto;max-width:1200px;margin-inline:auto;padding-inline:clamp(16px,4vw,32px);padding-block:clamp(32px,6vw,72px)}
+.wp-site-blocks .imported-design-added{padding-inline:0;padding-block:0}
+:where(.imported-design-added,.wp-site-blocks .entry-content) > :where(* + *){margin-block-start:1.2em}
+:where(.imported-design-added,[class*="wp-block-"]) :where(input:not([type=checkbox],[type=radio],[type=range],[type=color],[type=file],[type=image],[type=submit],[type=button],[type=reset]),textarea,select){padding:.7em .9em}

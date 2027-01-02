@@ -23,6 +23,7 @@ const IMPORTED_DESIGN_ABOUT = '~<meta\b(?=[^>]*\s(?:name|property)=["\']?(?:desc
 
 require_once __DIR__ . '/attributes.php';
 require_once __DIR__ . '/forms.php';
+require_once __DIR__ . '/added.php';
 
 /** What each page of the design needs around its blocks, by the page's file in the design. */
 function imported_design_frames(): array {
@@ -456,26 +457,19 @@ function imported_design_shared_part( string $area ): string {
 
 /** The page: its blocks in order, with `<main>` round the sections. */
 function imported_design_body( WP_Post $post ): string {
+	$is_bare = imported_design_is_bare( $post );
 	if ( post_password_required( $post ) ) {
+		if ( $is_bare ) {
+			return '<main>' . get_the_password_form( $post ) . '</main>';
+		}
 		// Only what all pages share is shown before the password is given.
 		return imported_design_shared_part( 'header' ) . '<main>' . get_the_password_form( $post ) . '</main>' . imported_design_shared_part( 'footer' );
 	}
 	$frame  = imported_design_frame( $post );
 	$blocks = array_values( array_filter( parse_blocks( $post->post_content ), static fn( array $block ): bool => null !== $block['blockName'] || '' !== trim( $block['innerHTML'] ) ) );
-	if ( null === imported_design_own_frame( $post ) ) {
-		// A page made later has no header or footer of its own.
-		foreach ( array( 'header', 'footer' ) as $area ) {
-			if ( ! is_file( __DIR__ . '/parts/' . $area . '.html' ) || imported_design_has_part( $blocks, $area ) ) {
-				continue;
-			}
-			$part = parse_blocks( '<!-- wp:template-part {"slug":"' . $area . '","area":"' . $area . '"} /-->' );
-			if ( 'header' === $area ) {
-				array_unshift( $blocks, $part[0] );
-			} else {
-				$blocks[] = $part[0];
-			}
-		}
-	}
+	$own     = imported_design_own_frame( $post );
+	$made_of = imported_design_made_of( $blocks, $own );
+	$blocks  = $is_bare ? array_filter( $blocks, static fn( array $block ): bool => ! imported_design_is_edge( $block ) ) : imported_design_with_parts( $blocks, $own );
 	$before = array();
 	$inside = array();
 	$after  = array();
@@ -485,11 +479,18 @@ function imported_design_body( WP_Post $post ): string {
 		$is_main = 'core/group' === $block['blockName'] && 'main' === ( $block['attrs']['tagName'] ?? '' );
 		if ( $is_main && null === $group && ! $inside ) {
 			$group = render_block( $block );
+			if ( imported_design_needs_width( $block, $made_of ) ) {
+				$tag = new WP_HTML_Tag_Processor( $group );
+				$tag->next_tag();
+				$tag->add_class( 'imported-design-added' );
+				$group = $tag->get_updated_html();
+				imported_design_uses_added( true );
+			}
 		} elseif ( null === $group && ! $part && empty( imported_design_original( $block )['outside'] ) ) {
 			// What stands between two sections of the page belongs to the page.
 			$inside   = array_merge( $inside, $after );
 			$after    = array();
-			$inside[] = render_block( $block );
+			$inside[] = $block;
 		} elseif ( null === $group && ! $inside ) {
 			$before[] = render_block( $block );
 		} else {
@@ -501,7 +502,7 @@ function imported_design_body( WP_Post $post ): string {
 	if ( null !== $group && preg_match( '~^\s*(<main\b(?:[^>"\']|"[^"]*"|\'[^\']*\')*>)(.*)(</main>)\s*$~s', $group, $match ) ) {
 		list( , $open, $group, $close ) = $match;
 	} elseif ( null === $group ) {
-		$group = implode( "\n", $inside );
+		$group = imported_design_render_blocks( $inside, $made_of );
 		if ( is_array( $frame['main'] ) && $inside ) {
 			$open  = $frame['main']['open'] . "\n";
 			$close = "\n" . $frame['main']['close'];

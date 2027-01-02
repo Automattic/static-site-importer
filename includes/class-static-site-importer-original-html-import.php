@@ -37,6 +37,29 @@ final class Static_Site_Importer_Original_Html_Import {
 	public const REPORT_KEY  = 'conversion';
 
 	private const THEME_SOURCE = __DIR__ . '/original-html-theme';
+
+	/** What WordPress and its plugins add after the import, by the look of the design it gets, and its plain look when the design has no clear one. */
+	private const ADDED = array(
+		'width'  => array(
+			'selectors' => array( '.imported-design-added', '.wp-site-blocks main.is-layout-constrained', '.wp-site-blocks > .is-layout-constrained' ),
+			'plain'     => '',
+		),
+		'heading' => array(
+			'selectors' => array( '.imported-design-added :is(h1,h2,h3,h4,h5,h6)', '.wp-site-blocks main .wp-block-post-title', '.wp-site-blocks main .wp-block-heading' ),
+			'plain'     => '',
+		),
+		'button' => array(
+			'selectors' => array( ':root:root:root .wp-element-button:not(.is-style-outline *,.wc-block-components-notice-banner *)', ':root:root:root .imported-design-added [type=submit]', ':root:root:root [class*="wp-block-"] [type=submit]' ),
+			'plain'     => 'background:none;color:inherit;border:1px solid;border-radius:0;padding:.7em 1.4em;font:inherit;text-decoration:none',
+		),
+		'field'  => array(
+			'selectors' => array( ':root:root:root .imported-design-added :is(' . self::FIELDS . ')', ':root:root:root [class*="wp-block-"] :is(' . self::FIELDS . ')' ),
+			'plain'     => 'border:1px solid;font-family:inherit',
+		),
+	);
+
+	/** Fields someone writes in or chooses from. */
+	private const FIELDS = 'input:not([type=checkbox],[type=radio],[type=range],[type=color],[type=file],[type=image],[type=submit],[type=button],[type=reset]),textarea,select';
 	private const PHOTO        = '/\.(?:avif|gif|jpe?g|png|webp)$/i';
 	private const ICON         = '/\.(?:gif|ico|jpe?g|png|webp)$/i';
 
@@ -737,9 +760,18 @@ final class Static_Site_Importer_Original_Html_Import {
 						),
 						$site['template_parts']
 					),
+					'customTemplates' => array(
+						array(
+							'name'      => 'no-header-footer',
+							'title'     => __( 'No header or footer', 'static-site-importer' ),
+							'postTypes' => array( 'page' ),
+						),
+					),
 				)
 			),
 			'templates/page.html'   => "<!-- wp:post-content /-->\n",
+			'templates/no-header-footer.html' => "<!-- wp:post-content /-->\n",
+			'added.css'             => self::added_css( $site['looks'] ?? array() ),
 			'templates/single.html' => $around( "<!-- wp:post-title {\"level\":1} /-->\n\n<!-- wp:post-content /-->" ),
 			'templates/index.html'  => $around( "<!-- wp:query -->\n<div class=\"wp-block-query\"><!-- wp:post-template -->\n<!-- wp:post-title {\"isLink\":true} /-->\n\n<!-- wp:post-excerpt /-->\n<!-- /wp:post-template -->\n\n<!-- wp:query-pagination -->\n<!-- wp:query-pagination-previous /-->\n\n<!-- wp:query-pagination-next /-->\n<!-- /wp:query-pagination -->\n\n<!-- wp:query-no-results -->\n<!-- wp:paragraph -->\n<p class=\"wp-block-paragraph\">" . esc_html__( 'Nothing found.', 'static-site-importer' ) . "</p>\n<!-- /wp:paragraph -->\n<!-- /wp:query-no-results --></div>\n<!-- /wp:query -->" ),
 			'frames.php'            => "<?php\nif ( ! defined( 'ABSPATH' ) ) {\n\texit;\n}\nreturn " . var_export( // phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_var_export -- Writes a PHP file of the theme.
@@ -749,7 +781,7 @@ final class Static_Site_Importer_Original_Html_Import {
 							'title'          => $page['title'],
 							'imported_title' => self::page_title( $page ),
 							'description'    => $page['description'],
-						),
+						) + self::made_of( $page['content'] ),
 						array_column( $site['pages'], null, 'source_path' )
 					)
 				),
@@ -757,7 +789,7 @@ final class Static_Site_Importer_Original_Html_Import {
 			) . ";\n", // phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_var_export -- Writes a string as code.
 		);
 		// functions.php needs the others, so an import that is cut off must not leave it alone.
-		foreach ( array( 'attributes.php', 'tags.php', 'forms.php', 'canvas.php', 'message.js', 'review.js', 'toolbar.js', 'editor.js', 'editor.css', 'functions.php' ) as $file ) {
+		foreach ( array( 'attributes.php', 'tags.php', 'forms.php', 'added.php', 'canvas.php', 'message.js', 'review.js', 'toolbar.js', 'editor.js', 'editor.css', 'functions.php' ) as $file ) {
 			$writes[ $file ] = (string) file_get_contents( self::THEME_SOURCE . '/' . $file ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- A file of this plugin.
 		}
 		foreach ( $site['template_parts'] as $part ) {
@@ -767,6 +799,53 @@ final class Static_Site_Importer_Original_Html_Import {
 			$writes[ 'assets/' . $path ] = $content;
 		}
 		return $writes;
+	}
+
+	/**
+	 * What the theme has to know of a page to tell what is added to it later.
+	 *
+	 * @return array{parts:array<string,string>,made_of:array<int,string>} Its header and footer, and the kinds of block directly in it.
+	 */
+	private static function made_of( string $content ): array {
+		$parts = array();
+		$find  = static function ( array $blocks ) use ( &$find, &$parts ): void {
+			foreach ( $blocks as $block ) {
+				$area = 'core/template-part' === $block['blockName'] ? ( $block['attrs']['area'] ?? '' ) : '';
+				if ( in_array( $area, array( 'header', 'footer' ), true ) ) {
+					$parts[ $area ] ??= $block['attrs']['slug'];
+				}
+				$find( $block['innerBlocks'] );
+			}
+		};
+		$blocks = parse_blocks( $content );
+		$find( $blocks );
+		return array(
+			'parts'   => $parts,
+			'made_of' => array_values( array_unique( array_filter( array_column( $blocks, 'blockName' ) ) ) ),
+		);
+	}
+
+	/**
+	 * The stylesheet for what is added after the import, in the design's own look where the engine could read it.
+	 *
+	 * @param array<string,array<int,array{media:string,state:string,style:string}>> $looks Rules of the design's width, headings, buttons and fields, in their order.
+	 */
+	private static function added_css( array $looks ): string {
+		$css = (string) file_get_contents( self::THEME_SOURCE . '/added.css' ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- A file of this plugin.
+		foreach ( self::ADDED as $name => $added ) {
+			$rules = empty( $looks[ $name ] ) ? array(
+				array(
+					'media' => '',
+					'state' => '',
+					'style' => $added['plain'],
+				),
+			) : $looks[ $name ];
+			foreach ( $rules as $rule ) {
+				$selector = implode( ',', array_map( static fn( string $one ): string => $one . $rule['state'], $added['selectors'] ) );
+				$css     .= '' === $rule['style'] ? '' : ( '' === $rule['media'] ? '' : '@media ' . $rule['media'] . '{' ) . $selector . '{' . $rule['style'] . '}' . ( '' === $rule['media'] ? '' : '}' ) . "\n";
+			}
+		}
+		return $css;
 	}
 
 	/** @return array<string,mixed> What earlier imports say they made of a theme. */
