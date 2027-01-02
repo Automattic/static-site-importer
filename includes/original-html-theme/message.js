@@ -66,6 +66,48 @@
 		} );
 	}
 
+	// The browser also scrolls parts that hide what does not fit, such as for an address with a `#`, and no visitor can scroll those back.
+	// Puts the parts around a node back, and gives how far that moved it down the page.
+	function putBack( node ) {
+		let shift = 0;
+		for ( let part = node.parentElement; part && part !== document.body; part = part.parentElement ) {
+			const { overflowX, overflowY, position } = getComputedStyle( part );
+			if ( overflowY === 'hidden' ) {
+				shift += part.scrollTop;
+				part.scrollTo( { top: 0, behavior: 'instant' } );
+			}
+			if ( overflowX === 'hidden' ) {
+				part.scrollTo( { left: 0, behavior: 'instant' } );
+			}
+			if ( position === 'fixed' ) {
+				return 0;
+			}
+		}
+		return shift;
+	}
+
+	function bring( node ) {
+		node.scrollIntoView( { block: 'center', behavior: 'instant' } );
+		window.scrollBy( { top: putBack( node ), behavior: 'instant' } );
+	}
+
+	// Puts a line below the fields of a form. In a row it would take their room, so there it goes below the row.
+	function putBelow( line, form ) {
+		form.append( line );
+		for ( let part = form; part !== document.body; part = part.parentElement ) {
+			const { display, flexDirection, gridAutoFlow } = getComputedStyle( part );
+			if ( display.endsWith( 'grid' ) && ! gridAutoFlow.startsWith( 'column' ) ) {
+				// A row of its own, which does not make the columns wider.
+				Object.assign( line.style, { gridColumn: '1 / -1', width: '0', minWidth: '100%' } );
+				return;
+			}
+			if ( display !== 'contents' && ! display.endsWith( 'grid' ) && ! ( display.endsWith( 'flex' ) && flexDirection.startsWith( 'row' ) ) ) {
+				return;
+			}
+			part.after( line );
+		}
+	}
+
 	// Whether the form is in view, or comes into it once it is scrolled to, as some designs have it.
 	async function reveal( form ) {
 		for ( let part = form.parentElement; part; part = part.parentElement ) {
@@ -74,7 +116,7 @@
 			}
 		}
 		if ( ! isShown( form ) && form.getBoundingClientRect().height > 1 ) {
-			form.scrollIntoView( { block: 'center', behavior: 'instant' } );
+			bring( form );
 			await until( () => isShown( form ), 500 );
 		}
 		return isShown( form );
@@ -105,6 +147,8 @@
 		return box;
 	}
 
+	// The line each form got from us.
+	const lines = new WeakMap();
 	// Ends what was said before.
 	let stop = () => {};
 
@@ -122,10 +166,15 @@
 		let left = 1000;
 		let isOver = false;
 		let isShared = false;
-		let own;
+		let own = lines.get( form ) || form.querySelector( '[data-message][data-imported]' );
 		let box;
 		// The theme marks the line when it writes the page.
-		let line = form.querySelector( '[data-message]' ) || find();
+		let line = form.querySelector( '[data-message]:not([data-imported])' ) || find();
+		if ( own ) {
+			own.textContent = words;
+			putBelow( own, form );
+			lines.set( form, own );
+		}
 		const watch = new MutationObserver( () => keep() );
 
 		// Whether a line of the form can be seen once the form is.
@@ -151,7 +200,8 @@
 				own = document.createElement( 'p' );
 				own.setAttribute( 'role', 'status' );
 				own.textContent = words;
-				form.append( own );
+				putBelow( own, form );
+				lines.set( form, own );
 			}
 		}
 
@@ -219,7 +269,7 @@
 					return true;
 				}
 				if ( ! isMoving ) {
-					now().scrollIntoView( { block: 'center', behavior: 'instant' } );
+					bring( now() );
 				}
 				return isRead( now() );
 			}, time );
@@ -228,10 +278,11 @@
 		async function show() {
 			await wait( 0 );
 			[ 'wheel', 'touchmove', 'keydown' ].forEach( ( name ) => window.addEventListener( name, move, { capture: true, passive: true } ) );
+			putBack( form );
 			const isInView = await reveal( form );
 			keep();
 			if ( isInView && ! isOver && ! isMoving ) {
-				now().scrollIntoView( { block: 'center', behavior: 'instant' } );
+				bring( now() );
 			}
 			if ( ! isInView || ! ( await isSeen( 1200 ) ) ) {
 				if ( ! isOver ) {

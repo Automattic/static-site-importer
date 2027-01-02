@@ -204,6 +204,48 @@ for ( const [ name, design ] of Object.entries( designs ) ) {
 	} );
 }
 
+// As the theme prints them: what it adds stands at the end of the form.
+const signup = ( kind ) => `<form id="ask"${ kind ? ' data-answered' : '' } method="post" action="/#ask"><input type="email" name="who"><button id="send">Sign me up</button>${ kind ? `<p data-message data-imported role="status">${ kinds[ kind ][ 0 ] }</p>` : '' }<span style="display:none" data-imported><input type="hidden" name="contact-form-id" value="1"></span></form>`;
+const layouts = {
+	'a row': '#ask{display:flex;gap:8px}#ask input{flex:1;min-width:0}',
+	'a row that may wrap': '#ask{display:flex;flex-wrap:wrap;gap:8px}#ask input{flex:1}',
+	'a grid': '#ask{display:grid;grid-template-columns:1fr auto;gap:8px}',
+	'a grid as wide as its words': '#ask{display:grid;grid-template-columns:auto auto;justify-content:start;gap:8px}',
+	'a grid that flows in columns': '#ask{display:grid;grid-auto-flow:column;gap:8px}',
+	'a grid of one column': '#ask{display:grid;gap:8px}',
+	'a row in a row': '.panel{display:flex;gap:20px}h2{flex:1}#ask{display:flex;gap:8px;flex:1}#ask input{flex:1;min-width:0}',
+	'a row in a grid': '.panel{display:grid;grid-template-columns:1fr 1fr}#ask{display:flex;gap:8px}#ask input{flex:1;min-width:0}',
+	'lines below each other': '#ask input,#ask button{display:block;width:100%;box-sizing:border-box}',
+};
+for ( const [ name, css ] of Object.entries( layouts ) ) {
+	test( `what became of a message stands on its own line: ${ name }`, async () => {
+		// What lies outside the rounded panel can be scrolled to by the browser, not by the visitor.
+		const design = { css: `body{margin:0}.panel{position:relative;overflow:hidden;border-radius:20px;padding:30px;margin:0 10px}.panel::after{content:"";position:absolute;left:0;top:100%;width:50px;height:600px}${ css }`, body: ( inner ) => `<main style="padding:900px 0"><section class="panel"><h2>Letters</h2>${ inner }</section></main>` };
+		const look = ( page ) => page.evaluate( () => {
+			const box = ( node ) => { const { top, bottom, width, height } = node.getBoundingClientRect(); return { top, bottom, width: Math.round( width ), height: Math.round( height ) }; };
+			const panel = document.querySelector( '.panel' );
+			const controls = [ ...ask.querySelectorAll( '[name=who],#send' ) ].map( box );
+			const said = [ ...document.querySelectorAll( '[role=status]' ) ].filter( ( node ) => node.textContent.trim() ).map( ( node ) => ( { ...box( node ), text: node.textContent } ) );
+			return { sizes: controls.map( ( { width, height } ) => [ width, height ] ), isApart: said.every( ( line ) => controls.every( ( one ) => line.top >= one.bottom - 1 || line.bottom <= one.top + 1 ) ), shift: [ panel.scrollTop, panel.scrollLeft ], said: said.map( ( { text } ) => text ), isInView: box( panel.querySelector( 'h2' ) ).top >= 0 };
+		} );
+		for ( const width of [ 390, 1300 ] ) {
+			const before = await visit( null, { ...design, body: () => design.body( signup() ) }, width );
+			const { sizes } = await look( before );
+			await before.close();
+			for ( const [ kind, [ words ] ] of Object.entries( kinds ) ) {
+				const page = await visit( kind, { ...design, isBack: true, body: () => design.body( signup( kind ) ) }, width );
+				await page.goto( 'http://design.test/?sent#ask' );
+				await page.waitForTimeout( 500 );
+				assert.deepEqual( await look( page ), { sizes, isApart: true, shift: [ 0, 0 ], said: [ plain( words ) ], isInView: true }, `${ kind } at ${ width }` );
+				assert.deepEqual( await seen( page ), [ plain( words ) ], `${ kind } at ${ width }` );
+				assert.equal( await page.locator( '[popover]' ).count(), 0 );
+				assert.deepEqual( page.errors, [] );
+				await page.close();
+			}
+		}
+	} );
+}
+
 test( 'the message goes whatever the design\'s script does, with what it added and with the names of all that is not secret', async () => {
 	const fields = `<input name="who"><button type="submit" id="send">Send</button><span style="display:none" data-imported><input type="hidden" name="imported-design-form" value="f-who"><input type="hidden" name="imported-design-asked" disabled><input type="hidden" name="contact-form-id" value="1"></span>`;
 	for ( const [ name, script ] of Object.entries( {
@@ -287,6 +329,20 @@ test( 'a form nobody receives says so at every press, and the design\'s script d
 		}
 		await page.close();
 	}
+} );
+
+test( 'a form in a row that nobody receives says so once, below the row', async () => {
+	const page = await browser.newPage();
+	await page.route( '**/*', ( route ) => route.fulfill( { contentType: 'text/html', body: `<!doctype html><style>#ask{display:flex}#ask input{flex:1;min-width:0}</style>${ scripts.thanks[ 0 ] }<form id="ask" data-unsent="Not sent." data-unsent-close="Close"><input name="who"><button>Send</button></form><script>${ file }</script>` } ) );
+	await page.goto( 'http://design.test/' );
+	const width = () => page.locator( '[name=who]' ).evaluate( ( node ) => node.offsetWidth );
+	const before = await width();
+	for ( const press of [ 1, 2, 3 ] ) {
+		await page.locator( 'button' ).click();
+		await page.waitForTimeout( 150 );
+		assert.deepEqual( [ await seen( page ), await width() ], [ [ 'Not sent.' ], before ], `press ${ press }` );
+	}
+	await page.close();
 } );
 
 test( 'a form to a mail address nobody else receives opens the mail app, and the design\'s script does not get to thank', async () => {
