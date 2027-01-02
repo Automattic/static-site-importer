@@ -47,6 +47,8 @@ test('confirm lands confirmed Cook PRs and records partial ship results', (t) =>
     const numbers = ${JSON.stringify(tracked.map((_, i) => i + 1))};
     const login = 'loop-author';
     if (a[0] === 'api' && a.includes('user')) console.log(login);
+    else if (a[0] === 'api' && a.some(arg => arg.includes('/pulls?state=open'))) console.log('[[]]');
+    else if (a[1] === 'list' && a.includes('merged')) console.log('[]');
     else if (a[0] === 'pr' && a[1] === 'list') console.log(JSON.stringify(numbers.map(n => ({
       number: n, url: ${JSON.stringify(origin)} + '/pull/' + n, headRefOid: n.toString(16).repeat(40),
       headRefName: 'fix-issue-' + n + '-loop', mergeable: 'MERGEABLE', author: { login }, isCrossRepository: false,
@@ -171,6 +173,8 @@ test('confirm ships a client head without posting its corpus status, but posts t
   fake('gh', `
     const a = process.argv.slice(2), pulls = ${JSON.stringify(pulls)};
     if (a[0] === 'api' && a.includes('user')) console.log('loop-author');
+    else if (a[0] === 'api' && a.some(arg => arg.includes('/pulls?state=open'))) console.log('[[]]');
+    else if (a[1] === 'list' && a.includes('merged')) console.log('[]');
     else if (a[0] === 'pr' && a[1] === 'list') console.log(JSON.stringify(pulls.filter(pr => a.includes(pr.github))));
     else if (a[0] === 'pr' && a[1] === 'view') console.log(JSON.stringify({ ...pulls.find(pr => pr.url === a[2]), comments: [] }));
     else if (a[0] === 'issue' && a[1] === 'view' && a[4] === 'comments') console.log(JSON.stringify({ comments: [] }));
@@ -214,15 +218,22 @@ test('confirm ships a client head without posting its corpus status, but posts t
   assert.ok(ship.includes(`cook-1=${client.url}`));
 });
 
-test('live holds block only the affected draft until a trusted release', (t) => {
+test('live holds and release batches govern landing confirmed drafts', async (t) => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'loop-confirm-hold-'));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
   for (const repo of Object.values(repos)) execFileSync('git', ['init', '-q', path.join(root, 'clones', repo.github.split('/')[1])]);
+  const git = (...args) => execFileSync('git', ['-C', path.join(root, 'clones', 'static-site-importer'), '-c', 'user.name=loop', '-c', 'user.email=loop@example.com', ...args], { encoding: 'utf8' }).trim();
+  git('commit', '-qm', 'fix', '--allow-empty');
+  const fix = git('rev-parse', 'HEAD');
+  git('commit', '-qm', 'batch', '--allow-empty');
+  const batch = { url: pr(99), headRefName: 'release/next', mergeCommit: { oid: git('rev-parse', 'HEAD') } };
+  const unrelated = git('commit-tree', 'HEAD^{tree}', '-m', `Includes ${pr(1)}`);
+  const heads = [fix, head(2)];
   const url = 'https://startbootstrap.github.io/startbootstrap-agency/';
   const triage = path.join(root, 'triage.json'), work = path.join(root, 'confirm');
   fs.writeFileSync(triage, JSON.stringify({ url, reimport: { capture: root }, tracked: [1, 2].map((n) => ({
     signature: `finding-${n}`, issue_url: issue(n), repo: 'static-site-importer', lane: 'tools',
-    tools_check: { head: head(n), verdict: { pass: true } },
+    tools_check: { head: heads[n - 1], verdict: { pass: true } },
   })) }));
   const data = path.join(root, 'comments.json'), log = path.join(root, 'writes.jsonl');
   const fake = (name, source) => fs.writeFileSync(path.join(root, name), `#!${process.execPath}
@@ -230,21 +241,26 @@ test('live holds block only the affected draft until a trusted release', (t) => 
     const record = () => fs.appendFileSync(${JSON.stringify(log)}, JSON.stringify(a) + '\\n');
     ${source}`, { mode: 0o755 });
   fake('gh', `
-    const login = 'loop-author';
+    const login = 'loop-author', heads = ${JSON.stringify(heads)};
+    const inputs = JSON.parse(fs.readFileSync(${JSON.stringify(data)}));
     const comments = (url) => {
-      const value = JSON.parse(fs.readFileSync(${JSON.stringify(data)}))[url] ?? [];
+      const value = inputs[url] ?? [];
       if (value === 'unreadable') process.exit(1);
       return value;
     };
     if (a[0] === 'api' && a.includes('user')) console.log(login);
+    else if (a[0] === 'api' && a.some(arg => arg.includes('/pulls?state=open'))) {
+      if (inputs.open === 'unreadable') process.exit(1);
+      console.log(JSON.stringify([[], inputs.open ? [{ html_url: ${JSON.stringify(batch.url)}, head: { ref: 'release/next' } }] : []]));
+    } else if (a[1] === 'list' && a.includes('merged')) console.log(JSON.stringify(inputs.merged ?? []));
     else if (a[0] === 'pr' && a[1] === 'list') console.log(JSON.stringify([1, 2].map(n => ({
-      number: n, url: ${JSON.stringify(origin)} + '/pull/' + n, headRefOid: String(n).repeat(40),
+      number: n, url: ${JSON.stringify(origin)} + '/pull/' + n, headRefOid: heads[n - 1],
       headRefName: 'fix-issue-' + n + '-loop', author: { login }, isCrossRepository: false,
       headRepositoryOwner: { login: ${JSON.stringify(github.split('/')[0])} },
     }))));
     else if (a[1] === 'view' && a[4] === 'comments') console.log(JSON.stringify({ comments: comments(a[2]) }));
-    else if (a[0] === 'pr' && a[1] === 'view') console.log(JSON.stringify({ isDraft: true, headRefOid: a[2].at(-1).repeat(40) }));
-    else if (a[0] === 'pr' && a[1] === 'ready') record();
+    else if (a[0] === 'pr' && a[1] === 'view') console.log(JSON.stringify({ isDraft: true, headRefOid: heads[Number(a[2].at(-1)) - 1] }));
+    else if (a[0] === 'pr' && ['ready', 'comment'].includes(a[1])) record();
     else throw Error(a.join(' '));
   `);
   fake('homeboy', `
@@ -267,6 +283,7 @@ test('live holds block only the affected draft until a trusted release', (t) => 
       HOMEBOY_NOTIFICATION_TRANSPORT: '', HOMEBOY_NOTIFICATION_ROUTE: '' }, stdio: 'pipe', timeout: 15_000 });
     const output = JSON.parse(fs.readFileSync(path.join(work, 'confirm.json')));
     const calls = fs.readFileSync(log, 'utf8').trim().split('\n').map(JSON.parse);
+    if (!expected) return { output, calls };
     assert.deepEqual(calls, [
       ...expected.flatMap((n) => [['pr', 'ready', pr(n)], ...(landing ? [['agent-task', 'history', '--task-url', pr(n)]] : [])]),
       ...(landing ? [['agent-task', 'ship', '--required-check', 'import-loop/corpus', '--timeout-seconds', '3000',
@@ -299,6 +316,28 @@ test('live holds block only the affected draft until a trusted release', (t) => 
   fs.writeFileSync(triage, JSON.stringify(withoutSite));
   run({ [pr(1)]: [globalHold] }, [2], /hold on/);
   run({ [pr(1)]: [globalHold, comment('Decision: release', 2)] }, [1, 2]);
+  let notice;
+  for (const [name, inputs, state, reason, notices] of [
+    ['open batch', () => ({ open: true }), 'waiting', /next batch/, 1],
+    ['mention in a merged batch is not containment', () => ({ open: true, merged: [{ ...batch, mergeCommit: { oid: unrelated } }] }), 'waiting', /next batch/, 1],
+    ['already notified', () => ({ open: true, [pr(1)]: [comment(notice ?? '', 1)] }), 'waiting', /next batch/, 0],
+    ['merged batch contains head', () => ({ merged: [batch] }), 'merged', /release batch/, 0],
+    ['unreadable batch list', () => ({ open: 'unreadable' }), 'blocked', /could not read release batch/, 0],
+    ['unreadable batch ancestry', () => ({ merged: [{ ...batch, mergeCommit: { oid: head(3) } }] }), 'blocked', /could not read release batch/, 0],
+  ]) await t.test(name, () => {
+    const { output, calls } = run({ ...inputs(), [pr(2)]: [globalHold] });
+    assert.equal(output.landing[0].state, state);
+    assert.match(output.landing[0].reason, reason);
+    assert.deepEqual(output.merged, state === 'merged' ? [`${github}#1`] : []);
+    assert.equal(calls.some(([command]) => command === 'agent-task'), false);
+    const posted = calls.filter(([, action]) => action === 'comment');
+    assert.equal(posted.length, notices);
+    if (notices) {
+      assert.deepEqual(calls[0], ['pr', 'ready', pr(1)]);
+      assert.match(posted[0].at(-1), /next batch/);
+      notice = posted[0].at(-1);
+    }
+  });
 });
 
 // SSI#3668: the loop runs confirm from triage's staged gate-tools copy, which is
