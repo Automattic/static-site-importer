@@ -41,11 +41,11 @@ final class Static_Site_Importer_Original_Html_Import {
 	/** What WordPress and its plugins add after the import, by the look of the design it gets, and its plain look when the design has no clear one. */
 	private const SCOPE = ':is(.imported-design-added,.wp-site-blocks main)';
 	private const ADDED = array(
-		'width'  => array(
+		'width'   => array(
 			'selectors' => array( '.imported-design-added', '.wp-site-blocks main.is-layout-constrained', '.wp-site-blocks > .is-layout-constrained' ),
 			'plain'     => '',
 		),
-		'title' => array(
+		'title'   => array(
 			'selectors' => array( self::SCOPE . ' :is(h1,.wp-block-post-title):not(.wp-block-query *,.wp-block-post-template *)' ),
 			'plain'     => '',
 		),
@@ -53,11 +53,11 @@ final class Static_Site_Importer_Original_Html_Import {
 			'selectors' => array( '.imported-design-added :is(h2,h3,h4,h5,h6):not(.wp-block-post-title)', '.wp-site-blocks main .wp-block-heading:not(h1,.wp-block-post-title)', self::SCOPE . ' :is(.wp-block-query,.wp-block-post-template) .wp-block-post-title' ),
 			'plain'     => '',
 		),
-		'button' => array(
+		'button'  => array(
 			'selectors' => array( ':root:root:root ' . self::SCOPE . ' :is(.wp-element-button,[type=submit]):not(.is-style-outline *,.wc-block-components-notice-banner *)' ),
 			'plain'     => 'background:none;color:inherit;border:1px solid;border-radius:0;padding:.7em 1.4em;font:inherit;text-decoration:none',
 		),
-		'field'  => array(
+		'field'   => array(
 			'selectors' => array( ':root:root:root ' . self::SCOPE . ' :is(' . self::FIELDS . ')' ),
 			'plain'     => 'border:1px solid;font-family:inherit',
 		),
@@ -65,8 +65,8 @@ final class Static_Site_Importer_Original_Html_Import {
 
 	/** Fields someone writes in or chooses from. */
 	private const FIELDS = 'input:not(.wc-block-components-quantity-selector__input,[type=checkbox],[type=radio],[type=range],[type=color],[type=file],[type=image],[type=submit],[type=button],[type=reset]),textarea,select';
-	private const PHOTO        = '/\.(?:avif|gif|jpe?g|png|webp)$/i';
-	private const ICON         = '/\.(?:gif|ico|jpe?g|png|webp)$/i';
+	private const PHOTO  = '/\.(?:avif|gif|jpe?g|png|webp)$/i';
+	private const ICON   = '/\.(?:gif|ico|jpe?g|png|webp)$/i';
 
 	/** @var array<string,mixed> Journaled materialization state. */
 	private array $state;
@@ -751,13 +751,13 @@ final class Static_Site_Importer_Original_Html_Import {
 		$around = static fn( string $main ): string => $header . '<!-- wp:group {"tagName":"main","layout":{"type":"constrained"}} -->' . "\n" . '<main class="wp-block-group">' . $main . '</main>' . "\n" . '<!-- /wp:group -->' . $footer . "\n";
 		$name   = Static_Site_Importer_Generated_File::comment_header_value( $this->args['name'] );
 		$writes = array(
-			'style.css'             => "/*\nTheme Name: {$name}\nDescription: An imported design: its own HTML, styles and scripts, with WordPress blocks inside.\nVersion: 1.0.0\n*/\n",
-			'theme.json'            => self::json(
+			'style.css'                       => "/*\nTheme Name: {$name}\nDescription: An imported design: its own HTML, styles and scripts, with WordPress blocks inside.\nVersion: 1.0.0\n*/\n",
+			'theme.json'                      => self::json(
 				array(
-					'$schema'       => 'https://schemas.wp.org/trunk/theme.json',
-					'version'       => 3,
-					'settings'      => array( 'appearanceTools' => false ),
-					'templateParts' => array_map(
+					'$schema'         => 'https://schemas.wp.org/trunk/theme.json',
+					'version'         => 3,
+					'settings'        => array( 'appearanceTools' => false ),
+					'templateParts'   => array_map(
 						static fn( array $part ): array => array(
 							'name'  => $part['slug'],
 							'title' => ucwords( str_replace( '-', ' ', $part['slug'] ) ),
@@ -774,12 +774,12 @@ final class Static_Site_Importer_Original_Html_Import {
 					),
 				)
 			),
-			'templates/page.html'   => "<!-- wp:post-content /-->\n",
+			'templates/page.html'             => "<!-- wp:post-content /-->\n",
 			'templates/no-header-footer.html' => "<!-- wp:post-content /-->\n",
-			'added.css'             => self::added_css( $site['looks'] ?? array() ),
-			'templates/single.html' => $around( "<!-- wp:post-title {\"level\":1} /-->\n\n<!-- wp:post-content /-->" ),
-			'templates/index.html'  => $around( "<!-- wp:query -->\n<div class=\"wp-block-query\"><!-- wp:post-template -->\n<!-- wp:post-title {\"isLink\":true} /-->\n\n<!-- wp:post-excerpt /-->\n<!-- /wp:post-template -->\n\n<!-- wp:query-pagination -->\n<!-- wp:query-pagination-previous /-->\n\n<!-- wp:query-pagination-next /-->\n<!-- /wp:query-pagination -->\n\n<!-- wp:query-no-results -->\n<!-- wp:paragraph -->\n<p class=\"wp-block-paragraph\">" . esc_html__( 'Nothing found.', 'static-site-importer' ) . "</p>\n<!-- /wp:paragraph -->\n<!-- /wp:query-no-results --></div>\n<!-- /wp:query -->" ),
-			'frames.php'            => "<?php\nif ( ! defined( 'ABSPATH' ) ) {\n\texit;\n}\nreturn " . var_export( // phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_var_export -- Writes a PHP file of the theme.
+			'added.css'                       => self::added_css( $site['looks'] ?? array() ),
+			'templates/single.html'           => $around( "<!-- wp:post-title {\"level\":1} /-->\n\n<!-- wp:post-content /-->" ),
+			'templates/index.html'            => $around( "<!-- wp:query -->\n<div class=\"wp-block-query\"><!-- wp:post-template -->\n<!-- wp:post-title {\"isLink\":true} /-->\n\n<!-- wp:post-excerpt /-->\n<!-- /wp:post-template -->\n\n<!-- wp:query-pagination -->\n<!-- wp:query-pagination-previous /-->\n\n<!-- wp:query-pagination-next /-->\n<!-- /wp:query-pagination -->\n\n<!-- wp:query-no-results -->\n<!-- wp:paragraph -->\n<p class=\"wp-block-paragraph\">" . esc_html__( 'Nothing found.', 'static-site-importer' ) . "</p>\n<!-- /wp:paragraph -->\n<!-- /wp:query-no-results --></div>\n<!-- /wp:query -->" ),
+			'frames.php'                      => "<?php\nif ( ! defined( 'ABSPATH' ) ) {\n\texit;\n}\nreturn " . var_export( // phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_var_export -- Writes a PHP file of the theme.
 				self::json(
 					array_map(
 						static fn( array $page ): array => $page['frame'] + array(
@@ -812,8 +812,8 @@ final class Static_Site_Importer_Original_Html_Import {
 	 * @return array{parts:array<string,string>,made_of:array<int,string>,sections:array<int,string>} Its header and footer, and the kinds of block directly in it.
 	 */
 	private static function made_of( string $content ): array {
-		$parts = array();
-		$find  = static function ( array $blocks ) use ( &$find, &$parts ): void {
+		$parts  = array();
+		$find   = static function ( array $blocks ) use ( &$find, &$parts ): void {
 			foreach ( $blocks as $block ) {
 				$area = 'core/template-part' === $block['blockName'] ? ( $block['attrs']['area'] ?? '' ) : '';
 				if ( in_array( $area, array( 'header', 'footer' ), true ) ) {
@@ -833,7 +833,7 @@ final class Static_Site_Importer_Original_Html_Import {
 		return array(
 			'parts'    => $parts,
 			'sections' => $sections,
-			'made_of' => array_values( array_unique( array_filter( array_column( $blocks, 'blockName' ) ) ) ),
+			'made_of'  => array_values( array_unique( array_filter( array_column( $blocks, 'blockName' ) ) ) ),
 		);
 	}
 
@@ -843,7 +843,7 @@ final class Static_Site_Importer_Original_Html_Import {
 	 * @param array<string,array<int,array{media:string,state:string,style:string}>> $looks Rules of the design's width, headings, buttons and fields, in their order.
 	 */
 	private static function added_css( array $looks ): string {
-		$css = (string) file_get_contents( self::THEME_SOURCE . '/added.css' ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- A file of this plugin.
+		$css  = (string) file_get_contents( self::THEME_SOURCE . '/added.css' ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- A file of this plugin.
 		$css .= ':where(' . self::SCOPE . ') :where(' . self::FIELDS . "){padding:.7em .9em}\n";
 		foreach ( self::ADDED as $name => $added ) {
 			// Leave out values that aren't plain declarations.

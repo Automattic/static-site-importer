@@ -118,7 +118,7 @@ function imported_design_needs_width( array $block, array $made_of ): bool {
 function imported_design_render_blocks( array $blocks, array $made_of ): string {
 	$html  = array();
 	$added = array();
-	$close = static function () use ( &$html, &$added ): void {
+	$close = static function ( array &$html, array &$added ): void {
 		if ( $added ) {
 			$html[] = '<div class="imported-design-added">' . implode( "\n", $added ) . '</div>';
 			$added  = array();
@@ -129,11 +129,11 @@ function imported_design_render_blocks( array $blocks, array $made_of ): string 
 		if ( imported_design_needs_width( $block, $made_of ) ) {
 			$added[] = render_block( $block );
 		} else {
-			$close();
+			$close( $html, $added );
 			$html[] = render_block( $block );
 		}
 	}
-	$close();
+	$close( $html, $added );
 	return implode( "\n", $html );
 }
 

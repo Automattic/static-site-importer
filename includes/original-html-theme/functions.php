@@ -465,15 +465,15 @@ function imported_design_body( WP_Post $post ): string {
 		// Only what all pages share is shown before the password is given.
 		return imported_design_shared_part( 'header' ) . '<main>' . get_the_password_form( $post ) . '</main>' . imported_design_shared_part( 'footer' );
 	}
-	$frame  = imported_design_frame( $post );
-	$blocks = array_values( array_filter( parse_blocks( $post->post_content ), static fn( array $block ): bool => null !== $block['blockName'] || '' !== trim( $block['innerHTML'] ) ) );
+	$frame   = imported_design_frame( $post );
+	$blocks  = array_values( array_filter( parse_blocks( $post->post_content ), static fn( array $block ): bool => null !== $block['blockName'] || '' !== trim( $block['innerHTML'] ) ) );
 	$own     = imported_design_own_frame( $post );
 	$made_of = imported_design_made_of( $blocks, $own );
 	$blocks  = $is_bare ? imported_design_without_parts( $blocks ) : imported_design_with_parts( $blocks, $own );
-	$before = array();
-	$inside = array();
-	$after  = array();
-	$group  = null;
+	$before  = array();
+	$inside  = array();
+	$after   = array();
+	$group   = null;
 	foreach ( $blocks as $block ) {
 		$part    = 'core/template-part' === $block['blockName'];
 		$is_main = 'core/group' === $block['blockName'] && 'main' === ( $block['attrs']['tagName'] ?? '' );
