@@ -18,7 +18,36 @@ test('structure.php counts groups, single-child groups and depth through WordPre
   // index template's main group and its column group each wrap one block
   // (depth 5: main > columns > column > group > image); the header part's
   // group is empty, so it is a group but not a single-child one.
-  assert.deepEqual(out, { groups: 6, single_child_groups: 4, max_depth: 5, documents: 4 });
+  const { groups, single_child_groups, max_depth, documents } = out;
+  assert.deepEqual([groups, single_child_groups, max_depth, documents], [6, 4, 5, 4]);
+});
+
+test('stored preset and custom settings are counted separately per block', () => {
+  const fields = [ ['textColor', 'color', 'text'], ['backgroundColor', 'color', 'background'], ['gradient', 'color', 'gradient'], ['borderColor', 'border', 'color'], ['fontSize', 'typography', 'fontSize'], ['fontFamily', 'typography', 'fontFamily'] ];
+  for (const [key, group, prop] of fields) {
+    const attrs = { [key]: 'preset', style: { [group]: { [prop]: 'custom' } } };
+    const block = `<!-- wp:group --><!-- wp:paragraph ${JSON.stringify(attrs)} /--><!-- /wp:group -->`;
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ssi-palette-'));
+    try {
+      const file = path.join(dir, 'site.json');
+      fs.writeFileSync(file, JSON.stringify(Object.fromEntries(['page:1', 'wp_template:index', 'wp_template_part:header', 'pattern:hero'].map(doc => [doc, block + '<p style="color:red">Not a setting</p>']))));
+      const out = JSON.parse(execFileSync('php', [path.join(fixture, 'harness.php'), file], { encoding: 'utf8' }));
+      assert.deepEqual(out.palette, Object.fromEntries(fields.map(([name]) => [name, name === key ? 4 : 0])), key);
+      assert.deepEqual(out.custom, out.palette, key);
+    } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  }
+});
+
+test('palette and custom losses must exceed 5% and remove at least three settings', () => {
+  for (const kind of ['palette', 'custom']) {
+    const counts = (n) => n == null ? {} : { [kind]: { textColor: n } };
+    const key = `${kind}_textColor`;
+    for (const [before, after, fails] of [[154, 56, true], [60, 57, false], [59, 56, true], [3, 1, false], [3, 0, true], [10, 20, false], [null, 56, false], [56, null, false]]) {
+      assert.deepEqual(metricRegressions(counts(before), counts(after)), fails ? [key] : [], `${key} ${before}→${after}`);
+    }
+    const moved = metricChanges([{ site: 's', before: counts(154), after: counts(56) }]);
+    assert.equal(metricSummary(moved), `s ${key} 154→56`);
+  }
 });
 
 test('theme CSS per route counts theme files and the inline styles no plugin or core file explains', async () => {

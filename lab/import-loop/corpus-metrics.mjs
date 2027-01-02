@@ -2,7 +2,7 @@
 // repeated replays.
 //
 // Structure is WordPress's own count (structure.php: parse_blocks over
-// published pages, templates and template parts). Weight is the theme CSS
+// stored pages, templates, template parts and patterns). Weight is the theme CSS
 // each captured route loads (quality.mjs themeSheets), its largest route and
 // the sum over routes, and the heaviest route's page bytes and requests
 // (performance.mjs routeWeight). Import time is the import receipt's wall time
@@ -116,12 +116,16 @@ export function mergeRuns(runs) {
 
 // A head's structure and weight against its baseline, per changed site:
 // `{ site, changes: { single_child_groups: [576, 540], ... } }`.
+const SETTING_KEYS = ['palette', 'custom'].flatMap((kind) =>
+  ['textColor', 'backgroundColor', 'gradient', 'borderColor', 'fontSize', 'fontFamily'].map((name) => [`${kind}_${name}`, (m) => m?.[kind]?.[name]]));
+const settingKeys = new Set(SETTING_KEYS.map(([key]) => key));
 export const METRIC_KEYS = [
   ['groups', (m) => m?.groups], ['single_child_groups', (m) => m?.single_child_groups], ['max_depth', (m) => m?.max_depth],
   ['css_max_route_bytes', (m) => m?.css?.max_route_bytes], ['css_total_bytes', (m) => m?.css?.total_bytes],
   ['page_bytes_max_route', (m) => m?.page?.max_route_bytes], ['page_requests_max_route', (m) => m?.page?.max_route_requests],
   ['import_ms_per_page', (m) => m?.import?.ms_per_page],
   ['import_cpu_ms_per_page', (m) => m?.import?.cpu_ms_per_page], ['import_instructions_per_page', (m) => m?.import?.instructions_per_page],
+  ...SETTING_KEYS,
 ];
 export const INSTRUCTIONS_CELL = 'import_instructions_per_page';
 // The performance metrics a head may not worsen, each with its noise floor:
@@ -148,7 +152,12 @@ export function metricUnmeasured(sides) {
 // The gated metrics a head worsened beyond their noise floor, as regression
 // keys a replay lists beside its regressed cells (corpus-check.mjs rechecks both).
 export function metricRegressions(before, after) {
-  return METRIC_KEYS.filter(([key, get]) => key in METRIC_NOISE && get(before) != null && get(after) != null && worsened(key, get(before), get(after))).map(([key]) => key);
+  return METRIC_KEYS.filter(([key, get]) => {
+    const a = get(before), b = get(after);
+    if (a == null || b == null) return false;
+    if (settingKeys.has(key)) return a - b >= 3 && (a - b) * 20 > a;
+    return key in METRIC_NOISE && worsened(key, a, b);
+  }).map(([key]) => key);
 }
 export function metricChanges(sites) {
   const out = [];
@@ -162,4 +171,4 @@ export function metricChanges(sites) {
   return out;
 }
 const SHORT = { groups: 'groups', single_child_groups: '1-child', max_depth: 'depth', css_max_route_bytes: 'css max', css_total_bytes: 'css', page_bytes_max_route: 'page max', page_requests_max_route: 'requests max', import_ms_per_page: 'ms/page', import_cpu_ms_per_page: 'CPU ms/page', import_instructions_per_page: 'instructions/page' };
-export const metricSummary = (changes) => changes.map(({ site, changes: c }) => `${site} ${Object.entries(c).map(([k, [a, b]]) => `${SHORT[k]} ${a}→${b}`).join(' ')}`).join('; ');
+export const metricSummary = (changes) => changes.map(({ site, changes: c }) => `${site} ${Object.entries(c).map(([k, [a, b]]) => `${SHORT[k] ?? k} ${a}→${b}`).join(' ')}`).join('; ');

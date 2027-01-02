@@ -166,7 +166,7 @@ test('without --baseline, recapture reports before and records under the current
 // After a recapture, a baseline recorded from the previous capture (another
 // trunk's, recorded once per trunk and release) no longer matches the site's
 // capture: the next corpus check records it again before any head replays.
-async function checkAfterRecapture(recorder) {
+async function checkAfterRecapture(recorder, recapture = true) {
   const dir = corpus();
   const record = async recordArgs => {
     fs.writeFileSync(path.join(recordArgs.baseline, 'agency.json'), JSON.stringify({ client_package: NEW, cells: [cell(true)] }));
@@ -177,7 +177,7 @@ async function checkAfterRecapture(recorder) {
   fs.mkdirSync(older, { recursive: true });
   fs.writeFileSync(path.join(older, 'agency.json'), JSON.stringify({ client_package: OLD, cells: [cell(false)] }));
   fs.writeFileSync(path.join(older, '.recorded.json'), JSON.stringify({ unmeasured: [] }));
-  await recaptureCorpus(args(dir), { capture: capture(), record, trunk: trunk(dir) });
+  if (recapture) await recaptureCorpus(args(dir), { capture: capture(), record, trunk: trunk(dir) });
   const calls = [];
   const runCorpus = (mode, extra) => {
     calls.push([mode, extra]);
@@ -203,6 +203,19 @@ test('a recaptured site\'s stale baseline is recorded again by the next corpus c
   assert.equal(JSON.parse(fs.readFileSync(path.join(older, 'agency.json'), 'utf8')).client_package, NEW);
   assert.deepEqual(JSON.parse(fs.readFileSync(path.join(older, '.recorded.json'), 'utf8')).rerecorded, ['agency']);
   assert.deepEqual(verdict.reasons, []);
+});
+
+test('a legacy palette baseline is recorded from trunk before replay, not treated as a loss', async () => {
+  for (const count of [0, 56]) {
+    const { older, calls, verdict } = await checkAfterRecapture((baseline) => {
+      const palette = { textColor: count };
+      fs.writeFileSync(path.join(baseline, 'agency.json'), JSON.stringify({ client_package: OLD, metrics: { palette, custom: palette } }));
+      return { sites: [{ site: 'agency' }] };
+    }, false);
+    assert.deepEqual(calls.map(([mode, extra]) => [mode, extra[extra.indexOf('--blocks-engine') + 1]]), [['record', '/trunk/php-transformer'], ['replay', '/head/php-transformer']]);
+    assert.equal(JSON.parse(fs.readFileSync(path.join(older, 'agency.json'))).metrics.palette.textColor, count);
+    assert.deepEqual(verdict.failing, []);
+  }
 });
 
 test('a stale baseline that cannot be recorded again is dropped and reported, never replayed', async () => {
