@@ -24,29 +24,51 @@ function markup(code, hooks = []) {
 }
 
 const friendly = `
-	const get = id => document.getElementById(id);
-	get('missing').addEventListener('click', () => {});
-	document.querySelector('[data-tab]').onclick = () => { get('panel').hidden = false; };
-	get('filter').oninput = e => {
-		get('results').replaceChildren(...['Apple', 'Pear'].filter(s => s.includes(e.target.value)).map(s => {
-			const li = document.createElement('li');
-			li.textContent = s;
-			return li;
-		}));
-	};
-	get('open').onclick = () => get('dialog').showModal();
-	get('close').onclick = () => get('dialog').close();
-	get('next').onclick = () => {
-		const list = get('results');
-		list.appendChild(list.firstChild); // Final child list is identical.
-		get('slide').textContent = 'Slide two';
-		get('filter').value = 'P';
-		get('filter').focus();
-	};
-	get('password').oninput = e => { document.body.dataset.passwordSeen = e.target.value; };
-	get('filter').onkeydown = e => { if (e.key === 'ArrowDown') get('panel').dataset.key = e.key; };
-	window.onhashchange = () => { document.body.dataset.hashSeen = 'yes'; };
-	document.body.dataset.ready = '</script><!--<script>' ? 'yes' : 'no';
+	const stages = [document.readyState];
+	document.addEventListener('readystatechange', () => stages.push(document.readyState));
+	window.addEventListener('load', () => { document.body.dataset.lifecycle = [...stages, 'load'].join(','); });
+	document.addEventListener('DOMContentLoaded', () => {
+	stages.push('DOMContentLoaded');
+		const get = id => document.getElementById(id);
+		document.title = 'Interactive wall';
+		const label = document.createElement('label');
+		label.htmlFor = 'added-input';
+		label.textContent = 'Added input';
+		const input = document.createElement('input');
+		input.id = 'added-input';
+		input.name = 'added-field';
+		get('added').append(label, input);
+		get('missing').addEventListener('click', () => {});
+		document.querySelector('[data-tab]').onclick = () => { get('panel').hidden = false; };
+		get('filter').oninput = e => {
+			get('results').replaceChildren(...['Apple', 'Pear'].filter(s => s.includes(e.target.value)).map(s => {
+				const li = document.createElement('li');
+				li.textContent = s;
+				return li;
+			}));
+		};
+		get('open').onclick = () => get('dialog').showModal();
+		get('close').onclick = () => get('dialog').close();
+		get('next').onclick = () => {
+			const list = get('results');
+			list.appendChild(list.firstChild); // Final child list is identical.
+			const slide = get('slide');
+			slide.textContent = 'Slide two';
+			slide.style.width = '50px';
+			slide.style.transform = 'translateX(-100%)';
+			slide.style.setProperty('--i', '2');
+			slide.style.opacity = 'calc(var(--i) / 4)';
+			slide.setAttribute('title', 'Temporary');
+			slide.removeAttribute('title'); // No net change: preserve the host's own title.
+			slide.id = 'changed-slide'; // Existing ID changes remain refused.
+			get('filter').value = 'P';
+			get('filter').focus();
+		};
+		get('password').oninput = e => { document.body.dataset.passwordSeen = e.target.value; };
+		get('filter').onkeydown = e => { if (e.key === 'ArrowDown') get('panel').dataset.key = e.key; };
+		window.onhashchange = () => { document.body.dataset.hashSeen = 'yes'; };
+		document.body.dataset.ready = '</script><!--<script>' ? 'yes' : 'no';
+	});
 `;
 
 const fixture = `<div id="wpadminbar"><a href="/?_wpnonce=secret">Admin</a></div>
@@ -55,7 +77,7 @@ const fixture = `<div id="wpadminbar"><a href="/?_wpnonce=secret">Admin</a></div
 	<main><button class="tab" type="button">Tab</button><p id="panel" hidden>Panel</p>
 	<input id="filter"><ul id="results"><li>Apple</li><li>Pear</li></ul>
 	<button id="open">Open</button><dialog id="dialog"><button id="close">Close</button></dialog>
-	<button id="next">Next</button><p id="slide">Slide one</p></main>`;
+	<button id="next">Next</button><p id="slide" style="background:url(/picture.png);color:red">Slide one</p><div id="added"></div></main>`;
 
 let browser;
 try {
@@ -112,6 +134,11 @@ try {
 		socket.destroy();
 	});
 	const origin = await serve((req, res) => {
+		if (req.url === '/picture.png') {
+			res.setHeader('Content-Type', 'image/png');
+			res.end(Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=', 'base64'));
+			return;
+		}
 		if (req.url === '/wall.js') {
 			res.setHeader('Content-Type', 'text/javascript');
 			res.end(readFileSync(new URL('includes/walled-script.js', root)));
@@ -154,7 +181,7 @@ try {
 				}, 100);`),
 			'/attributes': markup(`
 				const box = document.getElementById('results');
-				box.innerHTML = '<li id="clobber" name="clobber" onclick="window.domProbe = true">Text</li>' +
+				box.innerHTML = '<li id="location" name="getElementById" onclick="window.domProbe = true">Text</li>' +
 					'<a href="javascript:void 0" target="_top">Bad link</a>' +
 					'<a href="${outside}/link">Ordinary link</a>' +
 					'<img src="${outside}/mirrored-src" srcset="${outside}/mirrored-srcset 1x" ' +
@@ -164,6 +191,13 @@ try {
 					'<form action="${outside}/mirrored-form"><input type="password"><input type="file">' +
 					'<button formaction="${outside}/mirrored-submit">Submit</button></form>' +
 					'<iframe srcdoc="text"></iframe><link rel="prefetch" href="${outside}/mirrored-link">';
+				const slide = document.getElementById('slide');
+				slide.style.setProperty('--remote', 'url(${outside}/custom)');
+				slide.style.setProperty('--escaped', String.fromCharCode(92) + '75rl(${outside}/escaped)');
+				slide.style.backgroundImage = 'image-set("${outside}/image-set" 1x)';
+				const duplicate = document.createElement('span');
+				duplicate.id = 'slide';
+				box.append(duplicate);
 				document.body.dataset.before = 'yes';
 				window.document.getElementById('wpadminbar')?.remove();
 			`),
@@ -178,7 +212,10 @@ try {
 	const page = await browser.newPage();
 	page.setDefaultTimeout(5000);
 	await page.goto(`${origin}/friendly`);
-	await page.waitForSelector('body[data-ready=yes]');
+	await page.waitForSelector('body[data-ready=yes][data-lifecycle="interactive,DOMContentLoaded,complete,load"]');
+	assert.equal(await page.title(), 'Interactive wall');
+	assert.equal(await page.getByLabel('Added input').getAttribute('name'), 'added-field');
+	await page.locator('#slide').evaluate(node => { node.title = 'Host-only update'; });
 	await page.getByRole('button', { name: 'Tab' }).click();
 	await page.waitForSelector('#panel:not([hidden])');
 	await page.locator('#filter').fill('Pe');
@@ -194,6 +231,9 @@ try {
 	await page.getByRole('button', { name: 'Next' }).click();
 	await page.waitForFunction(() => document.querySelector('#slide').textContent === 'Slide two' &&
 		document.activeElement.id === 'filter' && document.activeElement.value === 'P');
+	assert.deepEqual(await page.locator('#slide').evaluate(node => [node.style.backgroundImage, node.style.color,
+		node.style.width, node.style.transform, node.style.getPropertyValue('--i'), node.style.opacity, node.title]),
+	['url("/picture.png")', 'red', '50px', 'translateX(-100%)', '2', 'calc(var(--i) / 4)', 'Host-only update']);
 	assert.equal(await page.locator('body').getAttribute('data-list-moved'), null);
 	await page.keyboard.press('ArrowDown');
 	await page.waitForSelector('#panel[data-key=ArrowDown]');
@@ -213,7 +253,7 @@ try {
 	});
 	await page.waitForSelector('body[data-forgery-attempted=yes]');
 	assert.equal(await page.locator('body').getAttribute('data-forged'), null);
-	console.log('PASS friendly tabs, filter, dialog, slideshow, input, keys, hash, protected DOM and forged sibling message rejection');
+	console.log('PASS friendly lifecycle, title, labels, tabs, filter, dialog, slideshow styles, input, keys, hash and protected DOM');
 
 	await page.goto(`${origin}/isolated`);
 	await page.waitForSelector('body[data-probe=ran]');
@@ -233,14 +273,19 @@ try {
 	assert.deepEqual(await page.locator('#results li').evaluateAll(nodes => nodes.map(n => n.outerHTML)), ['<li>Text</li>']);
 	await page.locator('#results li').click();
 	assert.equal(await page.evaluate(() => window.domProbe), undefined);
+	assert.equal(await page.locator('#slide').count(), 1);
+	assert.deepEqual(await page.locator('#slide').evaluate(node => [node.style.backgroundImage,
+		node.style.getPropertyValue('--remote'), node.style.getPropertyValue('--escaped')]),
+	['url("/picture.png")', '', '']);
 	assert.deepEqual(await page.locator('#results a').evaluateAll(nodes => nodes.map(n => n.getAttribute('href'))),
 		[null, `${outside}/link`]);
+	assert.equal(await page.locator('#results img').evaluate(node => node.style.backgroundImage), '');
 	assert.equal(await page.locator('#results [target], #results [src], #results [srcset], #results [poster], ' +
-		'#results [action], #results [formaction], #results [style], #results image[href], #results input, #results iframe, #results link').count(), 0);
+		'#results [action], #results [formaction], #results image[href], #results input, #results iframe, #results link').count(), 0);
 	assert.equal(await page.locator('#protected-link').getAttribute('href'), '/?nonce=secret');
 	assert.equal(await page.locator('#wpadminbar').textContent(), 'Admin');
 	assert.deepEqual(requests, []);
-	console.log('PASS unsafe DOM payloads refused and outside hyperlinks preserved');
+	console.log('PASS unsafe attributes, resource-loading CSS and clobbering refused; outside hyperlinks preserved');
 
 	for (const route of ['navigation', 'flood', 'creation-limit', 'shape']) {
 		await page.goto(`${origin}/${route}`);

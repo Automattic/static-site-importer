@@ -68,7 +68,37 @@
 		return candidates.every(Boolean) ? candidates.join(', ') : null;
 	}
 
-	function setAttribute(element, name, value, snapshot = false) {
+	const cssFunctions = words('translate translatex translatey translatez translate3d scale scalex scaley scalez scale3d rotate rotatex rotatey rotatez rotate3d skew skewx skewy perspective matrix matrix3d calc min max clamp var rgb rgba hsl hsla hwb linear-gradient radial-gradient conic-gradient repeating-linear-gradient repeating-radial-gradient repeating-conic-gradient cubic-bezier steps');
+	// var() can resolve to a host declaration we have not checked. Only admit it
+	// in properties whose grammar cannot load resources, not in custom properties.
+	const cssVariableTargets = words('transform translate rotate scale opacity color background-color width height top right bottom left margin padding gap z-index font-size line-height border-color border-width');
+	const cssParser = document.createElement('div').style;
+	const validProperty = (name) => name.length <= 80 && /^(?:--[\w-]+|[a-z][a-z0-9-]*)$/.test(name);
+
+	function setStyle(element, name, value, priority) {
+		if (!validProperty(name) || !element.style) {return;}
+		if (value === null) {
+			element.style.removeProperty(name);
+			return;
+		}
+		// Work on a single declaration. Reject CSS escapes, comments, strings and
+		// every function outside the vocabulary before handing it to the parser.
+		if (!/^[\w\s.,%#+*/()-]+$/.test(value) || value.includes('/*')) {return;}
+		for (const [, fn] of value.toLowerCase().matchAll(/([\w-]+)\(/g)) {
+			if (!cssFunctions.has(fn) || (fn === 'var' && !cssVariableTargets.has(name))) {return;}
+		}
+		cssParser.cssText = '';
+		cssParser.setProperty(name, value, priority);
+		const parsed = cssParser.getPropertyValue(name);
+		if (parsed && (element.style.getPropertyValue(name) !== parsed || element.style.getPropertyPriority(name) !== priority)) {
+			element.style.setProperty(name, parsed, priority);
+		}
+	}
+
+	const cleanName = (value) => /^[a-zA-Z][\w-]{0,79}$/.test(value) &&
+		!(value in window || value in document || value in window.HTMLFormElement.prototype);
+
+	function setAttribute(element, name, value, snapshot = false, createdElement = false, reservedIds = null) {
 		if (!isString(name) || name.length > 80 || (value !== null && !isString(value))) {return;}
 		const ns = element.namespaceURI;
 		const tag = element.localName;
@@ -79,9 +109,16 @@
 			// Plain presentation attributes.
 		} else if (snapshot && /^(id|name|for|open)$/.test(name)) {
 			// Existing lookup keys can be read in the mirror, not changed on the page.
-		} else if (name === 'style') {
-			// Deliberately exclude functions, escapes, custom properties and at-rules.
-			if (value !== null && (!/^[a-z0-9\s:;.#%,!+\-]*$/i.test(value) || value.includes('--'))) {return;}
+		} else if (createdElement && /^(id|name|for)$/.test(name)) {
+			if (name === 'for' && !(ns === HTML && tag === 'label')) {return;}
+			if (value !== null) {
+				if (element.getAttribute(name) === value || !cleanName(value)) {return;}
+				if (name === 'id') {
+					if (reservedIds?.has(value) || document.getElementById(value)) {return;}
+					// Also check IDs reserved by detached nodes in this replacement.
+					reservedIds?.add(value);
+				}
+			}
 		} else if (ns === SVG && svgAttrs.has(name)) {
 			if (value !== null && !/^[a-z0-9\s.#%,()+\-]*$/i.test(value)) {return;}
 			if (value !== null && /[()]/.test(value) && name !== 'transform') {return;}
@@ -118,10 +155,19 @@
 		}
 	}
 
-	/**
-	 * This function is serialized as trusted bootstrap code into the opaque frame.
-	 * @param {Object} config Trusted mirror settings.
-	 */
+	function initialAttribute(element, name, value, snapshot = false, reservedIds = null) {
+		if (name.toLowerCase() !== 'style') {
+			setAttribute(element, name, value, snapshot, reservedIds !== null, reservedIds);
+		} else if (isString(value)) {
+			const declarations = document.createElement('div').style;
+			declarations.cssText = value;
+			for (const property of declarations) {
+				setStyle(element, property, declarations.getPropertyValue(property), declarations.getPropertyPriority(property));
+			}
+		}
+	}
+
+	// Serialized as trusted bootstrap code into the opaque frame.
 	function runMirror(config) {
 		const elements = new Map();
 		const ids = new WeakMap();
@@ -227,41 +273,73 @@
 				const value = target[key];
 				return typeof value === 'function' ? value.bind(target) : value;
 			},
+			set(target, key, value) {
+				return Reflect.set(target, key, value, target);
+			},
 		});
 		Object.defineProperty(window, '__ssiWallDocument', { value: proxy });
 
+		const beforeStyle = real.createElement('div').style;
+		function reportStyle(node, previous) {
+			beforeStyle.cssText = previous ?? '';
+			for (const name of new Set([...beforeStyle, ...node.style])) {
+				const value = node.style.getPropertyValue(name);
+				const priority = node.style.getPropertyPriority(name);
+				if (value !== beforeStyle.getPropertyValue(name) || priority !== beforeStyle.getPropertyPriority(name)) {
+					mirrorProperty(node, 'style', { name, value: value || null, priority });
+				}
+			}
+		}
+
 		const observer = new window.MutationObserver((records) => {
+			if (records.length > config.batch) {return send({ stop: true });}
 			const parents = new Set();
+			const attributes = new Map();
 			for (const record of records) {
-				if (record.type === 'attributes') {continue;}
+				if (record.type === 'attributes') {
+					if (!ids.has(record.target)) {continue;}
+					if (!attributes.has(record.target)) {attributes.set(record.target, new Map());}
+					const first = attributes.get(record.target);
+					if (!first.has(record.attributeName)) {first.set(record.attributeName, record.oldValue);}
+					continue;
+				}
 				const node = record.type === 'characterData' ? record.target.parentElement : record.target;
 				if (ids.has(node) && node.isConnected) {parents.add(node);}
+			}
+			// New nodes already carry their final attributes in their descriptions.
+			for (const [node, changes] of attributes) {
+				for (const [name, previous] of changes) {
+					const value = node.getAttribute(name);
+					if (value === previous) {continue;}
+					if (name === 'style') {reportStyle(node, previous);}
+					else {mirrorProperty(node, 'attribute', { name, value });}
+				}
 			}
 			for (const node of parents) {
 				mirrorProperty(node, 'children', { children: [...node.childNodes].map((child) => describe(child)).filter(Boolean) });
 			}
-			for (const record of records) {
-				if (record.type === 'attributes') {
-					mirrorProperty(record.target, 'attribute', {
-						name: record.attributeName, value: record.target.getAttribute(record.attributeName),
-					});
-				}
-			}
 		});
 
 		let started = false;
+		real.addEventListener('readystatechange', () => {
+			if (real.readyState !== 'interactive' || started) {return;}
+			started = true;
+			const script = real.createElement('script');
+			script.textContent = '(function(document){\n' + config.code + '\n}).call(window, window.__ssiWallDocument);';
+			observer.observe(real.body, { attributes: true, attributeOldValue: true, childList: true, subtree: true, characterData: true });
+			observer.observe(real.documentElement, { attributes: true, attributeOldValue: true });
+			let title = real.title;
+			new window.MutationObserver(() => {
+				if (real.title === title) {return;}
+				title = real.title;
+				mirrorProperty(real.body, 'title', { value: title });
+			}).observe(real.head, { childList: true, subtree: true, characterData: true });
+			// Start as parsing finishes, before the native DOMContentLoaded and load.
+			real.head.append(script);
+		});
+
 		window.addEventListener('message', ({ source, data }) => {
 			if (source !== host || !data) {return;}
-			if (data.start && !started) {
-				started = true;
-				const script = real.createElement('script');
-				script.textContent = '(function(document){\n' + data.start + '\n}).call(window, window.__ssiWallDocument);';
-				// Do not observe bootstrap markup or copy it to the live page.
-				observer.observe(real.body, { attributes: true, childList: true, subtree: true, characterData: true });
-				observer.observe(real.documentElement, { attributes: true });
-				real.head.append(script);
-				return;
-			}
 			const target = data.event === 'hashchange' ? window : elements.get(data.id);
 			if (!started || !target) {return;}
 			const native = valueAccessors.get(Object.getPrototypeOf(target));
@@ -332,11 +410,11 @@
 		if (!isRecord(hook) || !isString(hook.class) || !hook.class || /\s/.test(hook.class) || !isRecord(hook.attributes)) {continue;}
 		for (const element of [...document.getElementsByClassName(hook.class)]) {
 			if (!ids.has(element)) {continue;}
-			for (const [name, value] of Object.entries(hook.attributes).slice(0, 64)) {setAttribute(element, name, value);}
+			for (const [name, value] of Object.entries(hook.attributes).slice(0, 64)) {initialAttribute(element, name, value);}
 		}
 	}
 	for (const [live, copy] of mirrorNodes) {
-		for (const { name, value } of live.attributes) {setAttribute(copy, name, value, true);}
+		for (const { name, value } of live.attributes) {initialAttribute(copy, name, value, true);}
 		if (live.namespaceURI === HTML && live.localName === 'input') {
 			setAttribute(copy, 'checked', live.checked ? '' : null);
 			// Only the HTML default is copied here, not a browser-filled current value.
@@ -373,8 +451,9 @@
 	}
 	const bootstrap = inert.createElement('script');
 	const settings = { html: HTML, svg: SVG, htmlTags: [...htmlTags], svgTags: [...svgTags],
-		firstId: FIRST_CREATED_ID, batch: MAX_BATCH, created: MAX_CREATED, depth: MAX_DEPTH };
-	bootstrap.textContent = `(${runMirror})(${JSON.stringify(settings)});`;
+		firstId: FIRST_CREATED_ID, batch: MAX_BATCH, created: MAX_CREATED, depth: MAX_DEPTH, code: payload.code };
+	// The HTML parser sees only escaped JSON, never the design's script syntax.
+	bootstrap.textContent = `(${runMirror})(${JSON.stringify(settings).replace(/</g, '\\u003c')});`;
 	inert.body.append(bootstrap);
 	const snapshot = '<!doctype html>' + inert.documentElement.outerHTML;
 
@@ -404,14 +483,16 @@
 		frame.referrerPolicy = 'no-referrer';
 		frame.style.cssText = 'width:100%;height:100%;border:0';
 		frame.srcdoc = snapshot;
+		let loaded = false;
 		frame.addEventListener('load', () => {
-			if (ready) {return stop();}
-			ready = true;
-			frame.contentWindow.postMessage({ start: payload.code }, '*');
+			if (loaded) {return stop();}
+			loaded = true;
 		}, { signal });
 		wrapper.contentDocument.body.style.margin = '0';
 		wrapper.contentDocument.body.style.height = '100vh';
+		// Patches from document startup can arrive before the frame's first load.
 		wrapper.contentDocument.body.append(frame);
+		ready = true;
 	}, { signal });
 
 	let created = 0;
@@ -467,7 +548,11 @@
 				case 'children':
 					if (!exact(patch, [...fields, 'children']) || !children(patch.children)) {return false;}
 					break;
-				case 'value':
+				case 'style':
+					if (!exact(patch, [...fields, 'name', 'value', 'priority']) || !string(patch.name) ||
+						!(patch.value === null || string(patch.value)) || !['', 'important'].includes(patch.priority)) {return false;}
+					break;
+				case 'title': case 'value':
 					if (!exact(patch, [...fields, 'value']) || !string(patch.value)) {return false;}
 					break;
 				case 'scroll':
@@ -489,7 +574,7 @@
 	const mutable = (node) => node?.isConnected && !node.closest('#wpadminbar') && !omitted(node) &&
 		(node === document.documentElement || liveBody.contains(node));
 
-	function build(description) {
+	function build(description, reservedIds) {
 		if (own(description, 'text')) {return document.createTextNode(description.text);}
 		if (!tagAllowed(description.ns, description.tag)) {return null;}
 		if (description.tag === 'input' && description.attrs.some(([name, value]) =>
@@ -499,9 +584,9 @@
 		nodes.set(description.id, element);
 		ids.set(element, description.id);
 		created++;
-		for (const [name, value] of description.attrs) {setAttribute(element, name, value);}
+		for (const [name, value] of description.attrs) {initialAttribute(element, name, value, false, reservedIds);}
 		for (const child of description.children) {
-			const built = build(child);
+			const built = build(child, reservedIds);
 			if (built) {element.append(built);}
 		}
 		return element;
@@ -533,12 +618,13 @@
 
 		const movable = new Set(old);
 		const textPool = old.filter((node) => node.nodeType === 3);
+		const reservedIds = new Set();
 		const desired = descriptions.map((child) => {
 			if (own(child, 'text')) {
 				const index = textPool.findIndex((node) => node.data === child.text);
-				return index === -1 ? build(child) : textPool.splice(index, 1)[0];
+				return index === -1 ? build(child, reservedIds) : textPool.splice(index, 1)[0];
 			}
-			if (own(child, 'tag')) {return build(child);}
+			if (own(child, 'tag')) {return build(child, reservedIds);}
 			const node = nodes.get(child.id);
 			// Existing nodes can only be reordered among their own siblings.
 			return movable.has(node) ? node : null;
@@ -559,7 +645,9 @@
 		const element = nodes.get(patch.id);
 		if (!mutable(element)) {return;}
 		switch (patch.op) {
-			case 'attribute': setAttribute(element, patch.name, patch.value); break;
+			case 'attribute': setAttribute(element, patch.name, patch.value, false, allowedId(patch.id)); break;
+			case 'style': setStyle(element, patch.name, patch.value, patch.priority); break;
+			case 'title': if (element === liveBody && document.title !== patch.value) {document.title = patch.value;} break;
 			case 'children': replaceChildren(element, patch.children); break;
 			case 'value':
 				if (element.namespaceURI === HTML && valueTags.has(element.localName)) {element.value = patch.value;}
