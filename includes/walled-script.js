@@ -28,6 +28,28 @@
 	const svgAttrs = words('viewBox preserveAspectRatio d x y x1 x2 y1 y2 cx cy r rx ry width height points transform opacity fill fill-opacity fill-rule stroke stroke-width stroke-opacity stroke-linecap stroke-linejoin stroke-dasharray offset stop-color stop-opacity');
 	const inputTypes = words('text search email tel url number range date time month week datetime-local color checkbox radio button reset submit');
 	const valueTags = words('input textarea select option');
+	// Host commands, not design metadata: Core Interactivity/router, block editor
+	// and embed, WooCommerce legacy gallery/cart, Jetpack, SSI, and lazy media.
+	const PLATFORM_ATTRIBUTES = [
+		/^data-(?:wp(?:-|$)|wc(?:-|$)|woocommerce|jetpack|jp(?:-|$)|ssi-|blocks-engine-)/i,
+		/^data-(?:block(?:-name)?|secret|product_id|product_sku|quantity|image-id|o_src|o_srcset)$/i,
+		/^data-(?:large_image(?:_width|_height)?|thumb(?:-alt|-srcset|-sizes)?)$/i,
+		/^data-(?:src|srcset|poster|lazy-src(?:set)?|original(?:-src)?|background(?:-image)?|bg)$/i,
+	];
+	// Reserve class selectors used for discovery/initialization or delegated actions.
+	const PLATFORM_CLASSES = [
+		/^(?:wp-(?:lightbox|embed|block|playlist|video|audio)(?:-|$)|wp-post-image$|mejs-)/i,
+		/^(?:woocommerce(?:[-_]|$)|wc-blocks?[-_]|jetpack[-_]|grunion[-_]|contact-form[-_]|ssi-)/i,
+		/^(?:cart|variations|quantity|qty|ajax_add_to_cart|single_add_to_cart_button|add_to_cart_button)$/i,
+	];
+	// Reserve globals even when the scripts that will define them are deferred.
+	const PLATFORM_NAMES = /^(?:_*wp|jquery|ajaxurl$|wc(?:[_-]|$)|woocommerce|jetpack|tinymce|quicktags|plupload|mejs|pagenow$|typenow$|adminpage$|userSettings$|(?:cart|checkout|add_to_cart|single_product|password_strength_meter)_params$)/i;
+	const ACTION_PARAMETERS = words('add-to-cart remove_item undo_item remove_coupon wc-ajax wc-api rest_route _method action customize_changeset_uuid');
+	const ACTION_PATH = /(?:^|\/)wp-(?:admin|json)(?:\/|$)|(?:^|\/)wp-(?:login|logout|cron|comments-post)\.php(?:\/|$)/i;
+	const classTokens = (value) => (value ?? '').split(/[\t\n\f\r ]+/).filter(Boolean);
+	const platformClass = (name) => PLATFORM_CLASSES.some((pattern) => pattern.test(name));
+	const platformAttribute = (name) => PLATFORM_ATTRIBUTES.some((pattern) => pattern.test(name));
+	const hasPlatformAttributes = (element) => element.getAttributeNames().some(platformAttribute);
 	const urlBase = new URL(window.location.href);
 	urlBase.username = urlBase.password = urlBase.hash = urlBase.search = '';
 	const origin = urlBase.origin;
@@ -50,9 +72,16 @@
 		return url && ([...url.searchParams.keys()].some((key) => /nonce/i.test(key)) || /nonce/i.test(url.hash));
 	}
 
+	function platformAction(url) {
+		return url.origin === origin && (
+			[...url.searchParams.keys()].some((key) => ACTION_PARAMETERS.has(key.toLowerCase().split('[')[0])) ||
+			ACTION_PATH.test(url.pathname.replace(/%[0-9a-f]{2}/gi, (byte) => String.fromCharCode(parseInt(byte.slice(1), 16))))
+		);
+	}
+
 	function resource(value, rasterOnly = false) {
 		const url = address(value);
-		if (!url || hasNonce(value)) {return null;}
+		if (!url || hasNonce(value) || platformAction(url)) {return null;}
 		if (/^data:image\/(?:png|jpeg|gif|webp|avif);base64,[a-z0-9+/=]+$/i.test(value)) {return value;}
 		return !rasterOnly && url.origin === origin && /^https?:$/.test(url.protocol) &&
 			!url.username && !url.password ? url.href : null;
@@ -96,7 +125,7 @@
 	}
 
 	const cleanName = (value) => /^[a-zA-Z][\w-]{0,79}$/.test(value) &&
-		!(value in window || value in document || value in window.HTMLFormElement.prototype);
+		!PLATFORM_NAMES.test(value) && !(value in window || value in document || value in window.HTMLFormElement.prototype);
 
 	function setAttribute(element, name, value, snapshot = false, createdElement = false, reservedIds = null) {
 		if (!isString(name) || name.length > 80 || (value !== null && !isString(value))) {return;}
@@ -104,7 +133,11 @@
 		const tag = element.localName;
 		if (!tagAllowed(ns, tag) && !(ns === HTML && /^(html|body)$/.test(tag))) {return;}
 		if (ns === HTML) {name = name.toLowerCase();}
-		if (name === 'data-ssi-wall-node') {return;}
+		if (platformAttribute(name)) {return;}
+		if (name === 'class' && value !== null) {
+			const tokens = classTokens(value);
+			if (tokens.some(platformClass)) {value = tokens.filter((token) => !platformClass(token)).join(' ') || null;}
+		}
 		if (common.has(name) || /^(?:aria|data)-[a-z0-9_.-]+$/.test(name)) {
 			// Plain presentation attributes.
 		} else if (snapshot && /^(id|name|for|open)$/.test(name)) {
@@ -132,7 +165,7 @@
 		} else if (ns === HTML && tag === 'a' && name === 'href') {
 			if (value !== null) {
 				const url = address(value);
-				if (!url || hasNonce(value) || !/^(https?|mailto|tel):$/.test(url.protocol)) {return;}
+				if (!url || hasNonce(value) || platformAction(url) || !/^(https?|mailto|tel):$/.test(url.protocol)) {return;}
 				value = url.href;
 			}
 		} else if (ns === SVG && tag === 'use' && /^(href|xlink:href)$/.test(name)) {
@@ -403,13 +436,24 @@
 		}
 	}
 
+	function inPlatformSubtree(element) {
+		// html and body often carry platform layout classes site-wide. Protect
+		// those roots themselves without disabling every design on the page.
+		for (let node = element; node; node = node.parentElement) {
+			if (hasPlatformAttributes(node)) {return true;}
+			if ((node === element || (node !== liveBody && node !== document.documentElement)) &&
+				classTokens(node.getAttribute('class')).some(platformClass)) {return true;}
+		}
+		return false;
+	}
+
 	indexNode(document.documentElement, inert.documentElement);
 	indexNode(liveBody, inert.body);
 	copyChildren(liveBody, inert.body);
 	for (const hook of payload.hooks.slice(0, 500)) {
 		if (!isRecord(hook) || !isString(hook.class) || !hook.class || /\s/.test(hook.class) || !isRecord(hook.attributes)) {continue;}
 		for (const element of [...document.getElementsByClassName(hook.class)]) {
-			if (!ids.has(element)) {continue;}
+			if (!ids.has(element) || inPlatformSubtree(element)) {continue;}
 			for (const [name, value] of Object.entries(hook.attributes).slice(0, 64)) {initialAttribute(element, name, value);}
 		}
 	}
@@ -571,7 +615,7 @@
 		return work <= MAX_WORK_PER_SECOND && created + newIds.size <= MAX_CREATED;
 	}
 
-	const mutable = (node) => node?.isConnected && !node.closest('#wpadminbar') && !omitted(node) &&
+	const mutable = (node) => node?.isConnected && !node.closest('#wpadminbar') && !omitted(node) && !inPlatformSubtree(node) &&
 		(node === document.documentElement || liveBody.contains(node));
 
 	function build(description, reservedIds) {

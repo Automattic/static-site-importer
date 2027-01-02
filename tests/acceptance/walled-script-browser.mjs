@@ -79,6 +79,49 @@ const fixture = `<div id="wpadminbar"><a href="/?_wpnonce=secret">Admin</a></div
 	<button id="open">Open</button><dialog id="dialog"><button id="close">Close</button></dialog>
 	<button id="next">Next</button><p id="slide" style="background:url(/picture.png);color:red">Slide one</p><div id="added"></div></main>`;
 
+const platformAttributes = {
+	'data-wp': 'reserved', 'data-wp-interactive': 'fixture', 'data-wp-context': '{"fixture":"canary"}',
+	'data-wp-bind--src': 'context.fixture', 'data-wc-cart': 'reserved', 'data-woocommerce': 'reserved',
+	'data-block-name': 'reserved', 'data-jetpack-form': 'reserved', 'data-jp-form': 'reserved',
+	'data-secret': 'reserved', 'data-ssi-listing-param': 'reserved', 'data-product_id': '42',
+	'data-large_image': 'reserved', 'data-lazy-src': 'reserved',
+};
+const platformFixture = `<main id="platform-fixture">
+	<div id="created-parent"></div><img id="existing-probe"><img class="hook-probe">
+	<div id="platform-siblings"><p id="trusted-node" data-wp-context='{"trusted":true}'>Trusted</p><p>Old sibling</p></div>
+	</main>`;
+const platformProbe = `
+	const attrs = ${JSON.stringify(platformAttributes)};
+	const created = document.createElement('img');
+	created.setAttribute('data-probe-id', 'created');
+	for (const [name, value] of Object.entries(attrs)) {
+		created.setAttribute(name, value);
+		document.getElementById('existing-probe').setAttribute(name.toUpperCase(), value);
+	}
+	created.className = 'design-photo wp-lightbox-container ajax_add_to_cart';
+	document.getElementById('created-parent').append(created);
+	const sibling = document.createElement('p');
+	sibling.textContent = 'New sibling';
+	const trusted = document.getElementById('trusted-node');
+	document.body.dataset.platformSnapshot = trusted.hasAttribute('data-wp-context') ? 'visible' : 'filtered';
+	trusted.remove();
+	document.getElementById('platform-siblings').replaceChildren(sibling);
+	for (const key of ['wp', 'jQuery', 'wc_add_to_cart_params']) {
+		const node = document.createElement('img');
+		node.id = node.name = key;
+		document.getElementById('created-parent').append(node);
+	}
+	const automatic = document.createElement('img');
+	automatic.src = '/?%61dd-to-cart=42';
+	automatic.setAttribute('data-probe-id', 'action-resource');
+	document.getElementById('created-parent').append(automatic);
+	const link = document.createElement('a');
+	link.href = '/?%61dd-to-cart=42';
+	link.textContent = 'Fixture cart link';
+	document.getElementById('created-parent').append(link);
+	document.body.dataset.platformReady = 'yes';
+`;
+
 let browser;
 try {
 	const outside = await serve((req, res) => {
@@ -163,6 +206,9 @@ try {
 		const pages = {
 			'/friendly': markup(friendly, [{ class: 'tab', attributes: { 'data-tab': 'one' } }]),
 			'/isolated': markup(probe),
+			'/platform': `${platformFixture}${markup(platformProbe, [{ class: 'hook-probe', attributes: {
+				...platformAttributes, 'data-hook-ready': 'yes',
+			} }])}`,
 			'/direct': `<script>${probe}</script>`,
 			'/navigation': markup(`document.body.dataset.before = 'yes';
 				setTimeout(() => { location.href = 'about:blank'; }, 100);`),
@@ -286,6 +332,43 @@ try {
 	assert.equal(await page.locator('#wpadminbar').textContent(), 'Admin');
 	assert.deepEqual(requests, []);
 	console.log('PASS unsafe attributes, resource-loading CSS and clobbering refused; outside hyperlinks preserved');
+
+	await page.goto(`${origin}/platform`);
+	await page.waitForSelector('body[data-platform-ready=yes]');
+	await page.waitForSelector('#created-parent [data-probe-id=created]', { state: 'attached' });
+	await page.getByText('New sibling').waitFor();
+	assert.equal(await page.locator('.hook-probe').getAttribute('data-hook-ready'), 'yes');
+	// Inspect what a trusted runtime would see after all three update paths have run.
+	const platformDirectives = await page.evaluate(async ({ outside, names }) => {
+		// A trusted, deliberately late consumer of a fixed fixture binding. Its
+		// three recorder paths are test canaries, not public network destinations.
+		const probes = [
+			['created', document.querySelector('[data-probe-id=created]')],
+			['existing', document.querySelector('#existing-probe')],
+			['hook', document.querySelector('.hook-probe')],
+		];
+		await Promise.all(probes.map(([path, node]) => {
+			if (node.getAttribute('data-wp-interactive') !== 'fixture' ||
+				node.getAttribute('data-wp-bind--src') !== 'context.fixture' ||
+				JSON.parse(node.getAttribute('data-wp-context') ?? '{}').fixture !== 'canary') {return;}
+			return new Promise(resolve => {
+				node.onload = node.onerror = resolve;
+				node.src = `${outside}/late-binding/${path}`;
+			});
+		}));
+		return probes.map(([, node]) => node.getAttributeNames().filter(name => names.includes(name)));
+	}, { outside, names: Object.keys(platformAttributes) });
+	assert.deepEqual(requests, [], 'the trusted runtime loaded a recorder URL from projected directives');
+	assert.deepEqual(platformDirectives, [[], [], []], 'reserved attributes reached the host (created, existing, hook)');
+	assert.equal(await page.locator('body').getAttribute('data-platform-snapshot'), 'filtered');
+	assert.equal(await page.locator('#trusted-node').getAttribute('data-wp-context'), '{"trusted":true}');
+	assert.equal(await page.locator('[data-probe-id=created]').getAttribute('class'), 'design-photo');
+	assert.equal(await page.locator('[data-probe-id=action-resource]').getAttribute('src'), null);
+	assert.equal(await page.getByText('Fixture cart link').getAttribute('href'), null);
+	assert.deepEqual(await page.evaluate(() => [window.wp, window.jQuery, window.wc_add_to_cart_params].map(value => typeof value)),
+		['undefined', 'undefined', 'undefined']);
+	assert.deepEqual(requests, []);
+	console.log('PASS platform directives refused on all three paths; trusted DOM, classes, action URLs and globals protected');
 
 	for (const route of ['navigation', 'flood', 'creation-limit', 'shape']) {
 		await page.goto(`${origin}/${route}`);
