@@ -516,7 +516,8 @@ add_filter(
 	'template_include',
 	static function ( $template ) {
 		$post = imported_design_shown();
-		return null !== $post && ( 'page' === $post->post_type || null !== imported_design_own_frame( $post ) ) ? __DIR__ . '/canvas.php' : $template;
+		// Another plugin may return an empty template. It stays empty.
+		return '' !== (string) $template && null !== $post && ( 'page' === $post->post_type || null !== imported_design_own_frame( $post ) ) ? __DIR__ . '/canvas.php' : $template;
 	},
 	999
 );
