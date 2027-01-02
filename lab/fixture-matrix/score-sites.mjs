@@ -62,6 +62,9 @@ const describeEditor = (row) => !row?.editor ? '?' : row.editor.status === 'pass
 const describe = (row) => row.status === 'error' ? 'did not run' : `${((row.mismatch ?? 0) * 100).toFixed(2)}%${row.invalid_blocks ? `, ${row.invalid_blocks} invalid blocks` : ''}${row.editor?.status === 'failed' ? `, editor: ${row.editor.problems.join(', ')}` : ''}`;
 /** What the buttons of a site do, per width, with the names of those that fail. */
 const describeButtons = (of) => {
+  // The buttons are pressed at some of the widths only.
+  of = of.filter((row) => row.controls);
+  if (!of.length) return '?';
   if (of.some((row) => row.controls?.reacts === undefined)) return '?';
   const broken = [...new Set(of.flatMap((row) => row.controls.broken.map(({ label, state }) => `${label.replaceAll('|', ' ') || 'no name'} (${state.replaceAll('_', ' ')})`)))];
   const errors = new Set(of.flatMap((row) => row.controls.script_errors ?? [])).size;
@@ -98,8 +101,9 @@ export function table(rows) {
     '',
     `- Front page exact at every width, and the editor shows it right: **${count((of) => of.every((row) => row.mismatch === 0 && row.editor?.status === 'passed'))}**`,
     `- Front page exact at every width: ${count((of) => of.every((row) => row.mismatch === 0))}`,
+    `- Front page within 1% at every width: ${count((of) => of.every((row) => row.status !== 'error' && row.mismatch < 0.01))}`,
     `- Editor shows the page right: ${count((of) => of[0].editor?.status === 'passed')}`,
-    ...(rows.some((row) => row.controls) ? [`- Every button that works in the original works in the import: ${count((of) => of.every((row) => row.controls?.reacts !== undefined && row.controls.works === row.controls.reacts))}`, `- Script errors the original does not have: ${count((of) => of.some((row) => row.controls?.script_errors?.length))}`] : []),
+    ...(rows.some((row) => row.controls) ? [`- Every button that works in the original works in the import: ${count((of) => of.some((row) => row.controls) && of.every((row) => !row.controls || (row.controls.reacts !== undefined && row.controls.works === row.controls.reacts)))}`, `- Script errors the original does not have: ${count((of) => of.some((row) => row.controls?.script_errors?.length))}`] : []),
     `- Did not run: ${count((of) => of.some((row) => row.status === 'error'))}`,
     '',
     'The widths and the editor compare the page at rest. Buttons: how many of those that do something in the original also do it in the import. The editor check only finds large differences from the published page.',
@@ -125,7 +129,7 @@ function main(argv) {
     return;
   }
   // Both pages see this date, so a page that shows today's date scores the same tomorrow.
-  const options = { widths: '390,1280', scripts: 'removed', hours: '8', date: '2027-01-15T12:00:00Z' };
+  const options = { widths: '390,768,1024,1280,1920', scripts: 'removed', hours: '8', date: '2027-01-15T12:00:00Z' };
   for (let i = 0; i < argv.length; i += 2) options[argv[i].replace(/^--/, '')] = argv[i + 1];
   for (const name of ['sites', 'importer', 'engine', 'wp-codebox-bin', 'out']) if (!options[name]) throw new Error(`--${name} is required`);
   const head = (dir) => execFileSync('git', ['-C', dir, 'rev-parse', '--short=12', 'HEAD'], { encoding: 'utf8' }).trim();
@@ -159,7 +163,7 @@ function main(argv) {
       const pressed = existsSync(controls) ? JSON.parse(readFileSync(controls, 'utf8')) : null;
       if (options.images) keepImages(site, path.join(work, 'artifacts'), options.images);
       for (const scored of scoreRows(site, widths, lastJson(run.stdout), result?.editor_quality, result?.editor_rendering?.[0])) {
-        const row = { ...scored, controls: pressed?.find?.(({ width }) => width === scored.width) ?? pressed, ...versions, at: new Date().toISOString() };
+        const row = { ...scored, controls: Array.isArray(pressed) ? pressed.find(({ width }) => width === scored.width) ?? null : pressed, ...versions, at: new Date().toISOString() };
         if (row.status === 'error' && !row.reasons.length) row.reasons = [run.stderr.trim().split('\n').slice(-3).join(' ').slice(0, 300)];
         appendFileSync(file, `${JSON.stringify(row)}\n`);
         console.log(`${site}@${row.width} ${describe(row)}`);

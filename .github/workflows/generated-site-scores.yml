@@ -20,6 +20,10 @@ on:
         description: Comma-separated site names; empty scores all
         default: ''
         type: string
+      widths:
+        description: Comma-separated viewport widths
+        default: '390,768,1024,1280,1920'
+        type: string
       scripts:
         description: The design's own scripts. An import by a user removes them.
         default: removed
@@ -30,13 +34,14 @@ permissions:
   contents: read
 
 concurrency:
-  group: generated-site-scores-${{ inputs.importer-ref || 'main' }}-${{ inputs.engine-ref || 'trunk' }}-${{ inputs.sites }}-${{ inputs.scripts || 'removed' }}
+  group: generated-site-scores-${{ inputs.importer-ref || 'main' }}-${{ inputs.engine-ref || 'trunk' }}-${{ inputs.sites }}-${{ inputs.widths }}-${{ inputs.scripts || 'removed' }}
   cancel-in-progress: true
 
 env:
   IMPORTER_REF: ${{ inputs.importer-ref || 'main' }}
   ENGINE_REF: ${{ inputs.engine-ref || 'trunk' }}
   SCRIPTS: ${{ inputs.scripts || 'removed' }}
+  WIDTHS: ${{ inputs.widths || '390,768,1024,1280,1920' }}
 
 jobs:
   plan:
@@ -151,7 +156,7 @@ jobs:
           node static-site-importer/lab/fixture-matrix/score-sites.mjs \
             --sites "$GITHUB_WORKSPACE/sites/fixtures/generated-sites" --only "$SITES" \
             --importer "$GITHUB_WORKSPACE/static-site-importer" --engine "$GITHUB_WORKSPACE/blocks-engine" \
-            --wp-codebox-bin "$HOMEBOY_WP_CODEBOX_BIN" --out "$GITHUB_WORKSPACE/scores" --images "$GITHUB_WORKSPACE/images" --scripts "$SCRIPTS"
+            --wp-codebox-bin "$HOMEBOY_WP_CODEBOX_BIN" --out "$GITHUB_WORKSPACE/scores" --images "$GITHUB_WORKSPACE/images" --scripts "$SCRIPTS" --widths "$WIDTHS"
       - uses: actions/upload-artifact@v7
         if: always()
         with:
