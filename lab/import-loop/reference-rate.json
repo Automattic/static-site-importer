@@ -10,21 +10,21 @@
     "measured": "2027-01-02",
     "load": "11 to 15 on 32 CPUs",
     "pages": 8,
-    "readings_per_page": 6
+    "readings_per_page": 8
   },
   "platforms": {
     "linux-x86_64": {
       "php": "8.4.29 sha256:7ded25c90956",
       "reference_instructions": 21797700000,
       "page_instructions": 346778000000,
-      "page_cpu_ms": 36330,
-      "instructions_per_second": 9545000000
+      "page_cpu_ms": 35945,
+      "instructions_per_second": 9647000000
     },
     "darwin-arm64": {
       "php": "8.4.29 sha256:eb954931e1ca",
       "reference_instructions": 27570000000,
       "page_instructions": 505680000000,
-      "instructions_per_second": 13919000000
+      "instructions_per_second": 14068000000
     }
   }
 }
