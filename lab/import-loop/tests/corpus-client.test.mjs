@@ -117,7 +117,7 @@ test('corpus-pr shares one pinned install and reports retained diagnostics only 
   const pr = { number: 1, headRefOid: head, url: 'https://github.com/Automattic/blocks-engine/pull/1', author: { login: 'fixture' }, isCrossRepository: false, headRepositoryOwner: { login: 'Automattic' }, files: [{ path: 'php-transformer/example.php' }] };
   for (const name of ['agency', 'bizcasual', 'bolt-lumen']) {
     capture(path.join(corpus, name, 'capture'));
-    write(path.join(baseline, `${name}.json`), { client_package: pkg, metrics: { import: { instructions_per_page: 30, php: '8.4.0 sha256:a' } }, cells: parity.scores.map(score => ({ route: '/', width: score.viewport, verified: true, pass: true, scores: [score] })) });
+    write(path.join(baseline, `${name}.json`), { client_package: pkg, metrics: { palette: {}, custom: {}, import: { instructions_per_page: 30, php: '8.4.0 sha256:a' } }, cells: parity.scores.map(score => ({ route: '/', width: score.viewport, verified: true, pass: true, scores: [score] })) });
   }
   write(path.join(baseline, '.recorded.json'), { unmeasured: [] });
   script('gh', `case "$*" in

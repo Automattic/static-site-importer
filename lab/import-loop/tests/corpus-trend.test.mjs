@@ -18,7 +18,52 @@ test('structure.php counts groups, single-child groups and depth through WordPre
   // index template's main group and its column group each wrap one block
   // (depth 5: main > columns > column > group > image); the header part's
   // group is empty, so it is a group but not a single-child one.
-  assert.deepEqual(out, { groups: 6, single_child_groups: 4, max_depth: 5, documents: 4 });
+  const { groups, single_child_groups, max_depth, documents } = out;
+  assert.deepEqual([groups, single_child_groups, max_depth, documents], [6, 4, 5, 4]);
+});
+
+test('stored preset and custom settings are counted separately per block', () => {
+  const fields = [ ['textColor', 'color', 'text'], ['backgroundColor', 'color', 'background'], ['gradient', 'color', 'gradient'], ['borderColor', 'border', 'color'], ['fontSize', 'typography', 'fontSize'], ['fontFamily', 'typography', 'fontFamily'] ];
+  for (const [key, group, prop] of fields) {
+    const attrs = { [key]: 'preset', style: { [group]: { [prop]: 'custom' } } };
+    const block = `<!-- wp:group --><!-- wp:paragraph ${JSON.stringify(attrs)} /--><!-- /wp:group -->`;
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ssi-palette-'));
+    try {
+      const file = path.join(dir, 'site.json');
+      fs.writeFileSync(file, JSON.stringify(Object.fromEntries(['page:1', 'wp_template:index', 'wp_template_part:header', 'pattern:hero'].map(doc => [doc, block + '<p style="color:red">Not a setting</p>']))));
+      const out = JSON.parse(execFileSync('php', [path.join(fixture, 'harness.php'), file], { encoding: 'utf8' }));
+      assert.deepEqual(out.palette, Object.fromEntries(fields.map(([name]) => [name, name === key ? 4 : 0])), key);
+      assert.deepEqual(out.custom, out.palette, key);
+    } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  }
+});
+
+test('palette and custom losses must exceed 5% and remove at least three settings', () => {
+  const counts = ([palette, custom = 0]) => palette == null ? {} : { palette: { textColor: palette }, custom: { textColor: custom } };
+  for (const [before, after, losses] of [
+    [[154], [56], ['palette']], [[60], [57], []], [[59], [56], ['palette']], [[3], [1], []], [[3], [0], ['palette']],
+    [[10], [20], []], [[null], [56], []], [[56], [null], []], [[10, 10], [20, 0], []],
+    [[9, 51], [10, 47], []], [[9, 50], [10, 46], ['custom']], [[10], [7, 3], ['palette']],
+  ]) {
+    assert.deepEqual(metricRegressions(counts(before), counts(after)), losses.map(kind => `${kind}_textColor`), `${before}→${after}`);
+  }
+  assert.equal(metricSummary(metricChanges([{ site: 's', before: counts([154]), after: counts([56]) }])), 's palette_textColor 154→56');
+});
+
+test('compile-only corpus comparisons distinguish a missing capture from a measured zero', async (t) => {
+  const { compareCaptureSettings } = await import('../corpus-palette.mjs');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ssi-compile-settings-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const engine = path.resolve('vendor/automattic/blocks-engine-php-transformer');
+  const site = 'site-000000000001';
+  fs.writeFileSync(path.join(root, '.palette-captures.json'), JSON.stringify({ [site]: 'capture' }));
+  assert.deepEqual(await compareCaptureSettings(root, engine, engine), [{ site, unmeasured: 'not measured: missing compile capture' }]);
+  const capture = path.join(root, 'capture');
+  fs.mkdirSync(path.join(capture, 'website'), { recursive: true });
+  fs.writeFileSync(path.join(capture, 'capture-receipt.json'), '{"schema":"blocks-engine-capture/capture-receipt/v1","reports":["capture-receipt.json"]}');
+  fs.writeFileSync(path.join(capture, 'website/index.html'), '<!doctype html><main><h1>Example</h1><p>Sample text.</p></main>');
+  const [row] = await compareCaptureSettings(root, engine, engine);
+  assert.deepEqual([row.before?.palette.textColor, row.after?.palette.textColor, row.cells], [0, 0, []]);
 });
 
 test('theme CSS per route counts theme files and the inline styles no plugin or core file explains', async () => {

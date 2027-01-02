@@ -4,8 +4,8 @@
 // corpus site no worse than the pass's trunk transformer and importer release.
 // The baseline for that trunk and release is recorded once, under a lock, since
 // per-Cook confirms run at once; each head then replays against it. Page
-// weight and import instructions worse than the baseline's beyond their noise
-// floor (corpus-metrics.mjs METRIC_NOISE) are listed with the regressed cells.
+// weight, import instructions and lost palette settings beyond their thresholds
+// (corpus-metrics.mjs) are listed with the regressed cells.
 // A regressed cell is rechecked on the head and on the head's own base
 // (recheckRegressions): one the head's recheck drops is flaky, and one the base
 // shows too is pre-existing on trunk; neither is a regression. Regressions
@@ -22,6 +22,7 @@ import { splitFlaky } from './flake.mjs';
 import { withAsyncLock } from './lock.mjs';
 import { corpusSites, publicReport } from './corpus-sites.mjs';
 import { publicId } from './public-text.mjs';
+import { compareCaptureSettings, compiledCaptureIdentity } from './corpus-palette.mjs';
 
 export const CORPUS_NOTE = '<!-- import-loop:corpus-refuted ';
 const NAMES_NOTE = '<!-- import-loop:names-site ';
@@ -54,7 +55,11 @@ export function corpusRefutation(comments, head, corpus) {
   const regressed = refutationNote(comments, CORPUS_NOTE, head)?.regressed ?? null;
   if (!corpus || !regressed) return regressed;
   const known = corpusSites(corpus);
-  const current = regressed.filter(({ site, capture }) => {
+  const current = regressed.filter(({ site, cells, capture }) => {
+    if (cells?.[0]?.startsWith('compile_')) {
+      try { return capture === compiledCaptureIdentity(corpus, site); }
+      catch { return false; } // A missing compile capture is not a current refusal.
+    }
     try { return !capture || capture === captureIdentity(path.join(corpus, site, 'capture'), known[site]?.routes); }
     catch { return true; } // An unreadable capture is not evidence of a recapture.
   });
@@ -196,15 +201,25 @@ function unbaselinedSites(root, baseline, sites, unmeasured = []) {
 // version or PHP build, along with sites newly added or lost to a setup failure
 // (`retry`). Drop stale baselines that could not be replaced and report why.
 async function rerecordStale({ root, baseline, recorded, sites, recordRun, triage, log, wordpress, php, retry = [] }) {
-  const stale = staleBaselines(root, baseline, baselinedSites(baseline, sites), wordpress, php);
-  const again = [...stale, ...retry];
+  const baselined = baselinedSites(baseline, sites);
+  const stale = staleBaselines(root, baseline, baselined, wordpress, php);
+  // Backfill from the baseline transformer, never from a head. If recording
+  // fails, keep the old baseline usable for the other ratchets and retry later.
+  const missingPalette = baselined.filter((site) => {
+    if (stale.includes(site) || !fs.existsSync(path.join(root, site, 'capture', 'capture-receipt.json'))) return false;
+    try {
+      const { metrics } = JSON.parse(fs.readFileSync(path.join(baseline, `${site}.json`), 'utf8'));
+      return !metrics?.palette || !metrics?.custom;
+    } catch { return false; } // Replay reports an unreadable baseline.
+  });
+  const again = [...stale, ...missingPalette, ...retry];
   if (!again.length) return;
   const reasons = new Map(stale.map((site) => {
     const expected = JSON.parse(fs.readFileSync(path.join(baseline, `${site}.json`), 'utf8'));
     return [site, !wordpressMatches(expected, wordpress) ? `measured on another WordPress version than ${wordpress} (rebaseline)` : !phpMatches(expected, php) ? `not counted with PHP ${php} (rebaseline)` : 'recaptured'];
   }));
   const why = (site) => reasons.get(site), rebaselined = stale.filter((site) => why(site) !== 'recaptured');
-  log(`corpus baseline ${path.basename(baseline)}: ${again.map((site) => `${site} ${why(site) || 'without a baseline'}`).join(', ')}; recording again`);
+  log(`corpus baseline ${path.basename(baseline)}: ${again.map((site) => `${site} ${why(site) || (missingPalette.includes(site) ? 'without palette counts' : 'without a baseline')}`).join(', ')}; recording again`);
   const result = await recordRun('record', ['--blocks-engine', triage.transformer, '--baseline', baseline, '--sites', again.join(',')]);
   const lostStale = staleBaselines(root, baseline, stale, wordpress, php);
   for (const site of lostStale) fs.rmSync(path.join(baseline, `${site}.json`), { force: true });
@@ -367,6 +382,14 @@ export function prepareCorpusCheck({ corpus, sites, triage, here, log, summary, 
       Object.assign(outcome, recheckRegressions(outcome.regressed, ...recheckedCells(again, await baseRecheck(head.importerBase, sites, signal))));
       outcome.unmeasured = [...outcome.unmeasured.filter((u) => !sites.some((site) => u.startsWith(`${site}: `))), ...again.unmeasured];
     }
+    outcome.compiledSettings = await compareCaptureSettings(root, triage.transformer, head.transformer, signal);
+    for (const row of outcome.compiledSettings) {
+      if (row.unmeasured) {
+        log(head.key, `corpus compile ${row.site}: ${row.unmeasured}`);
+      } else if (row.cells.length) {
+        outcome.regressed.push({ site: row.site, capture: row.capture, cells: row.cells.map((cell) => `compile_${cell}`) });
+      }
+    }
     const seconds = (Date.now() - start) / 1000;
     log(head.key, `corpus: ${outcome.regressed.length} regressed, ${outcome.flaky.length} flaky, ${outcome.preexisting.length} pre-existing on ${baselineLabel}, ${outcome.improved.length} improved, ${outcome.rebaseline.length} to rebaseline, ${outcome.unmeasured.length} unmeasured in ${seconds}s`);
     head.verdict.structure = outcome.structure;
@@ -376,7 +399,7 @@ export function prepareCorpusCheck({ corpus, sites, triage, here, log, summary, 
       // Use the replay's baseline identity: the files may have since been replaced.
       const captures = new Map(result.sites.map((s) => [s.site, s.capture]));
       const corpus = outcome.regressed.map((r) => {
-        const capture = captures.get(r.site);
+        const capture = r.capture ?? captures.get(r.site);
         return capture ? { ...r, capture } : r;
       });
       head.verdict.failing.push({ corpus, baseline });
