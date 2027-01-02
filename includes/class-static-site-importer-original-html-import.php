@@ -46,11 +46,11 @@ final class Static_Site_Importer_Original_Html_Import {
 			'plain'     => '',
 		),
 		'title' => array(
-			'selectors' => array( '.imported-design-added h1', '.wp-site-blocks main .wp-block-post-title', '.wp-site-blocks main h1.wp-block-heading' ),
+			'selectors' => array( self::SCOPE . ' :is(h1,.wp-block-post-title):not(.wp-block-query *,.wp-block-post-template *)' ),
 			'plain'     => '',
 		),
 		'heading' => array(
-			'selectors' => array( '.imported-design-added :is(h2,h3,h4,h5,h6)', '.wp-site-blocks main .wp-block-heading:not(h1,.wp-block-post-title)' ),
+			'selectors' => array( '.imported-design-added :is(h2,h3,h4,h5,h6):not(.wp-block-post-title)', '.wp-site-blocks main .wp-block-heading:not(h1,.wp-block-post-title)', self::SCOPE . ' :is(.wp-block-query,.wp-block-post-template) .wp-block-post-title' ),
 			'plain'     => '',
 		),
 		'button' => array(

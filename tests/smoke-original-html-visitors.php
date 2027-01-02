@@ -91,7 +91,8 @@ $css = wp_strip_all_tags( $sheet->invoke( null, array(
 	'title' => array( $row( 'font-weight:300' ) ),
 	'heading' => array( $row( 'font-weight:401', '(width <= 600px)' ), $row( 'font-family:"{Example}"' ), $row( 'font-weight:600' ) ),
 ) ) );
-$assert( ! str_contains( $css, '401' ) && ! str_contains( $css, 'Example' ) && str_contains( $css, 'h1.wp-block-heading{font-weight:300}' ) && str_contains( $css, 'font-weight:600' ), 'leave out values that are not plain declarations and keep the title and headings distinct' );
+$assert( ! str_contains( $css, '401' ) && ! str_contains( $css, 'Example' ) && str_contains( $css, ':is(h1,.wp-block-post-title):not(.wp-block-query *,.wp-block-post-template *){font-weight:300}' ) && str_contains( $css, 'font-weight:600' ), 'leave out values that are not plain declarations and keep the title and headings distinct' );
+$assert( str_contains( $css, ':is(.wp-block-query,.wp-block-post-template) .wp-block-post-title{font-weight:600}' ), 'listed titles take the heading style' );
 $paragraph = '<!-- wp:paragraph --><p>First</p><!-- /wp:paragraph -->';
 $header = '<!-- wp:template-part {"slug":"header","area":"header"} /-->';
 $middle = $paragraph . $header . str_replace( 'First', 'Last', $paragraph );
