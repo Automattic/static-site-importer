@@ -88,12 +88,15 @@ test('folder launch stages a revision and capture trusts only its own server', (
   for (const file of [...fs.globSync('*.mjs', { cwd: sourceLoop }), 'run.sh', 'git-network.sh', 'loop.json']) {
     fs.copyFileSync(path.join(sourceLoop, file), path.join(loop, file));
   }
+  fs.symlinkSync(path.resolve(sourceLoop, '../../node_modules'), path.resolve(loop, '../../node_modules'), 'dir');
   h.write(path.join(loop, 'tools.sh'), `echo '{"dir":"${loop}"}'`);
   fs.mkdirSync(path.join(h.runs, 'clones/blocks-engine/.git'), { recursive: true });
   h.write(path.join(h.bin, 'homeboy'), '#!/bin/bash\nprintf "%s\\n" "$@"\n');
   h.write(path.join(h.bin, 'npx'), `#!/bin/bash
 set -eu
-origin=$7
+while [ "$1" != --date ]; do shift; done
+[ "$2" = 2027-01-15T12:00:00Z ]
+origin=$3
 while [ "$1" != --output ]; do shift; done
 output=$2; shift 2
 while [ "$1" != --trusted-origin ]; do shift; done

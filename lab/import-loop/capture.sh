@@ -40,7 +40,12 @@ export)
   # A workflow retry must keep DLA's work, even before it has exported a
   # receipt. Never mix artifacts from different URLs, packages or options.
   identity=$(jq -nc --arg package "$package" --arg url "$url" --argjson args "$(jq -c '.capture_args' "$client")" '[$package, $url, $args]')
-  if [ -n "$upload" ]; then identity=$(jq -c --arg upload "$upload" '. + [$upload]' <<< "$identity"); fi
+  date_args=()
+  if [ -n "$upload" ]; then
+    date=$(node "$here/upload.mjs" date)
+    date_args=(--date "$date")
+    identity=$(jq -c --arg upload "$upload" --arg date "$date" '. + [$upload, $date]' <<< "$identity")
+  fi
   resume_args=()
   if [ -d "$first-source" ] && [ -f "$first-inputs.json" ] && [ "$(< "$first-inputs.json")" = "$identity" ]; then
     resume_args=(--resume)
@@ -58,7 +63,7 @@ export)
   package_file=$(node "$here/client-cache.mjs" "$package" 2> >(tee -a "$first.log" >&2))
   capture_source() {
     node "$here/gate-env.mjs" "$gate" npx --yes "--package=$package_file" -- node "$here/playwright.mjs" \
-      "$(jq -r .executable "$client")" "$url" --output "$first-source" "${capture_args[@]}" "$@" 2>&1 | tee -a "$first.log" >&2
+      "$(jq -r .executable "$client")" "${date_args[@]}" "$url" --output "$first-source" "${capture_args[@]}" "$@" 2>&1 | tee -a "$first.log" >&2
   }
   status=0
   capture_source "${resume_args[@]}" || status=$?
@@ -66,17 +71,23 @@ export)
   receipts=("$first-source"/*/capture-receipt.json)
   [ "$status" -ne 78 ] || exit "$status"
   [ -f "${receipts[0]}" ] || { echo "the capture client kept no capture for $url (see $first.log)" >&2; exit 1; }
-  [ "$status" -eq 0 ] || exit "$status"
+  [ "$status" -eq 0 ] || [ -n "$upload" ] || exit "$status"
   receipt=${receipts[0]}
   # Derived, omitted and absent routes aren't failed browser captures. Don't
   # subtract export cardinality from discovery: redirects and deduplication
   # can also make that difference positive even with nothing to retry.
   missing() { jq -r '[.discoveryDiagnostics[]? | select(.code | IN("route_capture_failed", "route_capture_pending", "route_capture_skipped_budget", "route_capture_timeout")) | .url] | unique | length' "$receipt"; }
   for resume in 1 2 3; do
+    [ "$status" -eq 0 ] || break
     before=$(missing)
     [ "$before" -gt 0 ] || break
     echo "capture missing $before route(s); resume $resume" | tee -a "$first.log" >&2
-    capture_source --resume
+    capture_source --resume || status=$?
+    [ "$status" -ne 78 ] || exit "$status"
+    if [ "$status" -ne 0 ]; then
+      [ -n "$upload" ] || exit "$status"
+      break
+    fi
     [ "$(missing)" -lt "$before" ] || break
   done
   kept=$(dirname "$receipt")
@@ -84,6 +95,12 @@ export)
     rm -rf "$kept/.loop-upload"
     cp -R "$upload" "$kept/.loop-upload"
     printf '%s\n' "$(basename "$upload")" > "$kept/.loop-upload-input"
+    printf '%s\n' "$date" > "$kept/.loop-upload-date"
+    if [ "$status" -ne 0 ]; then
+      touch "$kept/.loop-upload-capture-failed"
+    else
+      rm -f "$kept/.loop-upload-capture-failed"
+    fi
   fi
   echo "$kept"
   ;;

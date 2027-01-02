@@ -5,6 +5,7 @@
  */
 export const FIXTURE_MATRIX_RUN_FIELDS = Object.freeze({
   fixtureRoot: { env: 'SSI_FIXTURE_MATRIX_FIXTURE_ROOT', required: true, string: true, projections: {} },
+  importFixtureRoot: { env: 'SSI_FIXTURE_MATRIX_IMPORT_FIXTURE_ROOT', string: true, projections: { recipe: 'importFixtureRoot' } },
   staticSiteImporterPath: { env: 'SSI_FIXTURE_MATRIX_STATIC_SITE_IMPORTER_PATH', required: true, string: true, projections: {} },
   run: { env: 'SSI_FIXTURE_MATRIX_RUN', boolean: true, always: true, projections: {} },
   fixtureIds: { env: 'SSI_FIXTURE_MATRIX_FIXTURE_IDS', list: true, projections: {} },

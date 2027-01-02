@@ -47,10 +47,11 @@ else
 fi
 
 # A gate input is a read-only snapshot: Studio imports a writable copy.
-input=$capture; name=
+input=$capture; name=; opened=
 if [ -f "$capture/.loop-upload-input" ]; then
-  input="$capture/.loop-upload"
-  [ -d "$input" ] || { echo 'reimport: upload snapshot missing' >&2; exit 1; }
+  decision=$(node "$here/../upload.mjs" import "$capture")
+  input=$(jq -r .input <<< "$decision")
+  opened=$(jq -r .opened <<< "$decision")
 elif [ -f "$capture/capture-receipt.json" ]; then
   name=$(jq -r 'if (.title | type) == "string" and .title != "" then .title else "Imported Site" end' "$capture/capture-receipt.json")
 fi
@@ -88,6 +89,7 @@ fi
 # Only quality refusals can still be measured; other failures refuse the head.
 imported=0
 mkdir -p "$site/.studio-import"
+if [ -n "$opened" ]; then printf '%s\n' "$opened" > "$site/.studio-import/upload-opened"; fi
 studio count "$site/.studio-import/instructions.json" --path="$site" static-site-importer import --request="$work/request.json" >> "$log" 2>&1 || imported=$?
 cp "$log" "$site/.studio-import/receipt.log"
 studio wp-version > "$site/.studio-import/wordpress-version"

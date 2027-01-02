@@ -208,6 +208,7 @@ export async function runFixtureMatrix(options) {
   const written = writeFixtureMatrixArtifacts({
     outputDirectory,
     matrix,
+    importFixtureRoot: options.importFixtureRoot,
     ...visualParityRecipeInput(options),
     ...liveWpParityRecipeInput(options),
     ...runtimePresentationEvidenceRecipeInput(options),

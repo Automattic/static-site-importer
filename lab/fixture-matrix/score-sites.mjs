@@ -1,11 +1,16 @@
 // Scores a folder of sites: imports each once, compares it at every width, and
-// keeps one row per site and width in <out>/<importer>+<engine>.jsonl. A run that stops continues with
-// the missing rows. `--compare <old.jsonl> <new.jsonl>` lists what changed.
-import { execFileSync, spawnSync } from 'node:child_process';
-import { appendFileSync, chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+// keeps one row per site and width in its mode's JSONL. A run that stops
+// continues with the missing rows. `--compare <old.jsonl> <new.jsonl>` lists
+// what changed; `--table <removed.jsonl> <browser.jsonl>` pairs the modes.
+import { execFile, execFileSync, spawnSync } from 'node:child_process';
+import { appendFileSync, chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
+import { prepareUploadImport, UPLOAD_DATE, withStaticServer } from '../import-loop/upload.mjs';
+
+const runClient = promisify(execFile);
 
 const matrix = path.join(path.dirname(fileURLToPath(import.meta.url)), 'run-fixture-matrix.mjs');
 
@@ -41,11 +46,12 @@ export function scoreRow(site, width, summary, editor = {}, rendering = null) {
 /** What got worse and better between two score files, ignoring drawing noise. */
 export function compareScores(before, after, tolerance = 0.001) {
   const key = (row) => `${row.site}@${row.width}`;
-  const old = new Map(before.map((row) => [key(row), row]));
+  const lane = (row) => row.scripts ?? 'removed';
+  const old = new Map(before.map((row) => [`${lane(row)}:${key(row)}`, row]));
   const worse = [], better = [];
   let compared = 0;
   for (const row of after) {
-    const was = old.get(key(row));
+    const was = old.get(`${lane(row)}:${key(row)}`);
     if (!was) continue;
     compared++;
     const change = `${key(row)}: ${describe(was)} -> ${describe(row)}`;
@@ -88,12 +94,16 @@ export function keepImages(site, from, to) {
   }
 }
 
+const percent = (row) => !row ? '' : row.status === 'error' ? 'did not run' : `${(row.mismatch * 100).toFixed(2)}%${row.invalid_blocks ? `, ${row.invalid_blocks} invalid blocks` : ''}`;
+const severity = (row) => !row ? -1 : row.status === 'error' ? 2 : row.mismatch ?? 0;
+const worstRow = (rows = []) => rows.reduce((worst, row) => severity(row) > severity(worst) ? row : worst, undefined);
+const worst = (rows) => severity(worstRow(rows));
+
 /** A Markdown table with one line per site, the largest difference first. */
 export function table(rows) {
   const widths = [...new Set(rows.map((row) => row.width))].sort((a, b) => a - b);
   const sites = Map.groupBy(rows, (row) => row.site);
-  const worst = ([, of]) => Math.max(...of.map((row) => row.status === 'error' ? 2 : row.mismatch ?? 0));
-  const percent = (row) => !row ? '' : row.status === 'error' ? 'did not run' : `${(row.mismatch * 100).toFixed(2)}%${row.invalid_blocks ? `, ${row.invalid_blocks} invalid blocks` : ''}`;
+  const showOpened = rows.some((row) => row.opened);
   const all = [...sites.values()];
   const count = (test) => all.filter(test).length;
   return [
@@ -108,10 +118,138 @@ export function table(rows) {
     '',
     'The widths and the editor compare the page at rest. Buttons: how many of those that do something in the original also do it in the import. The editor check only finds large differences from the published page.',
     '',
-    `| Site | ${widths.map((width) => `${width} px`).join(' | ')} | Editor | Buttons |`,
-    `| --- |${' ---: |'.repeat(widths.length)} --- | --- |`,
-    ...[...sites].sort((a, b) => worst(b) - worst(a)).map(([site, of]) => `| ${site} | ${widths.map((width) => percent(of.find((row) => row.width === width))).join(' | ')} | ${describeEditor(of[0])} | ${describeButtons(of)} |`),
+    `| Site | ${widths.map((width) => `${width} px`).join(' | ')} | Editor | Buttons |${showOpened ? ' Opened |' : ''}`,
+    `| --- |${' ---: |'.repeat(widths.length)} --- | --- |${showOpened ? ' --- |' : ''}`,
+    ...[...sites].sort(([, a], [, b]) => worst(b) - worst(a)).map(([site, of]) => `| ${site} | ${widths.map((width) => percent(of.find((row) => row.width === width))).join(' | ')} | ${describeEditor(of[0])} | ${describeButtons(of)} |${showOpened ? ` ${of[0].opened ?? ''} |` : ''}`),
   ].join('\n');
+}
+
+export function combinedTable(removed, browser) {
+  const widths = [...new Set([...removed, ...browser].map((row) => row.width))].sort((a, b) => a - b);
+  const raw = Map.groupBy(removed, (row) => row.site);
+  const opened = Map.groupBy(browser, (row) => row.site);
+  const sites = [...new Set([...raw.keys(), ...opened.keys()])].sort((a, b) => worst(opened.get(b) ?? []) - worst(opened.get(a) ?? []) || a.localeCompare(b));
+  const at = (rows, width) => rows?.find((row) => row.width === width);
+  const cells = (rows) => widths.map((width) => percent(at(rows, width))).join(' | ');
+  const count = (mode, test) => [...mode.values()].filter((rows) => widths.every((width) => {
+    const row = at(rows, width);
+    return row && row.status !== 'error' && row.mismatch != null && test(row.mismatch);
+  })).length;
+  const counts = (test) => `${count(raw, test)} removed, ${count(opened, test)} browser`;
+  const columns = ['Removed worst', 'Browser worst', ...widths.map((width) => `${width} px`)];
+  return [
+    `${sites.length} sites, importer ${(browser[0] ?? removed[0])?.importer}, engine ${(browser[0] ?? removed[0])?.engine}.`,
+    '',
+    `- Front page within 1% at every width: ${counts((mismatch) => mismatch < 0.01)}`,
+    `- Front page exact at every width: ${counts((mismatch) => mismatch === 0)}`,
+    '',
+    'Mismatch against the original site. The width columns are browser scores. Blank cells have no score row.',
+    '',
+    `| Site | ${columns.join(' | ')} | Opened |`,
+    `| --- |${' ---: |'.repeat(columns.length)} --- |`,
+    ...sites.map((site) => `| ${site} | ${percent(worstRow(raw.get(site)))} | ${percent(worstRow(opened.get(site)))} | ${cells(opened.get(site))} | ${opened.get(site)?.[0].opened ?? ''} |`),
+  ].join('\n');
+}
+
+// Match WP Codebox's visual comparison init script. Freeze Date only, not timers.
+function installScoreClock(fixedTimestamp) {
+  const NativeDate = Date;
+  const FrozenDate = function (...args) {
+    if (!new.target) return new NativeDate(fixedTimestamp).toString();
+    return Reflect.construct(NativeDate, args.length === 0 ? [fixedTimestamp] : args);
+  };
+  Object.setPrototypeOf(FrozenDate, NativeDate);
+  Object.defineProperty(FrozenDate, 'prototype', { value: NativeDate.prototype });
+  Object.defineProperty(FrozenDate, 'now', { value: () => fixedTimestamp });
+  Object.defineProperty(globalThis, 'Date', { configurable: true, value: FrozenDate });
+}
+
+const clockMarker = 'data-ssi-score-clock';
+function scoreClock(parse, date) {
+  const timestamp = Date.parse(date);
+  if (!Number.isFinite(timestamp)) throw new Error('invalid comparison date');
+  const script = `(${installScoreClock})(${timestamp});`;
+  const locate = (html) => parse(html, { sourceCodeLocationInfo: true });
+  return {
+    inject(html) {
+      const document = locate(html);
+      const root = document.childNodes.find((node) => node.tagName === 'html');
+      const head = root.childNodes.find((node) => node.tagName === 'head');
+      const doctype = document.childNodes.find((node) => node.nodeName === '#documentType');
+      const at = head?.sourceCodeLocation?.startTag.endOffset ?? root.sourceCodeLocation?.startTag.endOffset ?? doctype?.sourceCodeLocation.endOffset ?? Number(html.startsWith('\uFEFF'));
+      return `${html.slice(0, at)}<script ${clockMarker}>${script}</script>${html.slice(at)}`;
+    },
+    strip(html) {
+      const locations = [];
+      function visit(node) {
+        if (node.tagName === 'script' && (node.attrs.some(({ name }) => name === clockMarker) || node.childNodes.some(({ value }) => value?.trim() === script))) locations.push(node.sourceCodeLocation);
+        node.childNodes?.forEach(visit);
+        if (node.content) visit(node.content);
+      }
+      visit(locate(html));
+      for (const { startOffset, endOffset } of locations.sort((a, b) => b.startOffset - a.startOffset)) {
+        html = html.slice(0, startOffset) + html.slice(endOffset);
+      }
+      return html;
+    },
+  };
+}
+
+async function staticFilesArgs(client, root) {
+  // Released clients may predate this option. Some print help on stderr.
+  const help = await runClient(process.execPath, [client, '--help'], { timeout: 5_000 }).catch((error) => error);
+  const option = `${help.stdout ?? ''}\n${help.stderr ?? ''}`.match(/^[ \t]*--static-files(?=[ \t=,]|$)([^\r\n]*)/m);
+  if (!option) return [];
+  return /^\s*=?\s*(?:<|\[)/.test(option[1]) ? ['--static-files', root] : ['--static-files'];
+}
+
+/** Keep the raw fixture for the comparison; override only the import bytes. */
+export async function prepareScoreImport(source, work, scripts, client, date = UPLOAD_DATE) {
+  if (scripts !== 'browser') return {};
+  try {
+    let clock;
+    const { input, opened } = await prepareUploadImport(source, async (root, parse) => {
+      try {
+        const output = path.join(work, 'capture');
+        clock = date && scoreClock(parse, date);
+        const entry = path.resolve(client);
+        const staticFiles = await staticFilesArgs(entry, root);
+        const capture = (origin) => runClient(process.execPath, [
+          entry, origin, '--output', output, '--trusted-origin', origin,
+          '--time-budget', '120000', '--route-reserve', '0', '--json', ...staticFiles,
+        ], { encoding: 'utf8', maxBuffer: 8 * 1024 * 1024, timeout: 180_000 });
+        const { stdout } = await withStaticServer(root, capture, clock?.inject);
+        const { websiteDir } = JSON.parse(stdout);
+        const website = realpathSync(websiteDir);
+        if (!website.startsWith(realpathSync(output) + path.sep) || path.basename(website) !== 'website') throw new Error('invalid captured website directory');
+        return path.dirname(website);
+      } catch (error) {
+        console.warn(`${path.basename(source)}: browser capture failed: ${captureError(error)}`);
+        throw error;
+      }
+    });
+    if (opened !== 'captured') return { opened };
+    const importFixtureRoot = path.join(work, 'imports');
+    const imported = path.join(importFixtureRoot, path.basename(source));
+    cpSync(input, imported, { recursive: true });
+    if (clock) {
+      for (const entry of readdirSync(imported, { recursive: true, withFileTypes: true })) {
+        if (!entry.isFile() || !/\.html?$/i.test(entry.name)) continue;
+        const file = path.join(entry.parentPath, entry.name);
+        const html = readFileSync(file, 'utf8');
+        const clean = clock.strip(html);
+        if (clean !== html) writeFileSync(file, clean);
+      }
+    }
+    return { opened, importFixtureRoot };
+  } catch (error) {
+    console.warn(`${path.basename(source)}: browser capture failed: ${captureError(error)}`);
+    return { opened: 'failed' };
+  }
+}
+
+function captureError(error) {
+  return error.stderr?.trim().split('\n').find((line) => /error/i.test(line)) || error.message.split('\n')[0];
 }
 
 function lastJson(text) {
@@ -119,24 +257,26 @@ function lastJson(text) {
   try { return JSON.parse(text.slice(start, text.lastIndexOf('}') + 1)); } catch { return undefined; }
 }
 
-function main(argv) {
+async function main(argv) {
   if (argv[0] === '--table') {
-    console.log(table(readScores(argv[1])));
+    console.log(argv[2] ? combinedTable(readScores(argv[1]), readScores(argv[2])) : table(readScores(argv[1])));
     return;
   }
   if (argv[0] === '--compare') {
     console.log(JSON.stringify(compareScores(readScores(argv[1]), readScores(argv[2])), null, 2));
     return;
   }
-  // Both pages see this date, so a page that shows today's date scores the same tomorrow.
-  const options = { widths: '390,768,1024,1280,1920', scripts: 'removed', hours: '8', date: '2027-01-15T12:00:00Z' };
+  // Capture and both compared pages see this date, so dates score the same tomorrow.
+  const options = { widths: '390,768,1024,1280,1920', scripts: 'removed', hours: '8', date: UPLOAD_DATE };
   for (let i = 0; i < argv.length; i += 2) options[argv[i].replace(/^--/, '')] = argv[i + 1];
   for (const name of ['sites', 'importer', 'engine', 'wp-codebox-bin', 'out']) if (!options[name]) throw new Error(`--${name} is required`);
   const head = (dir) => execFileSync('git', ['-C', dir, 'rev-parse', '--short=12', 'HEAD'], { encoding: 'utf8' }).trim();
-  if (!['removed', 'kept'].includes(options.scripts)) throw new Error('--scripts is removed or kept');
+  if (!['removed', 'kept', 'browser'].includes(options.scripts)) throw new Error('--scripts is removed, kept or browser');
+  if (options.scripts === 'browser' && !options['capture-client']) throw new Error('--capture-client is required for --scripts browser');
+  const suffix = { removed: '', kept: '+scripts', browser: '+browser' }[options.scripts];
   const versions = { scripts: options.scripts, importer: head(options.importer), engine: head(options.engine) };
   mkdirSync(options.out, { recursive: true });
-  const file = path.join(options.out, `${versions.importer}+${versions.engine}${options.scripts === 'kept' ? '+scripts' : ''}.jsonl`);
+  const file = path.join(options.out, `${versions.importer}+${versions.engine}${suffix}.jsonl`);
   const done = new Set(existsSync(file) ? readScores(file).filter((row) => row.status !== 'error').map((row) => `${row.site}@${row.width}`) : []);
   const deadline = Date.now() + Number(options.hours) * 3_600_000;
   const busy = () => options['pause-while'] && spawnSync('pgrep', ['-f', options['pause-while']]).status === 0;
@@ -151,19 +291,22 @@ function main(argv) {
     const work = mkdtempSync(path.join(tmpdir(), 'ssi-score-'));
     try {
       // The matrix only takes real directories, so the site is copied.
-      cpSync(path.join(options.sites, site), path.join(work, 'sites', site), { recursive: true });
+      const source = path.join(work, 'sites', site);
+      cpSync(path.join(options.sites, site), source, { recursive: true });
+      const { opened, importFixtureRoot } = await prepareScoreImport(source, work, options.scripts, options['capture-client'], options.date);
+      if (opened) console.log(`${site}: opened ${opened}`);
       const output = path.join(work, 'workload.json');
       const runId = `score-${site}-${Date.now()}`;
       // Press the controls while the import of this run is still up.
       const controls = path.join(work, 'controls.json'), wpCodebox = path.join(work, 'wp-codebox');
       writeFileSync(wpCodebox, `#!/bin/sh\nexec ${[process.execPath, path.join(path.dirname(matrix), 'wp-codebox/press-controls.mjs'), options['wp-codebox-bin'], path.join(work, 'sites', site), controls].map((part) => `'${part.replaceAll("'", `'\\''`)}'`).join(' ')} "$@"\n`);
       chmodSync(wpCodebox, 0o755);
-      const run = spawnSync(process.execPath, [matrix, '--local', '--static-site-importer', options.importer, '--blocks-engine', options.engine, '--fixture-root', path.join(work, 'sites'), '--wp-codebox-bin', wpCodebox, '--batch-size', '1', '--concurrency', '1', '--visual-parity-viewport-width', String(widths[0]), ...(widths.length > 1 ? ['--visual-parity-extra-widths', widths.slice(1).join(',')] : []), '--visual-parity-frozen-time', options.date, '--client-script-policy', options.scripts === 'kept' ? 'isolated_preview' : 'inert', '--allow-stale-override', '--output', output, '--artifact-root', path.join(work, 'artifacts'), '--run-id', runId], { encoding: 'utf8', maxBuffer: Infinity, timeout: 1_200_000 });
+      const run = spawnSync(process.execPath, [matrix, '--local', '--static-site-importer', options.importer, '--blocks-engine', options.engine, '--fixture-root', path.join(work, 'sites'), ...(importFixtureRoot ? ['--import-fixture-root', importFixtureRoot] : []), '--wp-codebox-bin', wpCodebox, '--batch-size', '1', '--concurrency', '1', '--visual-parity-viewport-width', String(widths[0]), ...(widths.length > 1 ? ['--visual-parity-extra-widths', widths.slice(1).join(',')] : []), '--visual-parity-frozen-time', options.date, '--client-script-policy', options.scripts === 'kept' ? 'isolated_preview' : 'inert', '--allow-stale-override', '--output', output, '--artifact-root', path.join(work, 'artifacts'), '--run-id', runId], { encoding: 'utf8', maxBuffer: Infinity, timeout: 1_200_000 });
       const result = existsSync(output) ? JSON.parse(readFileSync(output, 'utf8')).data?.result?.payload?.scenarios?.[0]?.metadata?.result_summary : undefined;
       const pressed = existsSync(controls) ? JSON.parse(readFileSync(controls, 'utf8')) : null;
       if (options.images) keepImages(site, path.join(work, 'artifacts'), options.images);
       for (const scored of scoreRows(site, widths, lastJson(run.stdout), result?.editor_quality, result?.editor_rendering?.[0])) {
-        const row = { ...scored, controls: Array.isArray(pressed) ? pressed.find(({ width }) => width === scored.width) ?? null : pressed, ...versions, at: new Date().toISOString() };
+        const row = { ...scored, controls: Array.isArray(pressed) ? pressed.find(({ width }) => width === scored.width) ?? null : pressed, ...versions, ...(opened ? { opened } : {}), at: new Date().toISOString() };
         if (row.status === 'error' && !row.reasons.length) row.reasons = [run.stderr.trim().split('\n').slice(-3).join(' ').slice(0, 300)];
         appendFileSync(file, `${JSON.stringify(row)}\n`);
         console.log(`${site}@${row.width} ${describe(row)}`);
@@ -174,4 +317,4 @@ function main(argv) {
   }
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) main(process.argv.slice(2));
+if (process.argv[1] === fileURLToPath(import.meta.url)) await main(process.argv.slice(2));

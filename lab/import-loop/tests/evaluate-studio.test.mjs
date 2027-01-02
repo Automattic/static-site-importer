@@ -110,6 +110,9 @@ test('evaluate retries a throwing browser check after the other checks finish', 
       producer: { name: 'data-liberation', version: '1.0.0' },
       routes: [{ path: 'website/index.html' }],
     }));
+    const opened = failures === 1 ? 'captured' : 'incomplete';
+    fs.mkdirSync(path.join(dir, '.studio-import'));
+    fs.writeFileSync(path.join(dir, '.studio-import/upload-opened'), `${opened}\n`);
     const stub = path.join(dir, 'checks-fixture.mjs');
     // Stub the external probes, not the evaluator, finding writer or coverage.
     const probes = {
@@ -125,7 +128,7 @@ export async function editorPages(url, site, cli, report) {
       'authoring-parity.mjs': 'export async function authoringParity() { log("authoring"); return [{ cluster: "page", pass: true }]; } export function frontPageOnly() {} export async function authoringListing() { return { findings: [], measured: true, listings: 0 }; }',
       'commerce.mjs': 'export async function purchaseFlow() { log("purchase"); return { status: "pass" }; } export function purchaseFlowFinding() {}',
       'rendered-digests.mjs': 'export const renderedDigests = async () => ({});',
-      'playwright.mjs': 'export function installChromium() {} export function assertClientBrowser() {} export function installClient() { return null; } export function clientCommand() { return ["false"]; } export function rethrowMissingBrowser() {}',
+      'playwright.mjs': 'export function installChromium() {} export function assertClientBrowser() {} export function installClient() { return null; } export function clientCommand() { return ["false"]; } export const forCapture = (_, command) => command; export function rethrowMissingBrowser() {}',
     };
     const log = `import { appendFileSync } from 'node:fs'; const log = (name) => appendFileSync(${JSON.stringify(calls)}, name + '\\n');`;
     const modules = Object.fromEntries(Object.entries(probes).map(([name, body]) => [`./${name}`, `data:text/javascript,${encodeURIComponent(`${log}\n${body}`)}`]));
@@ -149,6 +152,9 @@ registerHooks({ resolve(specifier, context, next) {
     const result = JSON.parse(fs.readFileSync(path.join(out, 'findings.json'), 'utf8'));
     assert.equal(result.coverage.some(({ check, status }) => check === 'editor' && status === 'measured'), failures === 1);
     assert.equal(result.findings.some(({ check }) => check === 'partial'), false);
+    assert.deepEqual(result.coverage.find(({ check }) => check === 'upload_capture'), { check: 'upload_capture', status: 'measured', opened });
+    assert.deepEqual(result.findings.filter(({ check }) => check === 'upload_capture').map(({ owner_repo, subject }) => [owner_repo, subject]),
+      opened === 'incomplete' ? [['data-liberation-agent', 'incomplete']] : []);
     const finding = result.findings.find(({ check }) => check === (failures === 1 ? 'editor_invalid_block' : 'editor'));
     assert.equal(finding.measured !== false, failures === 1);
     assert.deepEqual(finding.attempts, attempts);
@@ -164,6 +170,7 @@ registerHooks({ resolve(specifier, context, next) {
     assert.equal(scored.status, 0, scored.stderr);
     const board = JSON.parse(fs.readFileSync(path.join(dir, 'site-scoreboard.jsonl'), 'utf8'));
     assert.deepEqual(board.check_attempts.editor, attempts);
+    assert.equal(board.opened, opened);
   });
 });
 
@@ -188,6 +195,7 @@ fs.writeFileSync(path.join(out, 'report.json'), JSON.stringify({ scores: cells.m
   const stub = path.join(dir, 'stubs.mjs');
   const probes = {
     './playwright.mjs': `export function installChromium() {} export function assertClientBrowser() {} export function rethrowMissingBrowser() {} export function installClient() { return null; }
+export const forCapture = (_, command) => command;
 export function clientCommand(entry, mode, capture, url, scope) { return [process.execPath, ${JSON.stringify(compare)}, capture, scope]; }`,
     './editor.mjs': 'export async function editorPages() { return []; }',
     './authoring-parity.mjs': 'export async function authoringParity() { return []; } export function frontPageOnly() { return true; } export async function authoringListing() { return { findings: [], measured: true, listings: 0 }; }',

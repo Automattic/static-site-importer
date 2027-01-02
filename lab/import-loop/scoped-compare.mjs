@@ -34,7 +34,7 @@ async function captureStage() {
   const digest = (data) => createHash('sha256').update(data).digest('hex');
   const inputs = ['capture-receipt.json', 'fidelity-reference.json', 'website/manifest.json'].map((name) => path.join(capture, name));
   const clientInputs = [bundle, entry, path.join(path.dirname(entry), 'package.json')];
-  const identity = digest(JSON.stringify([...clientInputs, ...inputs].map((file) => fs.existsSync(file) ? digest(fs.readFileSync(file)) : null)));
+  const identity = digest(JSON.stringify([...clientInputs, ...inputs].map((file) => fs.existsSync(file) ? digest(fs.readFileSync(file)) : null).concat(process.env.IMPORT_LOOP_UPLOAD_DATE || [])));
   const cacheFile = (route, width) => path.join(sourceObservations, `capture-parity-v1-${digest(JSON.stringify([identity, route, width]))}.json`);
   const results = [];
   const misses = new Map();

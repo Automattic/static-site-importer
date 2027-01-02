@@ -206,20 +206,33 @@ test('reimport.sh creates the site with Studio from the capture and the candidat
   assert.doesNotMatch(run.classmap, /blocks-engine-php-transformer\/src\//, 'the classmap no longer pins the bundled transformer');
 });
 
-test('reimport.sh imports only the original files from an upload capture', () => {
-  const run = reimport('', (f, env) => {
-    const input = path.join(f.capture, '.loop-upload');
-    fs.mkdirSync(path.join(input, 'about'), { recursive: true });
-    fs.writeFileSync(path.join(input, 'index.html'), '<h1>Home</h1><a href="about/">About</a>');
-    fs.writeFileSync(path.join(input, 'about/index.html'), '<h1>About</h1>');
-    fs.writeFileSync(path.join(input, 'site.css'), 'body { color: green; }\n');
-    fs.writeFileSync(path.join(f.capture, '.loop-upload-input'), '');
-    env.FAKE_UPLOAD = '1';
-    env.FAKE_UPLOAD_FILES = input;
+for (const opened of ['captured', 'no_scripts', 'incomplete', 'failed']) {
+  test(`reimport.sh opens the expected upload files: ${opened}`, () => {
+    const run = reimport('', (f, env) => {
+      const raw = path.join(f.capture, '.loop-upload'), website = path.join(f.capture, 'website');
+      fs.mkdirSync(raw);
+      fs.mkdirSync(website);
+      const added = '<section>Script-added section</section>';
+      const script = opened === 'no_scripts' ? '<script type="application/ld+json">{}</script>' : `<script>document.body.insertAdjacentHTML('beforeend', ${JSON.stringify(added)})</script>`;
+      fs.writeFileSync(path.join(raw, 'index.html'), `<h1>Home</h1>${script}`);
+      fs.writeFileSync(path.join(website, 'index.html'), `<h1>Home</h1>${added}`);
+      // Even a receipt claiming completeness must cover every supplied page.
+      if (opened === 'incomplete') fs.writeFileSync(path.join(raw, 'about.html'), '<h1>About</h1>');
+      fs.unlinkSync(path.join(f.capture, 'capture-receipt.json'));
+      if (opened !== 'failed') fs.writeFileSync(path.join(f.capture, 'capture-receipt.json'), JSON.stringify({
+        title: 'Do not pass this name', source: { url: 'http://127.0.0.1:12345/' }, summary: { complete: true },
+        routes: [{ url: 'http://127.0.0.1:12345/', path: 'website/index.html' }],
+      }));
+      fs.writeFileSync(path.join(f.capture, '.loop-upload-input'), '');
+      env.FAKE_UPLOAD = '1';
+      env.FAKE_UPLOAD_FILES = opened === 'captured' ? website : raw;
+    }, (_plugin, run) => {
+      assert.equal(run.status, 0, run.stderr);
+      assert.equal(fs.readFileSync(path.join(run.f.site, '.studio-import/upload-opened'), 'utf8').trim(), opened);
+    });
+    assert.equal(run.request.name, undefined, 'the capture title must not reach SSI');
   });
-  assert.equal(run.status, 0, run.stderr);
-  assert.equal(run.request.name, undefined, 'the capture title must not reach SSI');
-});
+}
 
 test('reimport.sh refuses to import the web capture if the original files are missing', () => {
   const run = reimport('', (f) => fs.writeFileSync(path.join(f.capture, '.loop-upload-input'), ''));
