@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { quietRate, quietTimer, timeOf } from '../quiet-host.mjs';
+import { QUALITY } from '../quality.mjs';
 
 // `load` lists what each look at the host sees; the last entry repeats.
 function host(load, times) {
@@ -53,11 +54,12 @@ const ran = (platform, instructions, php = '8.4.1 sha256:a') => ({ platform, ins
 
 test('a page takes the same time on every platform and PHP build', () => {
   const linux = quietRate(ran('linux-x86_64', 20e9), record), mac = quietRate(ran('darwin-arm64', 26e9), record);
-  assert.equal(timeOf(90e9, linux), 10_000);
-  assert.equal(timeOf(130e9, mac), 10_000);
+  const limit = QUALITY.page_compile_ms;
+  assert.equal(timeOf(9e6 * limit, linux), limit);
+  assert.equal(timeOf(13e6 * limit, mac), limit);
   // A build that needs 2.8 times the instructions needs them for the page too.
   const slow = quietRate(ran('linux-x86_64', 56e9, '8.4.0 sha256:old'), record);
-  assert.equal(timeOf(252e9, slow), 10_000);
+  assert.equal(timeOf(25.2e6 * limit, slow), limit);
   assert.deepEqual(slow, {
     instructions_per_second: 25.2e9, platform: 'linux-x86_64', php: '8.4.0 sha256:old', reference_instructions: 56e9,
     from: { record: 'reference-rate.json', host: 'the quiet host', measured: '2027-01-02', php: '8.4.1 sha256:a', instructions_per_second: 9e9, reference_instructions: 20e9 },
