@@ -52,6 +52,9 @@ final class Static_Site_Importer_Original_Html_Import {
 	/** @var array<string,array{format:?string,date:string}> Where articles go and their local dates, by source path. */
 	private array $articles = array();
 
+	/** The local time this import started, from which posts without a date get theirs. */
+	private string $started;
+
 	/** The design's own icon in the media library, or 0. */
 	private int $icon = 0;
 
@@ -65,7 +68,8 @@ final class Static_Site_Importer_Original_Html_Import {
 	 * @param array<string,string>              $feeds  Text of the site's feeds by path. They are read and never published.
 	 */
 	private function __construct( private readonly array $files, private readonly array $args, private readonly ?object $reader, private readonly array $feeds ) {
-		$this->state = array(
+		$this->started = current_time( 'mysql' );
+		$this->state   = array(
 			'args'        => $args,
 			'rollback'    => array(),
 			'applied'     => array(
@@ -464,7 +468,9 @@ final class Static_Site_Importer_Original_Html_Import {
 	/**
 	 * The address an article has as a post, or null when it has to stay a page.
 	 *
-	 * @param array<string,mixed> $article Article of the design: `source_path`, `slug` and `date`.
+	 * Posts without a date are a second apart, so that WordPress lists them as the design does.
+	 *
+	 * @param array<string,mixed> $article Article of the design: `source_path`, `slug`, `date`, and its `order` in the design's list, from the end.
 	 */
 	private function article_address( array $article, string $theme ): ?string {
 		$source = $article['source_path'];
@@ -472,7 +478,7 @@ final class Static_Site_Importer_Original_Html_Import {
 			$own     = $this->own_page( $theme, $source );
 			$earlier = $own ? get_post( $own ) : null;
 			$date    = match ( true ) {
-				null === $article['date'] => $earlier->post_date ?? current_time( 'mysql' ),
+				null === $article['date'] => 'post' === $earlier?->post_type ? $earlier->post_date : gmdate( 'Y-m-d H:i:s', strtotime( $this->started . ' UTC' ) - HOUR_IN_SECONDS + (int) ( $article['order'] ?? 0 ) ),
 				10 === strlen( $article['date'] ) => $article['date'] . ' 00:00:00',
 				default => get_date_from_gmt( gmdate( 'Y-m-d H:i:s', (int) strtotime( $article['date'] ) ) ),
 			};
@@ -764,6 +770,7 @@ final class Static_Site_Importer_Original_Html_Import {
 				true
 			) . ";\n", // phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_var_export -- Writes a string as code.
 		);
+
 		$writes['templates/no-header-footer.html'] = $writes['templates/page.html'];
 		// functions.php needs the others, so an import that is cut off must not leave it alone.
 		foreach ( array( 'attributes.php', 'tags.php', 'forms.php', 'added.css', 'canvas.php', 'message.js', 'review.js', 'toolbar.js', 'editor.js', 'editor.css', 'functions.php' ) as $file ) {

@@ -6,7 +6,7 @@
  * now, they are shown on the page itself.
  */
 
-/* global getComputedStyle, innerWidth, MutationObserver */
+/* global getComputedStyle, innerWidth, MutationObserver, ResizeObserver */
 ( function () {
 	const usable = 'button,a,summary,label,[role=button],[role=tab],[role=menuitem],[role=link],[onclick],input[type=button],input[type=checkbox],input[type=radio]';
 	const wait = ( time ) => new Promise( ( done ) => setTimeout( done, time ) );

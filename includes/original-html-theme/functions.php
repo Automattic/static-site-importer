@@ -571,6 +571,8 @@ add_action(
 		wp_register_style( 'imported-design-presets', false, array(), '1' );
 		wp_enqueue_style( 'imported-design-presets' );
 		wp_add_inline_style( 'imported-design-presets', wp_get_global_stylesheet( array( 'variables', 'presets' ) ) );
+		// Core's blocks write words for screen readers only, such as the title in a "Read more" link. Core hides them in the stylesheet left out above.
+		wp_add_inline_style( 'imported-design-presets', '.screen-reader-text{border:0;clip-path:inset(50%);height:1px;margin:-1px;overflow:hidden;padding:0;position:absolute;width:1px;overflow-wrap:normal;word-break:normal}' );
 	},
 	999
 );
