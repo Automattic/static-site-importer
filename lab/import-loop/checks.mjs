@@ -34,6 +34,7 @@ import { logSourceObservations, sourceObservationsDir, sourceObservationsFor } f
 import { assertClientBrowser, clientCommand, forCapture, installChromium, installClient, rethrowMissingBrowser } from './playwright.mjs';
 import { fixedViewports, servedCandidates, withCandidateRoutes } from './candidate-routes.mjs';
 import { loginFormRoutes } from './login-form.mjs';
+import { measureInertUploadGeometry } from './inert-upload-parity.mjs';
 import { whileServed } from './studio.mjs';
 import { editorVisual, exactVisual, openStateVisual } from './exact-match.mjs';
 import { contentStoredPerDevice } from './per-device-content.mjs';
@@ -1004,7 +1005,9 @@ async function measureImport(args, getClient, freezeReference, measureSolved) {
     const identity = createHash('sha256').update(JSON.stringify([receipt, measured.reference])).digest('hex');
     for (const cell of visual) cell.capture_identity = identity;
   }
-  observeCaptureParity(visual.filter((cell) => !priorVisual.has(cellKey(cell)) && !drifted.has(cellKey(cell))), { capture, clientEntry, out: args.out, timeoutMs });
+  const freshVisual = visual.filter((cell) => !priorVisual.has(cellKey(cell)) && !drifted.has(cellKey(cell)));
+  observeCaptureParity(freshVisual, { capture, clientEntry, out: args.out, timeoutMs });
+  await measureInertUploadGeometry(captureRoot, freshVisual, measured.reference);
   timings.visual_parity = Date.now() - mark; mark = Date.now();
   // Compare scores are keyed by the frozen reference route, not by the
   // WordPress permalink that the page predicates need for frontend probes.
