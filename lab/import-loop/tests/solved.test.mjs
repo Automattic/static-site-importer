@@ -45,20 +45,21 @@ test('an evaluation of changed routes keeps the other routes\' solved entries an
 // template part holds two headings, and whose cards repeat a line on purpose.
 const block = (name, inner, className) => `<!-- wp:${name}${className ? ` ${JSON.stringify({ className })}` : ''} -->\n<${name === 'group' ? 'div' : 'p'} class="${className || ''}">${inner}</${name === 'group' ? 'div' : 'p'}>\n<!-- /wp:${name} -->`;
 const p = (text) => block('paragraph', text), group = (inner, className) => block('group', inner, className);
+const picture = '<!-- wp:image --><figure><img src="/brush.svg" width="9" height="9"></figure><!-- /wp:image -->';
 const services = [p('A workshop about soap'), p('Bring your own towel'), p('Bring your own towel'), '<!-- wp:image --><figure><img src="/towel.svg" width="9" height="9"></figure><!-- /wp:image -->'].join('');
 const documents = {
   'templates/page': '<!-- wp:template-part {"slug":"header"} /--><!-- wp:post-content /-->',
   'parts/header': group(p('Open every day of the week'), 'phone') + group(p('Open every day of the week'), 'wide'),
-  'post/7': group(group(services, 'phone') + group(services, 'wide')) + ['a', 'b', 'c'].map((name) => group(p('Read more about this'), name)).join(''),
+  'post/7': group(group(services, 'phone') + group(services, 'wide')) + group(group(picture, 'phone') + group(picture, 'wide')) + ['a', 'b', 'c'].map((name) => group(p('Read more about this'), name)).join(''),
 };
 
-test('evaluation lists content stored once per device, one entry per region, and only under solved', async (t) => {
+test('evaluation lists content stored once per device, one entry per region, and blocks on text', async (t) => {
   try { await (await (await import('playwright')).chromium.launch()).close(); } catch (error) { t.skip(`chromium unavailable: ${error.message.split('\n')[0]}`); return; }
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'solved-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   // The phone layout is chosen by user agent: a narrow desktop window never shows it.
   const server = http.createServer((request, response) => {
-    if (request.url === '/towel.svg') return response.writeHead(200, { 'content-type': 'image/svg+xml' }).end('<svg xmlns="http://www.w3.org/2000/svg"/>');
+    if (request.url.endsWith('.svg')) return response.writeHead(200, { 'content-type': 'image/svg+xml' }).end('<svg xmlns="http://www.w3.org/2000/svg"/>');
     const phone = /iPhone/.test(request.headers['user-agent']);
     response.writeHead(200, { 'content-type': 'text/html' }).end(`<!doctype html><style>.${phone ? 'wide' : 'phone'} { display: none }</style><body>${documents['parts/header']}<main>${documents['post/7']}</main>`);
   });
@@ -82,8 +83,12 @@ test('evaluation lists content stored once per device, one entry per region, and
       { block_path: 'parts/header > core/group[1] > core/paragraph[1]', widths: [390] }, { block_path: 'parts/header > core/group[2] > core/paragraph[1]', widths: [768, 1440] }] },
     { route: '/', text: 'a workshop about soap', texts: 2, images: ['/towel.svg'], copies: [
       { block_path: 'post/7 > core/group[1] > core/group[1]', widths: [390] }, { block_path: 'post/7 > core/group[1] > core/group[2]', widths: [768, 1440] }] },
+    { route: '/', text: '', texts: 0, images: ['/brush.svg'], copies: [
+      { block_path: 'post/7 > core/group[2] > core/group[1] > core/image[1]', widths: [390] }, { block_path: 'post/7 > core/group[2] > core/group[2] > core/image[1]', widths: [768, 1440] }] },
   ]);
-  assert.deepEqual(result.findings.filter(({ check }) => check === 'content_stored_per_device'), []);
+  // Text blocks; pictures alone count for solved only.
+  const [blocking, ...others] = result.findings.filter(({ check }) => check === 'content_stored_per_device');
+  assert.deepEqual([others.length, blocking.severity, blocking.owner_repo, blocking.occurrences.map(({ evidence }) => evidence.text)], [0, 'blocker', 'data-liberation-agent', ['open every day of the week', 'a workshop about soap']]);
   assert.deepEqual(output.solved, { pass: false, remaining: result.solved.remaining.length, unmeasured: result.solved.unmeasured.length });
   assert.deepEqual(result.solved.unmeasured.filter(({ check }) => SOLVED_CHECKS.includes(check)).map(({ check }) => check), SOLVED_CHECKS.slice(0, 3));
 });

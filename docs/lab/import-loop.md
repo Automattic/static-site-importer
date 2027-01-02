@@ -118,6 +118,7 @@ A page that is published right but breaks in the block editor is a blocker (`lab
 - `editor_unreadable_text`: text with a contrast of at least 3:1 on the page has less than 2:1 in the editor, such as a white headline whose dark banner moved away.
 - `editor_placeholder`: the editor shows a placeholder, such as an empty group's layout picker, where the page shows none. One that an owner cannot see, such as in an empty background layer, does not count.
 - `editor_height`: the editor is more than 1% taller or shorter than the page, or text in it stands that much higher or lower. The generated sites' editor is judged by the same limit (`EDITOR_HEIGHT_LIMIT`).
+- `content_stored_per_device`: text is stored once for each device, so an owner who edits the copy they see leaves the others unchanged. It is read at 390, 768 and 1440 px, in the template parts too.
 
 `solved` lists what stands between the two:
 

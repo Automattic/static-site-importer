@@ -36,7 +36,7 @@ import { fixedViewports, servedCandidates, withCandidateRoutes } from './candida
 import { loginFormRoutes } from './login-form.mjs';
 import { whileServed } from './studio.mjs';
 import { editorBreakageFindings, editorVisual, exactVisual, openStateVisual } from './exact-match.mjs';
-import { contentStoredPerDevice } from './per-device-content.mjs';
+import { CHECK as PER_DEVICE, contentStoredPerDevice } from './per-device-content.mjs';
 import { solvedResult, solvedSummary } from './solved.mjs';
 import { liveSource } from './live-source.mjs';
 import { inheritRoutes, routeOf, servedDigests as routeDigests } from './changed-routes.mjs';
@@ -964,7 +964,7 @@ async function measureImport(args, getClient, freezeReference, measureSolved) {
     pending: [...(priorParity.pending ?? []), ...(compared.parity.pending ?? [])],
   } : compared.parity;
   assertClientBrowser(run, parity, compareLog);
-  if (runs('editor', 'editor_breakage', 'block_duplicated_content', 'theme_checks', 'authoring_parity', LISTING_CHECK, 'commerce_scorecard_purchase_flow', 'tabs_do_not_switch', 'popup_does_not_open', 'control_does_nothing')) installChromium();
+  if (runs('editor', 'editor_breakage', PER_DEVICE, 'block_duplicated_content', 'theme_checks', 'authoring_parity', LISTING_CHECK, 'commerce_scorecard_purchase_flow', 'tabs_do_not_switch', 'popup_does_not_open', 'control_does_nothing')) installChromium();
   if (compared.failure) report({ stage: 'materialization', check: 'visual_parity', measured: false, subject: 'compare', evidence: { command: compareCommand, ...compared.failure } });
   // The reference compare scored against is the copy's: a capture that
   // deferred its reference (Studio) has it frozen by evaluate.mjs or, failing
@@ -1122,6 +1122,17 @@ async function measureImport(args, getClient, freezeReference, measureSolved) {
     cover({ check: 'editor_breakage', status: 'measured', ...(notJudged.length ? { not_judged: notJudged } : {}), ...(withoutEditor.length ? { without_block_editor: withoutEditor } : {}) });
   }, { browser: true });
   timings.editor_breakage = Date.now() - mark; mark = Date.now();
+  // Text stored once per device: an owner who edits the copy they see leaves
+  // the others as they were. Pictures alone count for `solved` only.
+  let perDevice = null;
+  await runCheck({ stage: 'editability', check: PER_DEVICE, subject: PER_DEVICE }, PER_DEVICE, async (report, cover) => {
+    const selected = routes.filter((route) => scopedCell(route, route, null, { check: PER_DEVICE }));
+    if (!selected.length) return;
+    perDevice = await contentStoredPerDevice({ wpUrl: args['wp-url'], site: args.site, wpCli: args['wp-cli'], importedRoutes, routes: selected });
+    for (const { route, evidence } of perDevice.remaining.filter(({ evidence }) => evidence.texts)) report(withSourceRoute({ stage: 'editability', check: PER_DEVICE, measurement: PER_DEVICE, owner_repo: 'data-liberation-agent', subject: PER_DEVICE, route, evidence }));
+    cover({ check: PER_DEVICE, status: 'measured' });
+  }, { browser: true });
+  timings[PER_DEVICE] = Date.now() - mark; mark = Date.now();
   let authoring = [], authoringRoutes;
   await runCheck({ stage: 'editability', check: 'authoring_parity', subject: 'authoring_parity' }, 'authoring_parity', async (report, cover) => {
     // It compares pages of the import with each other, so it needs no
@@ -1220,14 +1231,15 @@ async function measureImport(args, getClient, freezeReference, measureSolved) {
   const served = { wpUrl: args['wp-url'], captureRoot, importedRoutes }, live = liveSource(args.url);
   const wordpress = { site: args.site, wpCli: args['wp-cli'] };
   for (const [check, measure] of [
-    ['content_stored_per_device', (selected) => contentStoredPerDevice({ ...served, ...wordpress, routes: selected })],
+    // Measured above, where text is a finding already.
+    [PER_DEVICE, async () => { if (!perDevice) throw new Error('not measured'); return { ...perDevice, remaining: perDevice.remaining.filter(({ evidence }) => !evidence.texts) }; }],
     ['exact_visual', (selected) => exactVisual({ ...served, routes: selected, live })],
     ['open_state_visual', (selected) => openStateVisual({ ...served, routes: selected, routeForUrl, live })],
     ['editor_visual', (selected) => editorVisual({ ...served, ...wordpress, routes: selected })],
   ]) {
     const selected = routes.filter((route) => scopedCell(route, route, null, { check }));
     if (!selected.length) continue;
-    if (notMeasured) { forSolved.unmeasured.push({ check, reason: notMeasured }); continue; }
+    if (notMeasured && !(check === PER_DEVICE && perDevice)) { forSolved.unmeasured.push({ check, reason: notMeasured }); continue; }
     mark = Date.now();
     try {
       const { remaining, unmeasured, captureLosses: lost = [] } = await measure(selected).catch(() => measure(selected));
@@ -1236,7 +1248,7 @@ async function measureImport(args, getClient, freezeReference, measureSolved) {
       forSolved.unmeasured.push(...unmeasured);
       forSolved.measured.push(check);
     } catch (error) { forSolved.unmeasured.push({ check, reason: String(error.message || error).split('\n')[0] }); }
-    timings[check] = Date.now() - mark;
+    if (check !== PER_DEVICE) timings[check] = Date.now() - mark;
   }
 
   // The derived pages the import holds, each with the checks that measured it
