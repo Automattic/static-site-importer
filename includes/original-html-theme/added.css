@@ -9,3 +9,6 @@
 :is(.imported-design-added,.wp-site-blocks main) :is(input:not(.wc-block-components-quantity-selector__input,[type=checkbox],[type=radio],[type=range],[type=color],[type=file],[type=image],[type=submit],[type=button],[type=reset]),textarea,select){
 	background:transparent;color:inherit;border:1px solid currentColor;font:inherit
 }
+/* WooCommerce uses white fields even on a dark page. */
+.wc-block-components-form .wc-block-components-text-input:not(.has-error) > :is(input,label),
+.wc-block-components-form .wc-blocks-components-select:not(.has-error) .wc-blocks-components-select__container > :is(select,label){color:#2b2d2f}
