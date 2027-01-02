@@ -1099,7 +1099,7 @@ class Static_Site_Importer_Form_Readable_Substitution {
 		$control = $form['controls'][ $index ] ?? array();
 		$placed  = 'submit' === ( $control['type'] ?? '' )
 			? ! empty( $control['control_carrier_classes'] )
-			: in_array( 'field_wrapper_item', array_column( $descriptors[ $index ]['destinations'] ?? array(), 'part' ), true );
+			: array() !== array_intersect( array( 'field_wrapper_item', 'select_wrapper_item' ), array_column( $descriptors[ $index ]['destinations'] ?? array(), 'part' ) );
 		return $placed ? $index : null;
 	}
 
@@ -2034,7 +2034,7 @@ class Static_Site_Importer_Form_Readable_Substitution {
 	private static function with_item_facts_on_control( array $destinations ): array {
 		$item = array();
 		foreach ( $destinations as $key => $destination ) {
-			if ( 'field_wrapper_item' === ( $destination['part'] ?? null ) ) {
+			if ( in_array( $destination['part'] ?? null, array( 'field_wrapper_item', 'select_wrapper_item' ), true ) ) {
 				$item = $destination['properties'];
 				unset( $destinations[ $key ] );
 			}
