@@ -469,7 +469,7 @@ function imported_design_body( WP_Post $post ): string {
 	$blocks = array_values( array_filter( parse_blocks( $post->post_content ), static fn( array $block ): bool => null !== $block['blockName'] || '' !== trim( $block['innerHTML'] ) ) );
 	$own     = imported_design_own_frame( $post );
 	$made_of = imported_design_made_of( $blocks, $own );
-	$blocks  = $is_bare ? array_filter( $blocks, static fn( array $block ): bool => ! imported_design_is_edge( $block ) ) : imported_design_with_parts( $blocks, $own );
+	$blocks  = $is_bare ? imported_design_without_parts( $blocks ) : imported_design_with_parts( $blocks, $own );
 	$before = array();
 	$inside = array();
 	$after  = array();
@@ -494,7 +494,7 @@ function imported_design_body( WP_Post $post ): string {
 		} elseif ( null === $group && ! $inside ) {
 			$before[] = render_block( $block );
 		} else {
-			$after[] = render_block( $block );
+			$after[] = $block;
 		}
 	}
 	$open  = '';
@@ -509,7 +509,7 @@ function imported_design_body( WP_Post $post ): string {
 		}
 	}
 	$group = imported_design_filter_content( $group );
-	return implode( "\n", array_merge( $before, array( $frame['sprite'], $open . $group . $close ), $after ) );
+	return implode( "\n", array_merge( $before, array( $frame['sprite'], $open . $group . $close ), array_map( 'render_block', $after ) ) );
 }
 
 // Pages are printed by canvas.php. Everything else uses the block templates.

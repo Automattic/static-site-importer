@@ -39,6 +39,7 @@ final class Static_Site_Importer_Original_Html_Import {
 	private const THEME_SOURCE = __DIR__ . '/original-html-theme';
 
 	/** What WordPress and its plugins add after the import, by the look of the design it gets, and its plain look when the design has no clear one. */
+	private const SCOPE = ':is(.imported-design-added,.wp-site-blocks main)';
 	private const ADDED = array(
 		'width'  => array(
 			'selectors' => array( '.imported-design-added', '.wp-site-blocks main.is-layout-constrained', '.wp-site-blocks > .is-layout-constrained' ),
@@ -49,17 +50,17 @@ final class Static_Site_Importer_Original_Html_Import {
 			'plain'     => '',
 		),
 		'button' => array(
-			'selectors' => array( ':root:root:root .wp-element-button:not(.is-style-outline *,.wc-block-components-notice-banner *)', ':root:root:root .imported-design-added [type=submit]', ':root:root:root [class*="wp-block-"] [type=submit]' ),
+			'selectors' => array( ':root:root:root ' . self::SCOPE . ' :is(.wp-element-button,[type=submit]):not(.is-style-outline *,.wc-block-components-notice-banner *)' ),
 			'plain'     => 'background:none;color:inherit;border:1px solid;border-radius:0;padding:.7em 1.4em;font:inherit;text-decoration:none',
 		),
 		'field'  => array(
-			'selectors' => array( ':root:root:root .imported-design-added :is(' . self::FIELDS . ')', ':root:root:root [class*="wp-block-"] :is(' . self::FIELDS . ')' ),
+			'selectors' => array( ':root:root:root ' . self::SCOPE . ' :is(' . self::FIELDS . ')' ),
 			'plain'     => 'border:1px solid;font-family:inherit',
 		),
 	);
 
 	/** Fields someone writes in or chooses from. */
-	private const FIELDS = 'input:not([type=checkbox],[type=radio],[type=range],[type=color],[type=file],[type=image],[type=submit],[type=button],[type=reset]),textarea,select';
+	private const FIELDS = 'input:not(.wc-block-components-quantity-selector__input,[type=checkbox],[type=radio],[type=range],[type=color],[type=file],[type=image],[type=submit],[type=button],[type=reset]),textarea,select';
 	private const PHOTO        = '/\.(?:avif|gif|jpe?g|png|webp)$/i';
 	private const ICON         = '/\.(?:gif|ico|jpe?g|png|webp)$/i';
 
@@ -804,7 +805,7 @@ final class Static_Site_Importer_Original_Html_Import {
 	/**
 	 * What the theme has to know of a page to tell what is added to it later.
 	 *
-	 * @return array{parts:array<string,string>,made_of:array<int,string>} Its header and footer, and the kinds of block directly in it.
+	 * @return array{parts:array<string,string>,made_of:array<int,string>,sections:array<int,string>} Its header and footer, and the kinds of block directly in it.
 	 */
 	private static function made_of( string $content ): array {
 		$parts = array();
@@ -819,8 +820,15 @@ final class Static_Site_Importer_Original_Html_Import {
 		};
 		$blocks = parse_blocks( $content );
 		$find( $blocks );
+		$sections = array();
+		foreach ( $blocks as $block ) {
+			if ( null !== $block['blockName'] && 'core/template-part' !== $block['blockName'] ) {
+				$sections[] = md5( serialize_block( $block ) );
+			}
+		}
 		return array(
-			'parts'   => $parts,
+			'parts'    => $parts,
+			'sections' => $sections,
 			'made_of' => array_values( array_unique( array_filter( array_column( $blocks, 'blockName' ) ) ) ),
 		);
 	}
@@ -832,6 +840,7 @@ final class Static_Site_Importer_Original_Html_Import {
 	 */
 	private static function added_css( array $looks ): string {
 		$css = (string) file_get_contents( self::THEME_SOURCE . '/added.css' ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- A file of this plugin.
+		$css .= ':where(' . self::SCOPE . ') :where(' . self::FIELDS . "){padding:.7em .9em}\n";
 		foreach ( self::ADDED as $name => $added ) {
 			$rules = empty( $looks[ $name ] ) ? array(
 				array(

@@ -27,22 +27,51 @@ function imported_design_is_edge( array $block ): bool {
 }
 
 /**
- * The page's blocks with the header and footer it lacks.
- *
- * A page made later gets each one it does not have. A page of the design holds its own.
- * When both are gone its content was replaced, so they come back. When one is left,
- * someone took the other away.
- *
- * @param array<int,array<string,mixed>> $blocks Blocks of the page.
- * @param ?array<string,mixed>           $frame  The page's own frame, or null for a page made later.
- * @return array<int,array<string,mixed>>
+ * Remove parts at every depth. Each child has a matching null slot in innerContent.
  */
+function imported_design_without_parts( array $blocks ): array {
+	foreach ( $blocks as $index => &$block ) {
+		if ( imported_design_is_edge( $block ) ) {
+			unset( $blocks[ $index ] );
+		} elseif ( $block['innerBlocks'] ) {
+			$children = imported_design_without_parts( $block['innerBlocks'] );
+			$child    = 0;
+			foreach ( $block['innerContent'] as $slot => $text ) {
+				if ( null === $text && ! isset( $children[ $child++ ] ) ) {
+					unset( $block['innerContent'][ $slot ] );
+				}
+			}
+			$block['innerBlocks'] = array_values( $children );
+		}
+	}
+	return $blocks;
+}
+
+/** Named sections survive text edits. Native blocks without metadata can also survive unchanged. */
+function imported_design_keeps_sections( array $blocks, array $frame ): bool {
+	foreach ( $blocks as $block ) {
+		if ( null === $block['blockName'] || 'core/template-part' === $block['blockName'] ) {
+			continue;
+		}
+		if ( in_array( md5( serialize_block( $block ) ), $frame['sections'] ?? array(), true ) ||
+			( in_array( $block['blockName'], $frame['made_of'] ?? array(), true ) &&
+				( isset( $block['attrs']['metadata']['original'] ) || isset( $block['attrs']['metadata']['name'] ) ) ) ) {
+			return true;
+		}
+		if ( imported_design_keeps_sections( $block['innerBlocks'], $frame ) ) {
+			return true;
+		}
+	}
+	return false;
+}
+
+/** Only new pages and replacements need parts supplied by the theme. */
 function imported_design_with_parts( array $blocks, ?array $frame ): array {
 	$has = array();
 	foreach ( array( 'header', 'footer' ) as $area ) {
 		$has[ $area ] = imported_design_has_part( $blocks, $area );
 	}
-	if ( null !== $frame && in_array( true, $has, true ) ) {
+	if ( null !== $frame && ( in_array( true, $has, true ) || imported_design_keeps_sections( $blocks, $frame ) ) ) {
 		return $blocks;
 	}
 	foreach ( array_keys( $has, false, true ) as $area ) {
@@ -68,8 +97,7 @@ function imported_design_with_parts( array $blocks, ?array $frame ): array {
  * @return array<int,string>
  */
 function imported_design_made_of( array $blocks, ?array $frame ): array {
-	$is_replaced = ! empty( $frame['parts'] ) && ! imported_design_has_part( $blocks, 'header' ) && ! imported_design_has_part( $blocks, 'footer' );
-	return null === $frame || $is_replaced ? array() : ( $frame['made_of'] ?? array() );
+	return null !== $frame && imported_design_keeps_sections( $blocks, $frame ) ? $frame['made_of'] : array();
 }
 
 /** Whether a block needs the design's width. HTML, a group with a class and a block of full width have their own. */
@@ -115,18 +143,6 @@ function imported_design_uses_added( bool $found = false ): bool {
 	$is_used        = $is_used || $found;
 	return $is_used;
 }
-
-add_filter(
-	'render_block',
-	static function ( $html, $block ) {
-		if ( ! str_starts_with( (string) ( $block['blockName'] ?? 'core/' ), 'core/' ) || str_contains( (string) $html, 'wp-element-button' ) ) {
-			imported_design_uses_added( true );
-		}
-		return $html;
-	},
-	10,
-	2
-);
 
 // After the design's own styles, which take the space from every element in many designs.
 add_action(

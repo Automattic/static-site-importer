@@ -23,7 +23,7 @@ $request = array(
 		'type'       => 'files',
 		'entrypoint' => 'index.html',
 		'files'      => array(
-			array( 'path' => 'index.html', 'content' => $page( '<h1 id="where">Barn</h1><img src="img/a.png" alt="" onerror="tell()"><img src="img/a.png" alt="" loading="lazy" style="transform:rotate(3deg)">' ) ),
+			array( 'path' => 'index.html', 'content' => $page( '<h1 id="where">Barn</h1><div class="wp-block-button"><a href="/" class="wp-element-button">Home</a></div><img src="img/a.png" alt="" onerror="tell()"><img src="img/a.png" alt="" loading="lazy" style="transform:rotate(3deg)">' ) ),
 			array( 'path' => 'members.html', 'content' => str_replace( '</head>', '<script>var b="ONLY-members"</script></head>', $page( '<h1>SECRET-main</h1>', '<section class="intro"><p>SECRET-before</p></section>' ) ) ),
 			array( 'path' => 'ask.html', 'content' => $page( '<FORM ACTION="/go">' . $mail . '<input type="hidden" name="slot" value="2"><input name="when" readonly value="Mon"><label><input type="radio" name="size">Small</label><label><input type="radio" name="size">Large</label><label><input type="radio" name="guests" value="0">None</label><label><input type="radio" name="guests" value="2">Two</label><select name="kind"><option>One</option><option>Two</option></select><div role="status"><b>Ready</b></div><BUTTON>Send</BUTTON></FORM>' ) ),
 			array( 'path' => 'twice.html', 'content' => $page( '<form>' . $mail . '<p role="status"></p><button>Send</button></form><form>' . $mail . '<p role="status"></p><button>Send</button></form>' ) ),
@@ -79,6 +79,25 @@ $plain = wp_insert_post( array( 'post_type' => 'page', 'post_status' => 'publish
 $lost  = static fn() => (string) $run( 'wp_set_current_user(0); wp("error=404"); ob_start(); wp_head(); wp_footer(); echo wp_json_encode(ob_get_clean().wp_json_encode(imported_design_frame()));' );
 $assert( str_contains( $lost(), 'SECRET-head' ) && str_contains( $show( $plain ), 'SECRET-foot' ), 'a page the design does not have borrows from a public home page' );
 $assert( ! str_contains( $show( $front ), 'id="imported-design-added"' ), 'an untouched page needs no extra stylesheet' );
+$assert( str_contains( $show( $front ), 'wp-element-button' ), 'the source button class is present' );
+$plugin_header = 'add_filter("render_block_core/template-part",static function($html){return $html.do_blocks("<!-- wp:example/widget /-->");});';
+$assert( ! str_contains( $show( $front, $plugin_header ), 'id="imported-design-added"' ), 'a shared plugin block does not restyle the design' );
+$styles = file_get_contents( get_theme_file_path( 'added.css' ) );
+$assert( ! str_contains( $styles, '[class*="wp-block-"]' ) && str_contains( $styles, ':is(.imported-design-added,.wp-site-blocks main) :is(.wp-element-button' ), 'button styles only target added content' );
+$assert( 2 === substr_count( $styles, 'input:not(.wc-block-components-quantity-selector__input,' ), 'the quantity control keeps its own border and spacing' );
+$paragraph = '<!-- wp:paragraph --><p>First</p><!-- /wp:paragraph -->';
+$header = '<!-- wp:template-part {"slug":"header","area":"header"} /-->';
+$middle = $paragraph . $header . str_replace( 'First', 'Last', $paragraph );
+wp_update_post( wp_slash( array( 'ID' => $plain, 'post_content' => $middle ) ) );
+$assert( preg_match( '~First.*<header.*Last~s', $show( $plain ) ), 'a template part can stand between two paragraphs' );
+update_post_meta( $plain, '_wp_page_template', 'no-header-footer' );
+wp_update_post( wp_slash( array( 'ID' => $plain, 'post_content' => '<!-- wp:group --><div class="wp-block-group">' . $middle . '</div><!-- /wp:group -->' ) ) );
+$seen = $show( $plain );
+$assert( ! str_contains( $seen, '<header' ) && preg_match( '~First.*Last~s', $seen ), 'the bare template drops nested parts and keeps their siblings' );
+delete_post_meta( $plain, '_wp_page_template' );
+wp_update_post( array( 'ID' => $plain, 'post_content' => str_replace( 'First', 'Plain words', $paragraph ) ) );
+$kept = $run( '$b=parse_blocks(\'<!-- wp:html {"metadata":{"name":"Section"}} --><section>Edited</section><!-- /wp:html -->\'); $out=[]; foreach([["header"],["footer"],["header","footer"]] as $areas){$f=["made_of"=>["core/html"],"parts"=>array_combine($areas,$areas)]; $out[]=imported_design_with_parts($b,$f)===$b;} echo wp_json_encode($out);' );
+$assert( array( true, true, true ) === $kept, 'removing the only header, only footer or both keeps the edited section alone' );
 $original = get_post_field( 'post_content', $members, 'raw' );
 $without = preg_replace( '/<!-- wp:template-part \{[^}]*"area":"header"[^}]*\} \/-->/', '', $original );
 wp_update_post( wp_slash( array( 'ID' => $members, 'post_content' => $without ) ) );
