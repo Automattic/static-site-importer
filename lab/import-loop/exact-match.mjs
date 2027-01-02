@@ -32,6 +32,10 @@ const contextAt = (width) => (width >= 1024 ? { ...DESKTOP.context, viewport: { 
   : width >= 600 ? { viewport: { width, height: 1024 }, isMobile: true, hasTouch: true, userAgent: 'Mozilla/5.0 (iPad; CPU OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1' }
     : { ...PHONE.context, viewport: { ...PHONE.context.viewport, width } });
 const WIDTHS = [390, 768, 1440];
+// How long a live page gets to show what its scripts add late, in ms: before
+// each further look at it, before each further press of a control, and after a
+// press whose result differs. Tests of pages that are ready at once pass less.
+const WAITS = { look: [5_000, 10_000], press: [5_000, 15_000], linger: 5_000 };
 // Chromium smooths text in color or in gray depending on how it layers a page,
 // which no visitor's page decides.
 const launch = () => chromium.launch({ args: ['--disable-lcd-text'] });
@@ -125,7 +129,7 @@ const shotName = (...parts) => parts.join('-').replace(/%[0-9a-f]{2}/gi, '').rep
 // script gives the page, such as how far a row is scrolled. With `live` (live-source.mjs; or its address, `liveUrl`), what
 // the import shows just as the live page does is therefore the capture's loss,
 // not a difference, and is listed in `captureLosses` instead.
-export async function exactVisual({ wpUrl, captureRoot, routes, importedRoutes = new Map(), widths = WIDTHS, liveUrl = null, live = liveUrl && liveSource(liveUrl), concurrency = 4, shots = null }) {
+export async function exactVisual({ wpUrl, captureRoot, routes, importedRoutes = new Map(), widths = WIDTHS, liveUrl = null, live = liveUrl && liveSource(liveUrl), concurrency = 4, waits = WAITS, shots = null }) {
   const check = 'exact_visual', remaining = [], unmeasured = [], captureLosses = [];
   const { website, documents } = captureDocuments(captureRoot, routes);
   const browser = await launch();
@@ -149,7 +153,7 @@ export async function exactVisual({ wpUrl, captureRoot, routes, importedRoutes =
   // and neither does the absence of something the capture shows.
   const deniedByLive = async (entries, [reference, imported], sourceRoute, width) => {
     const denied = new Set();
-    for (const patience of live ? [5_000, 10_000] : []) {
+    for (const patience of live ? waits.look : []) {
       const open = entries.filter((entry) => !denied.has(entry) && !entry.kind.endsWith('_missing'));
       if (!open.length) break;
       const shown = await live.visit((watch) => lookAt(live.href(sourceRoute), width, watch, patience)).catch(() => null);
@@ -315,7 +319,6 @@ function watchRequests(page) {
 }
 // A page can show something for a few seconds after it scrolled, such as a
 // back-to-top button. A difference has to outlast that.
-const LINGER_MS = 5_000;
 const QUIET_MS = 1_000, LOADING_MS = 20_000;
 
 // Look until the page shows the same twice: what it still loads or moves by
@@ -457,7 +460,7 @@ async function reachedByKeyboard({ texts, shown }) {
 // still open. With `live` (or `liveUrl`), what differs from it or does not open
 // there is pressed on the live page, which then decides. What already differed before the press belongs to
 // exactVisual and is left out.
-export async function openStateVisual({ wpUrl, captureRoot, routes, routeForUrl, importedRoutes = new Map(), widths = WIDTHS, liveUrl = null, live = liveUrl && liveSource(liveUrl), concurrency = 4, shots = null }) {
+export async function openStateVisual({ wpUrl, captureRoot, routes, routeForUrl, importedRoutes = new Map(), widths = WIDTHS, liveUrl = null, live = liveUrl && liveSource(liveUrl), concurrency = 4, waits = WAITS, shots = null }) {
   const check = 'open_state_visual', remaining = [], unmeasured = [];
   const { website, documents } = captureDocuments(captureRoot, routes);
   const file = path.join(captureRoot, EVIDENCE);
@@ -502,7 +505,7 @@ export async function openStateVisual({ wpUrl, captureRoot, routes, routeForUrl,
   // also makes when nothing is pressed opens nothing, and it is given longer.
   const openSource = async (source, job, width, index, linger = 0) => {
     let pressed;
-    for (const patience of [0, 5_000, 15_000]) {
+    for (const patience of [0, ...waits.press]) {
       pressed = await pressSource(source, job, width, index, patience, false, linger);
       if (pressed.left || pressed.expands) return pressed;
       if (!pressed.opens) continue;
@@ -621,7 +624,7 @@ export async function openStateVisual({ wpUrl, captureRoot, routes, routeForUrl,
               }
               let entries = onlyOpen(original, imported);
               if (!entries.length) { settle(); continue; }
-              const lookAgain = async () => { const again = await openSource(source, job, width, index, LINGER_MS), pressed = again.opens ? await pressImport(route, width, again, LINGER_MS) : null; return pressed?.opens ? onlyOpen(again, pressed) : null; };
+              const lookAgain = async () => { const again = await openSource(source, job, width, index, waits.linger), pressed = again.opens ? await pressImport(route, width, again, waits.linger) : null; return pressed?.opens ? onlyOpen(again, pressed) : null; };
               const second = await lookAgain(), repeated = new Set((second ?? []).map(({ id }) => id));
               // A page can load differently once. Two more loads that both show no
               // difference at all outweigh the one that did.
@@ -659,7 +662,7 @@ export async function openStateVisual({ wpUrl, captureRoot, routes, routeForUrl,
         if (!opened.has(like)) {
           const reach = (width) => source.visit((prepare) => visit(width, source.url(route), prepare, async (page) => {
             let state;
-            for (const patience of live ? [5_000, 10_000] : [0]) {
+            for (const patience of live ? waits.look : [0]) {
               await page.waitForTimeout(patience);
               state = await page.evaluate(hiddenControl, selector);
               if (!state.reached) continue;
