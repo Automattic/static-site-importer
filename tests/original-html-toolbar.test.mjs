@@ -74,6 +74,58 @@ test( 'everything else stays where it is', async () => {
 	assert.deepEqual( made[ 1 ], made[ 0 ] );
 } );
 
+/** Changes a class, and says how far each transition of the element got in the middle of its time. */
+const change = ( page, selector, name, force ) => page.evaluate( async ( [ to, className, on ] ) => {
+	const node = document.querySelector( to );
+	node.classList.toggle( className, on );
+	await new Promise( ( done ) => requestAnimationFrame( () => requestAnimationFrame( done ) ) );
+	const running = node.getAnimations().map( ( one ) => one.transitionProperty );
+	node.getAnimations().forEach( ( one ) => { one.pause(); one.currentTime = one.effect.getComputedTiming().duration / 2; } );
+	const opacity = Number( getComputedStyle( node ).opacity );
+	node.getAnimations().forEach( ( one ) => one.play() );
+	return { running, opacity };
+}, [ selector, name, force ] );
+
+test( 'pictures that take turns fade as designed, and are never written to', async () => {
+	const css = '.hero{position:relative;height:500px}.slides{position:absolute;inset:0}.slides img{position:absolute;inset:0;opacity:0;transition:opacity .8s linear,transform 1.3s}.slides .show{opacity:1}';
+	const page = await open( css, '<section class="hero"><div class="slides"><img class="a show" alt=""><img class="b" alt=""></div></section>' );
+	await page.evaluate( () => {
+		window.written = 0;
+		new MutationObserver( ( all ) => ( window.written += all.length ) ).observe( document.querySelector( '.hero' ), { subtree: true, attributes: true, attributeFilter: [ 'style' ] } );
+	} );
+	assert.deepEqual( await change( page, '.a', 'show', false ), { running: [ 'opacity' ], opacity: 0.5 } );
+	assert.deepEqual( await change( page, '.b', 'show', true ), { running: [ 'opacity' ], opacity: 0.5 } );
+	assert.equal( await page.evaluate( () => window.written ), 0 );
+} );
+
+test( 'what is moved keeps its own fade, and is not moved slowly', async () => {
+	for ( const [ place, start ] of [ [ 'position:fixed;top:0', '' ], [ 'position:sticky;top:0', '' ], [ 'position:absolute;top:0', '' ], [ '', 'position:fixed;inset:0;height:100vh' ] ] ) {
+		const css = `.top{${ place };height:60px;opacity:0;transition:all .3s linear}.top.open{opacity:1;${ start }}`;
+		const page = await open( css, '<header class="top">Mill</header>' );
+		for ( const on of [ true, false, true ] ) {
+			const { running, opacity } = await change( page, '.top', 'open', on );
+			assert.equal( opacity, 0.5, `${ place || start }: it fades` );
+			assert.ok( ! running.some( ( name ) => /margin|top|max/.test( name ) ), `${ place || start }: ${ running }` );
+			assert.equal( await top( page, '.top' ), 32 );
+			await page.waitForTimeout( 400 );
+			assert.equal( await top( page, '.top' ), 32, 'and after the fade' );
+		}
+	}
+} );
+
+test( 'a place is not measured halfway', async () => {
+	const opened = async ( css ) => {
+		const page = await open( `.menu{position:fixed;left:0;right:0;overflow:hidden;transition:all .3s linear}${ css }`, '<nav class="menu"><p style="height:2000px;margin:0">A</p></nav>' );
+		await page.evaluate( () => document.querySelector( '.menu' ).classList.add( 'open' ) );
+		await page.waitForTimeout( 500 );
+		return page.locator( '.menu' ).evaluate( ( node ) => { const box = node.getBoundingClientRect(); return [ box.top, box.bottom ]; } );
+	};
+	assert.deepEqual( await opened( '.menu{top:100%;height:100vh}.open{top:0}' ), [ 32, 800 ], 'its top' );
+	assert.deepEqual( await opened( '.menu{top:0;margin-top:-300px;height:200px}.open{margin-top:10px}' ), [ 42, 242 ], 'its margin' );
+	assert.deepEqual( await opened( '.menu{top:0;height:0}.open{height:100vh}' ), [ 32, 800 ], 'its height' );
+	assert.deepEqual( await opened( '.menu{top:0;max-height:0}.open{max-height:100vh}' ), [ 32, 800 ], 'its greatest height' );
+} );
+
 test( 'without the toolbar nothing happens', async () => {
 	const page = await browser.newPage();
 	await page.setContent( `<!doctype html><style>.top{position:fixed;top:0}</style><header class="top">Mill</header><script>${ script }</script>` );
