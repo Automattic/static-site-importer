@@ -37,36 +37,8 @@ final class Static_Site_Importer_Original_Html_Import {
 	public const REPORT_KEY  = 'conversion';
 
 	private const THEME_SOURCE = __DIR__ . '/original-html-theme';
-
-	/** What WordPress and its plugins add after the import, by the look of the design it gets, and its plain look when the design has no clear one. */
-	private const SCOPE = ':is(.imported-design-added,.wp-site-blocks main)';
-	private const ADDED = array(
-		'width'   => array(
-			'selectors' => array( '.imported-design-added', '.wp-site-blocks main.is-layout-constrained', '.wp-site-blocks > .is-layout-constrained' ),
-			'plain'     => '',
-		),
-		'title'   => array(
-			'selectors' => array( self::SCOPE . ' :is(h1,.wp-block-post-title):not(.wp-block-query *,.wp-block-post-template *)' ),
-			'plain'     => '',
-		),
-		'heading' => array(
-			'selectors' => array( '.imported-design-added :is(h2,h3,h4,h5,h6):not(.wp-block-post-title)', '.wp-site-blocks main .wp-block-heading:not(h1,.wp-block-post-title)', self::SCOPE . ' :is(.wp-block-query,.wp-block-post-template) .wp-block-post-title' ),
-			'plain'     => '',
-		),
-		'button'  => array(
-			'selectors' => array( ':root:root:root ' . self::SCOPE . ' :is(.wp-element-button,[type=submit]):not(.is-style-outline *,.wc-block-components-notice-banner *)' ),
-			'plain'     => 'background:none;color:inherit;border:1px solid;border-radius:0;padding:.7em 1.4em;font:inherit;text-decoration:none',
-		),
-		'field'   => array(
-			'selectors' => array( ':root:root:root ' . self::SCOPE . ' :is(' . self::FIELDS . ')' ),
-			'plain'     => 'border:1px solid;font-family:inherit',
-		),
-	);
-
-	/** Fields someone writes in or chooses from. */
-	private const FIELDS = 'input:not(.wc-block-components-quantity-selector__input,[type=checkbox],[type=radio],[type=range],[type=color],[type=file],[type=image],[type=submit],[type=button],[type=reset]),textarea,select';
-	private const PHOTO  = '/\.(?:avif|gif|jpe?g|png|webp)$/i';
-	private const ICON   = '/\.(?:gif|ico|jpe?g|png|webp)$/i';
+	private const PHOTO        = '/\.(?:avif|gif|jpe?g|png|webp)$/i';
+	private const ICON         = '/\.(?:gif|ico|jpe?g|png|webp)$/i';
 
 	/** @var array<string,mixed> Journaled materialization state. */
 	private array $state;
@@ -751,8 +723,8 @@ final class Static_Site_Importer_Original_Html_Import {
 		$around = static fn( string $main ): string => $header . '<!-- wp:group {"tagName":"main","layout":{"type":"constrained"}} -->' . "\n" . '<main class="wp-block-group">' . $main . '</main>' . "\n" . '<!-- /wp:group -->' . $footer . "\n";
 		$name   = Static_Site_Importer_Generated_File::comment_header_value( $this->args['name'] );
 		$writes = array(
-			'style.css'                       => "/*\nTheme Name: {$name}\nDescription: An imported design: its own HTML, styles and scripts, with WordPress blocks inside.\nVersion: 1.0.0\n*/\n",
-			'theme.json'                      => self::json(
+			'style.css'             => "/*\nTheme Name: {$name}\nDescription: An imported design: its own HTML, styles and scripts, with WordPress blocks inside.\nVersion: 1.0.0\n*/\n",
+			'theme.json'            => self::json(
 				array(
 					'$schema'         => 'https://schemas.wp.org/trunk/theme.json',
 					'version'         => 3,
@@ -774,27 +746,27 @@ final class Static_Site_Importer_Original_Html_Import {
 					),
 				)
 			),
-			'templates/page.html'             => "<!-- wp:post-content /-->\n",
-			'templates/no-header-footer.html' => "<!-- wp:post-content /-->\n",
-			'added.css'                       => self::added_css( $site['looks'] ?? array() ),
-			'templates/single.html'           => $around( "<!-- wp:post-title {\"level\":1} /-->\n\n<!-- wp:post-content /-->" ),
-			'templates/index.html'            => $around( "<!-- wp:query -->\n<div class=\"wp-block-query\"><!-- wp:post-template -->\n<!-- wp:post-title {\"isLink\":true} /-->\n\n<!-- wp:post-excerpt /-->\n<!-- /wp:post-template -->\n\n<!-- wp:query-pagination -->\n<!-- wp:query-pagination-previous /-->\n\n<!-- wp:query-pagination-next /-->\n<!-- /wp:query-pagination -->\n\n<!-- wp:query-no-results -->\n<!-- wp:paragraph -->\n<p class=\"wp-block-paragraph\">" . esc_html__( 'Nothing found.', 'static-site-importer' ) . "</p>\n<!-- /wp:paragraph -->\n<!-- /wp:query-no-results --></div>\n<!-- /wp:query -->" ),
-			'frames.php'                      => "<?php\nif ( ! defined( 'ABSPATH' ) ) {\n\texit;\n}\nreturn " . var_export( // phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_var_export -- Writes a PHP file of the theme.
+			'templates/page.html'   => "<!-- wp:post-content /-->\n",
+			'templates/single.html' => $around( "<!-- wp:post-title {\"level\":1} /-->\n\n<!-- wp:post-content /-->" ),
+			'templates/index.html'  => $around( "<!-- wp:query -->\n<div class=\"wp-block-query\"><!-- wp:post-template -->\n<!-- wp:post-title {\"isLink\":true} /-->\n\n<!-- wp:post-excerpt /-->\n<!-- /wp:post-template -->\n\n<!-- wp:query-pagination -->\n<!-- wp:query-pagination-previous /-->\n\n<!-- wp:query-pagination-next /-->\n<!-- /wp:query-pagination -->\n\n<!-- wp:query-no-results -->\n<!-- wp:paragraph -->\n<p class=\"wp-block-paragraph\">" . esc_html__( 'Nothing found.', 'static-site-importer' ) . "</p>\n<!-- /wp:paragraph -->\n<!-- /wp:query-no-results --></div>\n<!-- /wp:query -->" ),
+			'frames.php'            => "<?php\nif ( ! defined( 'ABSPATH' ) ) {\n\texit;\n}\nreturn " . var_export( // phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_var_export -- Writes a PHP file of the theme.
 				self::json(
 					array_map(
 						static fn( array $page ): array => $page['frame'] + array(
 							'title'          => $page['title'],
 							'imported_title' => self::page_title( $page ),
+							'block_types'    => array_values( array_unique( array_filter( array_column( parse_blocks( $page['content'] ), 'blockName' ) ) ) ),
 							'description'    => $page['description'],
-						) + self::made_of( $page['content'] ),
+						),
 						array_column( $site['pages'], null, 'source_path' )
 					)
 				),
 				true
 			) . ";\n", // phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_var_export -- Writes a string as code.
 		);
+		$writes['templates/no-header-footer.html'] = $writes['templates/page.html'];
 		// functions.php needs the others, so an import that is cut off must not leave it alone.
-		foreach ( array( 'attributes.php', 'tags.php', 'forms.php', 'added.php', 'canvas.php', 'message.js', 'review.js', 'toolbar.js', 'editor.js', 'editor.css', 'functions.php' ) as $file ) {
+		foreach ( array( 'attributes.php', 'tags.php', 'forms.php', 'added.css', 'canvas.php', 'message.js', 'review.js', 'toolbar.js', 'editor.js', 'editor.css', 'functions.php' ) as $file ) {
 			$writes[ $file ] = (string) file_get_contents( self::THEME_SOURCE . '/' . $file ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- A file of this plugin.
 		}
 		foreach ( $site['template_parts'] as $part ) {
@@ -804,68 +776,6 @@ final class Static_Site_Importer_Original_Html_Import {
 			$writes[ 'assets/' . $path ] = $content;
 		}
 		return $writes;
-	}
-
-	/**
-	 * What the theme has to know of a page to tell what is added to it later.
-	 *
-	 * @return array{parts:array<string,string>,made_of:array<int,string>,sections:array<int,string>} Its header and footer, and the kinds of block directly in it.
-	 */
-	private static function made_of( string $content ): array {
-		$parts  = array();
-		$find   = static function ( array $blocks ) use ( &$find, &$parts ): void {
-			foreach ( $blocks as $block ) {
-				$area = 'core/template-part' === $block['blockName'] ? ( $block['attrs']['area'] ?? '' ) : '';
-				if ( in_array( $area, array( 'header', 'footer' ), true ) ) {
-					$parts[ $area ] ??= $block['attrs']['slug'];
-				}
-				$find( $block['innerBlocks'] );
-			}
-		};
-		$blocks = parse_blocks( $content );
-		$find( $blocks );
-		$sections = array();
-		foreach ( $blocks as $block ) {
-			if ( null !== $block['blockName'] && 'core/template-part' !== $block['blockName'] ) {
-				$sections[] = md5( serialize_block( $block ) );
-			}
-		}
-		return array(
-			'parts'    => $parts,
-			'sections' => $sections,
-			'made_of'  => array_values( array_unique( array_filter( array_column( $blocks, 'blockName' ) ) ) ),
-		);
-	}
-
-	/**
-	 * The stylesheet for what is added after the import, in the design's own look where the engine could read it.
-	 *
-	 * @param array<string,array<int,array{media:string,state:string,style:string}>> $looks Rules of the design's width, headings, buttons and fields, in their order.
-	 */
-	private static function added_css( array $looks ): string {
-		$css  = (string) file_get_contents( self::THEME_SOURCE . '/added.css' ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- A file of this plugin.
-		$css .= ':where(' . self::SCOPE . ') :where(' . self::FIELDS . "){padding:.7em .9em}\n";
-		foreach ( self::ADDED as $name => $added ) {
-			// Leave out values that aren't plain declarations.
-			$rules = array_filter(
-				$looks[ $name ] ?? array(),
-				static fn( array $row ): bool => false === strpbrk( $row['media'] . $row['state'] . $row['style'], '{}<' )
-			);
-			if ( ! $rules ) {
-				$rules = array(
-					array(
-						'media' => '',
-						'state' => '',
-						'style' => $added['plain'],
-					),
-				);
-			}
-			foreach ( $rules as $rule ) {
-				$selector = implode( ',', array_map( static fn( string $one ): string => $one . $rule['state'], $added['selectors'] ) );
-				$css     .= '' === $rule['style'] ? '' : ( '' === $rule['media'] ? '' : '@media ' . $rule['media'] . '{' ) . $selector . '{' . $rule['style'] . '}' . ( '' === $rule['media'] ? '' : '}' ) . "\n";
-			}
-		}
-		return $css;
 	}
 
 	/** @return array<string,mixed> What earlier imports say they made of a theme. */

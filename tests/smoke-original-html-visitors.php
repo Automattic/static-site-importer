@@ -88,15 +88,7 @@ $plugin_header = 'add_filter("render_block_core/template-part",static function($
 $assert( ! str_contains( $show( $front, $plugin_header ), 'id="imported-design-added"' ), 'a shared plugin block does not restyle the design' );
 $styles = file_get_contents( get_theme_file_path( 'added.css' ) );
 $assert( ! str_contains( $styles, '[class*="wp-block-"]' ) && str_contains( $styles, ':is(.imported-design-added,.wp-site-blocks main) :is(.wp-element-button' ), 'button styles only target added content' );
-$assert( 2 === substr_count( $styles, 'input:not(.wc-block-components-quantity-selector__input,' ), 'the quantity control keeps its own border and spacing' );
-$sheet = new ReflectionMethod( Static_Site_Importer_Original_Html_Import::class, 'added_css' );
-$row = static fn( string $style, string $media = '' ) => array( 'style' => $style, 'media' => $media, 'state' => '' );
-$css = wp_strip_all_tags( $sheet->invoke( null, array(
-	'title' => array( $row( 'font-weight:300' ) ),
-	'heading' => array( $row( 'font-weight:401', '(width <= 600px)' ), $row( 'font-family:"{Example}"' ), $row( 'font-weight:600' ) ),
-) ) );
-$assert( ! str_contains( $css, '401' ) && ! str_contains( $css, 'Example' ) && str_contains( $css, ':is(h1,.wp-block-post-title):not(.wp-block-query *,.wp-block-post-template *){font-weight:300}' ) && str_contains( $css, 'font-weight:600' ), 'leave out values that are not plain declarations and keep the title and headings distinct' );
-$assert( str_contains( $css, ':is(.wp-block-query,.wp-block-post-template) .wp-block-post-title{font-weight:600}' ), 'listed titles take the heading style' );
+$assert( str_contains( $styles, 'input:not(.wc-block-components-quantity-selector__input,' ), 'the quantity control keeps its own border and spacing' );
 $paragraph = '<!-- wp:paragraph --><p>First</p><!-- /wp:paragraph -->';
 $header = '<!-- wp:template-part {"slug":"header","area":"header"} /-->';
 $middle = $paragraph . $header . str_replace( 'First', 'Last', $paragraph );
@@ -108,13 +100,15 @@ $seen = $show( $plain );
 $assert( ! str_contains( $seen, '<header' ) && preg_match( '~First.*Last~s', $seen ), 'the bare template drops nested parts and keeps their siblings' );
 delete_post_meta( $plain, '_wp_page_template' );
 wp_update_post( array( 'ID' => $plain, 'post_content' => str_replace( 'First', 'Plain words', $paragraph ) ) );
-$kept = $run( '$b=parse_blocks(\'<!-- wp:html {"metadata":{"name":"Section"}} --><section>Edited</section><!-- /wp:html -->\'); $out=[]; foreach([["header"],["footer"],["header","footer"]] as $areas){$f=["made_of"=>["core/html"],"parts"=>array_combine($areas,$areas)]; $out[]=imported_design_with_parts($b,$f)===$b;} echo wp_json_encode($out);' );
-$assert( array( true, true, true ) === $kept, 'removing the only header, only footer or both keeps the edited section alone' );
 $original = get_post_field( 'post_content', $members, 'raw' );
 $without = preg_replace( '/<!-- wp:template-part \{[^}]*"area":"header"[^}]*\} \/-->/', '', $original );
 wp_update_post( wp_slash( array( 'ID' => $members, 'post_content' => $without ) ) );
 $seen = $show( $members );
 $assert( ! str_contains( $seen, '<header' ) && str_contains( $seen, '<footer' ), 'removing one part leaves it out' );
+$without = preg_replace( '/<!-- wp:template-part \{[^}]*"area":"footer"[^}]*\} \/-->/', '', $without );
+wp_update_post( wp_slash( array( 'ID' => $members, 'post_content' => $without ) ) );
+$seen = $show( $members );
+$assert( ! str_contains( $seen, '<header' ) && ! str_contains( $seen, '<footer' ), 'removing both parts keeps the original sections alone' );
 wp_update_post( array( 'ID' => $members, 'post_content' => get_post_field( 'post_content', $plain, 'raw' ) ) );
 $seen = $show( $members );
 $assert( 1 === substr_count( $seen, '<header' ) && 1 === substr_count( $seen, '<footer' ) && str_contains( $seen, 'class="imported-design-added"' ), 'replaced content has the shared parts and width' );

@@ -23,7 +23,6 @@ const IMPORTED_DESIGN_ABOUT = '~<meta\b(?=[^>]*\s(?:name|property)=["\']?(?:desc
 
 require_once __DIR__ . '/attributes.php';
 require_once __DIR__ . '/forms.php';
-require_once __DIR__ . '/added.php';
 
 /** What each page of the design needs around its blocks, by the page's file in the design. */
 function imported_design_frames(): array {
@@ -411,6 +410,9 @@ function imported_design_section_links( string $html ): string {
 add_filter(
 	'render_block_core/template-part',
 	static function ( $html, $block ) {
+		if ( is_page() && 'no-header-footer' === get_page_template_slug( get_queried_object_id() ) && in_array( $block['attrs']['area'] ?? '', array( 'header', 'footer' ), true ) ) {
+			return '';
+		}
 		// The part's own wrapper is not in the design.
 		$html = trim( (string) preg_replace( '~^\s*<(\w+) class="[^"]*wp-block-template-part[^"]*">(.*)</\1>\s*$~s', '$2', $html ) );
 		return imported_design_part_attributes( imported_design_section_links( $html ), (string) ( $block['attrs']['slug'] ?? '' ) );
@@ -455,46 +457,74 @@ function imported_design_shared_part( string $area ): string {
 	return is_file( __DIR__ . '/parts/' . $area . '.html' ) ? do_blocks( '<!-- wp:template-part {"slug":"' . $area . '","area":"' . $area . '"} /-->' ) : '';
 }
 
+/**
+ * A new page or a complete replacement needs the shared frame. When any original
+ * block type remains, respect the editor's choice of which parts to keep.
+ */
+function imported_design_added_page( array $blocks, ?array $frame ): bool {
+	return null === $frame || ( ! empty( $frame['block_types'] ) && ! array_intersect( $frame['block_types'], array_column( $blocks, 'blockName' ) ) );
+}
+
+/** Plain layout for new pages and for WordPress and plugin templates. */
+function imported_design_added_styles(): void {
+	$css = wp_get_global_stylesheet( array( 'base-layout-styles' ) ) . file_get_contents( __DIR__ . '/added.css' ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- A theme file.
+	echo '<style id="imported-design-added">' . wp_strip_all_tags( $css ) . '</style>'; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Core and theme styles.
+}
+
+add_action(
+	'wp_head',
+	static function (): void {
+		if ( ! defined( 'IMPORTED_DESIGN_CANVAS' ) ) {
+			imported_design_added_styles();
+		}
+	},
+	101
+);
+
 /** The page: its blocks in order, with `<main>` round the sections. */
 function imported_design_body( WP_Post $post ): string {
-	$is_bare = imported_design_is_bare( $post );
+	$bare = 'no-header-footer' === get_page_template_slug( $post );
 	if ( post_password_required( $post ) ) {
-		if ( $is_bare ) {
+		if ( $bare ) {
 			return '<main>' . get_the_password_form( $post ) . '</main>';
 		}
 		// Only what all pages share is shown before the password is given.
 		return imported_design_shared_part( 'header' ) . '<main>' . get_the_password_form( $post ) . '</main>' . imported_design_shared_part( 'footer' );
 	}
-	$frame   = imported_design_frame( $post );
-	$blocks  = array_values( array_filter( parse_blocks( $post->post_content ), static fn( array $block ): bool => null !== $block['blockName'] || '' !== trim( $block['innerHTML'] ) ) );
-	$own     = imported_design_own_frame( $post );
-	$made_of = imported_design_made_of( $blocks, $own );
-	$blocks  = $is_bare ? imported_design_without_parts( $blocks ) : imported_design_with_parts( $blocks, $own );
-	$before  = array();
-	$inside  = array();
-	$after   = array();
-	$group   = null;
+	$frame  = imported_design_frame( $post );
+	$blocks = array_values( array_filter( parse_blocks( $post->post_content ), static fn( array $block ): bool => null !== $block['blockName'] || '' !== trim( $block['innerHTML'] ) ) );
+	$added  = imported_design_added_page( $blocks, imported_design_own_frame( $post ) );
+	if ( $added && ! $bare ) {
+		foreach ( array( 'header', 'footer' ) as $area ) {
+			if ( ! is_file( __DIR__ . '/parts/' . $area . '.html' ) || imported_design_has_part( $blocks, $area ) ) {
+				continue;
+			}
+			$part = parse_blocks( '<!-- wp:template-part {"slug":"' . $area . '","area":"' . $area . '"} /-->' );
+			if ( 'header' === $area ) {
+				array_unshift( $blocks, $part[0] );
+			} else {
+				$blocks[] = $part[0];
+			}
+		}
+	}
+	$before = array();
+	$inside = array();
+	$after  = array();
+	$group  = null;
 	foreach ( $blocks as $block ) {
 		$part    = 'core/template-part' === $block['blockName'];
 		$is_main = 'core/group' === $block['blockName'] && 'main' === ( $block['attrs']['tagName'] ?? '' );
 		if ( $is_main && null === $group && ! $inside ) {
 			$group = render_block( $block );
-			if ( imported_design_needs_width( $block, $made_of ) ) {
-				$tag = new WP_HTML_Tag_Processor( $group );
-				$tag->next_tag();
-				$tag->add_class( 'imported-design-added' );
-				$group = $tag->get_updated_html();
-				imported_design_uses_added( true );
-			}
 		} elseif ( null === $group && ! $part && empty( imported_design_original( $block )['outside'] ) ) {
 			// What stands between two sections of the page belongs to the page.
 			$inside   = array_merge( $inside, $after );
 			$after    = array();
-			$inside[] = $block;
+			$inside[] = render_block( $block );
 		} elseif ( null === $group && ! $inside ) {
 			$before[] = render_block( $block );
 		} else {
-			$after[] = $block;
+			$after[] = render_block( $block );
 		}
 	}
 	$open  = '';
@@ -502,14 +532,18 @@ function imported_design_body( WP_Post $post ): string {
 	if ( null !== $group && preg_match( '~^\s*(<main\b(?:[^>"\']|"[^"]*"|\'[^\']*\')*>)(.*)(</main>)\s*$~s', $group, $match ) ) {
 		list( , $open, $group, $close ) = $match;
 	} elseif ( null === $group ) {
-		$group = imported_design_render_blocks( $inside, $made_of );
+		$group = implode( "\n", $inside );
 		if ( is_array( $frame['main'] ) && $inside ) {
 			$open  = $frame['main']['open'] . "\n";
 			$close = "\n" . $frame['main']['close'];
 		}
 	}
 	$group = imported_design_filter_content( $group );
-	return implode( "\n", array_merge( $before, array( $frame['sprite'], $open . $group . $close ), array_map( 'render_block', $after ) ) );
+	if ( $added ) {
+		add_action( 'wp_head', 'imported_design_added_styles', 101 );
+		$group = '<div class="imported-design-added">' . $group . '</div>';
+	}
+	return implode( "\n", array_merge( $before, array( $frame['sprite'], $open . $group . $close ), $after ) );
 }
 
 // Pages are printed by canvas.php. Everything else uses the block templates.
