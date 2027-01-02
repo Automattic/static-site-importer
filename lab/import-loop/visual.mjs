@@ -1,7 +1,7 @@
 // Shared frozen-capture compare contract for the loop and corpus.
 import fs from 'node:fs';
 import path from 'node:path';
-import { clientCommand } from './playwright.mjs';
+import { clientCommand, forCapture } from './playwright.mjs';
 import { receiptRoute } from './site-metadata.mjs';
 import { sourceObservationsFor } from './source-observations.mjs';
 import { withoutBaselineFocusPixels } from './focus-pixel-evidence.mjs';
@@ -23,7 +23,7 @@ export function compareCells(capture) {
 export function compareInvocation(capture, candidate, entry) {
   const observations = sourceObservationsFor(entry);
   return {
-    command: clientCommand(entry, 'compare', capture, '--candidate', candidate, ...(observations ? ['--source-observations', observations] : [])),
+    command: forCapture(capture, clientCommand(entry, 'compare', capture, '--candidate', candidate, ...(observations ? ['--source-observations', observations] : []))),
     reportPath: path.join(capture, 'compare', 'materialization', 'report.json'),
     timeoutMs: Math.min(COMPARE_MAX_MS, Math.max(COMPARE_MIN_MS, compareCells(capture) * COMPARE_MS_PER_CELL)),
   };

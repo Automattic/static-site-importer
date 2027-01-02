@@ -154,6 +154,7 @@ const line = {
   at: new Date().toISOString(),
   instance: args.instance,
   iteration: Number(args.iteration),
+  ...(evaluated?.opened ? { opened: evaluated.opened } : {}),
   minutes: started ? Math.round((Date.now() - started) / 60000) : null,
   blocker_count: now ? Object.keys(now).length : null,
   solved: now ? Object.keys(now).length === 0 : null,

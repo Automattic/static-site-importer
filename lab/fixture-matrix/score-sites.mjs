@@ -3,12 +3,12 @@
 // continues with the missing rows. `--compare <old.jsonl> <new.jsonl>` lists
 // what changed; `--table <removed.jsonl> <browser.jsonl>` pairs the modes.
 import { execFile, execFileSync, spawnSync } from 'node:child_process';
-import { appendFileSync, chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { appendFileSync, chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
-import { resolveStaticPage, withStaticServer } from '../import-loop/upload.mjs';
+import { prepareUploadImport, UPLOAD_DATE, withStaticServer } from '../import-loop/upload.mjs';
 
 const runClient = promisify(execFile);
 
@@ -151,19 +151,6 @@ export function combinedTable(removed, browser) {
   ].join('\n');
 }
 
-const scriptType = /^(?:module|(?:application|text)\/(?:x-)?(?:java|ecma)script|text\/(?:javascript1\.[0-5]|jscript|livescript))$/i;
-function runsScript(node) {
-  if (node.tagName === 'script') {
-    const type = node.attrs.find(({ name }) => name === 'type')?.value.trim();
-    if ((!type || scriptType.test(type)) && (node.attrs.some(({ name, value }) => name === 'src' && value.trim()) || node.childNodes.some((child) => child.value?.trim()))) return true;
-  }
-  if (node.attrs?.some(({ name, value }) => (
-    (/^on[a-z]+$/.test(name) && value.trim()) ||
-    (/^(?:href|src|action|formaction)$/.test(name) && /^javascript:/i.test(value.replace(/[\t\r\n]/g, '').trimStart()))
-  ))) return true;
-  return node.childNodes?.some(runsScript);
-}
-
 // Match WP Codebox's visual comparison init script. Freeze Date only, not timers.
 function installScoreClock(fixedTimestamp) {
   const NativeDate = Date;
@@ -217,43 +204,34 @@ async function staticFilesArgs(client, root) {
 }
 
 /** Keep the raw fixture for the comparison; override only the import bytes. */
-export async function prepareScoreImport(source, work, scripts, client, date) {
+export async function prepareScoreImport(source, work, scripts, client, date = UPLOAD_DATE) {
   if (scripts !== 'browser') return {};
   try {
-    const { parse } = await import('parse5');
-    const root = realpathSync(source);
-    const pages = readdirSync(root, { recursive: true, withFileTypes: true })
-      .filter((entry) => entry.isFile() && /\.html?$/i.test(entry.name))
-      .map((entry) => path.join(entry.parentPath, entry.name));
-    if (!pages.some((file) => runsScript(parse(readFileSync(file, 'utf8'))))) return { opened: 'no_scripts' };
-    const output = path.join(work, 'capture');
-    const clock = date && scoreClock(parse, date);
-    const entry = path.resolve(client);
-    const staticFiles = await staticFilesArgs(entry, root);
-    const capture = (origin) => runClient(process.execPath, [
-      entry, origin, '--output', output, '--trusted-origin', origin,
-      '--time-budget', '120000', '--route-reserve', '0', '--json', ...staticFiles,
-    ], { encoding: 'utf8', maxBuffer: 8 * 1024 * 1024, timeout: 180_000 });
-    const { stdout } = await withStaticServer(root, capture, clock?.inject);
-    const { websiteDir, receipt } = JSON.parse(stdout);
-    const website = realpathSync(websiteDir);
-    if (!website.startsWith(realpathSync(output) + path.sep) || path.basename(website) !== 'website') throw new Error('invalid captured website directory');
-    const { source: capturedSource, routes } = JSON.parse(readFileSync(receipt, 'utf8'));
-    const origin = new URL(capturedSource.url).origin;
-    const covered = new Set();
-    for (const route of routes) {
-      const url = new URL(route.url);
-      const exported = path.resolve(path.dirname(website), route.path);
-      if (url.origin !== origin || !exported.startsWith(website + path.sep) || !statSync(exported, { throwIfNoEntry: false })?.isFile()) continue;
-      // The exported path may differ (e.g. /about becomes about/index.html).
-      // Resolve the receipt URL as the original loopback host did instead.
-      const supplied = resolveStaticPage(root, decodeURIComponent(url.pathname));
-      if (supplied) covered.add(supplied.file);
-    }
-    if (!pages.every((file) => covered.has(file)) || !statSync(path.join(website, 'index.html'), { throwIfNoEntry: false })?.isFile()) return { opened: 'incomplete' };
+    let clock;
+    const { input, opened } = await prepareUploadImport(source, async (root, parse) => {
+      try {
+        const output = path.join(work, 'capture');
+        clock = date && scoreClock(parse, date);
+        const entry = path.resolve(client);
+        const staticFiles = await staticFilesArgs(entry, root);
+        const capture = (origin) => runClient(process.execPath, [
+          entry, origin, '--output', output, '--trusted-origin', origin,
+          '--time-budget', '120000', '--route-reserve', '0', '--json', ...staticFiles,
+        ], { encoding: 'utf8', maxBuffer: 8 * 1024 * 1024, timeout: 180_000 });
+        const { stdout } = await withStaticServer(root, capture, clock?.inject);
+        const { websiteDir } = JSON.parse(stdout);
+        const website = realpathSync(websiteDir);
+        if (!website.startsWith(realpathSync(output) + path.sep) || path.basename(website) !== 'website') throw new Error('invalid captured website directory');
+        return path.dirname(website);
+      } catch (error) {
+        console.warn(`${path.basename(source)}: browser capture failed: ${captureError(error)}`);
+        throw error;
+      }
+    });
+    if (opened !== 'captured') return { opened };
     const importFixtureRoot = path.join(work, 'imports');
     const imported = path.join(importFixtureRoot, path.basename(source));
-    cpSync(website, imported, { recursive: true });
+    cpSync(input, imported, { recursive: true });
     if (clock) {
       for (const entry of readdirSync(imported, { recursive: true, withFileTypes: true })) {
         if (!entry.isFile() || !/\.html?$/i.test(entry.name)) continue;
@@ -263,12 +241,15 @@ export async function prepareScoreImport(source, work, scripts, client, date) {
         if (clean !== html) writeFileSync(file, clean);
       }
     }
-    return { opened: 'captured', importFixtureRoot };
+    return { opened, importFixtureRoot };
   } catch (error) {
-    const reason = error.stderr?.trim().split('\n').find((line) => /error/i.test(line));
-    console.warn(`${path.basename(source)}: browser capture failed: ${reason || error.message.split('\n')[0]}`);
+    console.warn(`${path.basename(source)}: browser capture failed: ${captureError(error)}`);
     return { opened: 'failed' };
   }
+}
+
+function captureError(error) {
+  return error.stderr?.trim().split('\n').find((line) => /error/i.test(line)) || error.message.split('\n')[0];
 }
 
 function lastJson(text) {
@@ -286,7 +267,7 @@ async function main(argv) {
     return;
   }
   // Capture and both compared pages see this date, so dates score the same tomorrow.
-  const options = { widths: '390,768,1024,1280,1920', scripts: 'removed', hours: '8', date: '2027-01-15T12:00:00Z' };
+  const options = { widths: '390,768,1024,1280,1920', scripts: 'removed', hours: '8', date: UPLOAD_DATE };
   for (let i = 0; i < argv.length; i += 2) options[argv[i].replace(/^--/, '')] = argv[i + 1];
   for (const name of ['sites', 'importer', 'engine', 'wp-codebox-bin', 'out']) if (!options[name]) throw new Error(`--${name} is required`);
   const head = (dir) => execFileSync('git', ['-C', dir, 'rev-parse', '--short=12', 'HEAD'], { encoding: 'utf8' }).trim();
