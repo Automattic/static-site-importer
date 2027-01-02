@@ -1739,12 +1739,12 @@ class Static_Site_Importer_Form_Seeder {
 	 */
 	private static function caption_gap( array $form, string $row ): ?string {
 		foreach ( $form['layout_graph']['variants'] ?? array() as $variant ) {
-			if ( $row === ( $variant['node'] ?? null ) && array_intersect_key( $variant['layout_patch'] ?? array(), array( 'margin_top' => true ) ) ) {
+			if ( ( $variant['node'] ?? null ) === $row && array_intersect_key( $variant['layout_patch'] ?? array(), array( 'margin_top' => true ) ) ) {
 				return null;
 			}
 		}
 		foreach ( $form['layout_graph']['nodes'] ?? array() as $node ) {
-			$margin = $row === ( $node['id'] ?? null ) ? ( $node['layout']['margin_top'] ?? null ) : null;
+			$margin = ( $node['id'] ?? null ) === $row ? ( $node['layout']['margin_top'] ?? null ) : null;
 			if ( is_string( $margin ) && 1 === preg_match( '/^(?:\d+|\d*\.\d+)(?:px|r?em)$/D', $margin ) && 0.0 < (float) $margin ) {
 				return $margin;
 			}
