@@ -770,6 +770,7 @@ final class Static_Site_Importer_Original_Html_Import {
 				true
 			) . ";\n", // phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_var_export -- Writes a string as code.
 		);
+
 		$writes['templates/no-header-footer.html'] = $writes['templates/page.html'];
 		// functions.php needs the others, so an import that is cut off must not leave it alone.
 		foreach ( array( 'attributes.php', 'tags.php', 'forms.php', 'added.css', 'canvas.php', 'message.js', 'review.js', 'toolbar.js', 'editor.js', 'editor.css', 'functions.php' ) as $file ) {
