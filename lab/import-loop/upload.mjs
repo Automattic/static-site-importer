@@ -97,7 +97,7 @@ export function resolveStaticPage(root, pathname) {
   }
 }
 
-async function serve(folder, command, args) {
+export async function withStaticServer(folder, run, transformHtml) {
   const root = fs.realpathSync(folder);
   let origin;
   const server = http.createServer(async (req, res) => {
@@ -110,20 +110,27 @@ async function serve(folder, command, args) {
       const resolved = page.file;
       res.writeHead(200, { 'Content-Type': MIME.get(path.extname(resolved).toLowerCase()) || 'application/octet-stream' });
       if (req.method === 'HEAD') res.end();
+      else if (transformHtml && /\.html?$/i.test(resolved)) res.end(transformHtml(await fs.promises.readFile(resolved, 'utf8')));
       else await pipeline(fs.createReadStream(resolved), res);
     } catch { if (!res.headersSent) res.writeHead(404).end(); else res.destroy(); }
   });
   await new Promise((resolve, reject) => server.once('error', reject).listen(0, '127.0.0.1', resolve));
   origin = `http://127.0.0.1:${server.address().port}`;
-  try {
+  const close = () => { server.close(); server.closeAllConnections(); };
+  try { return await run(origin, close); }
+  finally { close(); }
+}
+
+function serve(folder, command, args) {
+  return withStaticServer(folder, async (origin, close) => {
     const child = spawn(command, args.map((arg) => arg === '{origin}' ? origin : arg), { stdio: 'inherit' });
-    const stop = () => { server.closeAllConnections(); server.close(); child.kill(); };
+    const stop = () => { close(); child.kill(); };
     process.once('SIGINT', stop);
     process.once('SIGTERM', stop);
     try {
       return await new Promise((resolve, reject) => { child.once('error', reject); child.once('exit', (status) => resolve(status ?? 1)); });
     } finally { process.removeListener('SIGINT', stop); process.removeListener('SIGTERM', stop); }
-  } finally { server.close(); server.closeAllConnections(); }
+  });
 }
 
 if (isEntry(import.meta.url)) {

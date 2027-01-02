@@ -2,13 +2,15 @@
 // keeps one row per site and width in its mode's JSONL. A run that stops
 // continues with the missing rows. `--compare <old.jsonl> <new.jsonl>` lists
 // what changed; `--table <removed.jsonl> <browser.jsonl>` pairs the modes.
-import { execFileSync, spawnSync } from 'node:child_process';
+import { execFile, execFileSync, spawnSync } from 'node:child_process';
 import { appendFileSync, chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { parse } from 'parse5';
-import { resolveStaticPage } from '../import-loop/upload.mjs';
+import { promisify } from 'node:util';
+import { resolveStaticPage, withStaticServer } from '../import-loop/upload.mjs';
+
+const runClient = promisify(execFile);
 
 const matrix = path.join(path.dirname(fileURLToPath(import.meta.url)), 'run-fixture-matrix.mjs');
 
@@ -162,20 +164,78 @@ function runsScript(node) {
   return node.childNodes?.some(runsScript);
 }
 
+// Match WP Codebox's visual comparison init script. Freeze Date only, not timers.
+function installScoreClock(fixedTimestamp) {
+  const NativeDate = Date;
+  const FrozenDate = function (...args) {
+    if (!new.target) return new NativeDate(fixedTimestamp).toString();
+    return Reflect.construct(NativeDate, args.length === 0 ? [fixedTimestamp] : args);
+  };
+  Object.setPrototypeOf(FrozenDate, NativeDate);
+  Object.defineProperty(FrozenDate, 'prototype', { value: NativeDate.prototype });
+  Object.defineProperty(FrozenDate, 'now', { value: () => fixedTimestamp });
+  Object.defineProperty(globalThis, 'Date', { configurable: true, value: FrozenDate });
+}
+
+const clockMarker = 'data-ssi-score-clock';
+function scoreClock(parse, date) {
+  const timestamp = Date.parse(date);
+  if (!Number.isFinite(timestamp)) throw new Error('invalid comparison date');
+  const script = `(${installScoreClock})(${timestamp});`;
+  const locate = (html) => parse(html, { sourceCodeLocationInfo: true });
+  return {
+    inject(html) {
+      const document = locate(html);
+      const root = document.childNodes.find((node) => node.tagName === 'html');
+      const head = root.childNodes.find((node) => node.tagName === 'head');
+      const doctype = document.childNodes.find((node) => node.nodeName === '#documentType');
+      const at = head?.sourceCodeLocation?.startTag.endOffset ?? root.sourceCodeLocation?.startTag.endOffset ?? doctype?.sourceCodeLocation.endOffset ?? Number(html.startsWith('\uFEFF'));
+      return `${html.slice(0, at)}<script ${clockMarker}>${script}</script>${html.slice(at)}`;
+    },
+    strip(html) {
+      const locations = [];
+      function visit(node) {
+        if (node.tagName === 'script' && (node.attrs.some(({ name }) => name === clockMarker) || node.childNodes.some(({ value }) => value?.trim() === script))) locations.push(node.sourceCodeLocation);
+        node.childNodes?.forEach(visit);
+        if (node.content) visit(node.content);
+      }
+      visit(locate(html));
+      for (const { startOffset, endOffset } of locations.sort((a, b) => b.startOffset - a.startOffset)) {
+        html = html.slice(0, startOffset) + html.slice(endOffset);
+      }
+      return html;
+    },
+  };
+}
+
+async function staticFilesArgs(client, root) {
+  // Released clients may predate this option. Some print help on stderr.
+  const help = await runClient(process.execPath, [client, '--help'], { timeout: 5_000 }).catch((error) => error);
+  const option = `${help.stdout ?? ''}\n${help.stderr ?? ''}`.match(/^[ \t]*--static-files(?=[ \t=,]|$)([^\r\n]*)/m);
+  if (!option) return [];
+  return /^\s*=?\s*(?:<|\[)/.test(option[1]) ? ['--static-files', root] : ['--static-files'];
+}
+
 /** Keep the raw fixture for the comparison; override only the import bytes. */
-export function prepareScoreImport(source, work, scripts, client) {
+export async function prepareScoreImport(source, work, scripts, client, date) {
   if (scripts !== 'browser') return {};
   try {
+    const { parse } = await import('parse5');
     const root = realpathSync(source);
     const pages = readdirSync(root, { recursive: true, withFileTypes: true })
       .filter((entry) => entry.isFile() && /\.html?$/i.test(entry.name))
       .map((entry) => path.join(entry.parentPath, entry.name));
     if (!pages.some((file) => runsScript(parse(readFileSync(file, 'utf8'))))) return { opened: 'no_scripts' };
     const output = path.join(work, 'capture');
-    const upload = fileURLToPath(new URL('../import-loop/upload.mjs', import.meta.url));
-    const run = spawnSync(process.execPath, [upload, 'serve', root, process.execPath, path.resolve(client), '{origin}', '--output', output, '--trusted-origin', '{origin}', '--time-budget', '120000', '--route-reserve', '0', '--json'], { encoding: 'utf8', maxBuffer: 8 * 1024 * 1024, timeout: 180_000 });
-    if (run.status !== 0) throw new Error(run.error?.message || run.stderr.trim().split('\n').find((line) => /error/i.test(line)) || `client exited ${run.status}`);
-    const { websiteDir, receipt } = JSON.parse(run.stdout);
+    const clock = date && scoreClock(parse, date);
+    const entry = path.resolve(client);
+    const staticFiles = await staticFilesArgs(entry, root);
+    const capture = (origin) => runClient(process.execPath, [
+      entry, origin, '--output', output, '--trusted-origin', origin,
+      '--time-budget', '120000', '--route-reserve', '0', '--json', ...staticFiles,
+    ], { encoding: 'utf8', maxBuffer: 8 * 1024 * 1024, timeout: 180_000 });
+    const { stdout } = await withStaticServer(root, capture, clock?.inject);
+    const { websiteDir, receipt } = JSON.parse(stdout);
     const website = realpathSync(websiteDir);
     if (!website.startsWith(realpathSync(output) + path.sep) || path.basename(website) !== 'website') throw new Error('invalid captured website directory');
     const { source: capturedSource, routes } = JSON.parse(readFileSync(receipt, 'utf8'));
@@ -192,10 +252,21 @@ export function prepareScoreImport(source, work, scripts, client) {
     }
     if (!pages.every((file) => covered.has(file)) || !statSync(path.join(website, 'index.html'), { throwIfNoEntry: false })?.isFile()) return { opened: 'incomplete' };
     const importFixtureRoot = path.join(work, 'imports');
-    cpSync(website, path.join(importFixtureRoot, path.basename(source)), { recursive: true });
+    const imported = path.join(importFixtureRoot, path.basename(source));
+    cpSync(website, imported, { recursive: true });
+    if (clock) {
+      for (const entry of readdirSync(imported, { recursive: true, withFileTypes: true })) {
+        if (!entry.isFile() || !/\.html?$/i.test(entry.name)) continue;
+        const file = path.join(entry.parentPath, entry.name);
+        const html = readFileSync(file, 'utf8');
+        const clean = clock.strip(html);
+        if (clean !== html) writeFileSync(file, clean);
+      }
+    }
     return { opened: 'captured', importFixtureRoot };
   } catch (error) {
-    console.warn(`${path.basename(source)}: browser capture failed: ${error.message}`);
+    const reason = error.stderr?.trim().split('\n').find((line) => /error/i.test(line));
+    console.warn(`${path.basename(source)}: browser capture failed: ${reason || error.message.split('\n')[0]}`);
     return { opened: 'failed' };
   }
 }
@@ -205,7 +276,7 @@ function lastJson(text) {
   try { return JSON.parse(text.slice(start, text.lastIndexOf('}') + 1)); } catch { return undefined; }
 }
 
-function main(argv) {
+async function main(argv) {
   if (argv[0] === '--table') {
     console.log(argv[2] ? combinedTable(readScores(argv[1]), readScores(argv[2])) : table(readScores(argv[1])));
     return;
@@ -214,7 +285,7 @@ function main(argv) {
     console.log(JSON.stringify(compareScores(readScores(argv[1]), readScores(argv[2])), null, 2));
     return;
   }
-  // Both pages see this date, so a page that shows today's date scores the same tomorrow.
+  // Capture and both compared pages see this date, so dates score the same tomorrow.
   const options = { widths: '390,768,1024,1280,1920', scripts: 'removed', hours: '8', date: '2027-01-15T12:00:00Z' };
   for (let i = 0; i < argv.length; i += 2) options[argv[i].replace(/^--/, '')] = argv[i + 1];
   for (const name of ['sites', 'importer', 'engine', 'wp-codebox-bin', 'out']) if (!options[name]) throw new Error(`--${name} is required`);
@@ -241,7 +312,7 @@ function main(argv) {
       // The matrix only takes real directories, so the site is copied.
       const source = path.join(work, 'sites', site);
       cpSync(path.join(options.sites, site), source, { recursive: true });
-      const { opened, importFixtureRoot } = prepareScoreImport(source, work, options.scripts, options['capture-client']);
+      const { opened, importFixtureRoot } = await prepareScoreImport(source, work, options.scripts, options['capture-client'], options.date);
       if (opened) console.log(`${site}: opened ${opened}`);
       const output = path.join(work, 'workload.json');
       const runId = `score-${site}-${Date.now()}`;
@@ -265,4 +336,4 @@ function main(argv) {
   }
 }
 
-if (process.argv[1] === fileURLToPath(import.meta.url)) main(process.argv.slice(2));
+if (process.argv[1] === fileURLToPath(import.meta.url)) await main(process.argv.slice(2));

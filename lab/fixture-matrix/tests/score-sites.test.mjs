@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { execFileSync } from 'node:child_process';
+import { cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -87,7 +88,24 @@ test('the combined table shows both worst scores, browser widths and counts for 
   assert.equal(compareScores(raw, browser.map((score) => ({ ...score, scripts: 'browser' }))).compared, 0);
 });
 
-function scoreFixture(t, html) {
+test('the report CLI renders single and combined tables without installed packages', (t) => {
+  const work = mkdtempSync(path.join(tmpdir(), 'score-report-'));
+  t.after(() => rmSync(work, { recursive: true, force: true }));
+  for (const file of ['fixture-matrix/score-sites.mjs', 'import-loop/upload.mjs', 'import-loop/entry.mjs']) {
+    const copy = path.join(work, file);
+    mkdirSync(path.dirname(copy), { recursive: true });
+    cpSync(new URL(`../../${file}`, import.meta.url), copy);
+  }
+  const cli = path.join(work, 'fixture-matrix', 'score-sites.mjs');
+  const row = { site: 'a', width: 390, status: 'passed', mismatch: 0 };
+  writeFileSync(path.join(work, 'removed.jsonl'), JSON.stringify(row));
+  writeFileSync(path.join(work, 'browser.jsonl'), JSON.stringify({ ...row, opened: 'captured' }));
+  const report = (...files) => execFileSync(process.execPath, [cli, '--table', ...files], { cwd: work, encoding: 'utf8' });
+  assert.match(report('browser.jsonl'), /\| a \| 0\.00% \| \? \| \? \| captured \|/);
+  assert.match(report('removed.jsonl', 'browser.jsonl'), /\| a \| 0\.00% \| 0\.00% \| 0\.00% \| captured \|/);
+});
+
+function scoreFixture(t, html, { wallTime, staticFiles = false } = {}) {
   const work = mkdtempSync(path.join(tmpdir(), 'score-import-'));
   t.after(() => rmSync(work, { recursive: true, force: true }));
   const directory = path.join(work, 'sites', 'design');
@@ -100,16 +118,28 @@ function scoreFixture(t, html) {
 import assert from 'node:assert/strict';
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { runInNewContext } from 'node:vm';
+import { createContext, runInContext } from 'node:vm';
+const staticFiles = ${JSON.stringify(staticFiles)};
+if (process.argv[2] === '--help') {
+  if (staticFiles) console.log('    --static-files' + (staticFiles === 'directory' ? ' <directory>' : '') + '  Capture supplied HTML files');
+  process.exit(0);
+}
 const [origin, outputFlag, output, ...args] = process.argv.slice(2);
 assert.equal(outputFlag, '--output');
-assert.deepEqual(args, ['--trusted-origin', origin, '--time-budget', '120000', '--route-reserve', '0', '--json']);
+assert.deepEqual(args, ['--trusted-origin', origin, '--time-budget', '120000', '--route-reserve', '0', '--json', ...(staticFiles ? ['--static-files'] : []), ...(staticFiles === 'directory' ? [path.resolve(output, '../sites/design')] : [])]);
 const html = await (await fetch(origin)).text();
-let heading = { textContent: html.match(/<h1>([^<]*)<\\/h1>/)[1] };
-runInNewContext(html.match(/<script>([^<]*)<\\/script>/)[1], { document: { querySelector: () => heading } });
+const heading = { textContent: html.match(/<h1>([^<]*)<\\/h1>/)[1] };
+const scripts = [...html.matchAll(/<script([^>]*)>([^<]*)<\\/script>/g)];
+const context = createContext({ document: { querySelector: () => heading } });
+const wallTime = ${JSON.stringify(wallTime ?? null)};
+if (wallTime) runInContext('Date = new Proxy(Date, { construct: (target, args) => new target(...(args.length ? args : [' + JSON.stringify(wallTime) + '])) })', context);
+for (const [, , script] of scripts) runInContext(script, context);
 const websiteDir = path.join(output, 'export', 'website');
 mkdirSync(websiteDir, { recursive: true });
-writeFileSync(path.join(websiteDir, 'index.html'), '<h1>' + heading.textContent + '</h1>');
+// Echo the injected clock as an exporter might; it must not reach the import.
+const injected = scripts.filter(([, attrs]) => attrs).map(([tag]) => tag).join('');
+const exportedClock = staticFiles === 'flag' ? injected.replace(/<script[^>]*>/, '<script>') : injected;
+writeFileSync(path.join(websiteDir, 'index.html'), exportedClock + '<h1>' + heading.textContent + '</h1>');
 const routes = [{ url: origin + '/', path: 'website/index.html' }];
 for (const route of ['/about', '/nested']) {
   const page = await fetch(origin + route);
@@ -117,7 +147,8 @@ for (const route of ['/about', '/nested']) {
   assert.equal(page.ok, existsSync(path.join(output, '../sites/design', supplied)));
   if (!page.ok) continue;
   const body = await page.text();
-  assert.equal(body, route === '/about' ? '<h1>About</h1>' : '<h1>Nested</h1>');
+  const expected = route === '/about' ? '<h1>About</h1>' : '<h1>Nested</h1>';
+  assert.equal(body, injected + expected);
   if (route === '/about') continue; // Deliberately omitted from the export.
   mkdirSync(path.join(websiteDir, 'nested'));
   writeFileSync(path.join(websiteDir, 'nested/index.html'), body);
@@ -127,8 +158,8 @@ const receipt = path.join(output, 'export', 'capture-receipt.json');
 writeFileSync(receipt, JSON.stringify({ source: { url: origin }, routes }));
 console.log(JSON.stringify({ websiteDir, receipt }));
 `);
-  function run(scripts, entry = client) {
-    const selection = prepareScoreImport(directory, work, scripts, entry);
+  async function run(scripts, entry = client, date) {
+    const selection = await prepareScoreImport(directory, work, scripts, entry, date);
     const outputDirectory = path.join(work, `artifacts-${scripts}`);
     writeFixtureMatrixArtifacts({ fixture_root: path.dirname(directory), outputDirectory, ...selection });
     const artifact = JSON.parse(readFileSync(path.join(outputDirectory, 'design', 'artifact.json'), 'utf8'));
@@ -140,12 +171,12 @@ console.log(JSON.stringify({ websiteDir, receipt }));
 }
 
 const scriptedDesign = '<!doctype html><h1>Original</h1><script>document.querySelector("h1").textContent = "Changed";</script>';
-test('browser imports the changed page, removed imports raw, and both compare to the original', (t) => {
+test('browser imports the changed page, removed imports raw, and both compare to the original', async (t) => {
   const { directory, run } = scoreFixture(t, scriptedDesign);
   mkdirSync(path.join(directory, 'nested'));
   writeFileSync(path.join(directory, 'nested', 'index.htm'), '<h1>Nested</h1>');
-  const browser = run('browser');
-  const removed = run('removed');
+  const browser = await run('browser', undefined, '2027-01-15T12:00:00Z');
+  const removed = await run('removed');
   assert.equal(browser.opened, 'captured');
   assert.equal(browser.imported['website/index.html'], '<h1>Changed</h1>');
   assert.equal(browser.imported['website/nested/index.html'], '<h1>Nested</h1>');
@@ -154,36 +185,47 @@ test('browser imports the changed page, removed imports raw, and both compare to
   assert.match(browser.source, /<h1>Original<\/h1><script>/);
 });
 
-test('browser skips capture when there are no executable scripts', (t) => {
+test('capture runs the page at the comparison time regardless of the wall clock', async (t) => {
+  const raw = '<!doctype html><html><head><script>var hour = new Date().getUTCHours();</script></head><body><h1>Raw</h1><script>document.querySelector("h1").textContent = "Opening hours: " + hour;</script></body></html>';
+  for (const [wallTime, staticFiles] of [['2027-01-15T05:00:00Z', 'directory'], ['2027-01-15T22:00:00Z', 'flag']]) {
+    const { run } = scoreFixture(t, raw, { wallTime, staticFiles });
+    const result = await run('browser', undefined, '2027-01-15T14:00:00Z');
+    assert.equal(result.opened, 'captured');
+    assert.equal(result.imported['website/index.html'], '<h1>Opening hours: 14</h1>');
+    assert.equal(result.source, (await run('removed')).source);
+  }
+});
+
+test('browser skips capture when there are no executable scripts', async (t) => {
   const raw = '<h1>Static</h1><!-- <script>ignored()</script> --><script type="application/ld+json">{}</script>';
   const { run } = scoreFixture(t, raw);
-  const result = run('browser', '/not/a/client');
+  const result = await run('browser', '/not/a/client');
   assert.equal(result.opened, 'no_scripts');
   assert.equal(result.imported['website/index.html'], raw);
 });
 
-test('browser imports all raw files when a supplied page is missing from the capture', (t) => {
+test('browser imports all raw files when a supplied page is missing from the capture', async (t) => {
   const { directory, run } = scoreFixture(t, scriptedDesign);
   writeFileSync(path.join(directory, 'about.html'), '<h1>About</h1>');
-  const result = run('browser');
+  const result = await run('browser');
   assert.equal(result.opened, 'incomplete');
   assert.equal(result.imported['website/index.html'], scriptedDesign);
   assert.equal(result.imported['website/about.html'], '<h1>About</h1>');
 });
 
-test('a capture-client failure falls back to the raw files', (t) => {
+test('a capture-client failure falls back to the raw files', async (t) => {
   const { run } = scoreFixture(t, scriptedDesign);
-  const result = run('browser', '/not/a/client');
+  const result = await run('browser', '/not/a/client');
   assert.equal(result.opened, 'failed');
   assert.equal(result.imported['website/index.html'], scriptedDesign);
 });
 
-test('inline handlers and javascript addresses on secondary pages trigger capture', (t) => {
+test('inline handlers and javascript addresses on secondary pages trigger capture', async (t) => {
   for (const html of ['<button onclick="void 0">Click</button>', '<a href="&#x09;JaVaScRiPt:void 0">Click</a>']) {
     const { directory, run } = scoreFixture(t, '<h1>Static home</h1>');
     writeFileSync(path.join(directory, 'about.html'), html);
     // Reaching the missing client proves the capture was attempted.
-    assert.equal(run('browser', '/not/a/client').opened, 'failed');
+    assert.equal((await run('browser', '/not/a/client')).opened, 'failed');
   }
 });
 

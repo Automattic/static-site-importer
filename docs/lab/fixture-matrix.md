@@ -129,8 +129,11 @@ opens the design with Data Liberation Agent first and imports the captured `webs
 scripts inert. If no supplied page has an executable script, a supplied page is missing from
 the capture, or capture fails, it imports the raw files instead. The browser score records
 `opened` as `captured`, `no_scripts`, `incomplete`, or `failed`; its file has a `+browser`
-suffix. The comparison always uses the original site with its scripts running. Both sides
-of the comparison see the same fixed date. A run that stops continues with the missing rows.
+suffix. The comparison always uses the original site with its scripts running. Browser
+capture and both sides of the comparison see the same fixed `--date`; the capture clock
+is not imported. When the capture client supports `--static-files`, it captures one page
+per supplied HTML file instead of relying on link discovery. A run that stops continues
+with the missing rows.
 
 The [Generated Site Scores](../../.github/workflows/generated-site-scores.yml) workflow
 runs it on GitHub Actions for Blocks Engine's `fixtures/generated-sites`, every night at
