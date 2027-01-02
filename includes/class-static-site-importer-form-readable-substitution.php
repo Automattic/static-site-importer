@@ -3536,16 +3536,7 @@ class Static_Site_Importer_Form_Readable_Substitution {
 		if ( null !== self::captioned_choice_group( $block, $state ) ) {
 			return true;
 		}
-		$name = (string) ( $block['blockName'] ?? '' );
-		if ( str_ends_with( $name, '/authored-label' ) ) {
-			$for = trim( (string) ( $block['attrs']['htmlFor'] ?? '' ) );
-			$id  = trim( (string) ( $block['attrs']['id'] ?? '' ) );
-		} elseif ( 'core/paragraph' === $name && is_string( $block['attrs']['metadata'][ RenderMetadataVocabulary::LABEL_FOR ] ?? null ) ) {
-			$for = trim( $block['attrs']['metadata'][ RenderMetadataVocabulary::LABEL_FOR ] );
-			$id  = trim( (string) ( $block['attrs']['anchor'] ?? '' ) );
-		} else {
-			return false;
-		}
+		list( $for, $id ) = self::label_association( $block );
 		if ( '' === $for && '' === $id ) {
 			return false;
 		}
@@ -3564,6 +3555,24 @@ class Static_Site_Importer_Form_Readable_Substitution {
 	}
 
 	/**
+	 * The same source association on an authored label or its core paragraph projection.
+	 *
+	 * @param array<string,mixed> $block Readable block.
+	 * @return array{string,string} The control id and label id, respectively.
+	 */
+	private static function label_association( array $block ): array {
+		$name  = (string) ( $block['blockName'] ?? '' );
+		$attrs = $block['attrs'] ?? array();
+		if ( str_ends_with( $name, '/authored-label' ) ) {
+			return array( trim( (string) ( $attrs['htmlFor'] ?? '' ) ), trim( (string) ( $attrs['id'] ?? '' ) ) );
+		}
+		if ( 'core/paragraph' === $name && is_string( $attrs['metadata'][ RenderMetadataVocabulary::LABEL_FOR ] ?? null ) ) {
+			return array( trim( $attrs['metadata'][ RenderMetadataVocabulary::LABEL_FOR ] ), trim( (string) ( $attrs['anchor'] ?? '' ) ) );
+		}
+		return array( '', '' );
+	}
+
+	/**
 	 * The field a label names when the label stands above a row the field shares
 	 * with other controls (a search box with its button inside).
 	 *
@@ -3574,8 +3583,8 @@ class Static_Site_Importer_Form_Readable_Substitution {
 	 * @param array<string,mixed> $row   The block after it.
 	 */
 	private static function field_in_row_below( array $label, array $row, Static_Site_Importer_Form_Plan_State $state ): ?int {
-		$for = trim( (string) ( $label['attrs']['htmlFor'] ?? '' ) );
-		if ( '' === $for || ! str_ends_with( (string) ( $label['blockName'] ?? '' ), '/authored-label' ) || isset( $row['form_control_index'] ) || ! self::is_provider_field_label( $label, $state ) ) {
+		list( $for ) = self::label_association( $label );
+		if ( '' === $for || isset( $row['form_control_index'] ) || ! self::is_provider_field_label( $label, $state ) ) {
 			return null;
 		}
 		$shown = array_values( array_filter( self::control_indices( $row ), static fn( int $index ): bool => isset( $state->field_blocks[ $index ] ) && ! isset( $state->suppressed_controls[ $index ] ) ) );
