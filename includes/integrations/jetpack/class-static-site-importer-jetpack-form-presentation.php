@@ -169,6 +169,11 @@ final class Static_Site_Importer_Jetpack_Form_Presentation {
 	 */
 	private static function provider_base_rules( string $scope, bool $is_steps ): array {
 		$rules = array( '.' . $scope . ' .grunion-field-wrap .contact-form__input-error:not(.has-errors){display:none}', '.' . $scope . ' .grunion-field-wrap .grunion-field::placeholder{color:revert-layer}', '.' . $scope . ' label:where([class*="grunion-"],[class*="jetpack-field"],:not([class])){font-weight:inherit;margin-bottom:0}' );
+		// The provider puts a caption's and an option's words into spans of its own.
+		// A source `span` rule meant for a note beside them must not reach those.
+		$rules[] = '.' . $scope . '.' . $scope . ' span:where(.grunion-label-text,.grunion-radio-label,.grunion-field-text){font:inherit;letter-spacing:inherit;text-transform:inherit}';
+		// The provider gives the box around a select the size of its own form text.
+		$rules[] = '.' . $scope . ' .contact-form__select-wrapper{font-size:inherit}';
 		if ( $is_steps ) {
 			$rules[] = '.' . $scope . ' .wp-block-jetpack-form-step-navigation .wp-block-button.is-hidden{display:none}';
 		} else {

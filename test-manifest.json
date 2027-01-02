@@ -330,6 +330,7 @@
     { "path": "tests/smoke-submit-caption-color.php", "environment": "standalone-php" },
     { "path": "tests/smoke-form-label-above-shared-row.php", "environment": "standalone-php" },
     { "path": "tests/smoke-form-chosen-option-look.php", "environment": "standalone-php" },
+    { "path": "tests/smoke-form-choice-caption-place.php", "environment": "standalone-php" },
     { "path": "tests/smoke-form-label-gap.php", "environment": "standalone-php" },
     { "path": "tests/smoke-form-label-links.php", "environment": "standalone-php" },
     { "path": "tests/smoke-form-editor-list-gap.php", "environment": "standalone-php" },
