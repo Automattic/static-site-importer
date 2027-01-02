@@ -56,9 +56,9 @@ const advisory = new Set(['restyle_coverage_low', 'quality_status', 'block_repea
 // scorecard routes it to. A failing check is a blocker, except these, whose
 // thresholds are provisional and noisy:
 export const SCORECARD_ADVISORY = {
-  // Counts provider form blocks (jetpack/*) as custom blocks (#3123); its block
-  // count, raw HTML and depth limits restate the loop's own editor checks.
-  content_quality: 'counts provider form blocks as custom (#3123) and restates the editor checks',
+  // Its block count, raw HTML and depth limits restate the loop's own editor
+  // checks.
+  content_quality: 'restates the editor checks',
   // A provisional 3x ratio of shipped theme CSS to source CSS; the loop's
   // calibrated per-route theme_css_weight measures the CSS a route loads.
   proportionate_assets: 'provisional shipped-CSS ratio; theme_css_weight measures loaded CSS',
