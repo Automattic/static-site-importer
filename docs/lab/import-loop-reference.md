@@ -1573,8 +1573,7 @@ importer's `tools.paths` in `lab/import-loop/repos.json`: `lab/import-loop` and
 measured site). They stay disjoint from the importer's `candidate.paths`. Every
 consumer reads that one list (`lab/import-loop/tools-paths.mjs`):
 
-- tools-head classification (`toolsHeadRefusal` in `gates/tools.mjs`, used by
-  `corpus-pr.mjs` and the confirm step): a head is a tools head when it changes
+- tools-head classification (`toolsHeadRefusal` in `gates/tools.mjs`): a head is a tools head when it changes
   (or renames from) a tools path and no importer candidate path; other files,
   such as docs and tests, ride along;
 - the tools gate overlay: the candidate's tools paths replace the trusted
@@ -1591,20 +1590,8 @@ files. Upstream commits that landed after the pass pinned its tools are in the
 Cook base and never count. The measurement still compares against the pinned
 tools.
 
-Tools-only importer PRs use the corpus half of this gate for
-`import-loop/corpus`, even though they change no importer paths. A tools head
-that repairs a measured target passes that target to the corpus half:
-`corpus-pr.mjs` reads the `Loop signature` lines of the issues the pull request
-closes or, when those name none, links in its body (an issue URL on its
-repository, or `#N`), only from issues a trusted account wrote
-(`toolsTargetSignatures` in `lib.mjs`, the same trust rule as `toolsPulls`).
-`toolsGate` gets every signature the issue names as a corpus target without
-`findings`, and the replay applies `measuredTargetDifferences` for each on
-every corpus site: the target
-removed, or with fewer occurrences or less excess, is not a difference; the
-target growing or turning unmeasured, and any other difference, still are. A
-tools head with no target, or whose issues name different ones, compares the
-corpus as below.
+The tools gate still checks Tools Cooks. The scheduled `import-loop/corpus`
+check does not replay tools-only importer PRs: those changes do not reach the import.
 
 #### Corpus no-regression checks
 
@@ -1698,12 +1685,14 @@ both can use the same `runs_dir` and corpus and should use the same `wp_version`
 The release-only registration can poll every 3 minutes (`every.interval: "3m"`), because a poll with no request exits before preparing the importer or a baseline. For manual runs, use
 `corpus-pr.mjs --measure releases` or `--measure pull-requests` with the usual args.
 
-Each head is measured once, up to `max` per run. Heads a confirm is shipping
-(`<runs>/landings/`) go first, even if they are drafts, then ready pull requests,
-then drafts. Within each group, the longest-waiting head goes first. A head
-waits from its commit date, or from its last unfinished attempt when that is
-later. A draft marked ready moves into the ready group on the next run without
-resetting its waiting time. This order does not change the required corpus status.
+The schedule skips drafts, heads with a final success or failure, and heads
+contained in another open PR head with a corpus verdict or a replay in progress.
+PRs with no changes that reach an import get `success` with `nothing to replay`.
+Use `--pr 'owner/repo#number'` to name a trusted open PR explicitly, including
+one that is a draft or already has a verdict. The schedule admits at most `max`
+heads per run, prioritizing heads a confirm is shipping (`<runs>/landings/`),
+then longest-waiting first. A head waits from its commit date, or from its last
+unfinished attempt when that is later.
 Transformer and importer heads replay `concurrency` at a time (default 2); each
 replays its own merged tree in a separate run directory under
 `<runs_dir>/corpus-pr/replay-*/`. Passed site directories are pruned. Look in
@@ -1711,13 +1700,12 @@ replays its own merged tree in a separate run directory under
 failed sites' `reimport.log`, `compare.log` and any npm debug logs. The shared
 install's `install.log` and `npm-logs/` are under its `capture-client-*` prefix.
 Replay directories are removed 2 days after their last change (see `score` above).
-Tools heads run one at a time in that same queue order. Consecutive transformer
-and importer heads run in parallel groups and share one corpus check, including
-its baseline and base rechecks. Before each tools head or parallel group starts,
-`budget_minutes` is checked against its estimated wall time. A tools head uses
-recent matching Homeboy replay timings with headroom, or 20 minutes without
-usable history. When the next measurement does not fit, it and the remaining
-batch are reported as deferred, without posting statuses or resetting their wait.
+Consecutive transformer and importer heads share a corpus baseline and base
+rechecks. Before starting a client head or a parallel group, the schedule checks
+whether it fits in `budget_minutes` and whether a release check is waiting or
+running. If either blocks admission, the rest of the queue is deferred without
+resetting its wait. A running replay is stopped and its pending status cleared
+if its PR closes, merges, or gets a new head.
 A head whose last status is `error` (the replay could not measure it) is measured again.
 A head that conflicts with its base is skipped.
 Each head's structure and weight that moved against the trunk baseline follow

@@ -171,7 +171,10 @@ export async function replayCorpus(mode, args, evaluate) {
   if (keepFailures && !args.out) throw new Error('--keep-failures requires --out');
   const out = args.out ? path.resolve(args.out) : fs.mkdtempSync(path.join(os.tmpdir(), 'ssi-corpus-'));
   fs.mkdirSync(out, { recursive: true });
-  const work = fs.mkdtempSync(path.join(out, 'run-'));
+  // Watched replays reserve the scratch path in the parent for abort cleanup.
+  const reserved = args.out && process.env.IMPORT_LOOP_CORPUS_WORK;
+  const work = reserved && path.dirname(reserved) === out && path.basename(reserved).startsWith('run-')
+    ? reserved : fs.mkdtempSync(path.join(out, 'run-'));
   // The release zip: --ssi-zip or SSI_ZIP when given (no gh auth needed),
   // otherwise downloaded as the import step does. Its tag is read from the zip.
   const zip = path.join(work, 'static-site-importer.zip');

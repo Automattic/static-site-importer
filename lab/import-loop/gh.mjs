@@ -13,9 +13,11 @@
 // it runs gh with the same policy, passing gh's stdout through and, on
 // failure, its stderr and exit status.
 
-import { execFileSync } from 'node:child_process';
+import { execFile, execFileSync } from 'node:child_process';
 import fs from 'node:fs';
+import { setTimeout as sleepAsync } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
 import { publicArgv } from './public-text.mjs';
 
 // HTTP 5xx, 429 and secondary rate limits, and network failures. 4xx other
@@ -46,6 +48,23 @@ export function ghRunner({ run = execGh, attempts = GH_ATTEMPTS, backoff = ghBac
       }
     }
   };
+}
+
+const execGhAsync = promisify(execFile);
+
+// Polls must not block a running replay. The signal bounds the whole call,
+// including retry delays, so an API outage cannot hold up the next poll.
+export async function ghAsync(signal, ...given) {
+  const argv = publicArgv(given);
+  for (let attempt = 1; ; attempt++) {
+    signal.throwIfAborted();
+    try {
+      return (await execGhAsync('gh', argv, { signal, encoding: 'utf8', maxBuffer: 64 << 20 })).stdout;
+    } catch (error) {
+      if (signal.aborted || attempt >= GH_ATTEMPTS || !isTransientGhError(error)) throw error;
+      await sleepAsync(ghBackoff(attempt), undefined, { signal });
+    }
+  }
 }
 
 // Compare real paths: the loop tools may be reached through a symlink.

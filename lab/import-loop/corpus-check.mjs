@@ -12,15 +12,14 @@
 // refute the head, and confirm records them on its pull request (CORPUS_NOTE),
 // where the next triage reads them to rework it. A head the corpus could not
 // measure stays unconfirmed.
-import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { INSTRUCTIONS_CELL, metricChanges, metricRegressions, metricSummary, metricUnmeasured, phpMatches } from './corpus-metrics.mjs';
 import { baselineDir, captureIdentity, staleBaselines, wordpressMatches } from './corpus.mjs';
-import { useStudio, wordpressVersion } from './studio.mjs';
+import { deleteSite, useStudio, wordpressVersion } from './studio.mjs';
 import { pooled, running } from './lib.mjs';
 import { splitFlaky } from './flake.mjs';
-import { withLock } from './lock.mjs';
+import { withAsyncLock } from './lock.mjs';
 import { corpusSites, publicReport } from './corpus-sites.mjs';
 import { publicId } from './public-text.mjs';
 
@@ -196,7 +195,7 @@ function unbaselinedSites(root, baseline, sites, unmeasured = []) {
 // Re-record baselines with a different capture, route selection, WordPress
 // version or PHP build, along with sites newly added or lost to a setup failure
 // (`retry`). Drop stale baselines that could not be replaced and report why.
-function rerecordStale({ root, baseline, recorded, sites, recordRun, triage, log, wordpress, php, retry = [] }) {
+async function rerecordStale({ root, baseline, recorded, sites, recordRun, triage, log, wordpress, php, retry = [] }) {
   const stale = staleBaselines(root, baseline, baselinedSites(baseline, sites), wordpress, php);
   const again = [...stale, ...retry];
   if (!again.length) return;
@@ -206,7 +205,7 @@ function rerecordStale({ root, baseline, recorded, sites, recordRun, triage, log
   }));
   const why = (site) => reasons.get(site), rebaselined = stale.filter((site) => why(site) !== 'recaptured');
   log(`corpus baseline ${path.basename(baseline)}: ${again.map((site) => `${site} ${why(site) || 'without a baseline'}`).join(', ')}; recording again`);
-  const result = recordRun('record', ['--blocks-engine', triage.transformer, '--baseline', baseline, '--sites', again.join(',')]);
+  const result = await recordRun('record', ['--blocks-engine', triage.transformer, '--baseline', baseline, '--sites', again.join(',')]);
   const lostStale = staleBaselines(root, baseline, stale, wordpress, php);
   for (const site of lostStale) fs.rmSync(path.join(baseline, `${site}.json`), { force: true });
   const lost = again.filter((site) => !fs.existsSync(path.join(baseline, `${site}.json`)));
@@ -245,14 +244,32 @@ export function prepareCorpusCheck({ corpus, sites, triage, here, log, summary, 
     if (result.kept_path) onKept(result.kept_path);
     return result;
   };
-  const recordRun = (mode, extra) => kept(runCorpus ? runCorpus(mode, extra) : parsed(spawnSync('node', argv(mode, extra), { env, encoding: 'utf8', maxBuffer: 256 << 20 }), known));
-  const corpusRun = async (mode, extra) => kept(runCorpus ? await runCorpus(mode, extra) : parsed(await running('node', argv(mode, extra), { env }), known));
+  const corpusRun = async (mode, extra, signal) => {
+    signal?.throwIfAborted();
+    if (runCorpus) {
+      const result = await runCorpus(mode, extra, signal);
+      signal?.throwIfAborted();
+      return kept(result);
+    }
+    const work = signal && replayOut ? fs.mkdtempSync(path.join(replayOut, 'run-')) : undefined;
+    const run = await running('node', argv(mode, extra), { env: work ? { ...env, IMPORT_LOOP_CORPUS_WORK: work } : env }, signal);
+    if (signal?.aborted && work) {
+      // Studio's daemon can outlive the killed replay process.
+      for (const name of fs.readdirSync(work, { throwIfNoEntry: false }) || []) {
+        const site = path.join(work, name, 'site');
+        if (fs.existsSync(site)) deleteSite(site);
+      }
+      fs.rmSync(work, { recursive: true, force: true });
+    }
+    signal?.throwIfAborted();
+    return kept(parsed(run, known));
+  };
   const baseline = baselineDir(root, triage.trunk, triage.bases['static-site-importer']);
   const baselineLabel = triage.baselineLabel || 'trunk';
   const recorded = path.join(baseline, '.recorded.json');
   fs.mkdirSync(path.dirname(baseline), { recursive: true });
   let unrecorded = null;
-  const refreshBaseline = () => {
+  const refreshBaseline = async (recordRun) => {
     if (fs.existsSync(recorded)) {
       const prior = JSON.parse(fs.readFileSync(recorded, 'utf8')).unmeasured || [];
       const retry = unbaselinedSites(root, baseline, sites, prior).filter((site) => {
@@ -260,11 +277,10 @@ export function prepareCorpusCheck({ corpus, sites, triage, here, log, summary, 
         const reason = prior.find((u) => u.startsWith(`${site}: `));
         return known[site] && (!reason || SETUP_FAILURE.test(reason));
       });
-      rerecordStale({ root, baseline, recorded, sites, recordRun, triage, log, wordpress, retry });
-      return;
+      return rerecordStale({ root, baseline, recorded, sites, recordRun, triage, log, wordpress, retry });
     }
     const start = Date.now();
-    const result = recordRun('record', ['--blocks-engine', triage.transformer, '--baseline', baseline, ...(sites ? ['--sites', sites] : [])]);
+    const result = await recordRun('record', ['--blocks-engine', triage.transformer, '--baseline', baseline, ...(sites ? ['--sites', sites] : [])]);
     const unmeasured = corpusOutcome(result).unmeasured;
     // A recording that measured no site is retried by the next confirm.
     if (!fs.existsSync(baseline) || !fs.readdirSync(baseline).some((f) => f.endsWith('.json'))) { unrecorded = unmeasured; log(`corpus baseline not recorded: ${unmeasured.join('; ').slice(0, 500)}`); return; }
@@ -273,47 +289,71 @@ export function prepareCorpusCheck({ corpus, sites, triage, here, log, summary, 
     const unreported = unbaselinedSites(root, baseline, sites).filter((site) => !result.sites?.some((s) => s.site === site));
     fs.writeFileSync(recorded, JSON.stringify({ seconds: (Date.now() - start) / 1000, wordpress, unmeasured: [...reported, ...unreported.map((site) => `${site}: ${lossReason(result, site)}`)] }, null, 2));
   };
-  const { baselined, unbaselined } = withLock(`${baseline}.lock`, () => {
-    refreshBaseline();
+  let inventory;
+  const loadBaseline = (signal) => withAsyncLock(`${baseline}.lock`, async () => {
+    await refreshBaseline((mode, extra) => corpusRun(mode, extra, signal));
     // Take the inventory under the writer lock: the other cadence can share
     // this baseline when the release tag is at the PR check's trunk commit.
     const baselined = !fs.existsSync(recorded) ? [] : baselinedSites(baseline, sites);
     Object.assign(summary, { baseline, wordpress, sites: baselined, unbaselined: fs.existsSync(recorded) ? JSON.parse(fs.readFileSync(recorded, 'utf8')).unmeasured : unrecorded?.length ? unrecorded : [triage.baselineLabel ? `no site measured on ${baselineLabel}` : 'no site measured at trunk'] });
     return { baselined, unbaselined: baselined.length ? unbaselinedSites(root, baseline, sites, summary.unbaselined) : [] };
-  }, { purpose: 'corpus_baseline' });
-  const replay = (at, on) => corpusRun('replay', ['--blocks-engine', at.transformer, '--baseline', baseline, '--sites', on.join(','), ...(at.importer ? ['--importer-source', at.importer] : [])]);
+  }, { purpose: 'corpus_baseline', signal });
+  const replay = (at, on, signal) => corpusRun('replay', ['--blocks-engine', at.transformer, '--baseline', baseline, '--sites', on.join(','), ...(at.importer ? ['--importer-source', at.importer] : [])], signal);
   // Recheck the baseline transformer once per site across heads, even when
   // concurrent heads ask for the same site. Use the importer sources an
   // importer head was merged onto (importerBase) when provided.
   const baseRechecked = new Map();
-  const baseRecheck = async (importer, on) => {
+  const baseRecheck = async (importer, on, signal) => {
     const key = (site) => `${importer || ''}\n${site}`;
     const missing = on.filter((s) => !baseRechecked.has(key(s)));
     if (missing.length) {
-      const again = replay({ transformer: triage.transformer, importer }, missing);
+      const again = replay({ transformer: triage.transformer, importer }, missing, signal).catch((error) => {
+        for (const site of missing) baseRechecked.delete(key(site));
+        if (!signal?.aborted) throw error;
+        return null; // A live peer can retry a recheck owned by a stopped head.
+      });
       for (const s of missing) baseRechecked.set(key(s), again);
     }
     const results = await Promise.all(on.map((site) => baseRechecked.get(key(site))));
+    signal?.throwIfAborted();
+    if (results.includes(null)) return baseRecheck(importer, on, signal);
     return corpusOutcome({ sites: on.flatMap((site, i) => (results[i].sites || []).filter((s) => s.site === site)) });
   };
   return async (heads, concurrency) => {
+    if (!heads.length) return;
+    const baselineRun = new AbortController();
+    const stopBaseline = () => { if (heads.every((head) => head.signal?.aborted)) baselineRun.abort(); };
+    const signals = heads.map((head) => head.signal).filter(Boolean);
+    for (const signal of signals) signal.addEventListener('abort', stopBaseline);
+    stopBaseline();
+    try { inventory ??= await loadBaseline(signals.length ? baselineRun.signal : undefined); }
+    catch (error) { if (baselineRun.signal.aborted) return; throw error; }
+    finally { for (const signal of signals) signal.removeEventListener('abort', stopBaseline); }
     const replayed = new Map();
-    await pooled(heads.map((head) => async () => { replayed.set(head, await replayHead(head)); }), Math.max(1, Number(concurrency) || 1));
+    await pooled(heads.map((head) => async () => {
+      try { replayed.set(head, await replayHead(head)); }
+      catch (error) {
+        if (!head.signal) throw error;
+        if (!head.signal.aborted) head.verdict.reasons.push(error.message);
+      }
+    }), Math.max(1, Number(concurrency) || 1));
     for (const head of heads) if (replayed.get(head)) summary.heads.push(replayed.get(head));
   };
 
   async function replayHead(head) {
+    const { signal } = head, { baselined, unbaselined } = inventory;
+    signal?.throwIfAborted();
     if (!baselined.length) { head.verdict.reasons.push(`the corpus has no measured baseline at ${path.basename(baseline)}`); return; }
     head.verdict.unbaselined = unbaselined;
     const start = Date.now();
-    let result = await replay(head, baselined);
+    let result = await replay(head, baselined, signal);
     // The PHP build is known once an import ran on it: baselines counted with
     // another are recorded again, and only their sites replayed again.
     const recount = (result.sites || []).filter((s) => s.rebaseline?.php);
     if (recount.length) {
-      withLock(`${baseline}.lock`, () => rerecordStale({ root, baseline, recorded, sites, recordRun, triage, log, wordpress, php: recount[0].rebaseline.php }), { purpose: 'corpus_baseline' });
+      await withAsyncLock(`${baseline}.lock`, () => rerecordStale({ root, baseline, recorded, sites, recordRun: (mode, extra) => corpusRun(mode, extra, signal), triage, log, wordpress, php: recount[0].rebaseline.php }), { purpose: 'corpus_baseline', signal });
       const on = recount.map((s) => s.site).filter((site) => fs.existsSync(path.join(baseline, `${site}.json`)));
-      const again = on.length ? (await replay(head, on)).sites || [] : [];
+      const again = on.length ? (await replay(head, on, signal)).sites || [] : [];
       result = { ...result, sites: result.sites.map((s) => again.find((a) => a.site === s.site) || s) };
     }
     const outcome = corpusOutcome(result);
@@ -323,8 +363,8 @@ export function prepareCorpusCheck({ corpus, sites, triage, here, log, summary, 
     outcome.preexisting = [];
     if (outcome.regressed.length) {
       const sites = outcome.regressed.map((r) => r.site);
-      const again = corpusOutcome(await replay(head, sites));
-      Object.assign(outcome, recheckRegressions(outcome.regressed, ...recheckedCells(again, await baseRecheck(head.importerBase, sites))));
+      const again = corpusOutcome(await replay(head, sites, signal));
+      Object.assign(outcome, recheckRegressions(outcome.regressed, ...recheckedCells(again, await baseRecheck(head.importerBase, sites, signal))));
       outcome.unmeasured = [...outcome.unmeasured.filter((u) => !sites.some((site) => u.startsWith(`${site}: `))), ...again.unmeasured];
     }
     const seconds = (Date.now() - start) / 1000;
