@@ -429,9 +429,12 @@ export async function openEditor(page, url, timeout = 120_000) {
   await page.waitForFunction(() => window.wp?.data?.select('core/editor')?.__unstableIsEditorReady?.(), null, { timeout });
 }
 
-export async function typeIntoBlock(page, text, marker, selectAll = true, beforeTyping) {
-  await text.click();
-  await page.keyboard.press(selectAll ? 'ControlOrMeta+a' : 'ControlOrMeta+End');
+export async function typeIntoBlock(page, text, marker, selectAll = true, beforeTyping, placeCaret) {
+  if (placeCaret) await placeCaret(text);
+  else {
+    await text.click();
+    await page.keyboard.press(selectAll ? 'ControlOrMeta+a' : 'ControlOrMeta+End');
+  }
   if (beforeTyping) await beforeTyping(text);
   await page.keyboard.insertText(marker);
 }

@@ -9,6 +9,7 @@ import { chromium } from 'playwright';
 import { collectVisualParityDiagnostics } from '../collectors/visual-parity.mjs';
 import { unmeasuredEditing } from '../editing-results.mjs';
 import { checkPublishedEdit, checkPublishedPicture, pictureOccurrence, publishedSnapshot } from '../published-edit.mjs';
+import { clickFirstWord, selectPicture } from '../score-editing.mjs';
 import { normalizeFixtureMatrixResult } from '../result.mjs';
 import { combinedTable, compareScores, keepImages, latestRows, prepareScoreImport, scoreRow, scoreRows, table } from '../score-sites.mjs';
 import { writeFixtureMatrixArtifacts } from '../result.mjs';
@@ -149,25 +150,61 @@ test('the visitor browser lays out the same inline edit in both visible copies',
   if (!existsSync(chromium.executablePath())) return t.skip('Chromium is not installed');
   const browser = await chromium.launch();
   t.after(() => browser.close());
-  const label = '<span>Read <strong>more</strong></span>';
+  const label = '<span>Read <strong>more about tea</strong> <em>now</em></span>';
+  const editor = await browser.newPage();
+  await editor.setContent(`<p contenteditable>${label}</p>`);
+  const text = editor.locator('p');
+  const caret = await clickFirstWord(editor, text);
+  assert.deepEqual([caret.text, caret.tag, caret.offset], ['more about tea', 'strong', 4]);
+  await editor.keyboard.insertText(' probeword');
+  assert.equal(await text.locator('strong').textContent(), 'more probeword about tea');
+  await editor.close();
   const markup = (label, href, attrs = '') => `<style>
     section { display: flex; justify-content: center; gap: 12px }
-  </style><section><a href="${href}" ${attrs}>${label}</a><b>Neighbor</b></section>
-    <section><a href="${href}">${label}</a><b>Neighbor</b></section>
-    <section style="display:none"><a href="/old">${label}</a></section>`;
+  </style><header><a href="/old">Read more about tea now</a></header>
+    <main><section><a href="${href}" ${attrs}>${label}</a><b>Neighbor</b></section>
+    <section><a href="${href}">${label}</a><b>Neighbor</b></section></main>
+    <section style="display:none"><a href="/old">${label}</a></section>
+    <details><summary><span>Visible summary</span></summary><p>Hidden answer</p></details>
+    <div style="opacity:0"><p>Transparent text</p></div>`;
   let html = markup(label, '/old');
   const server = createServer((_request, response) => response.end(html));
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   t.after(() => server.close());
   const url = `http://127.0.0.1:${server.address().port}`;
   const before = await publishedSnapshot(browser, url);
-  const target = before.find(({ tag }) => tag === 'a');
-  const edit = { key: target.key, marker: 'probeword', href: `${url}/new`, caret: { text: 'more', tag: 'strong', offset: 4 } };
+  assert.equal(before.filter(({ tag, postContent }) => tag === 'a' && postContent).length, 2);
+  assert.equal(before.some(({ text }) => text === 'Hidden answer' || text === 'Transparent text'), false);
+  assert.equal(before.some(({ text }) => text === 'Visible summary'), true);
+  const target = before.find(({ tag, postContent }) => tag === 'a' && postContent);
+  const edit = { key: target.key, marker: 'probeword', href: `${url}/new`, caret, postContentOnly: true };
   const expected = await publishedSnapshot(browser, url, edit);
   assert.notDeepEqual(expected.find(({ tag }) => tag === 'b').box, before.find(({ tag }) => tag === 'b').box);
   html = markup(label.replace('more', 'more probeword'), '/new', 'id="wordpress" class="wp-added"');
   const after = await publishedSnapshot(browser, url);
   checkPublishedEdit(expected, after, edit);
+});
+
+test('picture selection clicks past a heading covering the center of the canvas image', async (t) => {
+  if (!existsSync(chromium.executablePath())) return t.skip('Chromium is not installed');
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const page = await browser.newPage();
+  await page.setContent(`<iframe style="margin: 40px" srcdoc='
+    <div data-block="photo"><img style="width:200px;height:120px"></div>
+    <h2 data-block="title" data-type="core/heading" style="position:absolute;top:40px;left:70px;margin:0">Heading</h2>'></iframe>`);
+  await page.evaluate(() => {
+    let block;
+    window.wp = { data: { select: () => ({ getSelectedBlock: () => block }), dispatch: () => ({ clearSelectedBlock: () => { block = null; } }) } };
+    const canvas = document.querySelector('iframe').contentDocument;
+    canvas.addEventListener('click', (event) => {
+      if (event.isTrusted) block = { clientId: event.target.closest('[data-block]').dataset.block };
+    });
+  });
+  const image = page.frameLocator('iframe').locator('img');
+  await selectPicture(page, image, 'photo');
+  await image.evaluate((el) => { el.ownerDocument.querySelector('h2').style.inset = '0'; });
+  await assert.rejects(selectPicture(page, image, 'photo'), /core\/heading took the click/);
 });
 
 test('the expected picture uses the replacement instead of the original responsive sources', async (t) => {

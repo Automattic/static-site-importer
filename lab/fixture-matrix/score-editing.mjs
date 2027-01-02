@@ -1,8 +1,9 @@
 // Runs only on the disposable WP Codebox preview, after the visual and control scores.
 import { renameSync, writeFileSync } from 'node:fs';
 import { randomBytes } from 'node:crypto';
+import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
-import { centreHit, inListView, loginEditor, openEditor, opensUnsaved, probedImages, reachable, replaceImage, saveEdit, seenText, selectImage, typeIntoBlock, uncoveredPoint } from '../import-loop/editor.mjs';
+import { centreHit, loginEditor, openEditor, opensUnsaved, reachable, replaceImage, saveEdit, seenText, typeIntoBlock } from '../import-loop/editor.mjs';
 import { editorChromeTargetUrl } from './steps/editor-chrome-target.mjs';
 import { notMeasured, unmeasuredEditing } from './editing-results.mjs';
 import { checkPublishedEdit, checkPublishedPicture, pictureFile, pictureOccurrence, playgroundAutoLoginCookie, publishedSnapshot } from './published-edit.mjs';
@@ -15,12 +16,11 @@ const reason = (error) => `${reasonText(error)}.`;
 const unavailable = (error) => !error.saveRejected && (error.unmeasured || error.name === 'TimeoutError' || /target page.*closed|browser.*disconnected|page crashed|net::ERR_/i.test(error.message));
 const save = (page) => saveEdit(page, 15_000, { requireSaveable: true });
 
-async function visibleTargets(frame, selector, published, kind) {
-  const photo = kind === 'pictures';
+async function visibleTargets(frame, selector, published, kind, contentIds) {
   const candidates = frame.locator(selector).filter({ visible: true });
-  const matches = await candidates.evaluateAll((elements, { photo, kind, published }) => {
+  const matches = await candidates.evaluateAll((elements, { kind, published, contentIds }) => {
     const clean = (text) => text?.replace(/\s+/g, ' ').trim();
-    const file = (url) => url && new URL(url, document.baseURI).pathname.replace(/-\d+x\d+(?=\.\w+$)/, '');
+    const ids = new Set(contentIds);
     return elements.flatMap((el, index) => {
       const label = clean(el.innerText);
       const { localName: tag, isContentEditable: editable } = el;
@@ -28,123 +28,86 @@ async function visibleTargets(frame, selector, published, kind) {
       const type = block?.dataset.type ?? tag;
       const button = type === 'core/button';
       const blockId = block?.dataset.block;
-      const attrs = photo && blockId ? window.parent.wp.data.select('core/block-editor').getBlockAttributes(blockId) : null;
-      const urls = photo ? [el.currentSrc, el.src, ...[...getComputedStyle(el).backgroundImage.matchAll(/url\("([^"]+)"\)/g)].map(([, url]) => url),
-        ...(el === block ? [attrs?.url, attrs?.style?.background?.backgroundImage?.url] : [])].filter(Boolean) : [];
-      const front = published.find((item) => photo ? file(item.src) && urls.some((url) => file(url) === file(item.src)) :
-        item.label?.toLowerCase() === label?.toLowerCase() && (kind !== 'link' ? tag === item.tag :
-          (item.tag === tag || (button && item.tag === 'a')) && (item.button || item.href)));
+      if (kind === 'link' && !ids.has(blockId)) return [];
+      const matches = published.filter((item) => item.label?.toLowerCase() === label?.toLowerCase() &&
+        (tag === item.tag || (kind === 'link' && button && item.button)));
+      const doc = el.ownerDocument;
+      const address = kind === 'link' && (el.getAttribute('href') || el.getAttribute('formaction') ||
+        (button && (doc.defaultView.wp ?? doc.defaultView.parent.wp).data.select('core/block-editor').getBlockAttributes(blockId)?.url));
+      const front = address ? matches.find((item) => item.href === new URL(address, doc.baseURI).href) ?? matches[0] : matches[0];
       const parentType = block?.parentElement.closest('[data-block][data-type]')?.dataset.type;
-      return front ? [{ index, front, label: photo ? el.alt || file(front.src).split('/').pop() : label, editable, type, parentType, button, blockId }] : [];
+      return front ? [{ index, front, editable, type, parentType, button, blockId }] : [];
     });
-  }, { photo, kind, published });
-  const priority = ({ front }) => (kind === 'link' && !front.href ? 2 : 0) + (front.lowPriority ? 1 : 0);
-  return matches.sort((a, b) => priority(a) - priority(b)).map(({ index, ...match }) => ({ ...match, target: candidates.nth(index) }));
+  }, { kind, published, contentIds });
+  return matches.map(({ index, ...match }) => ({ ...match, target: candidates.nth(index) }));
 }
 
-async function firstVisible(matches, photo = false) {
+async function firstVisible(matches) {
   for (const match of matches) {
     const { target } = match;
     if (!await target.evaluate(reachable)) continue;
-    if (!await target.evaluate(photo ? (el) => el.checkVisibility({ opacityProperty: true, visibilityProperty: true }) : seenText)) continue;
+    if (!await target.evaluate(seenText)) continue;
     await target.scrollIntoViewIfNeeded();
-    if (await target.evaluate(photo ? uncoveredPoint : centreHit)) return match;
+    if (await target.evaluate(centreHit)) return match;
   }
 }
 
-async function liveImages(page) {
+async function pageBlocks(page) {
   return page.evaluate(() => {
     const blocks = window.wp.data.select('core/block-editor');
-    return blocks.getClientIdsWithDescendants().flatMap((id) => {
+    const ids = blocks.getClientIdsWithDescendants();
+    const name = (id) => blocks.getBlockName(id);
+    const wrapped = ids.some((id) => name(id) === 'core/post-content');
+    const chrome = new Set(['core/template-part', 'core/navigation']);
+    return ids.flatMap((id) => {
+      const type = name(id);
+      const parents = blocks.getBlockParents(id).map(name);
+      if ((wrapped && !parents.includes('core/post-content')) || chrome.has(type) || parents.some((parent) => chrome.has(parent))) return [];
       const attrs = blocks.getBlockAttributes(id);
-      return blocks.getBlockName(id) === 'core/image' && attrs?.url ? [{
-        id, src: new URL(attrs.url, location.href).pathname, alt: attrs.alt ?? '',
-        chain: [...blocks.getBlockParents(id), id],
-      }] : [];
+      const url = attrs?.style?.background?.backgroundImage?.url || attrs?.url;
+      return [{ id, type, src: url && new URL(url, location.href).pathname, alt: attrs?.alt ?? '' }];
     });
   });
 }
 
-async function selectNativePicture(page, frame, image, chain) {
-  const img = image.locator('img').first();
-  let obstruction;
-  if (await img.isVisible()) {
-    await img.scrollIntoViewIfNeeded();
-    const hit = await img.evaluate((el) => {
-      const box = el.getBoundingClientRect();
-      const hit = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2);
-      return hit?.closest('[data-block]')?.dataset.block === el.closest('[data-block]')?.dataset.block;
-    });
-    try {
-      if (hit) await img.click({ timeout: 2_000 });
-      else if (await image.evaluate(uncoveredPoint)) await selectImage(page, image);
-      else obstruction = await img.evaluate((el) => {
-        const box = el.getBoundingClientRect();
-        const hit = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2);
-        return hit?.closest('[data-type]')?.dataset.type ?? hit?.localName;
-      });
-    } catch (error) {
-      // A usable point inside the iframe can still be covered by editor chrome.
-      // Try the owner’s List View route before treating a canvas timeout as unmeasured.
-      if (error.name !== 'TimeoutError') throw error;
-      obstruction = error;
+export async function selectPicture(page, target, id) {
+  const selection = () => page.evaluate(() => {
+    const block = window.wp.data.select('core/block-editor').getSelectedBlock();
+    return block && { id: block.clientId, type: block.name };
+  });
+  const clear = () => page.evaluate(() => window.wp.data.dispatch('core/block-editor').clearSelectedBlock());
+  if (!await target.isVisible()) throw new Error('the picture had no visible canvas box to click');
+  await target.scrollIntoViewIfNeeded();
+  await clear();
+  const { points, obstruction } = await target.evaluate((el, id) => {
+    const box = el.getBoundingClientRect();
+    const { innerWidth, innerHeight } = el.ownerDocument.defaultView;
+    const left = Math.max(0, box.left), right = Math.min(innerWidth, box.right);
+    const top = Math.max(0, box.top), bottom = Math.min(innerHeight, box.bottom);
+    const spots = [[0.5, 0.5]];
+    for (let row = 0; row < 12; row++) for (let col = 0; col < 12; col++) spots.push([(col + 0.5) / 12, (row + 0.5) / 12]);
+    const points = [];
+    let obstruction;
+    for (const [fx, fy] of spots) {
+      const x = left + (right - left) * fx, y = top + (bottom - top) * fy;
+      const hit = el.ownerDocument.elementFromPoint(x, y);
+      const block = hit?.closest('[data-block]');
+      if (block?.dataset.block === id && !hit.closest('[inert]')) points.push([x - box.left, y - box.top]);
+      else obstruction ??= block?.dataset.type ?? hit?.localName;
     }
-  }
-  const replace = page.getByRole('button', { name: /^replace$/i }).filter({ visible: true }).first();
-  const selected = () => page.evaluate(() => window.wp.data.select('core/block-editor').getSelectedBlockClientId());
-  const id = chain.at(-1);
-  if (await selected() === id && await replace.isVisible()) return;
-  const lock = await page.evaluate((id) => {
-    const blocks = window.wp.data.select('core/block-editor');
-    const parent = [...blocks.getBlockParents(id)].reverse().find((parent) => blocks.getTemplateLock(parent) === 'contentOnly');
-    return { disabled: blocks.getBlockEditingMode(id) === 'disabled', parent: parent && blocks.getBlockName(parent) };
+    return { points, obstruction };
   }, id);
-  if (lock.disabled) throw new Error(lock.parent ? `the ${lock.parent} parent’s content-only template lock disabled the image block` : 'the editor disabled the image block');
-  const listed = await selectListedPicture(page, chain);
-  if (await selected() === id && await replace.isVisible()) return;
-  if (obstruction instanceof Error) throw obstruction;
-  if (!listed && lock.parent) throw new Error(`the image was under a content-only ${lock.parent} lock, had no selectable List View row, and did not offer Replace on the canvas`);
-  if (await frame.locator(`[data-block="${id}"]:is([inert], [inert] *)`).count()) throw new Error('the image was inside an inert editor preview and List View offered no Replace control');
-  throw new Error(obstruction ? `a ${obstruction} intercepted the canvas click and List View offered no Replace control` : 'selecting the image did not expose the Replace control');
-}
-
-async function pictureOwner(page, photo, content) {
-  return page.evaluate(({ src, templatePart, content }) => {
-    const file = (url) => url && new URL(url, location.href).pathname.replace(/-\d+x\d+(?=\.\w+$)/, '');
-    const matches = (url) => file(url) === file(src);
-    const find = (blocks, liveBlocks = [], parents = []) => {
-      for (const [index, { name, attributes, innerBlocks, originalContent }] of blocks.entries()) {
-        const live = liveBlocks[index]?.name === name ? liveBlocks[index] : null;
-        const chain = live ? [...parents, live.clientId] : null;
-        const inner = find(innerBlocks, live?.innerBlocks, chain ?? []);
-        if (inner) return inner;
-        const html = new DOMParser().parseFromString(originalContent ?? '', 'text/html');
-        if ([attributes?.url, attributes?.style?.background?.backgroundImage?.url].some(matches) ||
-            [...html.querySelectorAll('img, [style]')].some((el) => matches(el.getAttribute('src')) ||
-              [...el.style.backgroundImage.matchAll(/url\("([^"]+)"\)/g)].some(([, url]) => matches(url)))) return { name, chain };
-      }
-    };
-    const live = window.wp.data.select('core/block-editor').getBlocks();
-    return find(live, live) ?? find(window.wp.blocks.parse(content), live) ?? { name: templatePart ? 'template part' : 'not in the post' };
-  }, { src: photo.src, templatePart: photo.templatePart, content });
-}
-
-// An absolutely positioned or clipped picture can miss every canvas click
-// point but still have an Image or Cover row the owner can click in List View.
-async function selectListedPicture(page, chain) {
-  return inListView(page, async () => {
-    const tree = page.locator('.block-editor-list-view-tree');
-    for (const id of chain.slice(0, -1)) {
-      // Content-only List View can omit structural ancestors or render an
-      // expander that is not offered as a visible control.
-      const expander = tree.locator(`[data-block="${id}"][data-expanded="false"] .block-editor-list-view__expander`);
-      if (await expander.isVisible()) await expander.click();
-    }
-    const button = tree.locator(`[data-block="${chain.at(-1)}"] .block-editor-list-view-block-select-button`);
-    if (!await button.isVisible()) return false;
-    await button.click();
-    return true;
-  });
+  let intercepted;
+  for (const [x, y] of points) {
+    const box = await target.boundingBox();
+    if (!box) break;
+    await page.mouse.click(box.x + x, box.y + y);
+    const selected = await selection();
+    if (selected?.id === id) return;
+    intercepted ??= selected?.type;
+    await clear();
+  }
+  throw new Error(intercepted || obstruction ? `a ${intercepted ?? obstruction} took the click instead of the picture` : 'no point on the canvas selected the picture');
 }
 
 async function uploadMatchingPicture(page, dialog, [width, height]) {
@@ -196,32 +159,75 @@ async function groupPicker(page) {
   await picker.click();
 }
 
-async function caretPosition(target) {
-  return target.evaluate((el) => {
-    const selection = el.ownerDocument.getSelection();
-    const node = selection?.focusNode;
-    if (selection?.isCollapsed && node?.nodeType === Node.TEXT_NODE && el.contains(node)) {
-      return { text: node.data, tag: node.parentElement.localName, offset: selection.focusOffset };
+export async function clickFirstWord(page, target) {
+  await target.scrollIntoViewIfNeeded();
+  const caret = await target.evaluate((el) => {
+    const doc = el.ownerDocument;
+    const walker = doc.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+    const runs = [];
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      if (/\S/.test(node.data) && node.parentElement.checkVisibility({ opacityProperty: true, visibilityProperty: true, contentVisibilityAuto: true })) runs.push(node);
+    }
+    const node = runs.reduce((longest, run) => !longest || run.data.trim().length > longest.data.trim().length ? run : longest, null);
+    if (!node) return;
+    const word = node.data.match(/\S+/u);
+    const offset = word.index + word[0].length;
+    const range = doc.createRange();
+    range.setStart(node, offset - 1);
+    range.setEnd(node, offset);
+    const char = range.getBoundingClientRect();
+    const box = el.getBoundingClientRect();
+    const tag = node.parentElement.localName;
+    const normalize = (text) => text.replace(/\s+/g, ' ').trim().toLowerCase();
+    const occurrence = runs.slice(0, runs.indexOf(node)).filter((run) => normalize(run.data) === normalize(node.data) && run.parentElement.localName === tag).length;
+    const y = char.top + char.height / 2;
+    for (const fraction of [0.85, 0.15, 0.98, 0.02]) {
+      const x = char.left + char.width * fraction;
+      if (!el.contains(doc.elementFromPoint(x, y))) continue;
+      const hit = doc.caretRangeFromPoint(x, y);
+      if (hit?.startContainer === node && hit.startOffset === offset) return { x: x - box.left, y: y - box.top, text: node.data, tag, offset, occurrence };
     }
   });
+  if (!caret) throw new Error('the first word of the longest text run had no clickable caret position');
+  const box = await target.boundingBox();
+  if (!box) throw new Error('the text was no longer visible to click');
+  await page.mouse.click(box.x + caret.x, box.y + caret.y);
+  const placed = await target.evaluate((el, { text, tag, offset }) => {
+    const selection = el.ownerDocument.getSelection();
+    const node = selection?.focusNode;
+    return selection?.isCollapsed && el.contains(node) && node.data === text && node.parentElement.localName === tag && selection.focusOffset === offset;
+  }, caret);
+  if (!placed) throw new Error('the click did not put the caret after the first word');
+  return caret;
+}
+
+async function insertWord(page, target, marker, prepare) {
+  let caret;
+  let expected;
+  await typeIntoBlock(page, target, ` ${marker}`, false, async () => { expected = await prepare(caret); },
+    async () => { caret = await clickFirstWord(page, target); });
+  return expected;
 }
 
 function linkContext(front, type = front.ownerType, parent = front.parentType) {
   return `block: ${type}, parent block: ${parent ?? 'page root'}, whole group or card: ${front.groupLink ? 'yes' : 'no'}`;
 }
 
-async function changeLink(page, target, marker, href, button, prepare, context) {
-  if (button) await typeIntoBlock(page, target, ` ${marker}`, false, prepare);
-  else await target.click();
-  // Open the normal rich-text link popover from the selected label.
-  await page.keyboard.press('ControlOrMeta+k');
-  const edit = page.getByRole('button', { name: /^edit link$/i }).filter({ visible: true }).first();
+async function changeAddress(page, href, button, context) {
   const popover = page.locator('.block-editor-link-control').filter({ visible: true }).first();
-  if (!await popover.count() && button) {
+  if (button && !await popover.isVisible()) {
+    // A linked Button already opens its popover on selection; the toolbar's
+    // active control is Unlink, not the control for editing its address.
     const toolbar = page.getByRole('button', { name: /^link$/i }).filter({ visible: true }).first();
-    if (await toolbar.count()) await toolbar.click();
+    if (await toolbar.isVisible()) await toolbar.click();
+  } else if (!button && !await popover.isVisible()) {
+    // At the end of a one-word link the insertion ends at its boundary.
+    // Move one character back into the label before opening its link control.
+    await page.keyboard.press('ArrowLeft');
+    await page.keyboard.press('ControlOrMeta+k');
   }
-  if (await edit.count()) await edit.click();
+  const edit = popover.getByRole('button', { name: /^edit link$/i });
+  if (await edit.isVisible()) await edit.click();
   const field = async (input, value) => {
     await input.click();
     await page.keyboard.press('ControlOrMeta+a');
@@ -229,12 +235,6 @@ async function changeLink(page, target, marker, href, button, prepare, context) 
   };
   const address = popover.getByRole('combobox').or(popover.getByRole('textbox', { name: /url|address|search/i })).filter({ visible: true }).first();
   if (!await address.isVisible()) throw new Error(`the editor did not offer an address field (${context})`);
-  if (!button) {
-    const label = popover.getByRole('textbox', { name: /^text$/i });
-    if (!await label.isVisible()) throw new Error('the editor did not offer a link label field');
-    await prepare();
-    await field(label, `${await label.inputValue()} ${marker}`);
-  }
   await field(address, href);
   const apply = popover.getByRole('button', { name: /^(save|apply|submit)$/i }).filter({ visible: true }).first();
   if (await apply.isVisible()) await apply.click();
@@ -270,8 +270,8 @@ async function score(url, results, record) {
     // Use the same word (and width) on repeated scores unless it is already on the page.
     let marker = 'scoreedit';
     while (baseline.some(({ text }) => text?.toLowerCase().includes(marker))) marker += 'x';
-    const prepareText = (matches, match, href) => async (target) => snapshot({
-      key: match.front.key, marker, href, caret: target && await caretPosition(target),
+    const prepareText = (matches, match, href, postContentOnly = false) => (caret) => snapshot({
+      key: match.front.key, marker, href, caret, postContentOnly,
       // Repeated canvas previews can share one block ID. Only independent
       // editor blocks with the same label rule out treating the published labels as copies.
       duplicateLabelInEditor: matches.some((candidate) => candidate.front.key === match.front.key && candidate.blockId && candidate.blockId !== match.blockId),
@@ -329,107 +329,65 @@ async function score(url, results, record) {
       const { target, front: { label }, editable, type } = match;
       start(type, label);
       if (!editable) throw new Error('the visible text was not directly editable');
-      const prepare = prepareText(matches, match);
-      let expected;
-      await typeIntoBlock(editor, target, ` ${marker}`, false, async (text) => { expected = await prepare(text); });
+      const expected = await insertWord(editor, target, marker, prepareText(matches, match));
       await save(editor);
       checkPublishedEdit(expected, await snapshot(), { marker });
       return { status: 'passed' };
     });
     await run('link', async (canvas, start) => {
-      const controls = baseline.filter((el) => el.selectable && (el.button || (el.tag === 'a' && el.href)));
-      const addressed = controls.filter((el) => el.href);
-      const matches = await visibleTargets(canvas, '.is-root-container :is(a, button, [data-type="core/button"] [contenteditable="true"]):not(.components-button, :has([contenteditable="true"]))', addressed.length ? addressed : controls, 'link');
-      const match = await firstVisible(matches);
-      if (!match) {
-        if (!addressed.length) return none;
-        const front = addressed.find((el) => !el.lowPriority) ?? addressed[0];
-        start(front.tag === 'a' ? 'link' : 'button', front.label);
-        throw new Error(`the published address had no visible editor control (${linkContext(front)})`);
-      }
+      const controls = baseline.filter((el) => el.postContent && el.selectable && (el.button || (el.tag === 'a' && el.href)));
+      const ids = (await pageBlocks(editor)).map(({ id }) => id);
+      const matches = await visibleTargets(canvas, '.is-root-container :is(a, button, [data-type="core/button"] [contenteditable="true"]):not(.components-button, :has([contenteditable="true"]))', controls, 'link', ids);
+      const match = await firstVisible(matches.filter(({ front }) => front.href)) ?? await firstVisible(matches);
+      if (!match) return none;
       const { target, front, button, editable, type, parentType } = match;
       const { label } = front;
       start(type, label, front.href ? undefined : { address: 'none' });
       const context = linkContext(front, type, parentType);
       if (!editable) throw new Error(front.href ? `the published address had no visible editor control (${context})` : 'the visible label was not directly editable');
-      const prepare = prepareText(matches, match, front.href ? href : undefined);
-      let expected;
-      const expectEdit = async (text) => { expected = await prepare(text); };
-      if (front.href) await changeLink(editor, target, marker, href, button || front.tag === 'button', expectEdit, context);
-      else await typeIntoBlock(editor, target, ` ${marker}`, false, expectEdit);
+      const expected = await insertWord(editor, target, marker, prepareText(matches, match, front.href ? href : undefined, true));
+      if (front.href) await changeAddress(editor, href, button, context);
       await save(editor);
       checkPublishedEdit(expected, await snapshot(), { marker });
       return { status: 'passed' };
     });
-    const photos = baseline.filter((el) => el.photo);
+    const photos = baseline.filter((el) => el.photo && !el.templatePart);
+    const images = baseline.images.filter((el) => !el.templatePart);
     const triedPictures = new Set();
     for (let index = 0; index < 2; index++) await run('pictures', async (canvas, start) => {
-      const remaining = photos.filter((el) => !triedPictures.has(el.key));
-      if (!remaining.length) return none;
-      const images = baseline.images.filter((el) => !el.templatePart);
-      const native = await liveImages(editor);
-      const frontPicture = remaining[0];
-      const nativeOwner = (front) => {
-        const occurrence = images.find((el) => el.key === front.key);
-        return occurrence && pictureOccurrence(occurrence, images, native);
-      };
-      let chain;
-      let nativeMatch = nativeOwner(frontPicture);
-      let match = nativeMatch && { type: 'core/image', label: frontPicture.src.split('/').pop(), blockId: nativeMatch.id, front: frontPicture };
-      if (!match) {
-        const matches = await visibleTargets(canvas, '.is-root-container :is(img, [data-block][data-type])', remaining, 'pictures');
-        for (const candidate of matches.filter(({ type }) => type === 'core/image')) {
-          const front = remaining.find((el) => nativeOwner(el)?.id === candidate.blockId);
-          if (!front) continue;
-          const image = canvas.locator(`[data-block="${candidate.blockId}"]:not([inert], [inert] *) img`).first();
-          if (!await image.isVisible() || !await image.evaluate((el) => el.checkVisibility({ opacityProperty: true, visibilityProperty: true }))) continue;
-          await image.scrollIntoViewIfNeeded();
-          if (!await image.evaluate(uncoveredPoint)) continue;
-          match = { ...candidate, front };
-          nativeMatch = nativeOwner(front);
-          break;
-        }
-        match ??= await firstVisible(matches.filter(({ type }) => type !== 'core/image'), true);
+      const blocks = (await pageBlocks(editor)).filter(({ type, src }) => src && ['core/image', 'core/cover', 'core/group'].includes(type));
+      const native = blocks.filter(({ type }) => type === 'core/image');
+      let match;
+      for (const { id, type, src } of blocks) {
+        const front = photos.find((photo) => !triedPictures.has(photo.key) && (type === 'core/image'
+          ? photo.tag === 'img' && pictureOccurrence(images.find(({ key }) => key === photo.key), images, native)?.id === id
+          : pictureFile(photo.src) === pictureFile(src)));
+        if (!front) continue;
+        const copies = canvas.locator(`[data-block="${id}"]`).filter({ visible: true });
+        const live = copies.and(canvas.locator(':not([inert], [inert] *)')).first();
+        const block = await live.count() ? live : copies.first();
+        const target = type === 'core/image' ? block.locator('img').first() : block;
+        if (!await target.isVisible() || !await target.evaluate((el) => el.checkVisibility({ opacityProperty: true, visibilityProperty: true }))) continue;
+        match = { id, type, front, target };
+        break;
       }
-      if (match?.front.key !== frontPicture.key) {
-        const owner = await pictureOwner(editor, frontPicture, original.content);
-        const label = frontPicture.src.split('/').pop();
-        if (owner.chain && ['core/image', 'core/cover'].includes(owner.name)) {
-          chain = owner.chain;
-          nativeMatch = undefined;
-          match = { type: owner.name, label, blockId: chain.at(-1), front: frontPicture };
-        } else if (!match) {
-          triedPictures.add(frontPicture.key);
-          const type = frontPicture.tag === 'background' ? 'background' : 'image';
-          start(type, label);
-          throw new Error(`WordPress did not expose this published ${type} for replacement in the editor (picture owner: ${owner.name})`);
-        }
-      }
-      const { type, label, blockId, front } = match;
+      if (!match) return none;
+      const { id, type, front, target } = match;
       triedPictures.add(front.key);
-      start(type, label);
-      const block = blockId && canvas.locator(`[data-block="${blockId}"]:not([inert], [inert] *)`).first();
-      const probe = nativeMatch ? { image: block } : type === 'core/image' && !chain ? (await probedImages(canvas, Infinity)).find(({ id }) => id === blockId) : block && { image: block };
-      if (!probe || !['core/image', 'core/cover', 'core/group'].includes(type)) throw new Error('WordPress did not offer a replacement control for the picture');
-      const background = front.tag === 'background';
-      const readSrc = background || chain || nativeMatch ? () => editor.evaluate((id) => {
+      start(type, front.src.split('/').pop());
+      const readSrc = () => editor.evaluate((id) => {
         const attrs = window.wp.data.select('core/block-editor').getBlockAttributes(id);
         return attrs?.style?.background?.backgroundImage?.url || attrs?.url;
-      }, blockId) : undefined;
-      if (background && pictureFile(new URL(await readSrc() || '/', url).pathname) !== pictureFile(front.src)) {
-        throw new Error('WordPress did not expose this published background for replacement in the block');
-      }
-      const openPicker = type === 'core/group' ? () => groupPicker(editor) : type === 'core/cover' ? async () => {
+      }, id);
+      const openPicker = type === 'core/group' ? () => groupPicker(editor) : async () => {
         const replace = editor.getByRole('button', { name: /^replace$/i }).filter({ visible: true }).first();
-        if (!await replace.isVisible()) throw new Error('WordPress did not offer a Cover replacement control');
+        if (!await replace.isVisible()) throw new Error('the selected picture did not offer a Replace control');
         await replace.click();
-      } : undefined;
+      };
       const picture = { key: front.key, picture: true };
       let expected;
-      await replaceImage(editor, probe, url, undefined, { requireDifferent: true, save, readSrc, openPicker,
-        select: nativeMatch ? () => selectNativePicture(editor, canvas, block, nativeMatch.chain) : chain ? async () => {
-          if (!await selectListedPicture(editor, chain)) throw new Error('the picture had no selectable row in List View');
-        } : undefined,
+      await replaceImage(editor, { image: target }, url, undefined, { requireDifferent: true, save, readSrc, openPicker,
+        select: () => selectPicture(editor, target, id),
         choose: async (dialog) => {
           const replacement = await uploadMatchingPicture(editor, dialog, front.dimensions);
           if (!replacement) throw Object.assign(new Error('The Media Library did not report the replacement address'), { unmeasured: true });
@@ -446,16 +404,18 @@ async function score(url, results, record) {
   } finally { await browser.close().catch(() => {}); }
 }
 
-const [, , url, out] = process.argv;
-const results = unmeasuredEditing();
-const record = () => {
-  writeFileSync(`${out}.tmp`, JSON.stringify(results));
-  renameSync(`${out}.tmp`, out);
-};
-record();
-try {
-  await score(url, results, record);
-} catch (error) {
-  results.reason = reason(error);
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  const [, , url, out] = process.argv;
+  const results = unmeasuredEditing();
+  const record = () => {
+    writeFileSync(`${out}.tmp`, JSON.stringify(results));
+    renameSync(`${out}.tmp`, out);
+  };
   record();
+  try {
+    await score(url, results, record);
+  } catch (error) {
+    results.reason = reason(error);
+    record();
+  }
 }

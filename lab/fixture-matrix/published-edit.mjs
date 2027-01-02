@@ -92,6 +92,8 @@ function readPublishedPage(page, html, edit) {
     const visibleRuns = new Set();
     const result = [];
     const images = [];
+    // Some generated templates unwrap the Post Content block into their main.
+    const content = document.querySelector('.wp-block-post-content') ? '.wp-block-post-content' : 'main, [role="main"]';
     const walk = (el, key, clip, hidden = false) => {
       const tag = el.localName;
       if (['script', 'style', 'noscript', 'template'].includes(tag)) return;
@@ -105,7 +107,10 @@ function readPublishedPage(page, html, edit) {
       const onPage = (box, min = 0) => visibleSize(box).every((side) => side > min);
       const clipped = style.clipPath === 'inset(50%)' || /^rect\(0px, 0px, 0px, 0px\)$/.test(style.clip);
       hidden ||= clipped;
-      const text = hidden || style.visibility !== 'visible' ? '' : Array.from(el.childNodes).filter((node) => node.nodeType === Node.TEXT_NODE && /\S/.test(node.data)).map((node) => {
+      const visible = !hidden && el.checkVisibility({ opacityProperty: true, visibilityProperty: true });
+      const closed = el.matches('details:not([open])');
+      const paintsText = !closed && (visible || (!hidden && style.display === 'contents' && style.visibility === 'visible'));
+      const text = !paintsText ? '' : Array.from(el.childNodes).filter((node) => node.nodeType === Node.TEXT_NODE && /\S/.test(node.data)).map((node) => {
         const range = document.createRange();
         range.selectNodeContents(node);
         const bounds = range.getBoundingClientRect();
@@ -118,7 +123,7 @@ function readPublishedPage(page, html, edit) {
         }
         return node.data;
       }).join('').replace(/\s+/g, ' ').trim();
-      if (!hidden && style.visibility === 'visible' && onPage(rect)) {
+      if (visible && onPage(rect)) {
         nodes.set(key, el);
         const label = el.innerText?.replace(/\s+/g, ' ').trim();
         let paintedLabel = false;
@@ -150,7 +155,7 @@ function readPublishedPage(page, html, edit) {
         const templatePart = Boolean(el.closest('.wp-block-template-part'));
         result.push({ key, tag, text, label, box, paintedLabel,
           selectable: onPage(rect, 1) && Boolean(paintedLabel) && !el.closest('.screen-reader-text,.sr-only,[inert]'),
-          lowPriority: Boolean(el.closest('[class*="skip" i]')) || /^skip\s+to\b/i.test(label) || !/\s/.test(label),
+          postContent: Boolean(el.closest(content)) && !el.closest('.wp-block-navigation, .wp-block-template-part, nav'),
           button: tag === 'button' || el.getAttribute('role') === 'button' || el.classList.contains('wp-block-button__link'),
           href: address && !/^javascript:/i.test(address.trim()) ? new URL(address, location.href).href : undefined,
           groupLink, ownerType: owners[0] ?? (groupLink ? 'unidentified card/group' : `${tag} (unidentified)`), parentType: owners[1],
@@ -166,6 +171,7 @@ function readPublishedPage(page, html, edit) {
         });
       }
       const counts = new Map();
+      const summary = closed && el.querySelector(':scope > summary');
       for (const child of el.children) {
         const name = child.localName;
         const at = (counts.get(name) ?? 0) + 1;
@@ -180,7 +186,7 @@ function readPublishedPage(page, html, edit) {
           right: limit('overflowX') ? Math.min(clip.right, rect.right) : clip.right,
           top: limit('overflowY') ? Math.max(clip.top, rect.top) : clip.top,
           bottom: limit('overflowY') ? Math.min(clip.bottom, rect.bottom) : clip.bottom,
-        }, hidden);
+        }, hidden || (closed && child !== summary));
       }
     };
     const scan = () => walk(document.body, 'body', { left: 0, right: innerWidth, top: 0, bottom: document.documentElement.scrollHeight });
@@ -209,7 +215,7 @@ function readPublishedPage(page, html, edit) {
       if (!target) expectationError = 'the original label was not visible when preparing the expected page';
       else {
         const copies = result.filter((item) => item.paintedLabel && item.tag === target.tag && item.href === target.href &&
-          normalized(item.label) === normalized(target.label));
+          (!edit.postContentOnly || item.postContent) && normalized(item.label) === normalized(target.label));
         const targets = edit.duplicateLabelInEditor ? [target] : copies;
         for (const item of targets) {
           const el = nodes.get(item.key);
@@ -219,13 +225,13 @@ function readPublishedPage(page, html, edit) {
             if (visibleRuns.has(node)) runs.push(node);
           }
           const { caret } = edit;
-          const matching = caret && runs.filter((node) => normalized(node.data) === normalized(caret.text));
-          const run = matching?.findLast((node) => node.parentElement.localName === caret.tag) ?? matching?.at(-1) ?? runs.at(-1);
+          const matching = runs.filter((node) => normalized(node.data) === normalized(caret.text));
+          const run = matching.filter((node) => node.parentElement.localName === caret.tag)[caret.occurrence ?? 0] ?? matching[caret.occurrence ?? 0];
           if (!run) {
             expectationError = 'the original label had no visible text run to edit on the expected page';
             break;
           }
-          const offset = caret && run.data === caret.text ? caret.offset : run.data.trimEnd().length;
+          const offset = run.data === caret.text ? caret.offset : run.data.match(/\S+/).index + run.data.match(/\S+/)[0].length;
           run.insertData(offset, ` ${edit.marker}`);
           if (edit.href) el.setAttribute(el.localName === 'button' ? 'formaction' : 'href', edit.href);
         }
