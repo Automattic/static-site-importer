@@ -23,7 +23,7 @@ const imported = siteImportTime(site);
 const dir = completedRun(site)?.dir;
 const limit = QUALITY.page_compile_ms;
 // siteImportTime already orders page_compiles by descending import CPU time.
-const pages = imported?.page_compile?.clock === 'cpu' ? imported.run.page_compiles : [];
+const pages = imported?.page_compile?.clock === 'cpu' ? imported.run.page_compiles.filter(({ value }) => value > limit / 2) : [];
 if (dir && fs.existsSync(path.join(dir, 'shared-plan.json')) && pages.length) {
   const file = (name) => fileURLToPath(new URL(name, import.meta.url));
   const record = JSON.parse(fs.readFileSync(file('./reference-rate.json'), 'utf8'));
@@ -62,8 +62,8 @@ if (dir && fs.existsSync(path.join(dir, 'shared-plan.json')) && pages.length) {
     const alone = {};
     for (const [index, { page, value }] of pages.entries()) {
       // A machine faster than the quiet host must not clear the slowest page by
-      // its own clock: with a rate, that one is counted whatever its CPU time.
-      if (value <= limit && (rate.unavailable || index > 0)) break;
+      // its own clock: with a rate, that one is counted from half the limit up.
+      if (value <= (rate.unavailable || index > 0 ? limit : limit / 2)) break;
       alone[page] = rate.unavailable ? await byCpuTime(page) : byInstructions(page);
       if ((alone[page].time_ms ?? alone[page].cpu_ms) > limit) break;
     }
