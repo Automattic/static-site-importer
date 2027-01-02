@@ -468,7 +468,7 @@ final class Static_Site_Importer_Original_Html_Import {
 	/**
 	 * The address an article has as a post, or null when it has to stay a page.
 	 *
-	 * Posts of one day are a second apart, so that WordPress lists them as the design does.
+	 * Posts without a date are a second apart, so that WordPress lists them as the design does.
 	 *
 	 * @param array<string,mixed> $article Article of the design: `source_path`, `slug`, `date`, and its `order` in the design's list, from the end.
 	 */
@@ -477,11 +477,9 @@ final class Static_Site_Importer_Original_Html_Import {
 		if ( ! isset( $this->articles[ $source ] ) ) {
 			$own     = $this->own_page( $theme, $source );
 			$earlier = $own ? get_post( $own ) : null;
-			$order   = (int) ( $article['order'] ?? 0 );
-			$on      = static fn( string $day ): string => gmdate( 'Y-m-d H:i:s', strtotime( $day . ' UTC' ) + $order );
 			$date    = match ( true ) {
-				null === $article['date'] => 'post' === $earlier?->post_type ? $earlier->post_date : $on( gmdate( 'Y-m-d H:i:s', strtotime( $this->started . ' UTC' ) - HOUR_IN_SECONDS ) ),
-				10 === strlen( $article['date'] ) => $on( $article['date'] ),
+				null === $article['date'] => 'post' === $earlier?->post_type ? $earlier->post_date : gmdate( 'Y-m-d H:i:s', strtotime( $this->started . ' UTC' ) - HOUR_IN_SECONDS + (int) ( $article['order'] ?? 0 ) ),
+				10 === strlen( $article['date'] ) => $article['date'] . ' 00:00:00',
 				default => get_date_from_gmt( gmdate( 'Y-m-d H:i:s', (int) strtotime( $article['date'] ) ) ),
 			};
 			// A post dated later than now would be hidden from visitors. One day is a matter of time zones.
