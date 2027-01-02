@@ -9,7 +9,8 @@ import { checkPublishedEdit, playgroundAutoLoginCookie, publishedSnapshot } from
 
 const none = { status: 'none' };
 const short = (text) => String(text).split('\n')[0].trim().slice(0, 220).replace(/[.!?]+$/, '');
-const reason = (error) => `${short(error.message || error)}.`;
+const reasonText = (error) => error.redirectLoop ? error.message : short(error.message || error);
+const reason = (error) => `${reasonText(error)}.`;
 const caseName = { heading: 'heading', paragraph: 'paragraph', link: 'link or button', unchanged_save: 'front page save without an edit' };
 const unavailable = (error) => !error.saveRejected && (error.unmeasured || error.name === 'TimeoutError' || /target page.*closed|browser.*disconnected|page crashed|net::ERR_/i.test(error.message));
 const save = (page) => saveEdit(page, 15_000, { requireSaveable: true });
@@ -68,8 +69,10 @@ async function score(url, results, record) {
     editor.setDefaultTimeout(7_000);
     const snapshot = () => publishedSnapshot(browser, url);
     const baseline = await snapshot();
-    // Codebox's disposable Playground WordPress uses its default admin account.
-    await loginEditor(editor, url, 'admin', 'password');
+    // The default absolute admin redirect makes Codebox learn the proxy's own
+    // authority as the upstream WordPress host, causing a canonical loop on /.
+    // Use WordPress's normal, site-relative login return path instead.
+    await loginEditor(editor, url, 'admin', 'password', { redirectTo: '/wp-admin/index.php' });
     await openEditor(editor, new URL(editorChromeTargetUrl(), url).href, 30_000);
     const editorUrl = editor.url();
     // Use the real post's raw bytes when resetting, not Gutenberg's serialization.
@@ -97,7 +100,7 @@ async function score(url, results, record) {
           await restore();
           checkPublishedEdit(baseline, await snapshot());
         } catch (error) {
-          throw new Error(`Could not restore the published page after the preceding case: ${reason(error)}`);
+          throw Object.assign(new Error(`Could not restore the published page after the preceding case: ${reasonText(error)}`), { redirectLoop: error.redirectLoop });
         }
         await openEditor(editor, editorUrl, 30_000);
         needsRestore = false;

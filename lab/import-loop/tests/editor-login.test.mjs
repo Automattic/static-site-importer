@@ -20,6 +20,14 @@ test('no page task runs between filling the login form and submitting it', async
   assert.equal(tasks, 1);
 });
 
+test('a caller can request a site-relative login return path', async () => {
+  const page = {
+    goto: async (url) => assert.equal(new URL(url).searchParams.get('redirect_to'), '/wp-admin/index.php'),
+    url: () => 'http://preview.test/wp-admin/index.php',
+  };
+  await loginEditor(page, 'http://preview.test', 'admin', 'password', { redirectTo: '/wp-admin/index.php' });
+});
+
 test('an authenticated redirect to wp-admin needs no login form submission', async () => {
   const page = {
     goto: async (url) => assert.equal(url, 'http://preview.test/wp-login.php'),

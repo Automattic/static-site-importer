@@ -4,13 +4,52 @@ export const playgroundAutoLoginCookie = (url) => ({
   name: 'playground_auto_login_already_happened', value: '1', url: new URL('/', url).href,
 });
 
+function locationWithoutHosts(location, base) {
+  try {
+    const url = new URL(location, base);
+    // Login redirects can embed another absolute URL in the query string.
+    for (const name of new Set(url.searchParams.keys())) {
+      const values = url.searchParams.getAll(name);
+      if (!values.some((value) => /^(?:https?:)?\/\//i.test(value))) continue;
+      url.searchParams.delete(name);
+      for (const value of values) url.searchParams.append(name, /^(?:https?:)?\/\//i.test(value) ? locationWithoutHosts(value, base) : value);
+    }
+    return `${url.pathname}${url.search}${url.hash}`;
+  } catch { return '(invalid Location)'; }
+}
+
+async function loadPublishedFront(page, url) {
+  const hops = [];
+  page.on('response', (response) => {
+    const { location } = response.headers();
+    if (hops.length >= 4 || response.status() < 300 || response.status() >= 400 || !location) return;
+    const request = response.request();
+    if (!request.isNavigationRequest() || request.frame() !== page.mainFrame()) return;
+    // allHeaders includes Cookie, unlike headers(). Never retain its values.
+    const names = request.allHeaders().then(({ cookie }) => cookie
+      ? cookie.split(';').map((entry) => entry.split('=', 1)[0].trim()).filter(Boolean) : []
+    ).catch(() => null);
+    hops.push({ status: response.status(), location: locationWithoutHosts(location, response.url()), names });
+  });
+  try {
+    await loadFront(page, url);
+  } catch (error) {
+    if (!error.message.includes('net::ERR_TOO_MANY_REDIRECTS')) throw error;
+    const trace = await Promise.all(hops.map(async ({ status, location, names }) => {
+      const cookies = await names;
+      return `${status} Location ${location} (Cookies sent: ${cookies?.join(', ') || (cookies ? 'none' : 'unknown')})`;
+    }));
+    throw Object.assign(new Error(`The published page hit net::ERR_TOO_MANY_REDIRECTS; first hops: ${trace.join('; ') || 'none observed'}`), { unmeasured: true, redirectLoop: true });
+  }
+}
+
 export async function publishedSnapshot(browser, url) {
   // Every view starts as a visitor, without cookies or cache from a prior view.
   const context = await browser.newContext({ viewport: { width: 1280, height: 900 }, reducedMotion: 'reduce' });
   try {
     await context.addCookies([playgroundAutoLoginCookie(url)]);
     const page = await context.newPage();
-    await loadFront(page, url);
+    await loadPublishedFront(page, url);
     if (await page.locator('#wpadminbar').count()) {
       throw Object.assign(new Error('The published page showed the WordPress admin bar instead of a visitor view'), { unmeasured: true });
     }

@@ -6,7 +6,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { collectVisualParityDiagnostics } from '../collectors/visual-parity.mjs';
 import { unmeasuredEditing } from '../editing-results.mjs';
-import { checkPublishedEdit } from '../published-edit.mjs';
+import { checkPublishedEdit, publishedSnapshot } from '../published-edit.mjs';
 import { normalizeFixtureMatrixResult } from '../result.mjs';
 import { combinedTable, compareScores, keepImages, latestRows, prepareScoreImport, scoreRow, scoreRows, table } from '../score-sites.mjs';
 import { writeFixtureMatrixArtifacts } from '../result.mjs';
@@ -78,6 +78,35 @@ test('edit scores count once per site, excluding none and unmeasured cases from 
   assert.match(text, /2 of 2 \(1 not measured\)/);
   assert.match(text, /Designs where every edit works: 1/);
   assert.match(text, /Edits that work of all tried: 4 of 4/);
+});
+
+test('a published redirect loop reports the first four document hops and only cookie names', async () => {
+  const url = 'http://preview.example:3000/';
+  let closed = false;
+  const page = {
+    on(_event, listener) { this.response = listener; },
+    mainFrame() { return this; },
+    async goto() {
+      for (let hop = 1; hop <= 5; hop++) {
+        const request = {
+          isNavigationRequest: () => true, frame: () => this,
+          allHeaders: async () => ({ cookie: `visitor=not-for-the-report${hop > 1 ? '; other=secret' : ''}` }),
+        };
+        this.response({ request: () => request, status: () => 302, url: () => url,
+          headers: () => ({ location: `http://upstream.example:8000/hop${hop}?redirect_to=http%3A%2F%2Fpreview.example%3A3000%2F` }) });
+      }
+      throw new Error(`page.goto: net::ERR_TOO_MANY_REDIRECTS at ${url}`);
+    },
+  };
+  const browser = { newContext: async () => ({ addCookies: async () => {}, newPage: async () => page, close: async () => { closed = true; } }) };
+  await assert.rejects(publishedSnapshot(browser, url), (error) => {
+    assert.equal(error.unmeasured, true);
+    assert.match(error.message, /302 Location \/hop1.*302 Location \/hop2.*302 Location \/hop3.*302 Location \/hop4/);
+    assert.match(error.message, /Cookies sent: .*visitor.*other/);
+    assert.doesNotMatch(error.message, /\.example|hop5|not-for-the-report|secret/);
+    return true;
+  });
+  assert.equal(closed, true);
 });
 
 test('a design-wide editing error is reported once and does not count as a tried edit', () => {
