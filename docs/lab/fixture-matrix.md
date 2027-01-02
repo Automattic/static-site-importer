@@ -142,10 +142,11 @@ gh run download <run-id> -n generated-site-scores
 node lab/fixture-matrix/score-sites.mjs --compare <old.jsonl> <new.jsonl>
 ```
 
-Nightly runs report removed and browser scores side by side, worst browser score first;
-dispatched runs use the selected `scripts` mode. Compare only like modes from this workflow
-with each other: another machine draws text a little differently. The scores never block a
-pull request.
+Nightly runs score 390, 768, 1024, 1280 and 1920 px. The summary shows each site's worst
+score in each mode, its individual browser-width scores and how it was opened. Sites are
+sorted by the worst browser score. Dispatched runs use the selected `scripts` mode and
+can override `widths`. Compare only like modes from this workflow with each other: another
+machine draws text a little differently. The scores never block a pull request.
 
 The pictures compare the page at rest. While the import is up, `score-controls.mjs` also
 presses each button of the original front page at both widths, and the same button of the

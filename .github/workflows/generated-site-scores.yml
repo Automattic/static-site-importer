@@ -1,7 +1,7 @@
 name: Generated Site Scores
 
 # Imports the sites in Blocks Engine's fixtures/generated-sites and scores each
-# against its source at two widths. Report only: it never blocks a pull request.
+# against its source at several widths. Report only: it never blocks a pull request.
 # Compare only runs of this workflow with each other.
 on:
   schedule:
@@ -20,6 +20,10 @@ on:
         description: Comma-separated site names; empty scores all
         default: ''
         type: string
+      widths:
+        description: Comma-separated viewport widths
+        default: '390,768,1024,1280,1920'
+        type: string
       scripts:
         description: Remove scripts, keep scripts, or open the design in a browser before importing.
         default: removed
@@ -30,12 +34,13 @@ permissions:
   contents: read
 
 concurrency:
-  group: generated-site-scores-${{ inputs.importer-ref || 'main' }}-${{ inputs.engine-ref || 'trunk' }}-${{ inputs.sites }}-${{ github.event_name == 'schedule' && 'nightly' || inputs.scripts || 'removed' }}
+  group: generated-site-scores-${{ inputs.importer-ref || 'main' }}-${{ inputs.engine-ref || 'trunk' }}-${{ inputs.sites }}-${{ inputs.widths }}-${{ github.event_name == 'schedule' && 'nightly' || inputs.scripts || 'removed' }}
   cancel-in-progress: true
 
 env:
   IMPORTER_REF: ${{ inputs.importer-ref || 'main' }}
   ENGINE_REF: ${{ inputs.engine-ref || 'trunk' }}
+  WIDTHS: ${{ inputs.widths || '390,768,1024,1280,1920' }}
 
 jobs:
   plan:
@@ -45,7 +50,7 @@ jobs:
     outputs:
       importer: ${{ steps.refs.outputs.importer }}
       engine: ${{ steps.refs.outputs.engine }}
-      groups: ${{ steps.refs.outputs.groups }}
+      sites: ${{ steps.refs.outputs.sites }}
       scripts: ${{ steps.refs.outputs.scripts }}
       capture-version: ${{ steps.refs.outputs.capture-version }}
       capture-url: ${{ steps.refs.outputs.capture-url }}
@@ -61,11 +66,11 @@ jobs:
           engine=$(sha Automattic/blocks-engine "$ENGINE_REF")
           # The sites are always those of trunk, so two versions meet the same ones.
           all=$(gh api 'repos/Automattic/blocks-engine/contents/fixtures/generated-sites?ref=trunk' --jq '[.[] | select(.type == "dir") | .name]')
-          groups=$(jq -cn --argjson all "$all" --arg only "$SITES" '
+          # One site per job leaves time for capture and scoring at all widths.
+          sites=$(jq -cn --argjson all "$all" --arg only "$SITES" '
             ($only | split(",") | map(select(length > 0))) as $only
-            | [$all[] | select(($only | length) == 0 or (. as $site | $only | index($site)))]
-            | [range(0; length; 2) as $i | .[$i:$i + 2] | join(",")]')
-          [ "$groups" != "[]" ] || { echo "::error::No site matches: $SITES"; exit 1; }
+            | [$all[] | select(($only | length) == 0 or (. as $site | $only | index($site)))]')
+          [ "$sites" != "[]" ] || { echo "::error::No site matches: $SITES"; exit 1; }
           if [ "$GITHUB_EVENT_NAME" = schedule ]; then
             echo 'scripts=["removed","browser"]' >> "$GITHUB_OUTPUT"
           else
@@ -85,7 +90,7 @@ jobs:
           {
             echo "importer=$(sha Automattic/static-site-importer "$IMPORTER_REF")"
             echo "engine=$engine"
-            echo "groups=$groups"
+            echo "sites=$sites"
           } >> "$GITHUB_OUTPUT"
 
   score:
@@ -98,7 +103,7 @@ jobs:
       # Leaves runners for the checks of open pull requests.
       max-parallel: 20
       matrix:
-        sites: ${{ fromJSON(needs.plan.outputs.groups) }}
+        sites: ${{ fromJSON(needs.plan.outputs.sites) }}
         scripts: ${{ fromJSON(needs.plan.outputs.scripts) }}
     env:
       HOMEBOY_VERSION: v0.575.25
@@ -188,7 +193,7 @@ jobs:
           node static-site-importer/lab/fixture-matrix/score-sites.mjs \
             --sites "$GITHUB_WORKSPACE/sites/fixtures/generated-sites" --only "$SITES" \
             --importer "$GITHUB_WORKSPACE/static-site-importer" --engine "$GITHUB_WORKSPACE/blocks-engine" \
-            --wp-codebox-bin "$HOMEBOY_WP_CODEBOX_BIN" --out "$GITHUB_WORKSPACE/scores" --images "$GITHUB_WORKSPACE/images" --scripts "$SCRIPTS" "${capture[@]}"
+            --wp-codebox-bin "$HOMEBOY_WP_CODEBOX_BIN" --out "$GITHUB_WORKSPACE/scores" --images "$GITHUB_WORKSPACE/images" --scripts "$SCRIPTS" --widths "$WIDTHS" "${capture[@]}"
       - uses: actions/upload-artifact@v7
         if: always()
         with:
@@ -214,6 +219,11 @@ jobs:
       - uses: actions/checkout@v7
         with:
           ref: ${{ needs.plan.outputs.importer }}
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '24'
+          cache: npm
+      - run: npm ci --ignore-scripts --no-audit --no-fund
       - uses: actions/download-artifact@v8
         with:
           pattern: scores-*

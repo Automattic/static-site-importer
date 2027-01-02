@@ -59,17 +59,29 @@ test('a page the editor shows wrong is not exact, and getting there is worse', (
   assert.equal(compareScores(good, bad.map((row) => ({ ...row, site: 'a' }))).worse.length, 2);
 });
 
-test('the combined table pairs scores by width and sorts by the worst browser score', () => {
+test('buttons count at the widths they were pressed at', () => {
+  const [pressed, other] = scoreRows('a', [390, 768], summary(), {}, { status: 'passed', problems: [] });
+  const text = table([{ ...pressed, controls: { works: 2, reacts: 2, broken: [] } }, { ...other, controls: null }]);
+  assert.match(text, /works in the import: 1/);
+  assert.match(text, /\| ok \| 2\/2 \|/);
+});
+
+test('the combined table shows both worst scores, browser widths and counts for both modes', () => {
+  const widths = [390, 768, 1024, 1280, 1920];
   const row = (site, width, mismatch, opened) => ({ site, width, mismatch, opened, status: mismatch === null ? 'error' : 'passed' });
-  const raw = [row('a', 390, 0.8), row('b', 390, 0.1), row('b', 1280, 0.2)];
-  const browser = [row('a', 390, 0.02, 'captured'), row('b', 1280, 0.4, 'incomplete'), row('b', 390, 0.01, 'incomplete'), row('c', 390, null, 'failed')];
+  const allWidths = (site, scores, opened) => widths.map((width, i) => row(site, width, scores[i] ?? 0, opened));
+  const raw = [...allWidths('a', [0.8]), ...allWidths('b', [0.001, 0.002]), ...allWidths('d', [])];
+  const browser = [...allWidths('a', [], 'captured'), ...allWidths('b', [0.01, 0.4], 'incomplete'), row('c', 390, null, 'failed'), row('d', 390, 0, 'no_scripts')];
   const text = combinedTable(raw, browser);
-  assert.match(text, /\| Site \| Removed 390 px \| Removed 1280 px \| Browser 390 px \| Browser 1280 px \| Opened \|/);
-  const lines = text.split('\n').filter((line) => /^\| [abc] \|/.test(line));
+  assert.match(text, /Front page within 1% at every width: 2 removed, 1 browser/);
+  assert.match(text, /Front page exact at every width: 1 removed, 1 browser/);
+  assert.match(text, /\| Site \| Removed worst \| Browser worst \| 390 px \| 768 px \| 1024 px \| 1280 px \| 1920 px \| Opened \|/);
+  const lines = text.split('\n').filter((line) => /^\| [abcd] \|/.test(line));
   assert.deepEqual(lines, [
-    '| c |  |  | did not run |  | failed |',
-    '| b | 10.00% | 20.00% | 1.00% | 40.00% | incomplete |',
-    '| a | 80.00% |  | 2.00% |  | captured |',
+    '| c |  | did not run | did not run |  |  |  |  | failed |',
+    '| b | 0.20% | 40.00% | 1.00% | 40.00% | 0.00% | 0.00% | 0.00% | incomplete |',
+    '| a | 80.00% | 0.00% | 0.00% | 0.00% | 0.00% | 0.00% | 0.00% | captured |',
+    '| d | 0.00% | 0.00% | 0.00% |  |  |  |  | no_scripts |',
   ]);
   assert.match(table(browser), /\| captured \|/);
   assert.equal(compareScores(raw, browser.map((score) => ({ ...score, scripts: 'browser' }))).compared, 0);
@@ -164,6 +176,15 @@ test('a capture-client failure falls back to the raw files', (t) => {
   const result = run('browser', '/not/a/client');
   assert.equal(result.opened, 'failed');
   assert.equal(result.imported['website/index.html'], scriptedDesign);
+});
+
+test('inline handlers and javascript addresses on secondary pages trigger capture', (t) => {
+  for (const html of ['<button onclick="void 0">Click</button>', '<a href="&#x09;JaVaScRiPt:void 0">Click</a>']) {
+    const { directory, run } = scoreFixture(t, '<h1>Static home</h1>');
+    writeFileSync(path.join(directory, 'about.html'), html);
+    // Reaching the missing client proves the capture was attempted.
+    assert.equal(run('browser', '/not/a/client').opened, 'failed');
+  }
 });
 
 test('an editor that could not be compared says why', () => {
