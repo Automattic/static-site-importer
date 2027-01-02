@@ -125,7 +125,7 @@ function main(argv) {
     return;
   }
   // Both pages see this date, so a page that shows today's date scores the same tomorrow.
-  const options = { widths: '390,1280', scripts: 'removed', hours: '8', date: '2027-01-15T12:00:00Z' };
+  const options = { widths: '390,768,1024,1280,1920', scripts: 'removed', hours: '8', date: '2027-01-15T12:00:00Z' };
   for (let i = 0; i < argv.length; i += 2) options[argv[i].replace(/^--/, '')] = argv[i + 1];
   for (const name of ['sites', 'importer', 'engine', 'wp-codebox-bin', 'out']) if (!options[name]) throw new Error(`--${name} is required`);
   const head = (dir) => execFileSync('git', ['-C', dir, 'rev-parse', '--short=12', 'HEAD'], { encoding: 'utf8' }).trim();
@@ -159,7 +159,7 @@ function main(argv) {
       const pressed = existsSync(controls) ? JSON.parse(readFileSync(controls, 'utf8')) : null;
       if (options.images) keepImages(site, path.join(work, 'artifacts'), options.images);
       for (const scored of scoreRows(site, widths, lastJson(run.stdout), result?.editor_quality, result?.editor_rendering?.[0])) {
-        const row = { ...scored, controls: pressed?.find?.(({ width }) => width === scored.width) ?? pressed, ...versions, at: new Date().toISOString() };
+        const row = { ...scored, controls: Array.isArray(pressed) ? pressed.find(({ width }) => width === scored.width) ?? null : pressed, ...versions, at: new Date().toISOString() };
         if (row.status === 'error' && !row.reasons.length) row.reasons = [run.stderr.trim().split('\n').slice(-3).join(' ').slice(0, 300)];
         appendFileSync(file, `${JSON.stringify(row)}\n`);
         console.log(`${site}@${row.width} ${describe(row)}`);
