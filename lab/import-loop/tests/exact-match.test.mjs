@@ -315,9 +315,10 @@ else if (command === 'eval') console.log(JSON.stringify({ user: 1, theme: 'garde
 
   // A post type of its own is opened too, and what was not checked is named.
   bodies[6] = editor(page({ extra: '<div style="height:900px"></div>' }));
-  const { findings, notJudged } = await editorBreakageFindings({ routes: ['/shifted/', '/recipe/', '/product/', '/lost/'], wpUrl, site: root, wpCli: `node ${wp}` });
+  const { findings, notJudged, withoutEditor } = await editorBreakageFindings({ routes: ['/shifted/', '/recipe/', '/product/', '/lost/'], wpUrl, site: root, wpCli: `node ${wp}` });
   assert.deepEqual(findings.map(({ check, route }) => [check, route]), [['editor_height', '/recipe/']]);
-  assert.deepEqual(notJudged.map(({ route, reason }) => [route, reason]), [['/product/', 'post_type_without_a_block_editor'], ['/lost/', 'not_a_page_with_a_block_editor']]);
+  assert.deepEqual(notJudged.map(({ route, reason }) => [route, reason]), [['/lost/', 'not_a_page_with_a_block_editor']]);
+  assert.deepEqual(withoutEditor.map(({ route }) => route), ['/product/']);
 });
 
 test('the live source is visited one page at a time, for differences only, and never again once it refuses', async (t) => {

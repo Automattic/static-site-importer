@@ -781,14 +781,19 @@ async function openEditorLooks({ wpUrl, site, wpCli, routes, importedRoutes, wid
 // What breaks a page's editor (editor-breakage.mjs), as findings with their
 // route and width. What a second look at both sides does not show again is
 // left out. A page that cannot be opened is a finding that says so. Routes that
-// were not checked, with the reason, are in `notJudged`.
+// were not checked, with the reason, are in `notJudged`, and those of a type
+// without a block editor, where there is nothing to check, in `withoutEditor`.
 export async function editorBreakageFindings({ wpUrl, site, wpCli, routes, importedRoutes = new Map(), width = 1440, height = 900, concurrency = 3 }) {
-  const findings = [], notJudged = [], order = routes.map((route) => importedRoutes.get(route) ?? route);
+  const findings = [], notJudged = [], withoutEditor = [], order = routes.map((route) => importedRoutes.get(route) ?? route);
   const { frontLook, canvasLook, idOf, noEditor, close } = await openEditorLooks({ wpUrl, site, wpCli, routes, importedRoutes, width, height });
   try {
     await pool(order, concurrency, async (route) => {
       const id = idOf(route);
-      if (!id) { notJudged.push({ route, width, reason: noEditor.has(route) ? 'post_type_without_a_block_editor' : 'not_a_page_with_a_block_editor' }); return; }
+      if (!id) {
+        if (noEditor.has(route)) withoutEditor.push({ route, width, reason: 'post_type_without_a_block_editor' });
+        else notJudged.push({ route, width, reason: 'not_a_page_with_a_block_editor' });
+        return;
+      }
       const look = async () => { const [front, canvas] = [await frontLook(route), await canvasLook(id, [], true)]; return editorBreakage(front, canvas); };
       const twice = (error) => look().catch(() => { throw error; });
       try {
@@ -799,7 +804,7 @@ export async function editorBreakageFindings({ wpUrl, site, wpCli, routes, impor
     });
   } finally { await close(); }
   const inRouteOrder = (list) => list.sort((a, b) => order.indexOf(a.route) - order.indexOf(b.route));
-  return { findings: inRouteOrder(findings), notJudged: inRouteOrder(notJudged) };
+  return { findings: inRouteOrder(findings), notJudged: inRouteOrder(notJudged), withoutEditor: inRouteOrder(withoutEditor) };
 }
 
 // Each imported page in the block editor against its front end, at one canvas

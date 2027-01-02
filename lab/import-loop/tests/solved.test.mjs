@@ -118,3 +118,10 @@ test('a gate, and an evaluation with a blocker, never ask the live source for so
   assert.ok((await evaluate([], { measureSolved: true })).asked > 0);
   assert.ok((await evaluate(blocker, { measureSolved: true }, { 'measure-solved': 'always' })).asked > 0);
 });
+
+test('a page whose type has no block editor does not keep a site from being solved', () => {
+  const solved = (coverage) => solvedResult([], { measured: SOLVED_CHECKS, coverage: [{ check: 'editor_breakage', status: 'measured', ...coverage }] });
+  const product = { route: '/product/cup/', width: 1440, reason: 'post_type_without_a_block_editor' }, lost = { route: '/lost/', width: 1440, reason: 'not_a_page_with_a_block_editor' };
+  assert.equal(solved({ without_block_editor: [product] }).pass, true);
+  assert.deepEqual(solved({ not_judged: [lost] }).unmeasured.map(({ check, route }) => [check, route]), [['editor_breakage', '/lost/']]);
+});
