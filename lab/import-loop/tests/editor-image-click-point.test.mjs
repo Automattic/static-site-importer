@@ -69,6 +69,37 @@ test('the probe reaches an image between overlapping pictures and under the last
   } finally { await browser.close(); }
 });
 
+// A scroll effect: the picture is taller than its section, which clips it, and
+// sticks to the top of the window, so each scroll moves it in the section. The
+// next section covers the part that would show below.
+const sticky = `<style>body{margin:0}.gap{height:1600px}section{position:relative;height:350px}.layer{position:absolute;inset:0;overflow:clip}
+.track{height:2700px;margin-top:-1200px}figure{position:sticky;top:0;margin:0;width:600px;height:900px;background:#ccc}</style>
+<div class="gap"></div><section><div class="layer"><div class="track"><figure></figure></div></div></section><div class="gap"></div><script>
+let selected = false;
+document.querySelector('figure').addEventListener('click', () => { selected = true; });
+window.wp = { data: { dispatch: () => ({ clearSelectedBlock: () => { selected = false; } }) } };
+</script>`;
+
+test('the probe clicks the part of a scroll-effect picture that its section shows', async (t) => {
+  let browser;
+  try { browser = await (await import('playwright')).chromium.launch(); } catch (error) { t.skip(`chromium unavailable: ${error.message.split('\n')[0]}`); return; }
+  try {
+    const tab = await browser.newPage({ viewport: { width: 600, height: 900 } });
+    tab.setDefaultTimeout(2000);
+    // In a frame, as the editor's canvas is, away from the window's corner.
+    await tab.setContent('<style>body{margin:0}iframe{position:absolute;left:0;top:100px;width:600px;height:800px;border:0}</style><iframe name="editor-canvas"></iframe>');
+    await tab.evaluate((html) => { document.querySelector('iframe').srcdoc = html; }, sticky);
+    await tab.evaluate(() => { window.wp = { data: { dispatch: () => ({ clearSelectedBlock() {} }) } }; });
+    const canvas = tab.frameLocator('iframe');
+    await canvas.locator('figure').waitFor();
+    await selectImage(tab, canvas.locator('figure'));
+    assert.equal(await canvas.locator('body').evaluate(() => selected), true);
+
+    await canvas.locator('section').evaluate((section) => section.insertAdjacentHTML('beforeend', '<div style="position:absolute;inset:0;background:#fff"></div>'));
+    await assert.rejects(selectImage(tab, canvas.locator('figure')), /Timeout/, 'one that its section covers still fails');
+  } finally { await browser.close(); }
+});
+
 test('each probe keeps its own image when an earlier one stops being visible', async (t) => {
   let browser;
   try { browser = await (await import('playwright')).chromium.launch(); } catch (error) { t.skip(`chromium unavailable: ${error.message.split('\n')[0]}`); return; }
