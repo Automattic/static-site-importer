@@ -362,24 +362,54 @@ test('release reuse requires the same shipped code, coverage and a green chain t
   const base = tree('base', 'a'), trunk = tree('trunk', 'b'), measured = tree('measured', 'c');
   const different = tree('different', 'd'), testsOnly = tree('tests-only', 'c', 'changed');
   const versionOnly = tree('version-only', 'c', '', '1.0.1');
-  const zip = (name, code, version = '1.0.0') => {
+  const zip = (name, code, { version = '1.0.0', pin = '1.0.0', otherPin = '1.0.0', change = '' } = {}) => {
     const dir = path.join(root, name), plugin = path.join(dir, 'static-site-importer');
-    const autoload = path.join(plugin, 'vendor', 'composer');
-    fs.mkdirSync(autoload, { recursive: true });
-    for (const name of ['autoload_classmap.php', 'autoload_static.php']) fs.writeFileSync(path.join(autoload, name), '<?php\n');
-    fs.writeFileSync(path.join(plugin, 'static-site-importer.php'), ` * Version: ${version}\n${code}`);
+    const php = 'automattic/blocks-engine-php-transformer', figma = 'automattic/blocks-engine-figma-transformer';
+    const rootPackage = 'chubes4/static-site-importer';
+    const other = 'vendor-name/other-package';
+    const packages = [{ name: php, version: pin }, { name: figma, version: pin }, { name: other, version: otherPin }];
+    const suffix = pin === '1.0.0' ? 'a'.repeat(32) : 'b'.repeat(32);
+    const archive = { name: figma, version: pin, source: { reference: suffix }, dist: {
+      url: `https://github.com/Automattic/blocks-engine/archive/refs/tags/figma-transformer-v${pin}.zip`, reference: suffix,
+    } };
+    const installed = (key, version, indent = '        ', fields = '') => `${indent}'${key}' => array(\n${fields}${indent}    'version' => '${version}',\n${indent}    'reference' => 'ref-${version}',\n${indent}),\n`;
+    const files = {
+      'static-site-importer.php': ` * Version: ${version}\n${code}`,
+      'composer.json': JSON.stringify({ name: rootPackage, require: { [figma]: pin }, repositories: [{ type: 'package', package: archive }] }),
+      'composer.lock': JSON.stringify({ 'content-hash': suffix, packages, 'packages-dev': [] }),
+      'vendor/autoload.php': `<?php\nreturn ComposerAutoloaderInit${suffix}::getLoader();\n`,
+      'vendor/composer/installed.json': JSON.stringify({ packages, 'dev': false }),
+      'vendor/composer/installed.php': `<?php return array(\n${installed('root', version, '    ', `        'name' => '${rootPackage}',\n`)}    'versions' => array(\n${installed(php, pin)}${installed(figma, pin)}${installed(rootPackage, version)}${installed(other, otherPin)}    ),\n);\n`,
+      'vendor/composer/autoload_classmap.php': `<?php\nreturn array(\n    'LegacyFigma' => $vendorDir . '/${figma}/figma-transformer/${pin}.php',\n    'Other' => $vendorDir . '/${other}/src.php',\n);\n`,
+      'vendor/composer/autoload_static.php': `<?php\nclass ComposerStaticInit${suffix}\n    'Automattic\\\\BlocksEngine\\\\PhpTransformer\\\\Code${pin.replaceAll('.', '')}' => __DIR__ . '/engine-compat.php',\n`,
+      'vendor/composer/autoload_psr4.php': `<?php\nreturn array(\n    'Automattic\\\\BlocksEngine\\\\FigmaTransformer\\\\' => array($vendorDir . '/${figma}/figma-transformer/${pin}'),\n);\n`,
+      [`vendor/${figma}/php-transformer/src/code.php`]: `engine ${pin}`,
+      [`vendor/${other}/src.php`]: 'same code for all pins',
+      'assets/host-acceptance/manifest.json': JSON.stringify({ version, sha256: 'bundle digest', node: change || '>=22' }),
+    };
+    for (const [file, text] of Object.entries(files)) {
+      const dest = path.join(plugin, file);
+      fs.mkdirSync(path.dirname(dest), { recursive: true });
+      fs.writeFileSync(dest, text);
+    }
     const file = path.join(dir, 'importer.zip');
     execFileSync('zip', ['-qr', file, 'static-site-importer'], { cwd: dir });
     return { reimport: { ssi_zip: file }, wordpress: '6.9' };
   };
-  const importer = zip('ssi', 'a'), otherImporter = zip('other-ssi', 'b'), bumpedImporter = zip('bumped-ssi', 'a', '1.0.1');
+  const importer = zip('ssi', 'a'), otherImporter = zip('other-ssi', 'b'), bumpedImporter = zip('bumped-ssi', 'a', { version: '1.0.1' });
+  const bumpedEngine = zip('bumped-engine', 'a', { pin: '1.0.1' });
+  const bumpedVendor = zip('bumped-vendor', 'a', { otherPin: '1.0.1' });
+  const changedManifest = zip('changed-manifest', 'a', { change: '>=24' });
   const pr = 'https://github.com/Automattic/blocks-engine/pull/42';
   const releases = ['agency', 'bizcasual'];
   for (const [name, engine, ssi, baseline, covered, state, expected] of [
     ['same code', measured, importer, base, releases, 'green', true],
     ['one shipped byte differs', different, importer, base, releases, 'green', false],
     ['only a test file differs', testsOnly, importer, base, releases, 'green', true],
+    ['only the engine pin moved', measured, bumpedEngine, base, releases, 'green', true],
     ['only version text differs', versionOnly, bumpedImporter, base, releases, 'green', true],
+    ['another vendored package moved', measured, bumpedVendor, base, releases, 'green', false],
+    ['host acceptance requirement changed', measured, changedManifest, base, releases, 'green', false],
     ['importer differs', measured, otherImporter, base, releases, 'green', false],
     ['site missing', measured, importer, base, ['agency'], 'green', false],
     ['baseline disconnected', measured, importer, different, releases, 'green', false],
@@ -387,7 +417,7 @@ test('release reuse requires the same shipped code, coverage and a green chain t
     ['flaky record', measured, importer, base, releases, 'flaky', false],
     ['unreadable records', measured, importer, base, releases, 'corrupt', false],
     ['missing records', measured, importer, base, releases, 'missing', false],
-  ]) {
+  ]) await t.test(name, () => {
     const corpus = fs.mkdtempSync(path.join(root, 'corpus-'));
     const records = corpusMeasurements({ corpus, sites: releases.join(','), replayOut: root });
     const record = (transformer, base, sites, state) => records.recordReplay({ transformer, key: pr }, { ...importer, transformer: base },
@@ -399,8 +429,8 @@ test('release reuse requires the same shipped code, coverage and a green chain t
       if (state === 'corrupt') fs.writeFileSync(path.join(corpus, '.pr-measurements-v1.json'), '{');
     }
     assert.deepEqual(records.releaseStatus({ transformer: engine }, { ...ssi, transformer: baseline }),
-      expected ? { state: 'success', description: 'same code as measured for Automattic/blocks-engine#42' } : undefined, name);
-  }
+      expected ? { state: 'success', description: 'same code as measured for Automattic/blocks-engine#42' } : undefined);
+  });
 });
 
 test('corpus-pr runs solo heads alone and never jumps the queue', async () => {
