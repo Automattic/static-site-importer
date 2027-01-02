@@ -1704,13 +1704,17 @@ class Static_Site_Importer_Form_Seeder {
 						'part'       => 'radio_option',
 						'role'       => 'label',
 						'selector'   => '.' . $state->scope . ' .' . $hook,
+						'checked'    => $option . ':has(> input:checked)',
 						'properties' => array_values( array_diff( $properties, Static_Site_Importer_Form_Presentation_Overlay::choice_paint_property_keys() ) ),
 						// The provider bolds every label; the source option inherits its weight.
 						'resets'     => array( 'font-weight' => 'inherit' ) + ( isset( $spaced[ $index ] ) || self::states_option_width( $row['label']['styles'] ) ? array_diff_key( $inline, array( 'margin-inline-end' => true ) ) : $inline ),
 						'priority'   => 'important',
 						// The editor option is the option block, which carries the same class. Its
 						// caption is a block, which only a flex box sets beside the input.
-						'editor'     => array( 'selector' => '{scope} .' . $hook ) + ( null === $editor_display ? array() : array( 'forced' => array( 'display' => $editor_display ) ) ),
+						'editor'     => array(
+							'selector' => '{scope} .' . $hook,
+							'checked'  => ! empty( $state->form['controls'][ $index ]['checked'] ),
+						) + ( null === $editor_display ? array() : array( 'forced' => array( 'display' => $editor_display ) ) ),
 					);
 				}
 				$out['controls'][] = $row;
