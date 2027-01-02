@@ -218,6 +218,19 @@ function serialize_block( array $block ): string {
 	return $block_runtime->serializeBlocks( array( $block ) );
 }
 require_once __DIR__ . '/fixtures/core-html-api.php';
+$core = require __DIR__ . '/fixtures/wordpress-core-root.php';
+// Load the parser classes without Core's blocks.php, which defines serialize_block().
+foreach ( array( 'class-wp-block-processor.php', 'class-wp-block-parser-block.php', 'class-wp-block-parser-frame.php', 'class-wp-block-parser.php', 'block-template-utils.php' ) as $file ) {
+	if ( is_file( $core . '/wp-includes/' . $file ) ) {
+		require_once $core . '/wp-includes/' . $file;
+	}
+}
+// Register after the standalone compiler has selected its own block runtime.
+if ( ! function_exists( 'parse_blocks' ) ) {
+	function parse_blocks( $markup ) {
+		return ( new WP_Block_Parser() )->parse( $markup );
+	}
+}
 
 foreach ( array( 'overlap', 'duplicate', 'classic-overlap', 'classic-duplicate' ) as $case_name ) {
 	$case_args     = array( 'slug' => 'binding-collision-' . $case_name );

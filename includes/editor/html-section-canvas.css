@@ -1,0 +1,28 @@
+/* Custom HTML has no frontend block box. Keep the editor selection box in
+ * flow, but do not let it add space or cap the width of imported sections. */
+.is-layout-flow > .block-library-html__edit:has(> .block-editor-inner-content):not(.has-no-output) {
+	max-width: none;
+	margin: 0;
+	padding: 0;
+	border: 0;
+}
+
+/* The generated theme disables preview links. Restore hit testing only
+ * where the section editor intercepts clicks; leave portalled blocks alone.
+ * Keep top-level hit testing in browsers without @scope. */
+:root .editor-styles-wrapper [data-ssi-html-section-edit] :is(a[href], img):not(wp-inner-block-slot *) {
+	pointer-events: auto !important;
+}
+
+/* Mark the exact active hosts, without adding boxes to the source layout. */
+:root .editor-styles-wrapper [data-ssi-html-typing],
+:root .editor-styles-wrapper [data-ssi-html-image-selected] {
+	outline: 1px solid var(--wp-admin-theme-color, #007cba) !important;
+	outline-offset: 2px !important;
+}
+
+@scope ([data-ssi-html-section-edit]) to (wp-inner-block-slot) {
+	:scope[data-ssi-html-section-edit] :is(a[href], img) {
+		pointer-events: auto !important;
+	}
+}

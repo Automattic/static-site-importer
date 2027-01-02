@@ -290,6 +290,23 @@ class Static_Site_Importer_Companion_Plugin {
 		$block_namespace = self::block_namespace( $payload );
 		$preserved       = self::preserved_js( $payload, $block_namespace );
 		$editor_scripts  = self::editor_scripts( $payload );
+		foreach ( Static_Site_Importer_Companion_Runtimes::declarations() as $runtime ) {
+			if ( ! Static_Site_Importer_Companion_Runtimes::is_selected( $runtime, $payload ) ) {
+				continue;
+			}
+			foreach ( $runtime['editor_scripts'] ?? array() as $script ) {
+				$script['content'] = Static_Site_Importer_Companion_Runtimes::render( $script, '' );
+				unset( $script['source'] );
+				if ( '' === $script['content'] ) {
+					return new WP_Error( 'static_site_importer_companion_plugin_runtime_missing', 'Companion runtime projection file is unavailable.', array( 'path' => $script['src'] ) );
+				}
+				$editor_scripts[] = $script;
+			}
+		}
+		$editor_validation = self::validate_editor_scripts( array( 'editor_scripts' => $editor_scripts ) );
+		if ( is_wp_error( $editor_validation ) ) {
+			return $editor_validation;
+		}
 		if ( 'plugin' === $owner && empty( $blocks ) && empty( $preserved ) && empty( $editor_scripts ) && empty( $payload['external_metrics'] ) && empty( $payload['post_source_routes'] ) ) {
 			return new WP_Error(
 				'static_site_importer_companion_plugin_content_missing',
@@ -326,7 +343,7 @@ class Static_Site_Importer_Companion_Plugin {
 			$files[ $plugin_slug . '/' . $script['src'] ] = $script['content'];
 		}
 		$external_metrics = is_array( $payload['external_metrics'] ?? null ) ? array_values( $payload['external_metrics'] ) : array();
-		$runtime_files    = Static_Site_Importer_Companion_Runtimes::selected_files( $payload );
+		$runtime_files    = Static_Site_Importer_Companion_Runtimes::selected_files( $payload, $owner );
 		$class_prefix     = strtoupper( str_replace( '-', '_', $plugin_slug ) );
 		if ( 'theme' === $owner ) {
 			$class_prefix = 'SSI_THEME_' . strtoupper( str_replace( '-', '_', $owner_slug ) );
@@ -529,6 +546,11 @@ class Static_Site_Importer_Companion_Plugin {
 		}
 		foreach ( is_array( $payload['editor_scripts'] ?? null ) ? $payload['editor_scripts'] : array() as $entry ) {
 			if ( is_array( $entry ) && isset( $entry['content'] ) && is_scalar( $entry['content'] ) && '' !== (string) $entry['content'] ) {
+				return true;
+			}
+		}
+		foreach ( Static_Site_Importer_Companion_Runtimes::declarations() as $runtime ) {
+			if ( ! empty( $runtime['editor_scripts'] ) && Static_Site_Importer_Companion_Runtimes::is_selected( $runtime, $payload ) ) {
 				return true;
 			}
 		}
@@ -926,7 +948,7 @@ class Static_Site_Importer_Companion_Plugin {
 			? sprintf( "\treturn get_stylesheet() === (string) ( %s_config()['owner_slug'] ?? '' );", $fn_prefix )
 			: sprintf( "\treturn ! function_exists( 'get_option' ) || (string) ( %s_config()['plugin_file'] ?? '' ) === (string) get_option( 'static_site_importer_active_companion_plugin', '' );", $fn_prefix );
 		$lines[] = '}';
-		$lines   = array_merge( $lines, Static_Site_Importer_Companion_Runtimes::theme_hooks( $owner, $fn_prefix ) );
+		$lines   = array_merge( $lines, Static_Site_Importer_Companion_Runtimes::owner_hooks( $owner, $fn_prefix, $runtime_files ) );
 		$lines   = array_merge( $lines, $runtime['bootstrap'] );
 		$lines[] = '';
 		$lines[] = '/**';

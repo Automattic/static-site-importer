@@ -20,8 +20,41 @@ final class Static_Site_Importer_Companion_Runtimes {
 	 */
 	public static function declarations(): array {
 		require_once __DIR__ . '/class-static-site-importer-entity-materializer-registry.php';
-		// These two runtimes serve core document features, not entity providers.
+		// These runtimes serve core document features, not entity providers.
 		$runtimes = array(
+			array(
+				'feature'                   => 'html_section_editor',
+				'theme_hooks_require_files' => true,
+				'files'                     => array(
+					'editor/html-section-canvas.css' => array(
+						'source' => __DIR__ . '/editor/html-section-canvas.css',
+					),
+				),
+				'theme_hooks'               => static fn ( string $prefix ): array => array(
+					"add_action( 'after_setup_theme', static function () {",
+					"\tif ( {$prefix}_is_current_owner() ) {",
+					"\t\tadd_theme_support( 'editor-styles' );",
+					"\t\tadd_editor_style( 'ssi-runtime/editor/html-section-canvas.css' );",
+					"\t}",
+					'} );',
+				),
+				'plugin_hooks'              => static fn ( string $prefix ): array => array(
+					"add_filter( 'block_editor_settings_all', static function ( \$settings ) {",
+					"\tif ( {$prefix}_is_current_owner() ) {",
+					"\t\t\$settings['styles'][] = array( 'css' => (string) file_get_contents( __DIR__ . '/editor/html-section-canvas.css' ) );",
+					"\t}",
+					"\treturn \$settings;",
+					'} );',
+				),
+				'editor_scripts'            => array(
+					array(
+						'handle'       => 'ssi-html-sections',
+						'src'          => 'editor/ssi-html-sections.js',
+						'source'       => __DIR__ . '/editor/html-sections.js',
+						'dependencies' => array( 'wp-block-editor', 'wp-components', 'wp-data', 'wp-element', 'wp-hooks', 'wp-i18n' ),
+					),
+				),
+			),
 			array(
 				'feature' => 'interactions',
 				'order'   => 20,
@@ -61,14 +94,15 @@ final class Static_Site_Importer_Companion_Runtimes {
 	 * Map the files of runtimes selected by the given payload.
 	 *
 	 * @param array<string,mixed> $payload Companion payload.
+	 * @param string              $owner   Runtime owner: theme or plugin.
 	 * @return array<string,RuntimeFile>
 	 */
-	public static function selected_files( array $payload ): array {
+	public static function selected_files( array $payload, string $owner = 'plugin' ): array {
 		$files    = array();
 		$runtimes = self::declarations();
 		usort( $runtimes, static fn ( array $a, array $b ): int => ( $a['file_order'] ?? $a['order'] ?? 100 ) <=> ( $b['file_order'] ?? $b['order'] ?? 100 ) );
 		foreach ( $runtimes as $runtime ) {
-			if ( self::is_selected( $runtime, $payload ) ) {
+			if ( ( 'theme' === $owner || empty( $runtime['theme_only'] ) ) && self::is_selected( $runtime, $payload ) ) {
 				$files += $runtime['files'];
 			}
 		}
@@ -81,15 +115,14 @@ final class Static_Site_Importer_Companion_Runtimes {
 		return null !== $key ? ! empty( $payload[ $key ] ) : in_array( $runtime['feature'], Static_Site_Importer_Companion_Plugin::declared_runtime_features( $payload, array( $runtime['feature'] ) ), true );
 	}
 
-	/** Emit unconditional theme-owner hooks declared by the runtime adapters. */
-	public static function theme_hooks( string $owner, string $fn_prefix ): array {
+	/** Emit owner-specific hooks declared by the runtime adapters. */
+	public static function owner_hooks( string $owner, string $fn_prefix, array $files ): array {
 		$lines = array();
-		if ( 'theme' === $owner ) {
-			foreach ( self::declarations() as $runtime ) {
-				$callback = $runtime['theme_hooks'] ?? null;
-				if ( is_callable( $callback ) ) {
-					$lines = array_merge( $lines, $callback( $fn_prefix ) );
-				}
+		foreach ( self::declarations() as $runtime ) {
+			$callback       = $runtime[ $owner . '_hooks' ] ?? null;
+			$requires_files = 'plugin' === $owner || ! empty( $runtime['theme_hooks_require_files'] );
+			if ( is_callable( $callback ) && ( ! $requires_files || array_intersect_key( $files, $runtime['files'] ) ) ) {
+				$lines = array_merge( $lines, $callback( $fn_prefix ) );
 			}
 		}
 		return $lines;
