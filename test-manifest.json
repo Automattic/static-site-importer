@@ -165,6 +165,7 @@
     { "path": "tests/smoke-form-bare-choice-label.php", "environment": "standalone-php" },
     { "path": "tests/smoke-form-wrapping-choice-label.php", "environment": "standalone-php" },
     { "path": "tests/smoke-form-label-equals-description.php", "environment": "standalone-php" },
+    { "path": "tests/smoke-form-emptied-label-box.php", "environment": "standalone-php" },
     { "path": "tests/smoke-form-label-required-indicator.php", "environment": "standalone-php" },
     { "path": "tests/smoke-form-visible-copy.php", "environment": "standalone-php" },
     { "path": "tests/smoke-form-sibling-caption.php", "environment": "standalone-php" },
