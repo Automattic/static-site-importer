@@ -1,10 +1,13 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { chromium } from 'playwright';
 import { collectVisualParityDiagnostics } from '../collectors/visual-parity.mjs';
+import { checkPublishedEdit, publishedSnapshot } from '../published-edit.mjs';
 import { normalizeFixtureMatrixResult } from '../result.mjs';
 import { combinedTable, compareScores, keepImages, latestRows, prepareScoreImport, scoreRow, scoreRows, table } from '../score-sites.mjs';
 import { writeFixtureMatrixArtifacts } from '../result.mjs';
@@ -67,6 +70,56 @@ test('buttons count at the widths they were pressed at', () => {
   assert.match(text, /\| ok \| 2\/2 \|/);
 });
 
+test('edit scores count once per site, excluding none and unmeasured cases from attempts', () => {
+  const editing = { heading: { status: 'passed' }, paragraph: { status: 'none' }, link: { status: 'not measured', reason: 'Browser closed.' }, pictures: [{ status: 'none' }], unchanged_save: { status: 'passed' } };
+  const rows = scoreRows('a', [390, 1280], summary(), {}, null, editing);
+  assert.deepEqual(rows[1].editing, editing);
+  const text = table([...rows, scoreRow('b', 390, summary(), {}, null, { ...editing, link: { status: 'none' } })]);
+  assert.match(text, /\| Editing \|/);
+  assert.match(text, /\| a .*\| 2 of 2 \(1 not measured\) \|/);
+  assert.match(text, /\| b .*\| 2 of 2 \|/);
+  assert.match(text, /Designs where every edit works: 1/);
+  assert.match(text, /Edits that work of all tried: 4 of 4/);
+});
+
+async function visitorPage(t, render) {
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const server = createServer((_request, response) => response.end(`<!doctype html>${render()}`));
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => server.close());
+  const url = `http://127.0.0.1:${server.address().port}`;
+  return (edit, options) => publishedSnapshot(browser, url, edit, options);
+}
+
+test('published text edits allow browser reflow but reject unrelated changes', async (t) => {
+  if (!existsSync(chromium.executablePath())) return t.skip('Chromium is not installed');
+  let html = '<div style="width:130px"><h2><span hidden>Hidden</span>Homemade<br>jams</h2><p>Other text</p></div>';
+  const snapshot = await visitorPage(t, () => html);
+  const before = await snapshot();
+  const key = before.find(({ tag }) => tag === 'h2').key;
+  const edit = { key, marker: 'scoreedit', caret: { text: 'Homemade', tag: 'h2', offset: 8 } };
+  assert.equal(await snapshot({ ...edit, caret: { ...edit.caret, text: 'Hidden' } }), null);
+  const expected = await snapshot(edit);
+  html = html.replace('Homemade', 'Homemade scoreedit');
+  const after = await snapshot();
+  const paragraph = (page) => page.find(({ tag }) => tag === 'p');
+  assert.ok(paragraph(after).box[1] > paragraph(before).box[1]);
+  checkPublishedEdit(expected, after, edit);
+  html = html.replace('Other text', 'Lost');
+  const changed = await snapshot();
+  assert.throws(() => checkPublishedEdit(expected, changed, edit), /changed on the published page/);
+});
+
+test('only the fully covered published picture is skipped when pictures overlap', async (t) => {
+  if (!existsSync(chromium.executablePath())) return t.skip('Chromium is not installed');
+  const png = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z9AAAAOBAYCirZaBAAAAAElFTkSuQmCC';
+  const picture = (left) => `<img src="${png}" style="position:absolute;top:1200px;left:${left}px;width:120px;height:100px">`;
+  const snapshot = await visitorPage(t, () => picture(0) + picture(0) + picture(60));
+  const photos = (await snapshot(undefined, { pictureTargets: true })).filter(({ photo }) => photo);
+  assert.deepEqual(photos.map(({ covered }) => Boolean(covered)), [true, false, false]);
+});
+
 test('the combined table shows both worst scores, browser widths and counts for both modes', () => {
   const widths = [390, 768, 1024, 1280, 1920];
   const row = (site, width, mismatch, opened) => ({ site, width, mismatch, opened, status: mismatch === null ? 'error' : 'passed' });
@@ -91,7 +144,7 @@ test('the combined table shows both worst scores, browser widths and counts for 
 test('the report CLI renders single and combined tables without installed packages', (t) => {
   const work = mkdtempSync(path.join(tmpdir(), 'score-report-'));
   t.after(() => rmSync(work, { recursive: true, force: true }));
-  for (const file of ['fixture-matrix/score-sites.mjs', 'import-loop/upload.mjs', 'import-loop/entry.mjs']) {
+  for (const file of ['fixture-matrix/score-sites.mjs', 'fixture-matrix/editing-results.mjs', 'import-loop/upload.mjs', 'import-loop/entry.mjs']) {
     const copy = path.join(work, file);
     mkdirSync(path.dirname(copy), { recursive: true });
     cpSync(new URL(`../../${file}`, import.meta.url), copy);
