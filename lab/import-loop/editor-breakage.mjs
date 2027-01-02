@@ -76,11 +76,17 @@ export async function seenPlaceholders(frame, limit = 40) {
       return { text: el.innerText.replace(/\s+/g, ' ').trim().slice(0, 80), block: el.closest('[data-type]')?.dataset.type ?? null, rect: { x: Math.round(x), y: Math.round(y + scrollY), w: Math.round(width), h: Math.round(height) } };
     });
     if (!fact) continue;
+    // Other things in the same place can still change, such as a picture that
+    // is loading: the difference counts only if it goes when the placeholder
+    // is back.
     const shot = () => placeholder.screenshot({ animations: 'disabled', timeout: 10_000 });
-    const shown = await shot(), opacity = await placeholder.evaluate((el) => { const before = el.style.cssText; el.style.setProperty('opacity', '0', 'important'); return before; });
-    const without = await shot();
-    await placeholder.evaluate((el, before) => { el.style.cssText = before; }, opacity);
-    if (!shown.equals(without)) found.push(fact);
+    for (let tries = 0; tries < 4; tries++) {
+      const shown = await shot(), style = await placeholder.evaluate((el) => { const before = el.style.cssText; el.style.setProperty('opacity', '0', 'important'); return before; });
+      const without = await shot();
+      await placeholder.evaluate((el, before) => { el.style.cssText = before; }, style);
+      if (shown.equals(without)) break;
+      if (shown.equals(await shot())) { found.push(fact); break; }
+    }
   }
   await frame.evaluate(() => scrollTo({ top: 0, behavior: 'instant' }));
   return found;

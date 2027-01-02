@@ -45,6 +45,12 @@ test('only a placeholder that an owner sees counts', async (t) => {
 <div data-type="core/group"><div class="components-placeholder" style="width:32px;height:216px"><div style="display:none">Too narrow</div></div></div>
 <div data-type="core/group" style="position:relative"><div class="components-placeholder">Under a photo</div><div style="position:absolute;inset:0;background:#ccc"></div></div>
 <div data-type="jetpack/field-hidden"><div class="components-placeholder">Name <div class="components-base-control"><input></div></div></div>`);
+    // Behind a picture that changes for a while, as one that loads does.
+    await page.evaluate(() => {
+      document.body.insertAdjacentHTML('beforeend', '<div data-type="core/cover" style="position:relative"><div class="components-placeholder">Behind</div><div id="loading" style="position:absolute;inset:0;background:#000"></div></div>');
+      let shade = 0;
+      const timer = setInterval(() => { document.getElementById('loading').style.background = `rgb(${shade += 5},0,0)`; if (shade >= 250) clearInterval(timer); }, 20);
+    });
     assert.deepEqual((await seenPlaceholders(page.mainFrame())).map(({ text, block }) => [text, block]), [['Select a layout:', 'core/group'], ['', 'core/image']]);
   } finally { await browser.close(); }
 });
