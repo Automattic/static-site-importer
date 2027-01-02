@@ -1,0 +1,13 @@
+{
+  "reference": {
+    "script": "gates/reference-work.php",
+    "script_sha256": "c5fd768fdb8622e1d2bf92c479866cbde431cbda2af76871f0d12c751c1ab9fb",
+    "rounds": 20,
+    "result_sha256": "295b245e1be92881061ad0a045eda4f3203ceead1ee74b2a76e9bc9d19a78446"
+  },
+  "quiet_host": { "cpu": "AMD Ryzen 9 9950X", "measured": "2027-01-02" },
+  "platforms": {
+    "linux-x86_64": { "php": "8.4.29 sha256:7ded25c90956", "reference_instructions": 21797750000, "instructions_per_second": 9000000000 },
+    "darwin-arm64": { "php": "8.4.29 sha256:eb954931e1ca", "reference_instructions": 27630000000, "instructions_per_second": 13100000000 }
+  }
+}
