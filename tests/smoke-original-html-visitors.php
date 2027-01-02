@@ -50,6 +50,10 @@ $home = (int) get_option( 'page_on_front' );
 $seen = $show( $home );
 $assert( str_contains( $seen, 'onerror="tell()"' ) && ! preg_match( '/<!-- wp:[^>]*onerror/', get_post( $home )->post_content ) && 1 === substr_count( get_post( $home )->post_content, '<!-- wp:image' ) && str_contains( $seen, 'style="transform:rotate(3deg)"' ), 'a design\'s own handler stays in its HTML: ' . get_post( $home )->post_content );
 
+// The theme prints pages with its own canvas, but leaves an empty template from another plugin empty.
+$file = static fn( string $given ) => $run( 'wp("page_id=' . $home . '"); echo wp_json_encode(apply_filters("template_include",' . var_export( $given, true ) . '));' );
+$assert( '' === $file( '' ) && str_ends_with( $file( '/a/page.php' ), '/canvas.php' ), 'an empty template stays empty: ' . $file( '' ) );
+
 // Before the password is given only what all pages share is shown.
 $members = $id( 'members' );
 $assert( 6 <= substr_count( $show( $members ), 'SECRET' ), 'the page shows all of itself' );
