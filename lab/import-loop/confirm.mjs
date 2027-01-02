@@ -74,8 +74,8 @@ const skipped = new Set(triage.tracked.flatMap((item) => linked.get(item)
   .filter((pr) => skippedHeads[item.signature]?.some((prior) => unchangedRefutation(pr, prior, triage.bases, item.lane === 'tools' ? triage.tools_commit ?? null : undefined)))
   .map((pr) => pr.url)));
 for (const [item, prs] of linked) linked.set(item, prs.filter((pr) => !skipped.has(pr.url)));
-// Held findings and findings waiting for measurement or release are not judged this pass.
-const eligible = triage.tracked.filter((item) => !item.held_on?.length && !item.measurement_pending && !item.awaiting_release);
+// Do not judge fixes for held, unmeasured or release-resolved findings.
+const eligible = triage.tracked.filter((item) => !item.held_on?.length && !item.measurement_pending && !item.awaiting_release && !item.fixed_by_release);
 const chosen = eligible.filter((item) => args.issue ? item.issue_url === args.issue : args.uncooked ? !cooked.has(item.issue_url) : true);
 // A pull request linked to several findings is judged on all of them.
 const prs = new Set(chosen.flatMap((item) => linked.get(item).map((pr) => pr.url)));

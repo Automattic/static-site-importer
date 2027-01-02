@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { decide, headPlan } from '../decide.mjs';
+import { recheckCook } from '../triage-release.mjs';
 import { measurementPending } from '../acceptance.mjs';
 import { cookOutcomes, stoppedCook, previousRefutations } from '../triage-history.mjs';
 import { execFileSync } from 'node:child_process';
@@ -18,6 +19,25 @@ const bases = { [engine]: 'base', [importer]: 'release' };
 const evidence = { bases, measuredOwner: null };
 const stopped = { terminal: 'no_change', ...evidence };
 const facts = { repos: [engine, importer, client], bases, issue, history: { failed: 0, designs: 0 }, cookCap: 2, designRounds: 2 };
+
+test('only a measured disappearance on a newer release replaces a Cook', async () => {
+  const finding = { check: 'page_weight', owner_repo: importer, subject: 'page weight', occurrences: [{ route: '/' }] };
+  const cook = decide(finding, facts);
+  const release = { [importer]: 'v1.2.4' };
+  const measured = { routes: ['/'], coverage: [{ check: 'page_weight', status: 'measured' }], findings: [] };
+  const run = (state) => recheckCook(cook, finding, async () => ({ release, state }));
+  assert.deepEqual(await run(measured), { type: 'fixed_by_release', record: 'track', fixed_by_release: release });
+  assert.equal(await run({ ...measured, findings: [finding] }), cook);
+  assert.equal(await run({ ...measured, coverage: [] }), cook);
+  assert.equal(await run({ ...measured, routes: [] }), cook);
+  assert.equal(await recheckCook(cook, finding, async () => null), cook);
+  assert.equal(await run({ ...measured, findings: [{ ...finding, check: 'reader_failure', measurement: finding.check, measured: false }] }), cook);
+  assert.equal(await recheckCook(cook, finding, async () => { throw new Error('browser unavailable'); }), cook);
+  const wait = { type: 'wait' };
+  let checked = false;
+  assert.equal(await recheckCook(wait, finding, async () => { checked = true; }), wait);
+  assert.equal(checked, false);
+});
 
 test('a tools-lane item cooks only when the pass has a corpus', () => {
   const rerouted = { history: { rerouted: { repo: importer, path: 'lab/import-loop', note: 'Decision: reroute static-site-importer/lab/import-loop' } } };

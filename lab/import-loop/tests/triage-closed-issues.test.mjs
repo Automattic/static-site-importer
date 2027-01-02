@@ -10,7 +10,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { DESIGN_NOTICE, LOOP_DISCLOSURE, REROUTE_NOTICE, designScope, failureRecord, loopCookNote, ownIssue, rerouteScope } from '../lib.mjs';
-import { declareSite } from '../public-text.mjs';
+import { declareSite, siteId, siteSecret } from '../public-text.mjs';
 
 const here = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const repos = JSON.parse(fs.readFileSync(path.join(here, 'repos.json'), 'utf8'));
@@ -127,6 +127,20 @@ test('triage reopens only the loop\'s own closed record for a signature', async 
     assert.deepEqual(body.match(/https:\/\/github\.com\/\S+\/issues\/\d+/g) ?? [], related);
     assert.ok(body.split('\n').includes(LOOP_DISCLOSURE), 'the next pass recognises the new record');
   });
+});
+
+test('a trusted site hold survives issue closure until released', (t) => {
+  const { root, triage } = triagePass(t);
+  const finding = { signature, stage: 'materialization', check: 'page_weight', subject: 'page weight', owner_repo: importer, severity: 'blocker', occurrences: [{ route: null, evidence: {} }] };
+  const run = (...notes) => {
+    const comments = notes.map(([action, login = 'loop-bot'], index) => ({ author: { login }, createdAt: `2027-01-0${index + 1}`, body: `Decision: ${action} ${siteId(site, siteSecret(root))}` }));
+    fs.writeFileSync(path.join(root, 'view-2.json'), JSON.stringify({ comments }));
+    return triage([finding], { hits: [scoped(2, 'closed')] }).decisions[0];
+  };
+  const held = run(['hold'], ['release', 'stranger']);
+  assert.deepEqual([held.type, held.held, held.record], ['except', true, 'track']);
+  const released = run(['hold'], ['release']);
+  assert.deepEqual([released.type, released.record], ['cook', 'reopen']);
 });
 
 test('triage stops measuring a pull request that is no longer open', async (t) => {

@@ -17,6 +17,7 @@ import { decide, destination, pendingFix, recordedError, toolsFinding, headPlan,
 import { cookOutcomes, passToolsCommit, stoppedCook, previousRefutations, readJson, scoreboards, unimprovedMerges } from './triage-history.mjs';
 import { blockerMeasures, improvedSignatures, newlyMeasuredOnly, verticalShifts } from './progress.mjs';
 import { cookGateEffects, exportEngine } from './triage-gate.mjs';
+import { recheckCook, releaseRecheck } from './triage-release.mjs';
 import { agentGateText, agentSessionText, agentTestRule, gateMinutes } from './agent-gate.mjs';
 import { replayTarget } from './performance-replay.mjs';
 import { issueEffects, evidenceText, cookChoices, designChoices, toolsChoices } from './triage-issues.mjs';
@@ -118,7 +119,7 @@ function issueCandidates(finding) {
     related.push(...relatedIssues(legacyHits, legacy, legacyRepos, allowlist));
   }
   const duplicates = matching?.filter((hit) => hit.state === 'open') ?? [];
-  const matches = record ? duplicates : hits.filter((hit) => ownIssue([hit], finding.signature, result.url, repoNames, allowlist, unreleasedOf));
+  const matches = record ? matching : hits.filter((hit) => ownIssue([hit], finding.signature, result.url, repoNames, allowlist, unreleasedOf));
   const records = [...new Map([issue, ...Object.values(byRepo), ...matches].filter(Boolean).map((hit) => [hit.url, hit])).values()];
   for (const hit of savedIssues(records)) {
     // A remembered signature alone must not revive another fault's history.
@@ -447,6 +448,12 @@ const actionEffects = {
     log(item.signature, action.reason);
   },
   confirm_existing() {}, // confirm_uncooked consumes the tracked record.
+  fixed_by_release({ item }, action) {
+    item.fixed_by_release = action.fixed_by_release;
+    const releases = Object.entries(action.fixed_by_release).map(([repo, tag]) => `${repo} \`${tag}\``).join(' and ');
+    log(item.signature, `fixed by ${releases}`);
+    if (!dryRun) gh('issue', 'comment', item.issue_url, '--body', `<!-- import-loop:fixed-by-release -->\nThe loop re-imported the same capture for \`${publicId() ?? result.url}\` on ${releases} and no longer finds \`${item.check}\`. No Cook was started.\n\n${disclosure}`);
+  },
   except({ item, issueComments }, action) {
     const { reason, failed_cooks, designs } = action;
     item.excepted = { reason, failed_cooks, designs };
@@ -485,7 +492,7 @@ const readHistory = (issue, prs) => {
   // A replay sees only what was completed before the pass it replays.
   const history = cookHistory(notes, result.url, fixInPass, (url, at) => { const served = servedBy(url, at); return served && visible([{ createdAt: served.at }]).length ? served : null; }, issue);
   const served = history.rerouted?.served;
-  const heldOn = [...(issue?.state === 'open' && history.held ? [issue.url] : []),
+  const heldOn = [...(issue && history.held ? [issue.url] : []),
     ...prs.filter((_, index) => pullRequestHeld(pullNotes[index], result.url)).map((pr) => pr.url)];
   return { issueComments: comments, comments: served ? inOrder([...notes, servedNote(served)]) : notes, history, heldOn };
 };
@@ -508,7 +515,11 @@ function prepare(finding) {
     const all = active.map((issue) => histories.get(issue.url).history);
     const newest = all.toSorted((a, b) => String(b.routingAt ?? '').localeCompare(String(a.routingAt ?? '')))[0];
     facts.routingAt = newest?.routingAt;
-    facts.heldOn = [...new Set(active.flatMap((issue) => histories.get(issue.url).heldOn))];
+    // Holds travel with the finding even when a matching record is closed.
+    facts.heldOn = [...new Set([
+      ...records.filter(({ url }) => histories.get(url).heldOn.includes(url)).map(({ url }) => url),
+      ...active.flatMap((issue) => histories.get(issue.url).heldOn),
+    ])];
     facts.history = { rerouted: newest?.rerouted,
       held: facts.heldOn.length > 0,
       reroutedFrom: all.flatMap((history) => history.reroutedFrom ?? []),
@@ -529,7 +540,7 @@ function prepare(finding) {
   // sending triage back through destination selection with that history.
   if (!route.reroute && route.issue?.state === 'closed') {
     applyHistory([...active, route.issue]);
-    route.record = pendingFix(route.issue, facts) ? 'awaiting_release' : 'reopen';
+    route.record = pendingFix(route.issue, facts) ? 'awaiting_release' : facts.history.held ? 'track' : 'reopen';
   }
   const owned = { ...finding, owner_repo: route.repo, related };
   const record = replay ? () => saved || { status: 'untracked', reason: 'no retained measurement' }
@@ -553,7 +564,7 @@ async function finish({ finding, facts, owned, route, histories, pullRequestsFor
   const lane = route.path ? { lane: 'tools' } : {};
   const item = { signature: finding.signature, stage: finding.stage, check: finding.check, subject: finding.subject, ...entry, ...lane, repo: route.repo };
   // Archived output is evidence, not a decision; remove the old annotations.
-  if (replay) for (const key of ['design', 'excepted', 'deferred', 'intermittent', 'closed_pr', 'near_miss', 'uncooked']) delete item[key];
+  if (replay) for (const key of ['design', 'excepted', 'deferred', 'intermittent', 'closed_pr', 'near_miss', 'uncooked', 'fixed_by_release']) delete item[key];
   facts.heldOn = [...new Set([...facts.heldOn, ...context.heldOn])];
   facts.history.held = facts.heldOn.length > 0;
   if (facts.history.held) item.held_on = facts.heldOn;
@@ -687,18 +698,23 @@ for (const context of ordered) await measureHead(context);
 const keys = new Map(ordered.map((context) => [context, new Set(repairKeys(context.finding))]));
 const sharing = (context) => keys.get(context).size ? ordered.filter((other) =>
   other !== context && other.finding.owner_repo === context.finding.owner_repo && other.item.repo === context.item.repo
-  && other.item.status === 'tracked' && !other.item.awaiting_release && !other.item.held_on && [...keys.get(other)].some((key) => keys.get(context).has(key))) : [];
-for (const context of ordered) {
-  const { item, facts, finding } = context;
-  const shared = sharing(context);
-  const repair = shared.find((other) => cook_items.some((cook) => cook.signature === other.item.signature) || decide(other.finding, other.facts, other.route).type === 'confirm_existing');
-  const action = decide(finding, { ...facts, sharedRepair: repair?.item.issue_url, corpusMissing: !args.corpus, alreadyScheduled: scheduled.has(item.issue_url), budgetSpent: cook_items.length >= MAX_COOKS }, context.route);
-  decisions.push({ signature: item.signature, issue_url: item.issue_url, ...action });
-  if (facts.measurementPending && item.lane !== 'tools') item.measurement_pending = true;
-  const count = cook_items.length;
-  actionEffects[action.type]({ ...context, shared }, action);
-  if (cook_items.length > count) scheduled.add(item.issue_url);
-}
+  && other.item.status === 'tracked' && !other.item.awaiting_release && !other.item.held_on && !other.item.fixed_by_release
+  && [...keys.get(other)].some((key) => keys.get(context).has(key))) : [];
+const newest = releaseRecheck({ repos, clones, bases, transformer, reimport, result, work: args.work, wpCli: args['wp-cli'], log });
+try {
+  for (const context of ordered) {
+    const { item, facts, finding } = context;
+    const shared = sharing(context);
+    const repair = shared.find((other) => cook_items.some((cook) => cook.signature === other.item.signature) || decide(other.finding, other.facts, other.route).type === 'confirm_existing');
+    const planned = decide(finding, { ...facts, sharedRepair: repair?.item.issue_url, corpusMissing: !args.corpus, alreadyScheduled: scheduled.has(item.issue_url), budgetSpent: cook_items.length >= MAX_COOKS }, context.route);
+    const action = dryRun ? planned : await recheckCook(planned, finding, newest.check);
+    decisions.push({ signature: item.signature, issue_url: item.issue_url, ...action });
+    if (facts.measurementPending && item.lane !== 'tools') item.measurement_pending = true;
+    const count = cook_items.length;
+    actionEffects[action.type]({ ...context, shared }, action);
+    if (cook_items.length > count) scheduled.add(item.issue_url);
+  }
+} finally { newest.close(); }
 
 const closed_drafts = [];
 if (!dryRun) {
