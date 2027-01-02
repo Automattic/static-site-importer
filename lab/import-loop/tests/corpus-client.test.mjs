@@ -327,10 +327,10 @@ test('corpus-pr passes a trusted client PR without package changes unreplayed', 
   });
   assert.equal(result.pending, 0);
   assert.deepEqual(result.measured, []);
-  assert.deepEqual(status, [['api', `repos/${repo.github}/statuses/${pr.headRefOid}`, '-f', 'state=success', '-f', `context=${CONTEXT}`, '-f', 'description=client: changes no package files; nothing to replay']]);
+  assert.deepEqual(status, [['api', `repos/${repo.github}/statuses/${pr.headRefOid}`, '-f', 'state=success', '-f', `context=${CONTEXT}`, '-f', 'description=nothing to replay: changes no capture-client package path']]);
 });
 
-test('corpus-pr measures a waiting tools head before three transformer heads', t => {
+test('corpus-pr passes a waiting tools-only head without replaying it', t => {
   const { root, env, script, run } = fixture(t);
   const corpus = path.join(root, 'corpus'), runs = path.join(root, 'runs');
   fs.mkdirSync(corpus);
@@ -344,11 +344,15 @@ test('corpus-pr measures a waiting tools head before three transformer heads', t
     'api --hostname github.com user --jq .login') echo fixture ;;
     'pr list -R Automattic/blocks-engine '*) echo '${JSON.stringify(transformers)}' ;;
     'pr list -R Automattic/static-site-importer '*) echo '${JSON.stringify([tools])}' ;;
+    'pr view '*) echo '{"state":"OPEN"}' ;;
     'pr list -R Automattic/data-liberation-agent '*) echo '[]' ;;
+    'api repos/Automattic/blocks-engine/commits/${'e'.repeat(40)}/statuses?per_page=100')
+      if [[ -n "$RELEASE_REQUEST" ]]; then printf '[{"context":"import-loop/corpus","state":"pending","description":"release: %s"}]\\n' "$RELEASE_REQUEST"; else echo '[]'; fi ;;
     'api '*'/statuses?per_page=100') echo '[]' ;;
     'api repos/Automattic/blocks-engine/commits/'*) echo '{"commit":{"committer":{"date":"2026-01-01T00:00:00Z"}}}' ;;
     'api repos/Automattic/static-site-importer/commits/'*) echo '{"commit":{"committer":{"date":"2026-01-02T00:00:00Z"}}}' ;;
     'api '*'/statuses/'*'state=pending '*) echo "$2" >> "$CALLS" ;;
+    'api '*'/statuses/${tools.headRefOid} '*'description=nothing to replay:'*) echo "$2" >> '${root}/no-replay' ;;
     'api '*'/statuses/'*) exit 0 ;;
     *) exit 1 ;;
   esac`);
@@ -362,20 +366,22 @@ test('corpus-pr measures a waiting tools head before three transformer heads', t
     */ssi-release.sh) touch "$2"; echo v1.0.0 ;;
     *) exec /bin/bash "$@" ;;
   esac`);
-  script('homeboy', 'exit 1'); // Standalone run without Homeboy timing history.
-  // The empty corpus keeps the checks short; pending statuses record which
-  // measurement paths actually started, independent of the output's sort order.
-  for (const [budget, started, waiting] of [
-    [70, [tools, ...transformers], []], // The old 75-minute estimate defers tools.
-    [25, [tools], transformers],
+  for (const [budget, started, waiting, request = ''] of [
+    [70, transformers, []],
+    [25, [], transformers],
+    [70, [], transformers, 'measure this commit'],
+    [70, [], transformers, 'replaying the frozen capture corpus'],
   ]) {
+    env.RELEASE_REQUEST = request;
     fs.rmSync(env.CALLS, { force: true });
-    const result = run('corpus-pr.mjs', ['--corpus', corpus, '--runs', runs, '--budget-minutes', String(budget)]);
+    const result = run('corpus-pr.mjs', ['--corpus', corpus, '--runs', runs, '--measure', 'pull-requests', '--budget-minutes', String(budget)]);
     assert.equal(result.status, 0, result.error?.message || result.stderr);
     const { measured, deferred } = JSON.parse(fs.readFileSync(env.HOMEBOY_STEP_OUTPUT, 'utf8'));
     assert.deepEqual(deferred, waiting.map(({ url }) => url));
     assert.deepEqual(measured.map(({ pr }) => pr), started.map(({ url }) => url));
-    assert.deepEqual(fs.readFileSync(env.CALLS, 'utf8').trim().split('\n').map((line) => line.split('/').at(-1)), started.map(({ headRefOid }) => headRefOid));
+    const replayed = fs.readFileSync(env.CALLS, { encoding: 'utf8', flag: 'a+' }).trim().split('\n').filter(Boolean);
+    assert.deepEqual(replayed.map((line) => line.split('/').at(-1)), started.map(({ headRefOid }) => headRefOid));
+    assert.ok(fs.existsSync(path.join(root, 'no-replay')));
     for (const { url } of waiting) assert.ok(result.stderr.includes(`${url} deferred:`));
   }
 });
