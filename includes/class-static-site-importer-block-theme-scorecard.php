@@ -29,6 +29,9 @@ final class Static_Site_Importer_Block_Theme_Scorecard {
 	/** Layout containers: they show only what is inside them. */
 	private const LAYOUT_CONTAINERS = array( 'core/group', 'core/columns', 'core/column' );
 
+	/** Block namespaces of the plugins that run an imported site's forms and shop. Core has neither. */
+	private const PROVIDER_NAMESPACES = array( 'jetpack', 'woocommerce' );
+
 	/**
 	 * Text settings that choose how a block looks or which field it shows. Any
 	 * other text setting may hold words a visitor reads (a prefix, a link text).
@@ -1270,6 +1273,7 @@ final class Static_Site_Importer_Block_Theme_Scorecard {
 				'block_count'                 => 0,
 				'core_html_count'             => 0,
 				'custom_block_count'          => 0,
+				'provider_block_count'        => 0,
 				'inline_style_attributes'     => max( 0, $raw_styles - self::native_inline_styles( $blocks ) ),
 				'raw_inline_style_attributes' => $raw_styles,
 				'max_nesting_depth'           => 0,
@@ -1755,9 +1759,13 @@ final class Static_Site_Importer_Block_Theme_Scorecard {
 				continue;
 			}
 			++$metrics['block_count'];
-			$metrics['core_html_count']    += (int) ( 'core/html' === $name );
-			$metrics['custom_block_count'] += (int) ! str_starts_with( $name, 'core/' );
-			$metrics['max_nesting_depth']   = max( $depth, $metrics['max_nesting_depth'] );
+			$namespace = strstr( $name, '/', true );
+			$provided  = in_array( $namespace, self::PROVIDER_NAMESPACES, true );
+
+			$metrics['core_html_count']      += (int) ( 'core/html' === $name );
+			$metrics['provider_block_count'] += (int) $provided;
+			$metrics['custom_block_count']   += (int) ( 'core' !== $namespace && ! $provided );
+			$metrics['max_nesting_depth']     = max( $depth, $metrics['max_nesting_depth'] );
 			self::content_metrics( $block['innerBlocks'] ?? array(), $depth + 1, $metrics );
 		}
 	}

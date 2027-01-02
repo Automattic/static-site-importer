@@ -2363,6 +2363,14 @@ class Static_Site_Importer_Form_Readable_Substitution {
 				$keeps_box        = false;
 				continue;
 			}
+			$labelled = self::field_in_row_below( $source, $block['innerBlocks'][ $index ] ?? array(), $state );
+			if ( null !== $labelled ) {
+				$state->field_blocks[ $labelled ] = self::with_unseen_label( $state->field_blocks[ $labelled ] );
+
+				$children[] = $source;
+				$slots[]    = null;
+				continue;
+			}
 			$child            = self::substitute( $source, $state, (string) ( $block['blockName'] ?? '' ) );
 			$consumed_trigger = null === $child && self::holds_consumed_listbox_trigger( $source, $state );
 			if ( null !== $child ) {
@@ -3548,6 +3556,48 @@ class Static_Site_Importer_Form_Readable_Substitution {
 			}
 		}
 		return false;
+	}
+
+	/**
+	 * The field a label names when the label stands above a row the field shares
+	 * with other controls (a search box with its button inside).
+	 *
+	 * The provider renders a field's label inside the field, which would put it
+	 * into that row. There the label stays at its source position.
+	 *
+	 * @param array<string,mixed> $label Readable block.
+	 * @param array<string,mixed> $row   The block after it.
+	 */
+	private static function field_in_row_below( array $label, array $row, Static_Site_Importer_Form_Plan_State $state ): ?int {
+		$for = trim( (string) ( $label['attrs']['htmlFor'] ?? '' ) );
+		if ( '' === $for || ! str_ends_with( (string) ( $label['blockName'] ?? '' ), '/authored-label' ) || isset( $row['form_control_index'] ) || ! self::is_provider_field_label( $label, $state ) ) {
+			return null;
+		}
+		$shown = array_values( array_filter( self::control_indices( $row ), static fn( int $index ): bool => isset( $state->field_blocks[ $index ] ) && ! isset( $state->suppressed_controls[ $index ] ) ) );
+		if ( 2 > count( $shown ) ) {
+			return null;
+		}
+		foreach ( $shown as $index ) {
+			if ( (string) ( $state->form['controls'][ $index ]['id'] ?? '' ) === $for ) {
+				return $index;
+			}
+		}
+		return null;
+	}
+
+	/**
+	 * A provider field whose label names it without showing.
+	 *
+	 * @param array<string,mixed> $field Provider field.
+	 * @return array<string,mixed>
+	 */
+	private static function with_unseen_label( array $field ): array {
+		foreach ( $field['innerBlocks'] ?? array() as $key => $inner ) {
+			if ( self::provider_markup( 'label' ) === ( $inner['name'] ?? '' ) ) {
+				$field['innerBlocks'][ $key ]['attrs']['metadata']['blockVisibility'] = false;
+			}
+		}
+		return $field;
 	}
 
 	/**

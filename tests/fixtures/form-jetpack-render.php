@@ -294,7 +294,7 @@ function ssi_role_box_render_block( array $block ): string {
 		return $open . $inner . $close;
 	}
 	// Static core blocks render their saved markup.
-	if ( in_array( $block['name'], array( 'core/heading', 'core/paragraph', 'core/image' ), true ) ) {
+	if ( in_array( $block['name'], array( 'core/heading', 'core/paragraph', 'core/image' ), true ) || str_ends_with( $block['name'], '/authored-label' ) ) {
 		return trim( (string) $block['innerHTML'] );
 	}
 	fwrite( STDERR, 'unmodelled block ' . $block['name'] . "\n" );

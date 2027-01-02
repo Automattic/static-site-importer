@@ -517,7 +517,8 @@ add_filter(
 	'template_include',
 	static function ( $template ) {
 		$post = imported_design_shown();
-		return null !== $post && ( 'page' === $post->post_type || null !== imported_design_own_frame( $post ) ) ? __DIR__ . '/canvas.php' : $template;
+		// Another plugin may return an empty template. It stays empty.
+		return '' !== (string) $template && null !== $post && ( 'page' === $post->post_type || null !== imported_design_own_frame( $post ) ) ? __DIR__ . '/canvas.php' : $template;
 	},
 	999
 );
@@ -623,14 +624,15 @@ add_filter(
 	99
 );
 
-/** Whether an article of the design is shown. */
-function imported_design_is_article(): bool {
-	return is_singular( 'post' ) && null !== imported_design_own_frame( imported_design_shown() );
+/** Whether a page or article of the design is shown, also when it was edited since. */
+function imported_design_is_drawn(): bool {
+	return null !== imported_design_own_frame( imported_design_shown() );
 }
-// Jetpack adds buttons and links below every post. An article of the design ends where the design ends it.
-add_filter( 'sharing_show', static fn( $show ) => imported_design_is_article() ? false : $show, 99 );
-add_filter( 'wpl_is_likes_visible', static fn( $show ) => imported_design_is_article() ? false : $show, 99 );
-add_filter( 'jetpack_relatedposts_filter_enabled_for_request', static fn( $show ) => imported_design_is_article() ? false : $show, 99 );
+// Jetpack adds buttons and links below posts and pages. What the design drew ends where the design ends it.
+foreach ( array( 'sharing_show', 'wpl_is_likes_visible', 'jetpack_relatedposts_filter_enabled_for_request' ) as $imported_design_extra ) {
+	add_filter( $imported_design_extra, static fn( $show ) => imported_design_is_drawn() ? false : $show, 99 );
+}
+unset( $imported_design_extra );
 
 /** What others print in the head is read first, so that nothing is said twice. Gives the level of the buffer it is read in. */
 function imported_design_buffer( bool $open = false ): int {
