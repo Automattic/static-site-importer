@@ -23,7 +23,7 @@
 	const words = (s) => new Set(s.split(' '));
 	const htmlTags = words('a abbr article aside b blockquote br button caption cite code dd del details dfn dialog div dl dt em fieldset figcaption figure footer form h1 h2 h3 h4 h5 h6 header hr i img input ins kbd label legend li main mark nav ol optgroup option output p picture pre q s samp section select small source span strong sub summary sup table tbody td textarea tfoot th thead time tr u ul var video');
 	const svgTags = words('svg path g circle rect line polyline polygon ellipse defs clipPath linearGradient radialGradient stop use symbol image text tspan title');
-	const common = words('class title role lang dir hidden tabindex');
+	const common = words('title role lang dir hidden tabindex');
 	const htmlAttrs = words('alt width height disabled readonly required checked selected multiple placeholder min max step maxlength minlength rows cols size controls loop muted playsinline colspan rowspan datetime');
 	const svgAttrs = words('viewBox preserveAspectRatio d x y x1 x2 y1 y2 cx cy r rx ry width height points transform opacity fill fill-opacity fill-rule stroke stroke-width stroke-opacity stroke-linecap stroke-linejoin stroke-dasharray offset stop-color stop-opacity');
 	const inputTypes = words('text search email tel url number range date time month week datetime-local color checkbox radio button reset submit');
@@ -49,7 +49,6 @@
 	const classTokens = (value) => (value ?? '').split(/[\t\n\f\r ]+/).filter(Boolean);
 	const platformClass = (name) => PLATFORM_CLASSES.some((pattern) => pattern.test(name));
 	const platformAttribute = (name) => PLATFORM_ATTRIBUTES.some((pattern) => pattern.test(name));
-	const hasPlatformAttributes = (element) => element.getAttributeNames().some(platformAttribute);
 	const urlBase = new URL(window.location.href);
 	urlBase.username = urlBase.password = urlBase.hash = urlBase.search = '';
 	const origin = urlBase.origin;
@@ -127,16 +126,23 @@
 	const cleanName = (value) => /^[a-zA-Z][\w-]{0,79}$/.test(value) &&
 		!PLATFORM_NAMES.test(value) && !(value in window || value in document || value in window.HTMLFormElement.prototype);
 
-	function setAttribute(element, name, value, snapshot = false, createdElement = false, reservedIds = null) {
+	function setAttribute(element, name, value, snapshot = false, createdElement = false, reservedIds = null, previousClass = null) {
 		if (!isString(name) || name.length > 80 || (value !== null && !isString(value))) {return;}
 		const ns = element.namespaceURI;
 		const tag = element.localName;
 		if (!tagAllowed(ns, tag) && !(ns === HTML && /^(html|body)$/.test(tag))) {return;}
 		if (ns === HTML) {name = name.toLowerCase();}
 		if (platformAttribute(name)) {return;}
-		if (name === 'class' && value !== null) {
-			const tokens = classTokens(value);
-			if (tokens.some(platformClass)) {value = tokens.filter((token) => !platformClass(token)).join(' ') || null;}
+		if (name === 'class') {
+			const desired = new Set(classTokens(value).filter((token) => !platformClass(token)));
+			// Project only the design's token delta. Host-only tokens (including
+			// platform classes not exposed in the copy) are not part of that delta.
+			const previous = new Set(classTokens(previousClass).filter((token) => !platformClass(token)));
+			const removed = [...previous].filter((token) => !desired.has(token) && element.classList.contains(token));
+			const added = [...desired].filter((token) => !previous.has(token) && !element.classList.contains(token));
+			if (removed.length) {element.classList.remove(...removed);}
+			if (added.length) {element.classList.add(...added);}
+			return;
 		}
 		if (common.has(name) || /^(?:aria|data)-[a-z0-9_.-]+$/.test(name)) {
 			// Plain presentation attributes.
@@ -163,6 +169,8 @@
 		} else if (ns === HTML && name === 'type' && /^(input|button)$/.test(tag)) {
 			if (value !== null && !(tag === 'input' ? inputTypes.has(value.toLowerCase()) : /^(button|submit|reset)$/i.test(value))) {return;}
 		} else if (ns === HTML && tag === 'a' && name === 'href') {
+			const existing = address(element.getAttribute('href') ?? '');
+			if (existing && element.hasAttribute('href') && platformAction(existing)) {return;}
 			if (value !== null) {
 				const url = address(value);
 				if (!url || hasNonce(value) || platformAction(url) || !/^(https?|mailto|tel):$/.test(url.protocol)) {return;}
@@ -345,6 +353,7 @@
 					const value = node.getAttribute(name);
 					if (value === previous) {continue;}
 					if (name === 'style') {reportStyle(node, previous);}
+					else if (name === 'class') {mirrorProperty(node, 'class', { previous, value });}
 					else {mirrorProperty(node, 'attribute', { name, value });}
 				}
 			}
@@ -357,6 +366,19 @@
 		real.addEventListener('readystatechange', () => {
 			if (real.readyState !== 'interactive' || started) {return;}
 			started = true;
+			// Design-owned data never comes from the live document or goes back to it.
+			for (const { id, type, text } of config.dataBlocks) {
+				if (real.getElementById(id)) {continue;}
+				const block = real.createElement(type === 'template' ? 'template' : 'script');
+				block.id = id;
+				if (type === 'template') {
+					block.innerHTML = text;
+				} else {
+					block.type = type;
+					block.textContent = text;
+				}
+				real.body.append(block);
+			}
 			const script = real.createElement('script');
 			script.textContent = '(function(document){\n' + config.code + '\n}).call(window, window.__ssiWallDocument);';
 			observer.observe(real.body, { attributes: true, attributeOldValue: true, childList: true, subtree: true, characterData: true });
@@ -436,24 +458,13 @@
 		}
 	}
 
-	function inPlatformSubtree(element) {
-		// html and body often carry platform layout classes site-wide. Protect
-		// those roots themselves without disabling every design on the page.
-		for (let node = element; node; node = node.parentElement) {
-			if (hasPlatformAttributes(node)) {return true;}
-			if ((node === element || (node !== liveBody && node !== document.documentElement)) &&
-				classTokens(node.getAttribute('class')).some(platformClass)) {return true;}
-		}
-		return false;
-	}
-
 	indexNode(document.documentElement, inert.documentElement);
 	indexNode(liveBody, inert.body);
 	copyChildren(liveBody, inert.body);
 	for (const hook of payload.hooks.slice(0, 500)) {
 		if (!isRecord(hook) || !isString(hook.class) || !hook.class || /\s/.test(hook.class) || !isRecord(hook.attributes)) {continue;}
 		for (const element of [...document.getElementsByClassName(hook.class)]) {
-			if (!ids.has(element) || inPlatformSubtree(element)) {continue;}
+			if (!ids.has(element) || omitted(element)) {continue;}
 			for (const [name, value] of Object.entries(hook.attributes).slice(0, 64)) {initialAttribute(element, name, value);}
 		}
 	}
@@ -494,7 +505,11 @@
 		}
 	}
 	const bootstrap = inert.createElement('script');
-	const settings = { html: HTML, svg: SVG, htmlTags: [...htmlTags], svgTags: [...svgTags],
+	const dataTypes = words('application/json application/ld+json text/template text/html text/x-template template');
+	const dataBlocks = Array.isArray(payload.data) ? payload.data.slice(0, 500).filter((block) =>
+		isRecord(block) && typeof block.id === 'string' && /^[^\s]+$/.test(block.id) && block.id.length <= 256 &&
+		dataTypes.has(block.type) && typeof block.text === 'string') : [];
+	const settings = { html: HTML, svg: SVG, htmlTags: [...htmlTags], svgTags: [...svgTags], dataBlocks,
 		firstId: FIRST_CREATED_ID, batch: MAX_BATCH, created: MAX_CREATED, depth: MAX_DEPTH, code: payload.code };
 	// The HTML parser sees only escaped JSON, never the design's script syntax.
 	bootstrap.textContent = `(${runMirror})(${JSON.stringify(settings).replace(/</g, '\\u003c')});`;
@@ -589,6 +604,11 @@
 					if (!exact(patch, [...fields, 'name', 'value']) || !string(patch.name) ||
 						!(patch.value === null || string(patch.value))) {return false;}
 					break;
+				case 'class':
+					if (!exact(patch, [...fields, 'previous', 'value']) ||
+						!(patch.previous === null || string(patch.previous)) ||
+						!(patch.value === null || string(patch.value))) {return false;}
+					break;
 				case 'children':
 					if (!exact(patch, [...fields, 'children']) || !children(patch.children)) {return false;}
 					break;
@@ -615,7 +635,7 @@
 		return work <= MAX_WORK_PER_SECOND && created + newIds.size <= MAX_CREATED;
 	}
 
-	const mutable = (node) => node?.isConnected && !node.closest('#wpadminbar') && !omitted(node) && !inPlatformSubtree(node) &&
+	const mutable = (node) => node?.isConnected && !node.closest('#wpadminbar') && !omitted(node) &&
 		(node === document.documentElement || liveBody.contains(node));
 
 	function build(description, reservedIds) {
@@ -690,6 +710,7 @@
 		if (!mutable(element)) {return;}
 		switch (patch.op) {
 			case 'attribute': setAttribute(element, patch.name, patch.value, false, allowedId(patch.id)); break;
+			case 'class': setAttribute(element, 'class', patch.value, false, false, null, patch.previous); break;
 			case 'style': setStyle(element, patch.name, patch.value, patch.priority); break;
 			case 'title': if (element === liveBody && document.title !== patch.value) {document.title = patch.value;} break;
 			case 'children': replaceChildren(element, patch.children); break;
@@ -729,32 +750,32 @@
 	}, { signal });
 
 	const navKeys = words('ArrowUp ArrowDown ArrowLeft ArrowRight Escape Enter Home End Tab PageUp PageDown');
-	function forward(data, target) {
+	function forward(eventData, target) {
 		if (!ready) {return;}
 		if (target) {
 			if (!ids.has(target) || !mutable(target)) {return;}
-			data.id = ids.get(target);
+			eventData.id = ids.get(target);
 		}
-		frame.contentWindow.postMessage(data, '*');
+		frame.contentWindow.postMessage(eventData, '*');
 	}
 	for (const type of ['click', 'input', 'change', 'submit', 'keydown', 'keyup', 'touchstart', 'touchend']) {
 		document.addEventListener(type, (event) => {
 			const target = event.target;
 			if (!(target instanceof window.Element)) {return;}
-			const data = { event: type };
+			const forwarded = { event: type };
 			if (type === 'keydown' || type === 'keyup') {
 				if (event.key !== ' ' && !navKeys.has(event.key)) {return;}
-				data.key = event.key;
+				forwarded.key = event.key;
 			} else if (type === 'click' || type.startsWith('touch')) {
 				const point = type === 'click' ? event : event.changedTouches[0];
 				if (!point) {return;}
-				data.x = point.clientX;
-				data.y = point.clientY;
+				forwarded.x = point.clientX;
+				forwarded.y = point.clientY;
 			} else if (type === 'input' || type === 'change') {
-				if (valueTags.has(target.localName) && isString(target.value)) {data.value = target.value;}
-				if (typeof target.checked === 'boolean') {data.checked = target.checked;}
+				if (valueTags.has(target.localName) && isString(target.value)) {forwarded.value = target.value;}
+				if (typeof target.checked === 'boolean') {forwarded.checked = target.checked;}
 			}
-			forward(data, target);
+			forward(forwarded, target);
 		}, { capture: true, passive: true, signal });
 	}
 	window.addEventListener('hashchange', (event) => {

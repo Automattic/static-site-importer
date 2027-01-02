@@ -17,12 +17,14 @@ final class Static_Site_Importer_Walled_Script {
 	 * @param string $script      Untrusted classic script text.
 	 * @param array  $hook_map    Hook map shaped as {hooks: [{class, attributes}]}.
 	 * @param string $runtime_url Trusted URL of the shipped includes/walled-script.js asset.
+	 * @param array  $data_blocks Design-owned data for the mirror only, as [{id, type, text}].
 	 * @return string Runtime markup, or an empty string if the payload cannot be encoded.
 	 */
-	public static function markup( string $script, array $hook_map, string $runtime_url ): string {
+	public static function markup( string $script, array $hook_map, string $runtime_url, array $data_blocks = array() ): string {
 		$data    = array(
 			'code'  => $script,
 			'hooks' => $hook_map['hooks'] ?? array(),
+			'data'  => $data_blocks,
 		);
 		$flags   = JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT;
 		$payload = function_exists( 'wp_json_encode' ) ? wp_json_encode( $data, $flags ) : json_encode( $data, $flags ); // phpcs:ignore WordPress.WP.AlternativeFunctions.json_encode_json_encode -- The local browser fixture does not bootstrap WordPress.

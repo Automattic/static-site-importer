@@ -15,12 +15,12 @@ async function serve(handler) {
 	return `http://127.0.0.1:${server.address().port}`;
 }
 
-function markup(code, hooks = []) {
+function markup(code, hooks = [], dataBlocks = []) {
 	return execFileSync('php', ['-r', `
 		define('ABSPATH', __DIR__);
 		require 'includes/class-static-site-importer-walled-script.php';
-		echo Static_Site_Importer_Walled_Script::markup($argv[1], json_decode($argv[2], true), '/wall.js');
-	`, code, JSON.stringify({ hooks })], { cwd: root, encoding: 'utf8' });
+		echo Static_Site_Importer_Walled_Script::markup($argv[1], json_decode($argv[2], true), '/wall.js', json_decode($argv[3], true));
+	`, code, JSON.stringify({ hooks }), JSON.stringify(dataBlocks)], { cwd: root, encoding: 'utf8' });
 }
 
 const friendly = `
@@ -39,15 +39,30 @@ const friendly = `
 		input.name = 'added-field';
 		get('added').append(label, input);
 		get('missing').addEventListener('click', () => {});
-		document.querySelector('[data-tab]').onclick = () => { get('panel').hidden = false; };
+		document.querySelector('[data-tab]').onclick = () => {
+			get('panel').hidden = false;
+			get('panel').className = 'open wp-block-image';
+			get('panel').setAttribute('data-wp-context', '{"panel":false}');
+			get('panel').setAttribute('data-wp-interactive', 'untrusted');
+			get('panel').setAttribute('data-ssi-state', 'untrusted');
+			get('panel').setAttribute('aria-expanded', 'true');
+		};
 		get('filter').oninput = e => {
-			get('results').replaceChildren(...['Apple', 'Pear'].filter(s => s.includes(e.target.value)).map(s => {
+			const fruits = JSON.parse(document.querySelector('#stock').textContent).fruits;
+			for (const card of get('cards').children) card.hidden = !card.textContent.includes(e.target.value);
+			const cards = get('cards');
+			cards.prepend(get('pear-card'));
+			get('pinned-card').remove();
+			get('results').replaceChildren(...fruits.filter(s => s.includes(e.target.value)).map(s => {
 				const li = document.createElement('li');
 				li.textContent = s;
 				return li;
 			}));
 		};
-		get('open').onclick = () => get('dialog').showModal();
+		get('open').onclick = () => {
+			get('dialog').showModal();
+			get('dialog-caption').textContent = get('caption-template').content.textContent;
+		};
 		get('close').onclick = () => get('dialog').close();
 		get('next').onclick = () => {
 			const list = get('results');
@@ -67,6 +82,9 @@ const friendly = `
 		get('password').oninput = e => { document.body.dataset.passwordSeen = e.target.value; };
 		get('filter').onkeydown = e => { if (e.key === 'ArrowDown') get('panel').dataset.key = e.key; };
 		window.onhashchange = () => { document.body.dataset.hashSeen = 'yes'; };
+		document.body.dataset.pageData = window.document.getElementById('page-data') ? 'visible' : 'omitted';
+		document.body.dataset.invalidDataType = window.document.getElementById('invalid-data-type') ? 'visible' : 'omitted';
+		document.body.dataset.stockNote = JSON.parse(get('stock').textContent).note;
 		document.body.dataset.ready = '</script><!--<script>' ? 'yes' : 'no';
 	});
 `;
@@ -74,10 +92,20 @@ const friendly = `
 const fixture = `<div id="wpadminbar"><a href="/?_wpnonce=secret">Admin</a></div>
 	<form><input id="hidden" type="hidden" value="secret"><input id="password" type="password"></form>
 	<a id="protected-link" href="/?nonce=secret">Protected</a>
-	<main><button class="tab" type="button">Tab</button><p id="panel" hidden>Panel</p>
-	<input id="filter"><ul id="results"><li>Apple</li><li>Pear</li></ul>
-	<button id="open">Open</button><dialog id="dialog"><button id="close">Close</button></dialog>
-	<button id="next">Next</button><p id="slide" style="background:url(/picture.png);color:red">Slide one</p><div id="added"></div></main>`;
+	<script type="application/json" id="page-data">{"nonce":"private"}</script>
+	<main class="wp-block-group is-layout-constrained">
+	<nav class="wp-block-navigation" data-wp-interactive="core/navigation" data-wp-context='{"overlayOpenedBy":{}}'>
+		<div class="wp-block-buttons"><div class="wp-block-button"><a class="wp-block-button__link tab" href="#panel">Tab</a></div></div>
+		<div id="panel" class="wp-block-group closed" data-wp-context='{"panel":true}' hidden>Panel</div>
+		<button id="open">Open</button><dialog id="dialog"><p id="dialog-caption"></p><button id="close">Close</button></dialog>
+	</nav>
+	<div class="wp-block-group"><input id="filter">
+		<ul id="cards" class="wp-block-list"><li id="apple-card" data-wp-context='{"name":"Apple"}'>Apple</li><li id="pear-card" data-wp-context='{"name":"Pear"}'>Pear</li><li id="pinned-card">Pinned <a href="/?nonce=card-secret">Action</a></li></ul>
+		<ul id="results" class="wp-block-list"><li data-wp-context='{"name":"Apple"}'>Apple</li><li>Pear</li></ul>
+	</div>
+	<button id="next">Next</button><figure class="wp-block-image" data-wp-interactive="core/image">
+		<img src="/picture.png" alt="Slide"><figcaption id="slide" style="background:url(/picture.png);color:red">Slide one</figcaption>
+	</figure><div id="added" class="wp-block-group"></div></main>`;
 
 const platformAttributes = {
 	'data-wp': 'reserved', 'data-wp-interactive': 'fixture', 'data-wp-context': '{"fixture":"canary"}',
@@ -204,7 +232,11 @@ try {
 			return;
 		}
 		const pages = {
-			'/friendly': markup(friendly, [{ class: 'tab', attributes: { 'data-tab': 'one' } }]),
+			'/friendly': markup(friendly, [{ class: 'tab', attributes: { 'data-tab': 'one' } }], [
+				{ id: 'stock', type: 'application/json', text: JSON.stringify({ fruits: ['Apple', 'Pear'], note: '</script>' }) },
+				{ id: 'caption-template', type: 'template', text: '<span>Design caption</span>' },
+				{ id: 'invalid-data-type', type: 'text/javascript', text: '' },
+			]),
 			'/isolated': markup(probe),
 			'/platform': `${platformFixture}${markup(platformProbe, [{ class: 'hook-probe', attributes: {
 				...platformAttributes, 'data-hook-ready': 'yes',
@@ -250,7 +282,7 @@ try {
 			'/shape': markup(`document.body.dataset.before = 'yes';
 				setTimeout(() => top.postMessage(JSON.parse('{"patches":[],"__proto__":{}}'), '*'), 100);`),
 		};
-		res.end(`<!doctype html><html><head><title>Wall fixture</title></head><body>${fixture}
+		res.end(`<!doctype html><html><head><title>Wall fixture</title></head><body class="home page wp-embed-responsive wp-theme-twentytwentyfive">${fixture}
 			<iframe id="existing-frame" sandbox="allow-scripts" src="/existing-frame"></iframe>
 			${pages[req.url] ?? ''}</body></html>`);
 	});
@@ -262,12 +294,28 @@ try {
 	assert.equal(await page.title(), 'Interactive wall');
 	assert.equal(await page.getByLabel('Added input').getAttribute('name'), 'added-field');
 	await page.locator('#slide').evaluate(node => { node.title = 'Host-only update'; });
-	await page.getByRole('button', { name: 'Tab' }).click();
-	await page.waitForSelector('#panel:not([hidden])');
+	assert.equal(await page.locator('body').getAttribute('data-stock-note'), '</script>');
+	assert.equal(await page.locator('body').getAttribute('data-page-data'), 'omitted');
+	assert.equal(await page.locator('body').getAttribute('data-invalid-data-type'), 'omitted');
+	assert.equal(await page.locator('#stock, #caption-template').count(), 0);
+	assert.equal(await page.locator('#page-data').textContent(), '{"nonce":"private"}');
+	await page.locator('#panel').evaluate(node => { node.classList.add('host-only'); });
+	await page.getByRole('link', { name: 'Tab' }).click();
+	await page.waitForSelector('#panel.wp-block-group.open.host-only[aria-expanded=true]:not([hidden], .closed, .wp-block-image)');
+	assert.equal(await page.locator('#panel').getAttribute('data-wp-context'), '{"panel":true}');
+	assert.equal(await page.locator('#panel').getAttribute('data-wp-interactive'), null);
+	await page.locator('#pear-card').evaluate(node => { node.retained = true; });
 	await page.locator('#filter').fill('Pe');
 	await page.waitForFunction(() => document.querySelector('#results').textContent === 'Pear');
+	await page.waitForSelector('#apple-card[hidden]', { state: 'attached' });
+	await page.waitForSelector('#cards > #pear-card:first-child');
+	assert.equal(await page.locator('#pear-card').evaluate(node => node.retained), true);
+	assert.equal(await page.locator('#pear-card').getAttribute('data-wp-context'), '{"name":"Pear"}');
+	assert.equal(await page.locator('#results [data-wp-context]').count(), 0);
+	assert.equal(await page.locator('#pinned-card a').getAttribute('href'), '/?nonce=card-secret');
 	await page.getByRole('button', { name: 'Open' }).click();
 	await page.waitForSelector('dialog:modal');
+	await page.getByText('Design caption', { exact: true }).waitFor();
 	await page.getByRole('button', { name: 'Close' }).click();
 	await page.waitForSelector('dialog[open]', { state: 'detached' });
 	await page.evaluate(() => {
@@ -299,7 +347,7 @@ try {
 	});
 	await page.waitForSelector('body[data-forgery-attempted=yes]');
 	assert.equal(await page.locator('body').getAttribute('data-forged'), null);
-	console.log('PASS friendly lifecycle, title, labels, tabs, filter, dialog, slideshow styles, input, keys, hash and protected DOM');
+	console.log('PASS WordPress blocks: lifecycle, tabs, class tokens, filter hide/rebuild/reorder, dialog, slideshow, input and mirror-only data');
 
 	await page.goto(`${origin}/isolated`);
 	await page.waitForSelector('body[data-probe=ran]');
@@ -361,14 +409,14 @@ try {
 	assert.deepEqual(requests, [], 'the trusted runtime loaded a recorder URL from projected directives');
 	assert.deepEqual(platformDirectives, [[], [], []], 'reserved attributes reached the host (created, existing, hook)');
 	assert.equal(await page.locator('body').getAttribute('data-platform-snapshot'), 'filtered');
-	assert.equal(await page.locator('#trusted-node').getAttribute('data-wp-context'), '{"trusted":true}');
+	assert.equal(await page.locator('#trusted-node').count(), 0);
 	assert.equal(await page.locator('[data-probe-id=created]').getAttribute('class'), 'design-photo');
 	assert.equal(await page.locator('[data-probe-id=action-resource]').getAttribute('src'), null);
 	assert.equal(await page.getByText('Fixture cart link').getAttribute('href'), null);
 	assert.deepEqual(await page.evaluate(() => [window.wp, window.jQuery, window.wc_add_to_cart_params].map(value => typeof value)),
 		['undefined', 'undefined', 'undefined']);
 	assert.deepEqual(requests, []);
-	console.log('PASS platform directives refused on all three paths; trusted DOM, classes, action URLs and globals protected');
+	console.log('PASS platform directives refused on all three paths; reserved classes, action URLs and globals protected');
 
 	for (const route of ['navigation', 'flood', 'creation-limit', 'shape']) {
 		await page.goto(`${origin}/${route}`);
