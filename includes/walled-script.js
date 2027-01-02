@@ -411,22 +411,16 @@
 				title = real.title;
 				mirrorProperty(real.body, 'title', { value: title });
 			}).observe(real.head, { childList: true, subtree: true, characterData: true });
-			// Start as parsing finishes, before the native DOMContentLoaded and load.
-			let failed = false;
-			const startupError = () => {failed = true;};
-			window.addEventListener('error', startupError);
+			// Start before DOMContentLoaded. Each classic script has its own error
+			// boundary: keep its earlier changes and continue with the next script.
+			const quietStartupError = (event) => event.preventDefault();
+			window.addEventListener('error', quietStartupError);
 			for (const code of config.code) {
 				const script = real.createElement('script');
 				script.textContent = code;
 				real.head.append(script);
-				if (failed) {
-					pending.length = 0;
-					observer.disconnect();
-					send({ stop: true });
-					break;
-				}
 			}
-			window.removeEventListener('error', startupError);
+			window.removeEventListener('error', quietStartupError);
 		});
 
 		window.addEventListener('message', ({ source, data }) => {
@@ -500,16 +494,17 @@
 			hookTargets.set(target, hook);
 		}
 	}
-	function sourceAttributes(copy, hook) {
+	function sourceAttributes(element, hook, snapshot = true) {
 		if (isRecord(hook.attributes)) {
 			for (const [name, value] of Object.entries(hook.attributes).slice(0, 64)) {
-				const svgName = copy.namespaceURI === SVG && [...svgAttrs].find((attr) => attr.toLowerCase() === name.toLowerCase());
-				initialAttribute(copy, svgName || name, value, true);
+				const svgName = element.namespaceURI === SVG && [...svgAttrs].find((attr) => attr.toLowerCase() === name.toLowerCase());
+				const attribute = svgName || name;
+				if (snapshot || !element.hasAttribute(attribute)) {initialAttribute(element, attribute, value, snapshot);}
 			}
 		}
-		if (isString(hook.id) && hook.id) {initialAttribute(copy, 'id', hook.id, true);}
+		if (snapshot && isString(hook.id) && hook.id) {initialAttribute(element, 'id', hook.id, true);}
 		if (Array.isArray(hook.classes)) {
-			initialAttribute(copy, 'class', [copy.getAttribute('class'), ...hook.classes.filter(isString)].join(' '), true);
+			initialAttribute(element, 'class', hook.classes.filter(isString).join(' '), snapshot);
 		}
 	}
 
@@ -543,11 +538,9 @@
 			if (name !== 'id' || !hook?.omitId) {initialAttribute(copy, name, value, true);}
 		}
 		if (hook) {
-			// Keep source identity in the mirror. Legacy explicit markup callers
-			// also expect their admitted attribute declarations on the live node.
-			if (!hook.tag && isRecord(hook.attributes)) {
-				for (const [name, value] of Object.entries(hook.attributes).slice(0, 64)) {initialAttribute(live, name, value);}
-			}
+			// Restore source CSS selectors on the live target synchronously, before
+			// the mirror starts. Keep the block's attributes and lookup keys intact.
+			sourceAttributes(live, hook, false);
 			sourceAttributes(copy, hook);
 		}
 		if (live.namespaceURI === HTML && live.localName === 'input') {
@@ -561,7 +554,7 @@
 	meta.httpEquiv = 'Content-Security-Policy';
 	meta.content = `default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline' ${origin} data:; ` +
 		`img-src ${origin} data:; connect-src 'none'; font-src 'none'; frame-src 'none'; worker-src 'none'; ` +
-		`form-action 'none'; base-uri 'none'; object-src 'none'; webrtc 'block'`;
+		`form-action 'none'; base-uri 'none'; object-src 'none'`;
 	inert.head.prepend(meta);
 	const dns = inert.createElement('meta');
 	dns.httpEquiv = 'x-dns-prefetch-control';

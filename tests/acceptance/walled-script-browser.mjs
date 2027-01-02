@@ -245,16 +245,18 @@ try {
 					document.querySelectorAll('button[data-close]').length || node.isConnected) throw Error('bad stand-in');
 				document.body.dataset.standIns = 'ok';
 			`, [], [], [{ tag: 'button', id: 'lost-close', attributes: { 'data-close': '' }, ancestors: ['panel'] }]),
-			'/svg-carrier': `<figure class="image-hook"><img id="drawing" src="/picture.png" alt="Drawing"></figure><button id="draw">Draw</button>${markup(`
-				const svg = document.querySelector('svg#drawing');
+			'/svg-carrier': `<figure class="image-hook"><img id="drawing" src="/picture.png" alt="Drawing" data-theme-state="block"></figure><button id="draw">Draw</button>${markup(`
+				const svg = document.querySelector('svg#source-drawing');
 				svg.setAttribute('viewBox', '0 0 10 10');
 				document.getElementById('draw').addEventListener('click', () => {
 					const circle = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
 					circle.setAttribute('r', '4');
 					svg.append(circle);
 				});
-			`, [{ class: 'image-hook', tag: 'svg', id: 'drawing' }])}`,
-			'/startup-error': markup(`document.body.dataset.partial = 'bad'; throw Error('startup failure');`),
+			`, [{ class: 'image-hook', tag: 'svg', id: 'source-drawing', classes: ['source-drawing', 'wp-lightbox-container'], attributes: {
+				'data-season': 'summer', 'data-theme-state': 'source', 'data-wp-interactive': 'untrusted', alt: 'Source alt',
+			} }])}`,
+			'/startup-error': markup(`document.body.dataset.partial = 'kept'; throw Error('startup failure');`),
 			'/isolated': markup(probe),
 			'/platform': `${platformFixture}${markup(platformProbe, [{ class: 'hook-probe', attributes: {
 				...platformAttributes, 'data-hook-ready': 'yes',
@@ -312,15 +314,20 @@ try {
 	await page.waitForSelector('body[data-stand-ins="ok"]');
 	assert.equal(await page.locator('#lost-close').count(), 0);
 	await page.goto(`${origin}/startup-error`);
-	await page.waitForFunction(() => window.frames.length === 1);
-	assert.equal(await page.locator('body').getAttribute('data-partial'), null);
-	console.log('PASS evidence-backed scoped stand-ins and startup error teardown');
+	await page.waitForSelector('body[data-partial="kept"]');
+	assert.equal(await page.locator('iframe[data-ssi-wall]').count(), 1);
+	console.log('PASS evidence-backed scoped stand-ins and patches before a startup error');
 	await page.goto(`${origin}/svg-carrier`);
-	await page.locator('figure.image-hook img#drawing').waitFor();
+	const picture = page.locator('figure.image-hook img#drawing.source-drawing[data-season="summer"]');
+	await picture.waitFor();
+	assert.equal(await picture.getAttribute('data-theme-state'), 'block');
+	assert.equal(await picture.getAttribute('alt'), 'Drawing');
+	assert.equal(await picture.getAttribute('data-wp-interactive'), null);
+	assert.equal(await page.locator('.wp-lightbox-container').count(), 0);
 	await page.getByRole('button', { name: 'Draw' }).click();
 	await page.locator('figure.image-hook svg#drawing circle[r="4"]').waitFor({ state: 'attached' });
 	assert.equal(await page.locator('svg#drawing').getAttribute('viewBox'), '0 0 10 10');
-	console.log('PASS inner image carrier stays in place until the mirror draws SVG');
+	console.log('PASS live hook attributes and classes preserve block values, IDs and platform protections; SVG replaces the inner image only after drawing');
 	await page.goto(`${origin}/friendly`);
 	await page.waitForSelector('body[data-ready=yes][data-lifecycle="interactive,DOMContentLoaded,complete,load"]');
 	assert.equal(await page.title(), 'Interactive wall');

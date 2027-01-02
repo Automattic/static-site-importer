@@ -51,13 +51,22 @@ try {
 	const page = await browser.newPage({ viewport: {width: 390, height: 850} });
 	page.setDefaultTimeout(12000);
 	const handlerErrors = [];
+	const cspWarnings = [];
 	page.on('pageerror', error => handlerErrors.push(error.message));
+	page.on('console', message => {
+		if (/Unrecognized Content-Security-Policy directive.*webrtc/i.test(message.text())) {cspWarnings.push(message.text());}
+	});
 	for (const { url, id } of pages) {
 		await page.goto(url);
 		await expect(page.locator('body')).toHaveAttribute('data-wall-ready', 'yes');
+		await expect(page.locator('body')).toHaveAttribute('data-before-throw', 'yes');
+		const apple = page.locator('.fruit-card[data-season="summer"]').filter({hasText:'Apple card'});
+		await expect(apple).toHaveCount(1);
+		await expect(apple).toBeHidden();
 		await page.getByRole('button', {name:'Filter fruit'}).click();
+		await expect(page.locator('body')).toHaveAttribute('data-season', 'summer');
 		await expect(page.getByText('Pear card')).toBeHidden();
-		await expect(page.getByText('Apple card')).toBeVisible();
+		await expect(apple).toBeVisible();
 		await page.getByRole('button', {name:'Open popup'}).click();
 		const popupText = page.getByText(new URL(url).pathname === '/' ? 'Hello from Walled Home' : 'Hello from Walled Other');
 		await expect(popupText).toBeVisible();
@@ -76,7 +85,8 @@ try {
 	}
 	assert.equal(handlerErrors.length, 2);
 	assert.ok(handlerErrors.every(message => message.includes('textContent')));
-	console.log('PASS both imported routes: filter, data popup, fallback close, slideshow, handler isolation, native menu and private REST metadata; importer deactivated');
+	assert.deepEqual(cspWarnings, []);
+	console.log('PASS both imported routes: source-attribute CSS, filter, data popup, fallback close, slideshow, startup and handler isolation, native menu and private REST metadata; importer deactivated');
 	await page.goto(`${origin}/wp-login.php`);
 	await page.locator('#user_login').fill('admin');
 	await page.locator('#user_pass').fill('password');

@@ -13,13 +13,14 @@ wp_set_current_user( 1 );
 $controls = <<<'HTML'
 <main>
 <h1>Walled Design</h1>
-<button id="filter">Filter fruit</button><p id="pear">Pear card</p><p id="apple">Apple card</p>
+<button id="filter">Filter fruit</button><p id="pear">Pear card</p><p id="apple" class="fruit-card" data-season="summer">Apple card</p>
 <button id="open-popup">Open popup</button>
 <section id="popup"><h2 id="caption">Popup placeholder</h2><template id="popup-template"><button id="close-popup">Close</button></template><button id="back">Back</button></section>
 <button id="next-slide">Next slide</button><p id="slide">Slide one</p>
 </main>
 <script type="application/json" id="popup-data">{"caption":"Hello from __ROUTE__"}</script>
 <script src="controls.js"></script>
+<script>document.body.dataset.beforeThrow = 'yes'; throw new Error('fixture startup failure');</script>
 <script>document.body.dataset.wallReady = 'yes';</script>
 HTML;
 $script   = <<<'JS'
@@ -31,7 +32,10 @@ const detachedClose = popup.querySelector('button#close-popup') || find('#popup-
 detachedClose.addEventListener('click', close);
 (find('#missing-in-source') || find('#back')).addEventListener('click', close);
 close();
-find('#filter').addEventListener('click', () => { find('#pear').hidden = true; });
+find('#filter').addEventListener('click', () => {
+    find('#pear').hidden = true;
+    document.body.dataset.season = 'summer';
+});
 find('#open-popup').addEventListener('click', () => {
     find('#caption').textContent = JSON.parse(find('#popup-data').textContent).caption;
     popup.hidden = false;
@@ -46,7 +50,7 @@ $files = array();
 foreach ( array( 'index.html' => 'Walled Home', 'other.html' => 'Walled Other' ) as $path => $title ) {
 	$files[] = array(
 		'path'    => $path,
-		'content' => '<!doctype html><html><head><meta charset="utf-8"><title>' . $title . '</title></head><body><header><a href="index.html">Home</a><button id="menu-toggle" aria-controls="menu-drawer" aria-expanded="false">Menu</button></header><div id="menu-drawer" hidden><nav aria-label="Mobile"><a href="index.html">Home</a><a href="other.html">Other</a></nav></div>' . str_replace( '__ROUTE__', $title, $controls ) . '</body></html>',
+		'content' => '<!doctype html><html><head><meta charset="utf-8"><title>' . $title . '</title><style>.fruit-card[data-season="summer"]{display:none}body[data-season="summer"] .fruit-card[data-season="summer"]{display:block}</style></head><body><header><a href="index.html">Home</a><button id="menu-toggle" aria-controls="menu-drawer" aria-expanded="false">Menu</button></header><div id="menu-drawer" hidden><nav aria-label="Mobile"><a href="index.html">Home</a><a href="other.html">Other</a></nav></div>' . str_replace( '__ROUTE__', $title, $controls ) . '</body></html>',
 	);
 }
 $files[] = array( 'path' => 'controls.js', 'content' => $script );
