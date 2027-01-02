@@ -1766,11 +1766,13 @@ class Static_Site_Importer_Form_Presentation_Overlay {
 		$keys = array_merge( $keys, array( 'grid_template_columns', 'grid_template_rows', 'row_gap' ) );
 		// Whether a text area shows its resize handle, and how glyph edges are smoothed.
 		$keys = array_merge( $keys, array( 'resize', '_webkit_font_smoothing', '_moz_osx_font_smoothing' ) );
+		// The producer reports a shadow only for the chosen state of a choice's label.
+		$keys[] = 'box_shadow';
 		return array_combine( $keys, array_map( static fn( string $key ): string => str_replace( '_', '-', $key ), $keys ) );
 	}
 
 	public static function presentation_property_keys(): array {
-		return array_diff_key( self::presentation_property_map(), array_flip( array_merge( array( 'flex_shrink', 'position', 'transform' ), self::choice_paint_property_keys() ) ) );
+		return array_diff_key( self::presentation_property_map(), array_flip( array_merge( array( 'flex_shrink', 'position', 'transform', 'box_shadow' ), self::choice_paint_property_keys() ) ) );
 	}
 
 	/**
