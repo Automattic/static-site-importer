@@ -726,16 +726,23 @@ final class Static_Site_Importer_Original_Html_Import {
 			'style.css'             => "/*\nTheme Name: {$name}\nDescription: An imported design: its own HTML, styles and scripts, with WordPress blocks inside.\nVersion: 1.0.0\n*/\n",
 			'theme.json'            => self::json(
 				array(
-					'$schema'       => 'https://schemas.wp.org/trunk/theme.json',
-					'version'       => 3,
-					'settings'      => array( 'appearanceTools' => false ),
-					'templateParts' => array_map(
+					'$schema'         => 'https://schemas.wp.org/trunk/theme.json',
+					'version'         => 3,
+					'settings'        => array( 'appearanceTools' => false ),
+					'templateParts'   => array_map(
 						static fn( array $part ): array => array(
 							'name'  => $part['slug'],
 							'title' => ucwords( str_replace( '-', ' ', $part['slug'] ) ),
 							'area'  => $part['area'],
 						),
 						$site['template_parts']
+					),
+					'customTemplates' => array(
+						array(
+							'name'      => 'no-header-footer',
+							'title'     => __( 'No header or footer', 'static-site-importer' ),
+							'postTypes' => array( 'page' ),
+						),
 					),
 				)
 			),
@@ -748,6 +755,7 @@ final class Static_Site_Importer_Original_Html_Import {
 						static fn( array $page ): array => $page['frame'] + array(
 							'title'          => $page['title'],
 							'imported_title' => self::page_title( $page ),
+							'block_types'    => array_values( array_unique( array_filter( array_column( parse_blocks( $page['content'] ), 'blockName' ) ) ) ),
 							'description'    => $page['description'],
 						),
 						array_column( $site['pages'], null, 'source_path' )
@@ -756,8 +764,9 @@ final class Static_Site_Importer_Original_Html_Import {
 				true
 			) . ";\n", // phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_var_export -- Writes a string as code.
 		);
+		$writes['templates/no-header-footer.html'] = $writes['templates/page.html'];
 		// functions.php needs the others, so an import that is cut off must not leave it alone.
-		foreach ( array( 'attributes.php', 'tags.php', 'forms.php', 'canvas.php', 'message.js', 'review.js', 'toolbar.js', 'editor.js', 'editor.css', 'functions.php' ) as $file ) {
+		foreach ( array( 'attributes.php', 'tags.php', 'forms.php', 'added.css', 'canvas.php', 'message.js', 'review.js', 'toolbar.js', 'editor.js', 'editor.css', 'functions.php' ) as $file ) {
 			$writes[ $file ] = (string) file_get_contents( self::THEME_SOURCE . '/' . $file ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- A file of this plugin.
 		}
 		foreach ( $site['template_parts'] as $part ) {

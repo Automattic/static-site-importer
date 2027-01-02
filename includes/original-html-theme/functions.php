@@ -410,6 +410,9 @@ function imported_design_section_links( string $html ): string {
 add_filter(
 	'render_block_core/template-part',
 	static function ( $html, $block ) {
+		if ( is_page() && 'no-header-footer' === get_page_template_slug( get_queried_object_id() ) && in_array( $block['attrs']['area'] ?? '', array( 'header', 'footer' ), true ) ) {
+			return '';
+		}
 		// The part's own wrapper is not in the design.
 		$html = trim( (string) preg_replace( '~^\s*<(\w+) class="[^"]*wp-block-template-part[^"]*">(.*)</\1>\s*$~s', '$2', $html ) );
 		return imported_design_part_attributes( imported_design_section_links( $html ), (string) ( $block['attrs']['slug'] ?? '' ) );
@@ -454,16 +457,44 @@ function imported_design_shared_part( string $area ): string {
 	return is_file( __DIR__ . '/parts/' . $area . '.html' ) ? do_blocks( '<!-- wp:template-part {"slug":"' . $area . '","area":"' . $area . '"} /-->' ) : '';
 }
 
+/**
+ * A new page or a complete replacement needs the shared frame. When any original
+ * block type remains, respect the editor's choice of which parts to keep.
+ */
+function imported_design_added_page( array $blocks, ?array $frame ): bool {
+	return null === $frame || ( ! empty( $frame['block_types'] ) && ! array_intersect( $frame['block_types'], array_column( $blocks, 'blockName' ) ) );
+}
+
+/** Plain layout for new pages and for WordPress and plugin templates. */
+function imported_design_added_styles(): void {
+	$css = wp_get_global_stylesheet( array( 'base-layout-styles' ) ) . file_get_contents( __DIR__ . '/added.css' ); // phpcs:ignore WordPress.WP.AlternativeFunctions.file_get_contents_file_get_contents -- A theme file.
+	echo '<style id="imported-design-added">' . wp_strip_all_tags( $css ) . '</style>'; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Core and theme styles.
+}
+
+add_action(
+	'wp_head',
+	static function (): void {
+		if ( ! defined( 'IMPORTED_DESIGN_CANVAS' ) ) {
+			imported_design_added_styles();
+		}
+	},
+	101
+);
+
 /** The page: its blocks in order, with `<main>` round the sections. */
 function imported_design_body( WP_Post $post ): string {
+	$bare = 'no-header-footer' === get_page_template_slug( $post );
 	if ( post_password_required( $post ) ) {
+		if ( $bare ) {
+			return '<main>' . get_the_password_form( $post ) . '</main>';
+		}
 		// Only what all pages share is shown before the password is given.
 		return imported_design_shared_part( 'header' ) . '<main>' . get_the_password_form( $post ) . '</main>' . imported_design_shared_part( 'footer' );
 	}
 	$frame  = imported_design_frame( $post );
 	$blocks = array_values( array_filter( parse_blocks( $post->post_content ), static fn( array $block ): bool => null !== $block['blockName'] || '' !== trim( $block['innerHTML'] ) ) );
-	if ( null === imported_design_own_frame( $post ) ) {
-		// A page made later has no header or footer of its own.
+	$added  = imported_design_added_page( $blocks, imported_design_own_frame( $post ) );
+	if ( $added && ! $bare ) {
 		foreach ( array( 'header', 'footer' ) as $area ) {
 			if ( ! is_file( __DIR__ . '/parts/' . $area . '.html' ) || imported_design_has_part( $blocks, $area ) ) {
 				continue;
@@ -480,7 +511,11 @@ function imported_design_body( WP_Post $post ): string {
 	$inside = array();
 	$after  = array();
 	$group  = null;
+	$plain  = $added;
 	foreach ( $blocks as $block ) {
+		if ( 'core/html' === $block['blockName'] || ! empty( $block['attrs']['className'] ) || 'full' === ( $block['attrs']['align'] ?? '' ) ) {
+			$plain = false;
+		}
 		$part    = 'core/template-part' === $block['blockName'];
 		$is_main = 'core/group' === $block['blockName'] && 'main' === ( $block['attrs']['tagName'] ?? '' );
 		if ( $is_main && null === $group && ! $inside ) {
@@ -508,6 +543,10 @@ function imported_design_body( WP_Post $post ): string {
 		}
 	}
 	$group = imported_design_filter_content( $group );
+	if ( $plain ) {
+		add_action( 'wp_head', 'imported_design_added_styles', 101 );
+		$group = '<div class="imported-design-added">' . $group . '</div>';
+	}
 	return implode( "\n", array_merge( $before, array( $frame['sprite'], $open . $group . $close ), $after ) );
 }
 
