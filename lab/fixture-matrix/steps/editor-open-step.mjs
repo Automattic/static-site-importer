@@ -3,6 +3,7 @@
 /**
  * Internal dependencies
  */
+import { EDITOR_HEIGHT_LIMIT } from '../../import-loop/editor-breakage.mjs';
 import {
   EDITOR_OPEN_COMMAND,
   DEFAULT_EDITOR_VALIDATION_TARGET,
@@ -46,6 +47,7 @@ export function editorOpenStep(input = {}) {
 
   args.push('capture=screenshot,editor-state,editor-validity');
   args.push(`presentation-url=${presentationUrl}`);
+  args.push(`presentation-dimension-drift-threshold=${EDITOR_HEIGHT_LIMIT}`);
   // Compare the outermost of the page's <main> and its post content. A <main>
   // the template keeps around the content belongs to the page, and the theme
   // renders that content without a box of its own, so its class is only in the

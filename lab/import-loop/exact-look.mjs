@@ -257,7 +257,7 @@ export function showsAsLive(reference, imported, live, { rects, importedRects })
 }
 
 // Pairs of indexes of the longest common sequence of two lists of strings.
-function commonSequence(a, b) {
+export function commonSequence(a, b) {
   let start = 0, endA = a.length, endB = b.length;
   const pairs = [], tail = [];
   while (start < endA && start < endB && a[start] === b[start]) pairs.push([start, start++]);
