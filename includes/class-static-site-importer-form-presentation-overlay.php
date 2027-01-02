@@ -1360,7 +1360,7 @@ class Static_Site_Importer_Form_Presentation_Overlay {
 		if ( isset( $grammar['label_reset'] ) && preg_match( $grammar['label_reset'], $rule ) ) {
 			return true;
 		}
-		foreach ( array( 'form_body_flow', 'form_fill' ) as $form_rule ) {
+		foreach ( array( 'form_body_flow', 'form_fill', 'text_reset', 'select_reset' ) as $form_rule ) {
 			if ( isset( $grammar[ $form_rule ] ) && preg_match( $grammar[ $form_rule ], $rule ) ) {
 				return true;
 			}

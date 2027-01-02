@@ -445,6 +445,7 @@
           "tests/smoke-submit-caption-color.php",
           "tests/smoke-form-label-above-shared-row.php",
           "tests/smoke-form-chosen-option-look.php",
+          "tests/smoke-form-choice-caption-place.php",
           "tests/smoke-form-label-gap.php",
           "tests/smoke-form-label-links.php",
           "tests/smoke-form-editor-list-gap.php",
