@@ -43,7 +43,7 @@ async function loadPublishedFront(page, url) {
   }
 }
 
-export async function publishedSnapshot(browser, url) {
+export async function publishedSnapshot(browser, url, edit) {
   // Every view starts as a visitor, without cookies or cache from a prior view.
   const context = await browser.newContext({ viewport: { width: 1280, height: 900 }, reducedMotion: 'reduce' });
   try {
@@ -53,7 +53,7 @@ export async function publishedSnapshot(browser, url) {
     if (await page.locator('#wpadminbar').count()) {
       throw Object.assign(new Error('The published page showed the WordPress admin bar instead of a visitor view'), { unmeasured: true });
     }
-    return await readPublishedPage(page, await response.text());
+    return await readPublishedPage(page, await response.text(), edit);
   } finally {
     await context.close();
   }
@@ -61,11 +61,16 @@ export async function publishedSnapshot(browser, url) {
 
 // Snapshot the whole published document, not just the viewport or post body.
 // Direct text avoids counting a changed heading again in each of its wrappers.
-function readPublishedPage(page, html) {
-  return page.evaluate(async (html) => {
-    for (const img of document.images) if (img.loading === 'lazy') img.loading = 'eager';
-    await Promise.all([document.fonts.ready, ...Array.from(document.images, (img) => img.decode().catch(() => {}))]);
-    const result = [];
+function readPublishedPage(page, html, edit) {
+  return page.evaluate(async ({ html, edit }) => {
+    const settle = async () => {
+      for (const img of document.images) if (img.loading === 'lazy') img.loading = 'eager';
+      // Include offscreen images and acquire fonts for the new glyphs before measuring.
+      document.body.getBoundingClientRect();
+      await Promise.all([document.fonts.ready, ...Array.from(document.images, (img) => img.decode().catch(() => {}))]);
+      await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    };
+    await settle();
     const photoPaths = (style) => [...style.backgroundImage.matchAll(/url\("([^"]+)"\)/g)].map(([, url]) => url);
     const backgrounds = new Map();
     for (const el of document.body.querySelectorAll('*')) {
@@ -76,12 +81,16 @@ function readPublishedPage(page, html) {
         backgrounds.set(url, img);
       }
     }
-    await Promise.all([...backgrounds.values()].map((img) => img.decode().catch(() => {})));
+    const decodeBackgrounds = () => Promise.all([...backgrounds.values()].map((img) => img.decode().catch(() => {})));
+    await decodeBackgrounds();
     const path = (src) => src && new URL(src, location.href).pathname;
     const raster = (img) => img?.naturalWidth > 0 && !/\.svgz?(?:[?#]|$)|^data:image\/svg/i.test(img.currentSrc || img.src);
     // Keep image occurrences even in a hidden slide, for matching editor
     // blocks to their published copies. They are not layout comparison boxes.
     const servedImages = [...new DOMParser().parseFromString(html, 'text/html').images].map((img) => path(img.getAttribute('src')));
+    const nodes = new Map();
+    const visibleRuns = new Set();
+    const result = [];
     const images = [];
     const walk = (el, key, clip, hidden = false) => {
       const tag = el.localName;
@@ -96,11 +105,12 @@ function readPublishedPage(page, html) {
       const onPage = (box, min = 0) => visibleSize(box).every((side) => side > min);
       const clipped = style.clipPath === 'inset(50%)' || /^rect\(0px, 0px, 0px, 0px\)$/.test(style.clip);
       hidden ||= clipped;
-      const text = hidden ? '' : Array.from(el.childNodes).filter((node) => node.nodeType === Node.TEXT_NODE && /\S/.test(node.data)).map((node) => {
+      const text = hidden || style.visibility !== 'visible' ? '' : Array.from(el.childNodes).filter((node) => node.nodeType === Node.TEXT_NODE && /\S/.test(node.data)).map((node) => {
         const range = document.createRange();
         range.selectNodeContents(node);
         const bounds = range.getBoundingClientRect();
         if (!onPage(bounds)) return '';
+        visibleRuns.add(node);
         // A display:contents wrapper can paint text despite having no box.
         if (!rect.width && style.visibility === 'visible') {
           result.push({ key: `${key}/text:${Array.prototype.indexOf.call(el.childNodes, node)}`, tag, text: node.data.trim(),
@@ -109,6 +119,7 @@ function readPublishedPage(page, html) {
         return node.data;
       }).join('').replace(/\s+/g, ' ').trim();
       if (!hidden && style.visibility === 'visible' && onPage(rect)) {
+        nodes.set(key, el);
         const label = el.innerText?.replace(/\s+/g, ' ').trim();
         let paintedLabel = false;
         if (label && /^(h[1-6]|p|a|button)$/.test(tag)) {
@@ -117,14 +128,32 @@ function readPublishedPage(page, html) {
           paintedLabel = Array.from(range.getClientRects()).some((bounds) => onPage(bounds, 1));
         }
         const address = el.getAttribute('href') || (tag === 'button' && el.getAttribute('formaction'));
+        const blockType = (node) => {
+          const name = [...node.classList].find((name) => /^wp-block-[a-z0-9-]+$/.test(name));
+          if (name === 'wp-block-navigation-item') return node.classList.contains('has-child') ? 'core/navigation-submenu' : 'core/navigation-link';
+          return name && `core/${name.slice('wp-block-'.length)}`;
+        };
+        const groupLink = tag === 'a' && Boolean(el.querySelector('article,section,div,h1,h2,h3,h4,h5,h6,p,.wp-block-group'));
+        const owners = [];
+        if (address) {
+          if (groupLink && !blockType(el)) {
+            const child = el.querySelector(':scope > [class*="wp-block-"]');
+            if (child && blockType(child)) owners.push(blockType(child));
+          }
+          for (let node = el; node && owners.length < 2; node = node.parentElement) {
+            const type = blockType(node) ?? ({ p: 'core/paragraph', li: 'core/list-item', h1: 'core/heading', h2: 'core/heading', h3: 'core/heading', h4: 'core/heading', h5: 'core/heading', h6: 'core/heading' })[node.localName];
+            if (type) owners.push(type);
+          }
+        }
         const urls = photoPaths(style);
         const box = [rect.left + scrollX, rect.top + scrollY, rect.width, rect.height];
         const templatePart = Boolean(el.closest('.wp-block-template-part'));
-        result.push({ key, tag, text, label, box,
+        result.push({ key, tag, text, label, box, paintedLabel,
           selectable: onPage(rect, 1) && Boolean(paintedLabel) && !el.closest('.screen-reader-text,.sr-only,[inert]'),
           lowPriority: Boolean(el.closest('[class*="skip" i]')) || /^skip\s+to\b/i.test(label) || !/\s/.test(label),
           button: tag === 'button' || el.getAttribute('role') === 'button' || el.classList.contains('wp-block-button__link'),
           href: address && !/^javascript:/i.test(address.trim()) ? new URL(address, location.href).href : undefined,
+          groupLink, ownerType: owners[0] ?? (groupLink ? 'unidentified card/group' : `${tag} (unidentified)`), parentType: owners[1],
           src: tag === 'img' ? path(el.currentSrc || el.src) : undefined,
           loaded: tag === 'img' ? el.naturalWidth > 0 : undefined,
           dimensions: tag === 'img' ? [el.naturalWidth, el.naturalHeight] : undefined,
@@ -132,7 +161,7 @@ function readPublishedPage(page, html) {
         urls.forEach((url, index) => {
           const image = backgrounds.get(url);
           result.push({ key: `${key}/background:${index}`, tag: 'background', text: '', box, src: path(url),
-            dimensions: [image.naturalWidth, image.naturalHeight], loaded: image.naturalWidth > 0,
+            dimensions: image && [image.naturalWidth, image.naturalHeight], loaded: image?.naturalWidth > 0,
             photo: raster(image) && onPage(rect, 79.99), templatePart });
         });
       }
@@ -154,14 +183,67 @@ function readPublishedPage(page, html) {
         }, hidden);
       }
     };
-    walk(document.body, 'body', { left: 0, right: innerWidth, top: 0, bottom: document.documentElement.scrollHeight });
-    return { elements: result, images, servedImages };
-  }, html).then(({ elements, images, servedImages }) => Object.assign(elements, { images, servedImages }));
+    const scan = () => walk(document.body, 'body', { left: 0, right: innerWidth, top: 0, bottom: document.documentElement.scrollHeight });
+    scan();
+    let expectationError;
+    if (edit?.picture) {
+      const [key, layer] = edit.key.split('/background:');
+      const el = nodes.get(key);
+      if (!el) expectationError = 'the original picture was not visible when preparing the expected page';
+      else if (layer !== undefined) {
+        const style = getComputedStyle(el).backgroundImage;
+        let index = 0;
+        el.style.backgroundImage = style.replace(/url\("[^"]+"\)/g, (url) => index++ === Number(layer) ? `url(${JSON.stringify(edit.url)})` : url);
+        const img = new Image();
+        img.src = edit.url;
+        backgrounds.set(img.src, img);
+        await decodeBackgrounds();
+      } else {
+        el.closest('picture')?.querySelectorAll('source').forEach((source) => source.remove());
+        el.removeAttribute('srcset');
+        el.src = edit.url;
+      }
+    } else if (edit) {
+      const normalized = (text) => text?.replace(/\s+/g, ' ').trim().toLowerCase();
+      const target = result.find((item) => item.key === edit.key);
+      if (!target) expectationError = 'the original label was not visible when preparing the expected page';
+      else {
+        const copies = result.filter((item) => item.paintedLabel && item.tag === target.tag && item.href === target.href &&
+          normalized(item.label) === normalized(target.label));
+        const targets = edit.duplicateLabelInEditor ? [target] : copies;
+        for (const item of targets) {
+          const el = nodes.get(item.key);
+          const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+          const runs = [];
+          for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+            if (visibleRuns.has(node)) runs.push(node);
+          }
+          const { caret } = edit;
+          const matching = caret && runs.filter((node) => normalized(node.data) === normalized(caret.text));
+          const run = matching?.findLast((node) => node.parentElement.localName === caret.tag) ?? matching?.at(-1) ?? runs.at(-1);
+          if (!run) {
+            expectationError = 'the original label had no visible text run to edit on the expected page';
+            break;
+          }
+          const offset = caret && run.data === caret.text ? caret.offset : run.data.trimEnd().length;
+          run.insertData(offset, ` ${edit.marker}`);
+          if (edit.href) el.setAttribute(el.localName === 'button' ? 'formaction' : 'href', edit.href);
+        }
+      }
+    }
+    if (edit && !expectationError) {
+      await settle();
+      result.length = 0;
+      images.length = 0;
+      scan();
+    }
+    return { elements: result, images, servedImages, expectationError };
+  }, { html, edit }).then(({ elements, images, servedImages, expectationError }) => {
+    if (expectationError) throw Object.assign(new Error(expectationError), { unmeasured: true });
+    return Object.assign(elements, { images, servedImages });
+  });
 }
 
-const ancestor = (parent, child) => child.startsWith(`${parent}/`);
-const close = (a, b) => Math.abs(a - b) <= 1;
-const normalize = (text) => text?.replace(/\s+/g, ' ').trim();
 export const pictureFile = (path) => path?.replace(/-\d+x\d+(?=\.\w+$)/, '');
 
 // A filename can be shared by a hidden slide and a visible article image.
@@ -176,120 +258,49 @@ export function pictureOccurrence(picture, originals, candidates) {
   if (old.length === next.length) return next[old.indexOf(picture)];
 }
 const describe = ({ tag, text, src }) => `<${tag}>${text ? ` “${text.slice(0, 60)}”` : src ? ` (${src.split('/').pop()})` : ''}`;
-const right = ([x, , width]) => x + width;
-const bottom = ([, y, , height]) => y + height;
-const overlap = (a, b) => [Math.min(right(a), right(b)) - Math.max(a[0], b[0]), Math.min(bottom(a), bottom(b)) - Math.max(a[1], b[1])];
-const outside = ([x, , width]) => Math.max(0, -x, x + width - 1280);
+export function checkPublishedPicture(before, after, edit) {
+  const was = before.find((el) => el.key === edit.key);
+  const now = after.find((el) => el.key === edit.key);
+  const matches = (src) => Boolean(edit.path) && pictureFile(src) === pictureFile(edit.path);
+  if (!edit.path || pictureFile(edit.path) === pictureFile(edit.original)) throw new Error('the saved block did not acquire a new picture address');
+  if (!was || pictureFile(was.src) !== pictureFile(edit.original) && pictureFile(before.images?.find((el) => el.key === edit.key)?.src) !== pictureFile(edit.original)) {
+    throw new Error('the editor block did not match the original published picture');
+  }
+  if (!now?.loaded || !matches(now.src)) {
+    const image = after.images?.find((el) => el.key === edit.key);
+    if (matches(image?.src)) throw new Error(now?.loaded
+      ? `the selected image element had the new address but the browser still drew ${now.src.split('/').pop()}`
+      : 'the selected image element had the new address but the picture was no longer drawn in its original location');
+    if (after.servedImages?.some(matches)) throw new Error('the published HTML contained the replacement address but it was not drawn at the selected picture');
+    throw new Error('the published markup did not contain the saved replacement address at the selected picture');
+  }
+}
 
-export function checkPublishedEdit(before, after, edit) {
-  const old = new Map(before.map((el) => [el.key, el]));
-  const next = new Map(after.map((el) => [el.key, el]));
-  let target;
-  if (edit?.picture) {
-    const was = old.get(edit.key);
-    const now = next.get(edit.key);
-    const matches = (src) => Boolean(edit.path) && pictureFile(src) === pictureFile(edit.path);
-    if (!edit.path || pictureFile(edit.path) === pictureFile(edit.original)) throw new Error('the saved block did not acquire a new picture address');
-    if (!was || pictureFile(was.src) !== pictureFile(edit.original) && pictureFile(before.images?.find((el) => el.key === edit.key)?.src) !== pictureFile(edit.original)) {
-      throw new Error('the editor block did not match the original published picture');
-    }
-    if (!now?.loaded || !matches(now.src)) {
-      const image = after.images?.find((el) => el.key === edit.key);
-      if (matches(image?.src)) throw new Error(now?.loaded
-        ? `the selected image element had the new address but the browser still drew ${now.src.split('/').pop()}`
-        : 'the selected image element had the new address but the picture was no longer drawn in its original location');
-      if (after.servedImages?.some(matches)) throw new Error('the published HTML contained the replacement address but it was not drawn at the selected picture');
-      throw new Error('the published markup did not contain the saved replacement address at the selected picture');
-    }
-    target = now;
-  } else if (edit) {
-    const candidates = after.filter((el) => {
-      const was = old.get(el.key);
-      if (!was || (edit.key && edit.key !== el.key)) return false;
-      const suffixLength = edit.marker.length + 1;
-      return el.tag === edit.tag && el.label?.slice(0, -suffixLength) === was.label &&
-        el.label?.slice(-suffixLength).toLowerCase() === ` ${edit.marker.toLowerCase()}` &&
-        was.label === normalize(edit.label) &&
-        (edit.href ? el.href === edit.href && was.href !== el.href : el.href === was.href);
-    });
-    if (candidates.length !== 1) throw new Error(`the published page did not show exactly one intended ${edit.href ? 'label and address change' : 'text edit'}`);
-    [target] = candidates;
-  }
-  const original = target && old.get(target.key);
-  const grew = target && !edit.path ? Math.max(0, target.box[3] - original.box[3]) : 0;
-  const wraps = grew ? before.filter((el) => ancestor(el.key, original.key)) : [];
-  // Read the alignment from the boxes: a bottom-aligned text run moves up
-  // when it grows, a centered one moves half as far, and a top-aligned one
-  // stays put. Only siblings inside that aligned container share its shift.
-  const topShift = grew ? Math.min(0, Math.max(-grew, target.box[1] - original.box[1])) : 0;
-  const section = wraps.findLast((el) => {
-    const now = next.get(el.key);
-    return now && now.box[1] < el.box[1] - 1;
-  });
-  const aligned = section && old.get(section.key.slice(0, section.key.lastIndexOf('/')));
-  const container = aligned ?? wraps.at(-1);
-  const sectionAfter = container && next.get(container.key);
-  const sectionGrowth = sectionAfter ? sectionAfter.box[1] + sectionAfter.box[3] - container.box[1] - container.box[3] : grew;
+export function checkPublishedEdit(expected, after, edit) {
   const boxText = (box) => `[${box.map((n) => Number(n.toFixed(2))).join(', ')}]`;
-  if (edit?.path && !original.box.every((side, i) => close(side, target.box[i]))) {
-    throw new Error(`the published picture moved or resized (${boxText(original.box)} → ${boxText(target.box)})`);
-  }
-  const wider = target && !edit.path ? Math.max(0, target.box[2] - original.box[2]) : 0;
-  const parents = wider > 1 ? before.filter((el) => ancestor(el.key, target.key)) : [];
-  const row = parents.findLast((el) => /^(section|article|header|footer|nav|aside|main)$/.test(el.tag)) ?? parents[0];
-  const horizontal = wider > 1 ? [[original, target]] : [];
-  for (const was of before) {
-    if (was.key === target?.key) continue;
-    const now = next.get(was.key);
-    if (!now) throw new Error(`${describe(was)} was no longer visible`);
-    const inside = target && ancestor(target.key, was.key);
-    const wrapsTarget = target && ancestor(was.key, target.key);
-    const local = container && ancestor(container.key, was.key);
-    const shift = now.box[1] - was.box[1];
-    const follows = grew && was.box[1] >= original.box[1] + original.box[3] - 1;
-    const locallyAligned = local && (topShift < -1
-      ? shift >= topShift - 1 && shift <= (follows ? grew + topShift : 0) + 1
-      : follows && close(shift, grew));
-    const downstream = !local && follows && sectionGrowth > 0 && sectionGrowth <= grew + 1 && close(shift, sectionGrowth) &&
-      (!container || was.box[1] >= container.box[1] + container.box[3] - 1);
-    // The edited inline text can be inside a span or strong; ignore only its
-    // marker and allow its own geometry to change, not that of sibling runs.
-    const editedRun = inside && edit.marker && now.text !== was.text && normalize(now.text) === normalize(`${was.text} ${edit.marker}`);
-    if ((!editedRun && was.text !== now.text) || was.href !== now.href || was.src !== now.src || was.loaded !== now.loaded) throw new Error(`${describe(was)} changed on the published page`);
-    const inRow = row && (was.key === row.key || ancestor(row.key, was.key));
-    const dx = now.box[0] - was.box[0];
-    const dw = now.box[2] - was.box[2];
-    // A stretched child wrapper can share both edges of a growing parent
-    // even when it is below the edit; its own content must still stay put.
-    const stretched = inRow && !was.text && !was.src && !was.selectable && parents.some((parent) => {
-      const expanded = next.get(parent.key);
-      return expanded && ancestor(parent.key, was.key) && close(parent.box[0], was.box[0]) &&
-        close(right(parent.box), right(was.box)) && close(expanded.box[0], now.box[0]) && close(right(expanded.box), right(now.box));
-    });
-    const widens = inRow && (wrapsTarget || stretched) && dw >= -1 && dw <= wider + 1;
-    const pushesRight = inRow && !inside && !wrapsTarget && was.box[0] >= right(original.box) - 1 &&
-      overlap(original.box, was.box)[1] > 1 && dx >= -1 && dx <= wider + 1;
-    if (wider > 1 && (editedRun || (pushesRight && dx > 1) || (widens && dw > 1))) horizontal.push([was, now]);
-    if (!editedRun && (!(close(dx, 0) || pushesRight) || !(close(dw, 0) || widens) ||
-      !(close(shift, 0) || locallyAligned || downstream || (wrapsTarget && grew && shift >= topShift - 1 && shift <= 1)) ||
-      !(close(now.box[3], was.box[3]) || (wrapsTarget && grew && close(now.box[3], was.box[3] + grew))))) {
-      throw new Error(`${describe(was)} moved or resized on the published page (${boxText(was.box)} → ${boxText(now.box)}${target ? `; edited box ${boxText(original.box)} → ${boxText(target.box)}` : ''})`);
+  if (edit?.marker) {
+    const word = new RegExp(`\\b${edit.marker}\\b`, 'gi');
+    const locations = (page) => page.flatMap((el, index) => [...(el.text ?? '').matchAll(word)].map(() => ({ index, key: el.key })));
+    const wanted = locations(expected);
+    const found = locations(after);
+    if (!wanted.length || wanted.length !== found.length || wanted.some((item, index) => item.index !== found[index].index)) {
+      const where = (items) => items.length ? ` at ${items.map(({ key }) => key).join(', ')}` : ' in no visible element';
+      throw new Error(`the published page showed “${edit.marker}” ${found.length === 1 ? '1 time' : `${found.length} times`}${where(found)}; expected ${wanted.length}${where(wanted)}`);
     }
   }
-  for (const [was, now] of horizontal) {
-    if (outside(now.box) > outside(was.box) + 1) throw new Error(`${describe(now)} extended outside the page`);
-    // Ignore intentional layering, such as a label on top of a photo, but
-    // never allow previously separate content to start intersecting.
-    for (const other of before) {
-      if (was.key === other.key || ancestor(was.key, other.key) || ancestor(other.key, was.key)) continue;
-      const painted = other.text || other.src || other.selectable;
-      if (!painted) continue;
-      const prior = overlap(was.box, other.box);
-      const later = overlap(now.box, next.get(other.key).box);
-      if (later.every((side) => side > 1) && prior.some((side) => side <= 1)) {
-        throw new Error(`${describe(now)} overlapped ${describe(other)} on the published page`);
-      }
+  // The visible sequence excludes hidden nodes, as well as IDs and classes.
+  // Raw DOM paths are retained for targeting and diagnostics, not equality.
+  for (const [index, was] of expected.entries()) {
+    const now = after[index];
+    if (!now || now.tag !== was.tag) throw new Error(`${describe(was)} was not visible in its expected order on the published page`);
+    const src = (el) => edit?.picture && el.key === edit.key ? pictureFile(el.src) : el.src;
+    if (was.href !== now.href) throw new Error(`${describe(was)} had a different address from the expected page`);
+    if (was.text !== now.text || src(was) !== src(now) || was.loaded !== now.loaded) {
+      throw new Error(`${describe(was)} changed on the published page compared with the expected page`);
+    }
+    if (was.box.some((side, i) => Math.abs(side - now.box[i]) > 1)) {
+      throw new Error(`${describe(was)} moved or resized on the published page (expected ${boxText(was.box)}, found ${boxText(now.box)})`);
     }
   }
-  for (const now of after) if (!old.has(now.key)) throw new Error(`${describe(now)} became visible on the published page`);
+  if (after.length > expected.length) throw new Error(`${describe(after[expected.length])} unexpectedly became visible on the published page`);
 }

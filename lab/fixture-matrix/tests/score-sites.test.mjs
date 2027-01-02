@@ -1,12 +1,14 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { chromium } from 'playwright';
 import { collectVisualParityDiagnostics } from '../collectors/visual-parity.mjs';
 import { unmeasuredEditing } from '../editing-results.mjs';
-import { checkPublishedEdit, pictureOccurrence, publishedSnapshot } from '../published-edit.mjs';
+import { checkPublishedEdit, checkPublishedPicture, pictureOccurrence, publishedSnapshot } from '../published-edit.mjs';
 import { normalizeFixtureMatrixResult } from '../result.mjs';
 import { combinedTable, compareScores, keepImages, latestRows, prepareScoreImport, scoreRow, scoreRows, table } from '../score-sites.mjs';
 import { writeFixtureMatrixArtifacts } from '../result.mjs';
@@ -131,62 +133,77 @@ test('a design-wide editing error is reported once and does not count as a tried
   assert.equal(report.split(reason).length, 2);
 });
 
-test('published edits allow text growth but not unrelated movement or changes', () => {
-  const heading = { key: 'h', tag: 'h1', text: 'Hello', label: 'Hello', box: [0, 0, 100, 20] };
-  const paragraph = { key: 'p', tag: 'p', text: 'Other text', box: [0, 25, 100, 20] };
-  const edit = { tag: 'h1', marker: 'Edit', label: 'Hello' };
-  const changed = { ...heading, label: 'Hello Edit', box: [0, 0, 100, 40] };
-  const moved = { ...paragraph, box: [1, 45, 100, 20] };
-  assert.doesNotThrow(() => checkPublishedEdit([heading, paragraph], [changed, moved], edit));
-  assert.doesNotThrow(() => checkPublishedEdit([heading, paragraph], [{ ...changed, label: 'Hello EDIT' }, moved], edit));
-  assert.throws(() => checkPublishedEdit([heading, paragraph], [{ ...changed, href: 'https://example.com/' }, moved], edit), /intended text edit/);
-  assert.throws(() => checkPublishedEdit([heading, paragraph], [changed, { ...moved, box: [2, 45, 100, 20] }], edit), /moved or resized/);
-  assert.throws(() => checkPublishedEdit([heading, paragraph], [changed, { ...moved, text: 'Lost' }], edit), /changed on the published page/);
+test('published edits match the visitor layout and require the word in every intended copy', () => {
+  const heading = { key: 'h', tag: 'h1', text: 'Hello probeword', box: [50, 0, 160, 40] };
+  const copy = { ...heading, key: 'copy', box: [150, 0, 160, 40] };
+  const paragraph = { key: 'p', tag: 'p', text: 'Other text', box: [0, 45, 100, 20] };
+  const expected = [heading, copy, paragraph];
+  const edit = { marker: 'probeword' };
+  assert.doesNotThrow(() => checkPublishedEdit(expected, [{ ...heading, id: 'wordpress' }, copy, { ...paragraph, box: [1, 45, 100, 20] }], edit));
+  assert.throws(() => checkPublishedEdit(expected, [heading, { ...copy, text: 'Hello' }, paragraph], edit), /1 time at h; expected 2 at h, copy/);
+  assert.throws(() => checkPublishedEdit(expected, [heading, copy, { ...paragraph, box: [2, 45, 100, 20] }], edit), /moved or resized/);
+  assert.throws(() => checkPublishedEdit(expected, [heading, copy, { ...paragraph, text: 'Lost' }], edit), /changed on the published page/);
 });
 
-test('bottom-aligned text growth stays inside its section', () => {
-  const section = { key: 'body/section:1', tag: 'section', box: [0, 0, 100, 100] };
-  const wrap = { key: `${section.key}/div:1`, tag: 'div', box: [0, 40, 100, 60] };
-  const heading = { key: `${wrap.key}/h1:1`, tag: 'h1', text: 'Hello', label: 'Hello', box: [0, 60, 100, 20] };
-  const sibling = { key: `${wrap.key}/p:1`, tag: 'p', box: [0, 40, 100, 20] };
-  const outside = { key: 'body/section:2', tag: 'section', box: [0, 100, 100, 20] };
-  const before = [section, wrap, heading, sibling, outside];
-  const after = [section, { ...wrap, box: [0, 20, 100, 80] }, { ...heading, label: 'Hello edit', box: [0, 40, 100, 40] },
-    { ...sibling, box: [0, 20, 100, 20] }, outside];
-  const edit = { tag: 'h1', marker: 'edit', label: 'Hello' };
-  assert.doesNotThrow(() => checkPublishedEdit(before, after, edit));
-  assert.throws(() => checkPublishedEdit(before, [...after.slice(0, -1), { ...outside, box: [0, 80, 100, 20] }], edit), /\[0, 100, 100, 20\] → \[0, 80, 100, 20\]/);
+test('the visitor browser lays out the same inline edit in both visible copies', async (t) => {
+  if (!existsSync(chromium.executablePath())) return t.skip('Chromium is not installed');
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const label = '<span>Read <strong>more</strong></span>';
+  const markup = (label, href, attrs = '') => `<style>
+    section { display: flex; justify-content: center; gap: 12px }
+  </style><section><a href="${href}" ${attrs}>${label}</a><b>Neighbor</b></section>
+    <section><a href="${href}">${label}</a><b>Neighbor</b></section>
+    <section style="display:none"><a href="/old">${label}</a></section>`;
+  let html = markup(label, '/old');
+  const server = createServer((_request, response) => response.end(html));
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => server.close());
+  const url = `http://127.0.0.1:${server.address().port}`;
+  const before = await publishedSnapshot(browser, url);
+  const target = before.find(({ tag }) => tag === 'a');
+  const edit = { key: target.key, marker: 'probeword', href: `${url}/new`, caret: { text: 'more', tag: 'strong', offset: 4 } };
+  const expected = await publishedSnapshot(browser, url, edit);
+  assert.notDeepEqual(expected.find(({ tag }) => tag === 'b').box, before.find(({ tag }) => tag === 'b').box);
+  html = markup(label.replace('more', 'more probeword'), '/new', 'id="wordpress" class="wp-added"');
+  const after = await publishedSnapshot(browser, url);
+  checkPublishedEdit(expected, after, edit);
 });
 
-test('a wider label can grow its wrappers and push right within its section without overlapping or overflowing', () => {
-  const section = { key: 'body/section:1', tag: 'section', box: [0, 0, 400, 100] };
-  const wrap = { key: `${section.key}/div:1`, tag: 'div', box: [0, 0, 120, 40] };
-  const link = { key: `${wrap.key}/a:1`, tag: 'a', label: 'Hello', box: [0, 0, 100, 40] };
-  const sibling = { key: `${section.key}/p:1`, tag: 'p', text: 'Other', box: [105, 0, 80, 20] };
-  const outside = { key: 'body/section:2', tag: 'section', box: [0, 100, 400, 20] };
-  const before = [section, wrap, link, sibling, outside];
-  const edit = { tag: 'a', marker: 'edit', label: 'Hello' };
-  const after = [section, { ...wrap, box: [0, 0, 160, 40] }, { ...link, label: 'Hello edit', box: [0, 0, 140, 40] },
-    { ...sibling, box: [145, 0, 80, 20] }, outside];
-  assert.doesNotThrow(() => checkPublishedEdit(before, after, edit));
-  const stretched = { key: `${wrap.key}/div:1`, tag: 'div', box: [0, 60, 120, 20] };
-  assert.doesNotThrow(() => checkPublishedEdit([...before, stretched], [...after, { ...stretched, box: [0, 60, 160, 20] }], edit));
-  assert.throws(() => checkPublishedEdit(before, [...after.slice(0, 3), sibling, outside], edit), /overlap/);
-  assert.throws(() => checkPublishedEdit(before, [...after.slice(0, 3), { ...after[3], box: [150, 0, 80, 20] }, outside], edit), /moved or resized/);
-  assert.throws(() => checkPublishedEdit(before, [...after.slice(0, 4), { ...outside, box: [40, 100, 400, 20] }], edit), /moved or resized/);
-  assert.throws(() => checkPublishedEdit(before, [section, after[1], { ...after[2], box: [0, 0, 1290, 40] }, ...after.slice(3)], edit), /outside the page/);
+test('the expected picture uses the replacement instead of the original responsive sources', async (t) => {
+  if (!existsSync(chromium.executablePath())) return t.skip('Chromium is not installed');
+  const browser = await chromium.launch();
+  t.after(() => browser.close());
+  const server = createServer((request, response) => {
+    if (request.url.endsWith('.svg')) {
+      response.setHeader('Content-Type', 'image/svg+xml');
+      response.end('<svg xmlns="http://www.w3.org/2000/svg" width="120" height="90"/>');
+    } else {
+      response.end('<picture><source srcset="/source.svg"><img srcset="/responsive.svg" src="/original.svg"></picture>');
+    }
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => server.close());
+  const url = `http://127.0.0.1:${server.address().port}`;
+  const before = await publishedSnapshot(browser, url);
+  const target = before.find(({ tag }) => tag === 'img');
+  assert.equal(target.src, '/source.svg');
+  const expected = await publishedSnapshot(browser, url, { picture: true, key: target.key, url: `${url}/new.svg` });
+  const photo = expected.find(({ tag }) => tag === 'img');
+  assert.deepEqual([photo.src, photo.loaded, photo.box], ['/new.svg', true, target.box]);
 });
 
 test('a published picture replacement must preserve its box', () => {
   const photo = { key: 'img', tag: 'img', src: '/original.jpg', loaded: true, box: [0, 0, 100, 80] };
   const replaced = { ...photo, src: '/replacement.jpg' };
   const edit = { key: photo.key, original: photo.src, path: '/replacement-1024x768.jpg', picture: true };
-  assert.doesNotThrow(() => checkPublishedEdit([photo], [replaced], edit));
-  assert.throws(() => checkPublishedEdit([photo], [{ ...replaced, box: [0, 0, 24, 24] }], edit), /24, 24/);
+  assert.doesNotThrow(() => checkPublishedPicture([photo], [replaced], edit));
+  assert.doesNotThrow(() => checkPublishedEdit([replaced], [{ ...replaced, src: edit.path }], edit));
+  assert.throws(() => checkPublishedEdit([replaced], [{ ...replaced, box: [0, 0, 24, 24] }], edit), /24, 24/);
   const elsewhere = Object.assign([photo], { servedImages: [edit.path] });
-  assert.throws(() => checkPublishedEdit([photo], elsewhere, edit), /contained the replacement address but it was not drawn/);
+  assert.throws(() => checkPublishedPicture([photo], elsewhere, edit), /contained the replacement address but it was not drawn/);
   const stale = Object.assign([photo], { images: [{ key: photo.key, src: edit.path }] });
-  assert.throws(() => checkPublishedEdit([photo], stale, edit), /still drew original.jpg/);
+  assert.throws(() => checkPublishedPicture([photo], stale, edit), /still drew original.jpg/);
 });
 
 test('picture matching counts a hidden slide before the visible copy of the same file', () => {

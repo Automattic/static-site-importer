@@ -137,8 +137,11 @@ with the missing rows.
 
 After the screenshots and button checks, the scorer uses the live preview to edit
 and save the front page in WordPress. It checks a heading, a paragraph, a link or
-button, up to two pictures, and a save with no edit. It compares the published
-page at 1280 px before and after each case. The Editing column counts passes out
+button, up to two pictures, and a save with no edit. For each edit, a visitor
+browser applies just the intended change to the live page's DOM at 1280 px.
+After WordPress saves, the scorer compares the visible content and boxes with
+that expected layout to within 1 px. For a save with no edit, it uses the
+original visitor view instead. The Editing column counts passes out
 of measured attempts: missing elements (`none`) and tool interruptions
 (`not measured`) are not attempts. The JSON rows include the individual results
 and reasons, including when the five-minute editing budget runs out.

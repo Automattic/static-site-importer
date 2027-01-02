@@ -5,7 +5,7 @@ import { chromium } from 'playwright';
 import { centreHit, inListView, loginEditor, openEditor, opensUnsaved, probedImages, reachable, replaceImage, saveEdit, seenText, selectImage, typeIntoBlock, uncoveredPoint } from '../import-loop/editor.mjs';
 import { editorChromeTargetUrl } from './steps/editor-chrome-target.mjs';
 import { notMeasured, unmeasuredEditing } from './editing-results.mjs';
-import { checkPublishedEdit, pictureFile, pictureOccurrence, playgroundAutoLoginCookie, publishedSnapshot } from './published-edit.mjs';
+import { checkPublishedEdit, checkPublishedPicture, pictureFile, pictureOccurrence, playgroundAutoLoginCookie, publishedSnapshot } from './published-edit.mjs';
 
 const none = { status: 'none' };
 const clean = (text) => text?.replace(/\s+/g, ' ').trim();
@@ -34,7 +34,8 @@ async function visibleTargets(frame, selector, published, kind) {
       const front = published.find((item) => photo ? file(item.src) && urls.some((url) => file(url) === file(item.src)) :
         item.label?.toLowerCase() === label?.toLowerCase() && (kind !== 'link' ? tag === item.tag :
           (item.tag === tag || (button && item.tag === 'a')) && (item.button || item.href)));
-      return front ? [{ index, front, label: photo ? el.alt || file(front.src).split('/').pop() : label, editable, type, button, blockId }] : [];
+      const parentType = block?.parentElement.closest('[data-block][data-type]')?.dataset.type;
+      return front ? [{ index, front, label: photo ? el.alt || file(front.src).split('/').pop() : label, editable, type, parentType, button, blockId }] : [];
     });
   }, { photo, kind, published });
   const priority = ({ front }) => (kind === 'link' && !front.href ? 2 : 0) + (front.lowPriority ? 1 : 0);
@@ -170,7 +171,7 @@ async function uploadMatchingPicture(page, dialog, [width, height]) {
   const uploaded = await page.waitForFunction(({ title }) => {
     for (const item of document.querySelectorAll('.media-modal .attachment:not(.uploading)')) {
       const media = window.wp.media.attachment(item.dataset.id);
-      if (media.get('title') === title) return { id: item.dataset.id, width: media.get('width'), height: media.get('height') };
+      if (media.get('title') === title) return { id: item.dataset.id, width: media.get('width'), height: media.get('height'), url: media.get('url') };
     }
   }, { title }, { timeout: 15_000 }).then((handle) => handle.jsonValue());
   if (uploaded.width !== width || uploaded.height !== height) {
@@ -178,6 +179,7 @@ async function uploadMatchingPicture(page, dialog, [width, height]) {
   }
   const attachment = dialog.locator(`.attachment[data-id="${uploaded.id}"]`);
   if (await attachment.getAttribute('aria-checked') !== 'true') await attachment.click();
+  return uploaded.url;
 }
 
 async function groupPicker(page) {
@@ -194,8 +196,22 @@ async function groupPicker(page) {
   await picker.click();
 }
 
-async function changeLink(page, target, marker, href, button) {
-  if (button) await typeIntoBlock(page, target, ` ${marker}`, false);
+async function caretPosition(target) {
+  return target.evaluate((el) => {
+    const selection = el.ownerDocument.getSelection();
+    const node = selection?.focusNode;
+    if (selection?.isCollapsed && node?.nodeType === Node.TEXT_NODE && el.contains(node)) {
+      return { text: node.data, tag: node.parentElement.localName, offset: selection.focusOffset };
+    }
+  });
+}
+
+function linkContext(front, type = front.ownerType, parent = front.parentType) {
+  return `block: ${type}, parent block: ${parent ?? 'page root'}, whole group or card: ${front.groupLink ? 'yes' : 'no'}`;
+}
+
+async function changeLink(page, target, marker, href, button, prepare, context) {
+  if (button) await typeIntoBlock(page, target, ` ${marker}`, false, prepare);
   else await target.click();
   // Open the normal rich-text link popover from the selected label.
   await page.keyboard.press('ControlOrMeta+k');
@@ -211,13 +227,14 @@ async function changeLink(page, target, marker, href, button) {
     await page.keyboard.press('ControlOrMeta+a');
     await page.keyboard.insertText(value);
   };
-  const label = popover.getByRole('textbox', { name: /^text$/i });
+  const address = popover.getByRole('combobox').or(popover.getByRole('textbox', { name: /url|address|search/i })).filter({ visible: true }).first();
+  if (!await address.isVisible()) throw new Error(`the editor did not offer an address field (${context})`);
   if (!button) {
+    const label = popover.getByRole('textbox', { name: /^text$/i });
     if (!await label.isVisible()) throw new Error('the editor did not offer a link label field');
+    await prepare();
     await field(label, `${await label.inputValue()} ${marker}`);
   }
-  const address = popover.getByRole('combobox').or(popover.getByRole('textbox', { name: /url|address|search/i })).filter({ visible: true }).first();
-  if (!await address.isVisible()) throw new Error('the editor did not offer an address field');
   await field(address, href);
   const apply = popover.getByRole('button', { name: /^(save|apply|submit)$/i }).filter({ visible: true }).first();
   if (await apply.isVisible()) await apply.click();
@@ -232,7 +249,7 @@ async function score(url, results, record) {
     await admin.addCookies([playgroundAutoLoginCookie(url)]);
     const editor = await admin.newPage();
     editor.setDefaultTimeout(7_000);
-    const snapshot = () => publishedSnapshot(browser, url);
+    const snapshot = (edit) => publishedSnapshot(browser, url, edit);
     const baseline = await snapshot();
     // The default absolute admin redirect makes Codebox learn the proxy's own
     // authority as the upstream WordPress host, causing a canonical loop on /.
@@ -250,7 +267,15 @@ async function score(url, results, record) {
       const path = window.wp.data.select('core').getEntityConfig('postType', type).baseURL;
       await window.wp.apiFetch({ path: `${path}/${id}`, method: 'POST', data: { content } });
     }, original);
-    const marker = 'edit';
+    // Use the same word (and width) on repeated scores unless it is already on the page.
+    let marker = 'scoreedit';
+    while (baseline.some(({ text }) => text?.toLowerCase().includes(marker))) marker += 'x';
+    const prepareText = (matches, match, href) => async (target) => snapshot({
+      key: match.front.key, marker, href, caret: target && await caretPosition(target),
+      // Repeated canvas previews can share one block ID. Only independent
+      // editor blocks with the same label rule out treating the published labels as copies.
+      duplicateLabelInEditor: matches.some((candidate) => candidate.front.key === match.front.key && candidate.blockId && candidate.blockId !== match.blockId),
+    });
     const href = `https://example.com/edit-${randomBytes(4).toString('hex')}`;
     const frame = async () => {
       const iframe = editor.locator('iframe[name="editor-canvas"]');
@@ -298,34 +323,42 @@ async function score(url, results, record) {
     });
     for (const kind of ['heading', 'paragraph']) await run(kind, async (canvas, start) => {
       const tags = kind === 'heading' ? 'h1,h2,h3,h4,h5,h6' : 'p';
-      const match = await firstVisible(await visibleTargets(canvas, `.is-root-container :is(${tags}):not(.block-editor-default-block-appender *)`, baseline.filter((el) => el.selectable && (kind === 'heading' ? /^h[1-6]$/.test(el.tag) : el.tag === 'p')), kind));
+      const matches = await visibleTargets(canvas, `.is-root-container :is(${tags}):not(.block-editor-default-block-appender *)`, baseline.filter((el) => el.selectable && (kind === 'heading' ? /^h[1-6]$/.test(el.tag) : el.tag === 'p')), kind);
+      const match = await firstVisible(matches);
       if (!match) return none;
-      const { target, front: { tag, key, label }, editable, type } = match;
+      const { target, front: { label }, editable, type } = match;
       start(type, label);
       if (!editable) throw new Error('the visible text was not directly editable');
-      await typeIntoBlock(editor, target, ` ${marker}`, false);
+      const prepare = prepareText(matches, match);
+      let expected;
+      await typeIntoBlock(editor, target, ` ${marker}`, false, async (text) => { expected = await prepare(text); });
       await save(editor);
-      checkPublishedEdit(baseline, await snapshot(), { tag, key, marker, label });
+      checkPublishedEdit(expected, await snapshot(), { marker });
       return { status: 'passed' };
     });
     await run('link', async (canvas, start) => {
       const controls = baseline.filter((el) => el.selectable && (el.button || (el.tag === 'a' && el.href)));
       const addressed = controls.filter((el) => el.href);
-      const match = await firstVisible(await visibleTargets(canvas, '.is-root-container :is(a, button, [data-type="core/button"] [contenteditable="true"]):not(.components-button, :has([contenteditable="true"]))', addressed.length ? addressed : controls, 'link'));
+      const matches = await visibleTargets(canvas, '.is-root-container :is(a, button, [data-type="core/button"] [contenteditable="true"]):not(.components-button, :has([contenteditable="true"]))', addressed.length ? addressed : controls, 'link');
+      const match = await firstVisible(matches);
       if (!match) {
         if (!addressed.length) return none;
         const front = addressed.find((el) => !el.lowPriority) ?? addressed[0];
         start(front.tag === 'a' ? 'link' : 'button', front.label);
-        throw new Error('the published address had no visible editor control');
+        throw new Error(`the published address had no visible editor control (${linkContext(front)})`);
       }
-      const { target, front, button, editable, type } = match;
+      const { target, front, button, editable, type, parentType } = match;
       const { label } = front;
       start(type, label, front.href ? undefined : { address: 'none' });
-      if (!editable) throw new Error('the visible label was not directly editable');
-      if (front.href) await changeLink(editor, target, marker, href, button || front.tag === 'button');
-      else await typeIntoBlock(editor, target, ` ${marker}`, false);
+      const context = linkContext(front, type, parentType);
+      if (!editable) throw new Error(front.href ? `the published address had no visible editor control (${context})` : 'the visible label was not directly editable');
+      const prepare = prepareText(matches, match, front.href ? href : undefined);
+      let expected;
+      const expectEdit = async (text) => { expected = await prepare(text); };
+      if (front.href) await changeLink(editor, target, marker, href, button || front.tag === 'button', expectEdit, context);
+      else await typeIntoBlock(editor, target, ` ${marker}`, false, expectEdit);
       await save(editor);
-      checkPublishedEdit(baseline, await snapshot(), { tag: front.tag, key: front.key, marker, href: front.href ? href : undefined, label });
+      checkPublishedEdit(expected, await snapshot(), { marker });
       return { status: 'passed' };
     });
     const photos = baseline.filter((el) => el.photo);
@@ -391,12 +424,22 @@ async function score(url, results, record) {
         if (!await replace.isVisible()) throw new Error('WordPress did not offer a Cover replacement control');
         await replace.click();
       } : undefined;
+      const picture = { key: front.key, picture: true };
+      let expected;
       await replaceImage(editor, probe, url, undefined, { requireDifferent: true, save, readSrc, openPicker,
         select: nativeMatch ? () => selectNativePicture(editor, canvas, block, nativeMatch.chain) : chain ? async () => {
           if (!await selectListedPicture(editor, chain)) throw new Error('the picture had no selectable row in List View');
         } : undefined,
-        choose: (dialog) => uploadMatchingPicture(editor, dialog, front.dimensions),
-        verify: async (edit) => checkPublishedEdit(baseline, await snapshot(), { ...edit, key: front.key, picture: true }),
+        choose: async (dialog) => {
+          const replacement = await uploadMatchingPicture(editor, dialog, front.dimensions);
+          if (!replacement) throw Object.assign(new Error('The Media Library did not report the replacement address'), { unmeasured: true });
+          expected = await snapshot({ ...picture, url: new URL(replacement, url).href });
+        },
+        verify: async (edit) => {
+          const after = await snapshot();
+          checkPublishedPicture(baseline, after, { ...edit, ...picture });
+          checkPublishedEdit(expected, after, picture);
+        },
       });
       return { status: 'passed' };
     }, index);
