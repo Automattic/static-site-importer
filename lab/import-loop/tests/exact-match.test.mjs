@@ -20,6 +20,10 @@ p{margin:0 0 20px} .card{margin-top:${20 + shift}px;padding:20px;background:#eee
 <button id="more" aria-expanded="false"><span>Opening hours</span>${icon(false)}</button><div id="panel" hidden>Every day until six.</div><p>See you soon.</p>${extra}</main>
 <script>document.getElementById('more').onclick=(event)=>{const b=event.currentTarget,open=b.getAttribute('aria-expanded')==='false';b.setAttribute('aria-expanded',open);document.getElementById('panel').hidden=!open;${openIcon ? `b.querySelector('path').setAttribute('d',open?'M2 9h16v2H2z':'M2 9h16v2H2zM9 2h2v16H9z')` : ''}};</script></body></html>`;
 
+// These pages show all they have at once. The tests of slow ones keep the
+// waits that live sites get, with `SLOW`.
+const QUICK = { look: [0, 300], press: [300, 600], linger: 300 }, SLOW = { waits: undefined };
+
 // A capture whose pages are the reference and a server for the imported ones.
 async function site(t, imported, components = []) {
   const captureRoot = fs.mkdtempSync(path.join(root, 'capture-')), routes = Object.keys(imported).filter((route) => route.endsWith('/'));
@@ -35,7 +39,7 @@ async function site(t, imported, components = []) {
   });
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   t.after(() => server.close());
-  return { captureRoot, routes, wpUrl: `http://127.0.0.1:${server.address().port}`, routeForUrl: (url) => new URL(url).pathname };
+  return { captureRoot, routes, wpUrl: `http://127.0.0.1:${server.address().port}`, routeForUrl: (url) => new URL(url).pathname, waits: QUICK };
 }
 
 // These tests mostly wait for pages to come to rest, each with its own browser,
@@ -70,11 +74,11 @@ test('what the capture lost and the import shows as the live page does is no dif
   const live = http.createServer((request, response) => { response.writeHead(200, { 'content-type': 'text/html' }).end(strip({ left: 150, control: true, delay: 3_000 })); });
   await new Promise((resolve) => live.listen(0, '127.0.0.1', resolve));
   t.after(() => live.close());
-  const against = await exactVisual({ ...options, widths: [390] });
+  const against = await exactVisual({ ...options, ...SLOW, widths: [390] });
   assert.deepEqual([...new Set(against.remaining.map(({ route }) => route))], options.routes);
   const kinds = new Set(against.remaining.filter(({ route }) => route === '/kept/').map(({ evidence }) => evidence.kind));
   for (const kind of ['image_extra', 'text_out_of_view', 'box_extra']) assert.ok(kinds.has(kind), kind);
-  const { remaining, unmeasured, captureLosses } = await exactVisual({ ...options, widths: [390], liveUrl: `http://127.0.0.1:${live.address().port}` });
+  const { remaining, unmeasured, captureLosses } = await exactVisual({ ...options, ...SLOW, widths: [390], liveUrl: `http://127.0.0.1:${live.address().port}` });
   assert.deepEqual(unmeasured, []);
   assert.deepEqual(remaining.filter(({ route }) => route === '/kept/'), []);
   assert.deepEqual(remaining.filter(({ route }) => route === '/recolored/').map(({ subject, evidence }) => [subject, evidence.kind]), [['Garden notes', 'text_style']]);
@@ -160,7 +164,7 @@ test('a live page that is not ready yet is not taken for one that opened', async
   const options = await site(t, { '/late/': opened }, components), live = await site(t, { '/late/': late });
   // The captured page does not answer the press, so the live page is asked.
   fs.writeFileSync(path.join(options.captureRoot, 'website/late/index.html'), page().replace(/<script>[^]*?<\/script>/, ''));
-  const { remaining, unmeasured } = await openStateVisual({ ...options, widths: [1440], liveUrl: live.wpUrl });
+  const { remaining, unmeasured } = await openStateVisual({ ...options, ...SLOW, widths: [1440], liveUrl: live.wpUrl });
   assert.deepEqual(remaining, []);
   assert.deepEqual(unmeasured, []);
 });
@@ -213,7 +217,7 @@ test('what a page shows for a moment after it scrolled is no open state differen
   const page = (moment) => shell('main{padding-top:900px}#panel{height:400px;display:flex;align-items:end}#panel[hidden]{display:none}#up{position:fixed;right:20px;bottom:20px;width:44px;height:44px;background:#246;display:none}#up.on{display:block}', '<main><div id="panel" hidden>Every day until six.</div><button id="more" aria-haspopup="true">More</button></main><div id="up"></div>', `document.getElementById("more").onclick=()=>{document.getElementById("panel").hidden=false};addEventListener("scroll",()=>{const up=document.getElementById("up");if(${moment}&&!document.getElementById("panel").hidden&&!up.className){up.className="on";setTimeout(()=>{up.className=""},${moment})}});`);
   const options = await site(t, { '/moment/': page(4_000), '/stays/': page(600_000) }, trigger('#more'));
   for (const route of options.routes) fs.writeFileSync(path.join(options.captureRoot, 'website', route, 'index.html'), page(0));
-  const { remaining, unmeasured } = await openStateVisual({ ...options, widths: [1440] });
+  const { remaining, unmeasured } = await openStateVisual({ ...options, ...SLOW, widths: [1440] });
   assert.deepEqual(unmeasured.filter(({ reason }) => reason !== 'difference_not_repeated'), []);
   assert.deepEqual([...new Set(remaining.map(({ route }) => route))], ['/stays/']);
 });
