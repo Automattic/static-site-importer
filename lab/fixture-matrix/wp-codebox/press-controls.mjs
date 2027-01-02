@@ -63,10 +63,8 @@ async function measureEditing(url) {
   });
   if (outcome.expired || outcome.error || !existsSync(editing)) {
     const reason = outcome.expired ? EDITING_TIMEOUT : outcome.error ?? 'The editing checker exited without a result.';
-    const results = existsSync(editing) ? JSON.parse(readFileSync(editing, 'utf8')) : unmeasuredEditing(reason);
-    for (const item of [results.heading, results.paragraph, results.link, ...results.pictures, results.unchanged_save]) {
-      if (item.reason === EDITING_TIMEOUT) item.reason = reason;
-    }
+    const results = existsSync(editing) ? JSON.parse(readFileSync(editing, 'utf8')) : unmeasuredEditing();
+    results.reason = reason;
     if (outcome.expired) results.timed_out = true;
     writeFileSync(editing, JSON.stringify(results));
   }

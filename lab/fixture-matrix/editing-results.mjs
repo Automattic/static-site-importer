@@ -1,13 +1,14 @@
 export const EDITING_LIMIT_MS = 300_000;
 export const EDITING_TIMEOUT = 'The editing check ran out of its five-minute budget.';
-export const notMeasured = (reason) => ({ status: 'not measured', reason });
+export const notMeasured = (reason) => ({ status: 'not measured', ...(reason && { reason }) });
 export const unmeasuredEditing = (reason) => ({
-  heading: notMeasured(reason), paragraph: notMeasured(reason), link: notMeasured(reason),
-  pictures: [notMeasured(reason), notMeasured(reason)], unchanged_save: notMeasured(reason),
+  heading: notMeasured(), paragraph: notMeasured(), link: notMeasured(),
+  pictures: [notMeasured(), notMeasured()], unchanged_save: notMeasured(),
+  ...(reason && { reason }),
 });
 
 export function editingCounts(editing) {
-  const cases = Object.entries(editing ?? {}).flatMap(([key, value]) => key === 'pictures' ? value : [value]);
+  const cases = editing ? [editing.heading, editing.paragraph, editing.link, ...(editing.pictures ?? []), editing.unchanged_save].filter(Boolean) : [];
   const passed = cases.filter(({ status }) => status === 'passed').length;
   const tried = passed + cases.filter(({ status }) => status === 'failed').length;
   const unmeasured = cases.filter(({ status }) => status === 'not measured').length;
@@ -17,5 +18,5 @@ export function editingCounts(editing) {
 export function describeEditing(editing) {
   if (!editing) return '?';
   const { passed, tried, unmeasured } = editingCounts(editing);
-  return `${passed} of ${tried}${unmeasured ? ` (${unmeasured} not measured)` : ''}`;
+  return `${passed} of ${tried}${unmeasured ? ` (${unmeasured} not measured)` : ''}${editing.reason ? `: ${editing.reason.replaceAll('|', ' ')}` : ''}`;
 }

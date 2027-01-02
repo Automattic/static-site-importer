@@ -4,7 +4,7 @@
 // and the editor check waited 120 seconds for a login never sent.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { submitLogin } from '../editor.mjs';
+import { loginEditor, submitLogin } from '../editor.mjs';
 
 test('no page task runs between filling the login form and submitting it', async () => {
   const fields = { '#user_login': { value: '' }, '#user_pass': { value: '' } };
@@ -18,4 +18,13 @@ test('no page task runs between filling the login form and submitting it', async
   await submitLogin(page, 'admin', 'secret');
   assert.deepEqual(sent, [['admin', 'secret']]);
   assert.equal(tasks, 1);
+});
+
+test('an authenticated redirect to wp-admin needs no login form submission', async () => {
+  const page = {
+    goto: async (url) => assert.equal(url, 'http://preview.test/wp-login.php'),
+    url: () => 'http://preview.test/wp-admin/',
+    evaluate: () => assert.fail('The browser is already authenticated.'),
+  };
+  await loginEditor(page, 'http://preview.test', 'admin', 'password');
 });

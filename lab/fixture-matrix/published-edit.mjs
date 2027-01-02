@@ -1,9 +1,28 @@
 import { loadFront } from '../import-loop/editor.mjs';
 
+export const playgroundAutoLoginCookie = (url) => ({
+  name: 'playground_auto_login_already_happened', value: '1', url: new URL('/', url).href,
+});
+
+export async function publishedSnapshot(browser, url) {
+  // Every view starts as a visitor, without cookies or cache from a prior view.
+  const context = await browser.newContext({ viewport: { width: 1280, height: 900 }, reducedMotion: 'reduce' });
+  try {
+    await context.addCookies([playgroundAutoLoginCookie(url)]);
+    const page = await context.newPage();
+    await loadFront(page, url);
+    if (await page.locator('#wpadminbar').count()) {
+      throw Object.assign(new Error('The published page showed the WordPress admin bar instead of a visitor view'), { unmeasured: true });
+    }
+    return await readPublishedPage(page);
+  } finally {
+    await context.close();
+  }
+}
+
 // Snapshot the whole published document, not just the viewport or post body.
 // Direct text avoids counting a changed heading again in each of its wrappers.
-export async function publishedSnapshot(page, url) {
-  await loadFront(page, url);
+function readPublishedPage(page) {
   return page.evaluate(async () => {
     for (const img of document.images) if (img.loading === 'lazy') img.loading = 'eager';
     await Promise.all([document.fonts.ready, ...Array.from(document.images, (img) => img.decode().catch(() => {}))]);

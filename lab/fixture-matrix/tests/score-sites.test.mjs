@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { collectVisualParityDiagnostics } from '../collectors/visual-parity.mjs';
+import { unmeasuredEditing } from '../editing-results.mjs';
 import { checkPublishedEdit } from '../published-edit.mjs';
 import { normalizeFixtureMatrixResult } from '../result.mjs';
 import { combinedTable, compareScores, keepImages, latestRows, prepareScoreImport, scoreRow, scoreRows, table } from '../score-sites.mjs';
@@ -77,6 +78,17 @@ test('edit scores count once per site, excluding none and unmeasured cases from 
   assert.match(text, /2 of 2 \(1 not measured\)/);
   assert.match(text, /Designs where every edit works: 1/);
   assert.match(text, /Edits that work of all tried: 4 of 4/);
+});
+
+test('a design-wide editing error is reported once and does not count as a tried edit', () => {
+  const reason = 'The editor did not open.';
+  const row = scoreRow('a', 1280, summary(), {}, null, unmeasuredEditing(reason));
+  assert.deepEqual(row.editing.heading, { status: 'not measured' });
+  assert.equal(row.editing.reason, reason);
+  assert.equal(JSON.stringify(row).split(reason).length, 2);
+  const report = table([row]);
+  assert.match(report, /0 of 0 \(6 not measured\)/);
+  assert.equal(report.split(reason).length, 2);
 });
 
 test('published edits allow text growth but not unrelated movement or changes', () => {

@@ -4,8 +4,8 @@ import { randomBytes } from 'node:crypto';
 import { chromium } from 'playwright';
 import { centreHit, loginEditor, openEditor, opensUnsaved, probedImages, reachable, replaceImage, saveEdit, seenText, typeIntoBlock, uncoveredPoint } from '../import-loop/editor.mjs';
 import { editorChromeTargetUrl } from './steps/editor-chrome-target.mjs';
-import { EDITING_TIMEOUT, notMeasured, unmeasuredEditing } from './editing-results.mjs';
-import { checkPublishedEdit, publishedSnapshot } from './published-edit.mjs';
+import { notMeasured, unmeasuredEditing } from './editing-results.mjs';
+import { checkPublishedEdit, playgroundAutoLoginCookie, publishedSnapshot } from './published-edit.mjs';
 
 const none = { status: 'none' };
 const short = (text) => String(text).split('\n')[0].trim().slice(0, 220).replace(/[.!?]+$/, '');
@@ -61,14 +61,12 @@ async function changeLink(page, target, marker, href, button) {
 async function score(url, results, record) {
   const browser = await chromium.launch();
   try {
-    const viewport = { width: 1280, height: 900 };
-    const editor = await browser.newPage({ viewport });
-    const front = await browser.newPage({ viewport, reducedMotion: 'reduce' });
-    // Routing disables the browser's HTTP cache, including cached redirects.
-    await front.route('**/*', (route) => route.continue());
+    const admin = await browser.newContext({ viewport: { width: 1280, height: 900 } });
+    // Use the normal login form even if Playground has not yet auto-logged in.
+    await admin.addCookies([playgroundAutoLoginCookie(url)]);
+    const editor = await admin.newPage();
     editor.setDefaultTimeout(7_000);
-    front.setDefaultTimeout(7_000);
-    const snapshot = () => publishedSnapshot(front, url);
+    const snapshot = () => publishedSnapshot(browser, url);
     const baseline = await snapshot();
     // Codebox's disposable Playground WordPress uses its default admin account.
     await loginEditor(editor, url, 'admin', 'password');
@@ -94,18 +92,22 @@ async function score(url, results, record) {
     };
     let needsRestore = false;
     const run = async (kind, action, index) => {
+      if (needsRestore) {
+        try {
+          await restore();
+          checkPublishedEdit(baseline, await snapshot());
+        } catch (error) {
+          throw new Error(`Could not restore the published page after the preceding case: ${reason(error)}`);
+        }
+        await openEditor(editor, editorUrl, 30_000);
+        needsRestore = false;
+      }
+      const canvas = await frame();
       let name = index === undefined ? caseName[kind] : `picture ${index + 1}`;
       let measured = false;
       let result;
       try {
-        if (needsRestore) {
-          await restore();
-          try { checkPublishedEdit(baseline, await snapshot()); }
-          catch (error) { throw new Error(`Could not restore the published page after the preceding case: ${reason(error)}`); }
-          await openEditor(editor, editorUrl, 30_000);
-          needsRestore = false;
-        }
-        result = await action(await frame(), (label) => {
+        result = await action(canvas, (label) => {
           name += label ? ` “${short(label)}”` : '';
           needsRestore = measured = true;
         });
@@ -172,7 +174,7 @@ async function score(url, results, record) {
 }
 
 const [, , url, out] = process.argv;
-const results = unmeasuredEditing(EDITING_TIMEOUT);
+const results = unmeasuredEditing();
 const record = () => {
   writeFileSync(`${out}.tmp`, JSON.stringify(results));
   renameSync(`${out}.tmp`, out);
@@ -181,10 +183,6 @@ record();
 try {
   await score(url, results, record);
 } catch (error) {
-  const fallback = unmeasuredEditing(reason(error));
-  for (const key of ['heading', 'paragraph', 'link', 'unchanged_save']) {
-    if (results[key].reason === EDITING_TIMEOUT) results[key] = fallback[key];
-  }
-  results.pictures = results.pictures.map((value, index) => value.reason === EDITING_TIMEOUT ? fallback.pictures[index] : value);
+  results.reason = reason(error);
   record();
 }

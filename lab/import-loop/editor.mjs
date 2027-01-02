@@ -392,6 +392,8 @@ export const submitLogin = (page, user, pass) => page.evaluate(([user, pass]) =>
 
 export async function loginEditor(page, wpUrl, user, pass) {
   await page.goto(new URL('/wp-login.php', wpUrl).href, { timeout: NAVIGATION_TIMEOUT_MS });
+  // WordPress can redirect an already authenticated browser straight to wp-admin.
+  if (new URL(page.url()).pathname.includes('/wp-admin/')) return;
   // Commit the redirect without waiting for wp-admin's one-time setup work.
   try {
     await Promise.all([
