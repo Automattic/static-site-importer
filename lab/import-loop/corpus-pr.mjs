@@ -7,8 +7,9 @@
 // that holds the corpus; each head is measured once, and a regressed cell is
 // rechecked on the head and its trunk baseline so flicker is reported as flaky
 // and a cell trunk shows too as pre-existing on trunk.
-// A release request runs alone against its last release tag, before heads a
-// loop confirm is shipping (lib.mjs waitingLandings), ready PRs and drafts.
+// A release request reuses a matching green measurement or runs alone against
+// its last release tag, before heads a loop confirm is shipping (lib.mjs
+// waitingLandings), ready PRs and drafts.
 // Transformer and importer PR heads replay --concurrency at a time, and
 // tools and capture client heads run alone, sharing base measurements.
 // A head (or parallel group) starts only if its estimate fits --budget-minutes.
@@ -20,6 +21,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parseArgs } from 'node:util';
 import { prepareCorpusCheck, corpusStatus } from './corpus-check.mjs';
+import { corpusMeasurements } from './corpus-measurements.mjs';
 import { clientCorpus, clientRepo, clientStatus, CLIENT_HEAD_ESTIMATE_MS, touchesClient } from './client-corpus.mjs';
 import { toolsGate, touchesToolsNotCandidate } from './gates/tools.mjs';
 import { TOOLS_PATHS } from './tools-paths.mjs';
@@ -245,6 +247,7 @@ export async function runCorpusPr(argv, { setup = trunkSetup, github = gh, allow
   const keptPaths = [];
   const onKept = (dir) => { keptPaths.push(dir); log(`kept replay evidence: ${dir}`); };
   const { release, triage } = prepare(replayOut, { withTrunk: withPullRequests });
+  const measurements = corpusMeasurements({ corpus: args.corpus, sites: args.sites, replayOut, log });
 
   // Collect unmeasured heads; measure at most --max in queue order.
   const pending = requested ? [releaseHead(requested)] : [];
@@ -342,7 +345,7 @@ export async function runCorpusPr(argv, { setup = trunkSetup, github = gh, allow
       group.forEach(replaying);
       const start = Date.now(), head = group[0];
       const options = { corpus: args.corpus, sites: args.sites, here, log, replayOut, onKept };
-      let checked = summary, runCheck;
+      let checked = summary, runCheck, baseline = triage;
       if (head.releaseRequest) {
         const beClone = clone('blocks-engine');
         gitNetwork(['-C', beClone, 'fetch', '-q', '--no-write-fetch-head', 'origin', 'refs/tags/php-transformer-v*:refs/tags/php-transformer-v*']);
@@ -352,18 +355,28 @@ export async function runCorpusPr(argv, { setup = trunkSetup, github = gh, allow
           finish(head, [], head.verdict.reasons.length ? undefined : { state: 'success', description: 'changes no transformer path; nothing to replay' });
           return;
         }
+        const reused = measurements.releaseStatus(head, atRelease);
+        if (reused) {
+          head.seconds = (Date.now() - start) / 1000;
+          finish(head, [], reused);
+          return;
+        }
+        baseline = atRelease;
         checked = releaseSummary = { status: 'checked', heads: [] };
-        runCheck = prepareCorpusCheck({ ...options, triage: atRelease, summary: checked });
+        runCheck = prepareCorpusCheck({ ...options, triage: baseline, summary: checked });
       } else {
         check ??= prepareCorpusCheck({ ...options, triage, summary });
         runCheck = check;
       }
       const prior = checked.heads.length;
       await runCheck(group, concurrency);
-      const times = new Map(checked.heads.slice(prior).map((h) => [h.pr, h.seconds]));
+      const outcomes = new Map(checked.heads.slice(prior).map((h) => [h.pr, h]));
       for (const measured of group) {
-        measured.seconds = times.get(measured.key) ?? (Date.now() - start) / 1000;
-        finish(measured, checked.sites || []);
+        const outcome = outcomes.get(measured.key), sites = checked.sites || [];
+        const status = corpusStatus(measured.verdict, sites, measured.releaseRequest ? 'the last release' : 'trunk');
+        measured.seconds = outcome?.seconds ?? (Date.now() - start) / 1000;
+        if (!args['dry-run'] && outcome) measurements.recordReplay(measured, baseline, outcome, sites, status);
+        finish(measured, sites, status);
       }
     },
     measureTools: async (head) => {

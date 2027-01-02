@@ -348,6 +348,61 @@ test('a release compares with its latest ancestor release, also on recheck after
   }
 });
 
+test('release reuse requires the same shipped code, coverage and a green chain to the last release', async (t) => {
+  const { corpusMeasurements } = await import('../corpus-measurements.mjs');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ssi-measurements-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const tree = (name, code, testCode = '', version = '1.0.0') => {
+    const dir = path.join(root, name);
+    fs.mkdirSync(path.join(dir, 'src', 'tests'), { recursive: true });
+    fs.mkdirSync(path.join(dir, 'resources'));
+    for (const [file, text] of Object.entries({ 'src/code.php': code, 'src/tests/test.php': testCode, 'VERSION': version, 'php-transformer.php': ` * Version: ${version}\n`, 'composer.json': '{}' })) fs.writeFileSync(path.join(dir, file), text);
+    return dir;
+  };
+  const base = tree('base', 'a'), trunk = tree('trunk', 'b'), measured = tree('measured', 'c');
+  const different = tree('different', 'd'), testsOnly = tree('tests-only', 'c', 'changed');
+  const versionOnly = tree('version-only', 'c', '', '1.0.1');
+  const zip = (name, code, version = '1.0.0') => {
+    const dir = path.join(root, name), plugin = path.join(dir, 'static-site-importer');
+    const autoload = path.join(plugin, 'vendor', 'composer');
+    fs.mkdirSync(autoload, { recursive: true });
+    for (const name of ['autoload_classmap.php', 'autoload_static.php']) fs.writeFileSync(path.join(autoload, name), '<?php\n');
+    fs.writeFileSync(path.join(plugin, 'static-site-importer.php'), ` * Version: ${version}\n${code}`);
+    const file = path.join(dir, 'importer.zip');
+    execFileSync('zip', ['-qr', file, 'static-site-importer'], { cwd: dir });
+    return { reimport: { ssi_zip: file }, wordpress: '6.9' };
+  };
+  const importer = zip('ssi', 'a'), otherImporter = zip('other-ssi', 'b'), bumpedImporter = zip('bumped-ssi', 'a', '1.0.1');
+  const pr = 'https://github.com/Automattic/blocks-engine/pull/42';
+  const releases = ['agency', 'bizcasual'];
+  for (const [name, engine, ssi, baseline, covered, state, expected] of [
+    ['same code', measured, importer, base, releases, 'green', true],
+    ['one shipped byte differs', different, importer, base, releases, 'green', false],
+    ['only a test file differs', testsOnly, importer, base, releases, 'green', true],
+    ['only version text differs', versionOnly, bumpedImporter, base, releases, 'green', true],
+    ['importer differs', measured, otherImporter, base, releases, 'green', false],
+    ['site missing', measured, importer, base, ['agency'], 'green', false],
+    ['baseline disconnected', measured, importer, different, releases, 'green', false],
+    ['red record', measured, importer, base, releases, 'red', false],
+    ['flaky record', measured, importer, base, releases, 'flaky', false],
+    ['unreadable records', measured, importer, base, releases, 'corrupt', false],
+    ['missing records', measured, importer, base, releases, 'missing', false],
+  ]) {
+    const corpus = fs.mkdtempSync(path.join(root, 'corpus-'));
+    const records = corpusMeasurements({ corpus, sites: releases.join(','), replayOut: root });
+    const record = (transformer, base, sites, state) => records.recordReplay({ transformer, key: pr }, { ...importer, transformer: base },
+      { metrics: sites.map((site) => ({ site })), flaky: state === 'flaky' ? [sites[0]] : [] }, sites, { state: state === 'red' ? 'failure' : 'success' });
+    if (state !== 'missing') {
+      record(trunk, base, releases, 'green');
+      record(measured, trunk, covered, 'green');
+      if (state === 'red' || state === 'flaky') record(measured, trunk, covered, state);
+      if (state === 'corrupt') fs.writeFileSync(path.join(corpus, '.pr-measurements-v1.json'), '{');
+    }
+    assert.deepEqual(records.releaseStatus({ transformer: engine }, { ...ssi, transformer: baseline }),
+      expected ? { state: 'success', description: 'same code as measured for Automattic/blocks-engine#42' } : undefined, name);
+  }
+});
+
 test('corpus-pr runs solo heads alone and never jumps the queue', async () => {
   const { admitHeads, orderPending } = await import('../corpus-pr.mjs');
   const repo = { github: 'Automattic/blocks-engine' };
