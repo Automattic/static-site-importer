@@ -102,6 +102,22 @@ final class Static_Site_Importer_Client_Script_Policy_Report {
 	}
 
 	/**
+	 * Add the downgrade to a report from either compiler transport.
+	 *
+	 * @param array<string,mixed> $report Policy report.
+	 * @param array<string,mixed> $args   Import arguments.
+	 * @return array<string,mixed>
+	 */
+	public static function with_downgrade( array $report, array $args ): array {
+		if ( isset( $args['_static_site_importer_forced_inert'] ) ) {
+			$report['policy']           = 'inert';
+			$report['requested_policy'] = $args['_static_site_importer_forced_inert'];
+			$report['reason']           = 'source_requires_inert';
+		}
+		return $report;
+	}
+
+	/**
 	 * Persistable array form.
 	 *
 	 * @return array<string,mixed>

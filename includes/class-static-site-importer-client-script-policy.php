@@ -140,7 +140,7 @@ class Static_Site_Importer_Client_Script_Policy {
 		$artifact['files'] = Static_Site_Importer_Box_Tree_Binding::carry( $filtered, $rewrites, $payload_reader );
 		return array(
 			'artifact' => $artifact,
-			'report'   => self::report_downgrade( $report->to_array(), 'walled' === $policy ? self::force_inert( $args ) : $args ),
+			'report'   => Static_Site_Importer_Client_Script_Policy_Report::with_downgrade( $report->to_array(), 'walled' === $policy ? self::force_inert( $args ) : $args ),
 		);
 	}
 
@@ -161,22 +161,6 @@ class Static_Site_Importer_Client_Script_Policy {
 		$args['client_script_isolated']   = false;
 		$args['client_script_provenance'] = array();
 		return $args;
-	}
-
-	/**
-	 * Add the downgrade to a report from either compiler transport.
-	 *
-	 * @param array<string,mixed> $report Policy report.
-	 * @param array<string,mixed> $args Import arguments.
-	 * @return array<string,mixed>
-	 */
-	public static function report_downgrade( array $report, array $args ): array {
-		if ( isset( $args['_static_site_importer_forced_inert'] ) ) {
-			$report['policy']           = 'inert';
-			$report['requested_policy'] = $args['_static_site_importer_forced_inert'];
-			$report['reason']           = 'source_requires_inert';
-		}
-		return $report;
 	}
 
 	/**

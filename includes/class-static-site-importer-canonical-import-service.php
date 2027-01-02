@@ -33,6 +33,9 @@ if ( ! class_exists( 'Static_Site_Importer_Compiler_Diagnostic_Normalizer' ) ) {
 if ( ! class_exists( 'Static_Site_Importer_Public_Error_Projection' ) ) {
 	require_once __DIR__ . '/class-static-site-importer-public-error-projection.php';
 }
+if ( ! class_exists( 'Static_Site_Importer_Client_Script_Policy' ) ) {
+	require_once __DIR__ . '/class-static-site-importer-client-script-policy.php';
+}
 if ( ! class_exists( 'Static_Site_Importer_Compilation_Preparation' ) ) {
 	require_once __DIR__ . '/class-static-site-importer-compilation-preparation.php';
 }

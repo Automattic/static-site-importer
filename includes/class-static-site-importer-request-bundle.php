@@ -12,6 +12,10 @@ require_once __DIR__ . '/class-static-site-importer-box-tree-binding.php';
 require_once __DIR__ . '/class-static-site-importer-deferred-media-stage.php';
 require_once __DIR__ . '/class-static-site-importer-site-identity.php';
 
+if ( ! class_exists( 'Static_Site_Importer_Client_Script_Policy' ) ) {
+	require_once __DIR__ . '/class-static-site-importer-client-script-policy.php';
+}
+
 if ( ! class_exists( 'Static_Site_Importer_Embedded_Document' ) ) {
 	require_once __DIR__ . '/class-static-site-importer-embedded-document.php';
 }

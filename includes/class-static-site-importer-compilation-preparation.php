@@ -17,6 +17,7 @@ foreach ( array(
 	'Static_Site_Importer_Redirects_Manifest'             => 'class-static-site-importer-redirects-manifest.php',
 	'Static_Site_Importer_Content_Index'                  => 'class-static-site-importer-content-index.php',
 	'Static_Site_Importer_Client_Script_Policy'           => 'class-static-site-importer-client-script-policy.php',
+	'Static_Site_Importer_Client_Script_Policy_Report'    => 'class-static-site-importer-client-script-policy-report.php',
 	'Static_Site_Importer_Site_Identity'                  => 'class-static-site-importer-site-identity.php',
 	'Static_Site_Importer_Compiler_Diagnostic_Normalizer' => 'class-static-site-importer-compiler-diagnostic-normalizer.php',
 	'Static_Site_Importer_Report_Diagnostics'             => 'class-static-site-importer-report-diagnostics.php',
@@ -135,7 +136,7 @@ final class Static_Site_Importer_Compilation_Preparation {
 			'report'   => $args['source_metadata']['collection']['script_policy'] ?? array(),
 		) : Static_Site_Importer_Client_Script_Policy::apply( $artifact, $args );
 		$artifact                            = $script_policy['artifact'];
-		$args['client_script_policy_report'] = Static_Site_Importer_Client_Script_Policy::report_downgrade( $script_policy['report'], $args );
+		$args['client_script_policy_report'] = Static_Site_Importer_Client_Script_Policy_Report::with_downgrade( $script_policy['report'], $args );
 		$compiler_class                      = 'Automattic\\BlocksEngine\\PhpTransformer\\ArtifactCompiler\\ArtifactCompiler';
 		if ( ! class_exists( $compiler_class ) ) {
 			return new WP_Error( 'static_site_importer_missing_transformer', 'Blocks Engine php-transformer is required to import a website artifact.' );

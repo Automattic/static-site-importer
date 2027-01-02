@@ -9,6 +9,9 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
+if ( ! class_exists( 'Static_Site_Importer_Client_Script_Policy' ) ) {
+	require_once __DIR__ . '/class-static-site-importer-client-script-policy.php';
+}
 if ( ! class_exists( 'Static_Site_Importer_URL_Fetcher' ) ) {
 	require_once __DIR__ . '/class-static-site-importer-url-fetcher.php';
 }

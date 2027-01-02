@@ -209,6 +209,14 @@ $GLOBALS['ssi_ability_results'] = array( array_merge( $failure, array( 'success'
 $result = static_site_importer_rest_route_url_import( array( 'url' => 'https://example.test/failure' ), array() );
 $assert( false === $result['success'] && 'source_rejected' === $result['error']['code'], 'error-cannot-be-masked-by-continuation' );
 
+$GLOBALS['ssi_ability_results'] = array( $failure );
+static_site_importer_rest_route_url_import(
+	array( 'url' => 'https://example.test/walled' ),
+	array( 'client_script_policy' => 'walled' )
+);
+$assert( 'inert' === $GLOBALS['ssi_ability_last_input']['client_script_policy'], 'url-import-refuses-walled-policy' );
+$assert( 'walled' === $GLOBALS['ssi_ability_last_input']['_static_site_importer_forced_inert'], 'url-import-retains-requested-policy-for-report' );
+
 if ( ! empty( $failures ) ) {
 	fwrite( STDERR, implode( "\n", $failures ) . "\n" );
 	exit( 1 );
