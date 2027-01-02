@@ -380,10 +380,8 @@ function static_site_importer_rest_apply_to_current_site( array $source, array $
 	// including a single HTML page that declares provider-backed features.
 	$input['runtime_lifecycle_phase'] = 'prepare';
 	// Current-site materialization is always inert even when a request carries preview options.
-	$input['client_script_policy']     = 'inert';
-	$input['client_script_isolated']   = false;
-	$input['client_script_provenance'] = array();
-	$decorate_current_site_preview     = static function ( $result ) {
+	$input                         = Static_Site_Importer_Client_Script_Policy::force_inert( $input );
+	$decorate_current_site_preview = static function ( $result ) {
 		if ( ! is_array( $result ) ) {
 			return $result;
 		}
@@ -461,9 +459,7 @@ function static_site_importer_rest_execute_import_ability( string $ability_name,
  */
 function static_site_importer_rest_route_url_import( array $source, array $input ) {
 	// URL imports use the same current-site script policy as direct sources.
-	$input['client_script_policy']     = 'inert';
-	$input['client_script_isolated']   = false;
-	$input['client_script_provenance'] = array();
+	$input = Static_Site_Importer_Client_Script_Policy::force_inert( $input );
 
 	$url       = isset( $source['url'] ) ? (string) $source['url'] : '';
 	$import_id = isset( $source['import_id'] ) ? (string) $source['import_id'] : ( isset( $input['import_id'] ) ? (string) $input['import_id'] : '' );

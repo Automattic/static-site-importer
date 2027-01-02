@@ -34,7 +34,7 @@ final class Static_Site_Importer_Import_Command {
 			if ( is_wp_error( $input ) ) {
 				return $input;
 			}
-			$input = Static_Site_Importer_Request_Bundle::prepare( $input, $request_path );
+			$input = Static_Site_Importer_Request_Bundle::prepare( static_site_importer_cli_apply_client_script_args( $input, $assoc_args ), $request_path );
 			if ( is_wp_error( $input ) ) {
 				return $input;
 			}
@@ -65,7 +65,8 @@ final class Static_Site_Importer_Import_Command {
 		if ( isset( $assoc_args['finish-seconds-per-page'] ) ) {
 			$input['import_finish_seconds_per_page'] = $assoc_args['finish-seconds-per-page'];
 		}
-		return self::provider_waiver_options( $assoc_args ) + $input;
+		$input = self::provider_waiver_options( $assoc_args ) + $input;
+		return isset( $input['_static_site_importer_forced_inert'] ) ? $input : static_site_importer_cli_apply_client_script_args( $input, $assoc_args );
 	}
 
 	/**
@@ -508,7 +509,7 @@ final class Static_Site_Importer_Import_Command {
 			 * The request bundle resolves beside the source; nothing is written
 			 * at this path, only its directory is used.
 			 */
-			return Static_Site_Importer_Request_Bundle::prepare( $input, dirname( $real ) . DIRECTORY_SEPARATOR . 'import-request.json' );
+			return Static_Site_Importer_Request_Bundle::prepare( static_site_importer_cli_apply_client_script_args( $input, $assoc_args ), dirname( $real ) . DIRECTORY_SEPARATOR . 'import-request.json' );
 		}
 		return $input;
 	}

@@ -48,6 +48,9 @@ class Static_Site_Importer_URL_Import_Runtime {
 			return new WP_Error( 'static_site_importer_missing_url', 'The url input is required.' );
 		}
 
+		if ( 'walled' === ( $input['client_script_policy'] ?? '' ) ) {
+			$input = Static_Site_Importer_Client_Script_Policy::force_inert( $input );
+		}
 		$input['url'] = $url;
 		if ( ! empty( $input['import_id'] ) ) {
 			return self::continue_batch_import( $url, $input );

@@ -809,6 +809,9 @@ final class Static_Site_Importer_Request_Bundle {
 				$metadata['provenance'] = array( 'source_url' => $capture_source_url ) + ( isset( $metadata['provenance'] ) && is_array( $metadata['provenance'] ) ? $metadata['provenance'] : array() );
 			}
 		}
+		if ( 'walled' === ( $input['client_script_policy'] ?? '' ) && ( $receipt_declared || ( isset( $capture_root ) && $resolved_path !== $capture_root ) ) ) {
+			$input = Static_Site_Importer_Client_Script_Policy::force_inert( $input );
+		}
 		// The title the capture recorded names the site; a caller-declared one
 		// always wins over it.
 		if ( isset( $capture_root ) && empty( $input['site_title'] ) ) {

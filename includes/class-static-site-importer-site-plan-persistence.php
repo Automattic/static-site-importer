@@ -459,6 +459,28 @@ final class Static_Site_Importer_Site_Plan_Persistence {
 			$persisted_content = function_exists( 'get_post_field' ) ? get_post_field( 'post_content', $post ) : null;
 			self::complete_entity_bindings( $state, (string) $page['source_path'], is_string( $persisted_content ) ? $persisted_content : '', array( 'post_id' => $post ) );
 		}
+		require_once __DIR__ . '/class-static-site-importer-walled-script.php';
+		$meta_key = Static_Site_Importer_Walled_Script::META_KEY;
+		foreach ( $state['ordered_pages'] as $page ) {
+			$source = $page['source_path'];
+			$id     = (int) ( $state['source_ids'][ $source ] ?? 0 );
+			if ( $id <= 0 ) {
+				continue;
+			}
+			$payload = $args['_static_site_importer_walled_pages'][ $source ] ?? null;
+			if ( null !== $payload ) {
+				$json  = wp_json_encode( $payload, JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT );
+				$saved = is_string( $json ) && self::write_post_meta( $id, $meta_key, $json );
+			} else {
+				if ( metadata_exists( 'post', $id, $meta_key ) ) {
+					delete_post_meta( $id, $meta_key );
+				}
+				$saved = ! metadata_exists( 'post', $id, $meta_key );
+			}
+			if ( ! $saved ) {
+				return self::failed_receipt( $state, 'materialization_provenance_metadata_write_failed' );
+			}
+		}
 		$record_store = Static_Site_Importer_Entity_Materializer_Registry::operation( 'record_store_document' );
 		if ( null !== $record_store && ! $record_store( $state ) ) {
 			return self::failed_receipt( $state, 'store_document_record_failed' );
@@ -1285,7 +1307,7 @@ final class Static_Site_Importer_Site_Plan_Persistence {
 					return new WP_Error( 'invalid_source_post_meta', 'Source-backed post fields must be a string map.' );
 				}
 				// Core unslashes meta keys, but wp_slash() only slashes the values.
-				if ( ! in_array( $key, array( '_wp_page_template', self::PRODUCER_RECONCILIATION_META_KEY ), true ) && ! str_starts_with( $key, '_static_site_importer_' ) && is_protected_meta( wp_unslash( $key ), 'post' ) ) {
+				if ( '_static_site_importer_walled_script' === wp_unslash( $key ) || ( ! in_array( $key, array( '_wp_page_template', self::PRODUCER_RECONCILIATION_META_KEY ), true ) && ! str_starts_with( $key, '_static_site_importer_' ) && is_protected_meta( wp_unslash( $key ), 'post' ) ) ) {
 					$diagnostics[] = array(
 						'reason_code'   => 'protected_plan_post_meta_dropped',
 						'source_path'   => (string) ( $page['source_path'] ?? '' ),

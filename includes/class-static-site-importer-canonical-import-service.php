@@ -60,6 +60,14 @@ class Static_Site_Importer_Canonical_Import_Service {
 
 	/** @param array<string,mixed> $input @return array<string,mixed> */
 	public static function import( array $input ): array {
+		if ( 'walled' === ( $input['client_script_policy'] ?? '' ) ) {
+			if ( defined( 'REST_REQUEST' ) && REST_REQUEST ) {
+				$input = Static_Site_Importer_Client_Script_Policy::force_inert( $input );
+			} else {
+				// The original-HTML renderer publishes scripts, not the block runtime.
+				$input['conversion'] = 'blocks';
+			}
+		}
 		$response = self::run_import( $input );
 		if ( 'plan' === ( $input['operation'] ?? '' ) && Static_Site_Importer_Original_Html_Import::is_requested( $input ) ) {
 			// A plan has no report to carry the finding.
@@ -569,7 +577,8 @@ class Static_Site_Importer_Canonical_Import_Service {
 				return self::error( (string) ( $error['code'] ?? 'invalid_page_choices' ), (string) ( $error['code'] ?? 'Invalid page choices.' ), $prepared['receipt'] );
 			}
 		}
-		$response = array(
+		$script_report = $compiled['args']['client_script_policy_report'] ?? array();
+		$response      = array(
 			'success'      => true,
 			'operation'    => 'plan',
 			'pages'        => class_exists( 'Static_Site_Importer_Page_Choices' ) ? Static_Site_Importer_Page_Choices::rows( $prepared['resolved']['pages'] ?? $prepared['receipt']['plan']['pages'] ?? $compiled['plan']['pages'] ) : array(),
@@ -589,6 +598,9 @@ class Static_Site_Importer_Canonical_Import_Service {
 				'provenance' => $provenance,
 			),
 		);
+		if ( 'walled' === ( $script_report['requested_policy'] ?? $script_report['policy'] ?? '' ) ) {
+			$response['client_script_policy'] = $script_report;
+		}
 		if ( 'classic' === ( $compiled['args']['theme_materialization'] ?? '' ) ) {
 			$classic_args = $compiled['args'];
 			unset( $classic_args['_static_site_importer_payload_reader'], $classic_args['compiled_artifact_result'], $classic_args['_static_site_importer_precompiled_source'], $classic_args['_static_site_importer_lifecycle_reference_backed'], $classic_args['failed_plan_report_destination'], $classic_args['failed_plan_artifact_prefix'], $classic_args['report'] );
@@ -665,7 +677,10 @@ class Static_Site_Importer_Canonical_Import_Service {
 				),
 			)
 		);
-		$args     = Static_Site_Importer_Website_Artifact_Import_Input::normalize( $input );
+		if ( isset( $terminal['client_script_policy'] ) ) {
+			$response['client_script_policy'] = $terminal['client_script_policy'];
+		}
+		$args = Static_Site_Importer_Website_Artifact_Import_Input::normalize( $input );
 		if ( 'classic' === $args['theme_materialization'] && is_array( $terminal['artifact'] ?? null ) ) {
 			$projection = Static_Site_Importer_Classic_Theme_Projection::build( $terminal['artifact'], $terminal['plan'] );
 			if ( is_wp_error( $projection ) ) {
