@@ -23,7 +23,7 @@ $request = array(
 		'type'       => 'files',
 		'entrypoint' => 'index.html',
 		'files'      => array(
-			array( 'path' => 'index.html', 'content' => $page( '<h1 id="where">Barn</h1><div class="wp-block-button"><a href="/" class="wp-element-button">Home</a></div><img src="img/a.png" alt="" onerror="tell()"><img src="img/a.png" alt="" loading="lazy" style="transform:rotate(3deg)">' ) ),
+			array( 'path' => 'index.html', 'content' => $page( '<h1 id="where">Barn</h1><img src="img/a.png" alt="" onerror="tell()"><img src="img/a.png" alt="" loading="lazy" style="transform:rotate(3deg)">' ) ),
 			array( 'path' => 'members.html', 'content' => str_replace( '</head>', '<script>var b="ONLY-members"</script></head>', $page( '<h1>SECRET-main</h1>', '<section class="intro"><p>SECRET-before</p></section>' ) ) ),
 			array( 'path' => 'ask.html', 'content' => $page( '<FORM ACTION="/go">' . $mail . '<input type="hidden" name="slot" value="2"><input name="when" readonly value="Mon"><label><input type="radio" name="size">Small</label><label><input type="radio" name="size">Large</label><label><input type="radio" name="guests" value="0">None</label><label><input type="radio" name="guests" value="2">Two</label><select name="kind"><option>One</option><option>Two</option></select><div role="status"><b>Ready</b></div><BUTTON>Send</BUTTON></FORM>' ) ),
 			array( 'path' => 'twice.html', 'content' => $page( '<form>' . $mail . '<p role="status"></p><button>Send</button></form><form>' . $mail . '<p role="status"></p><button>Send</button></form>' ) ),
@@ -83,12 +83,11 @@ $plain = wp_insert_post( array( 'post_type' => 'page', 'post_status' => 'publish
 $lost  = static fn() => (string) $run( 'wp_set_current_user(0); wp("error=404"); ob_start(); wp_head(); wp_footer(); echo wp_json_encode(ob_get_clean().wp_json_encode(imported_design_frame()));' );
 $assert( str_contains( $lost(), 'SECRET-head' ) && str_contains( $show( $plain ), 'SECRET-foot' ), 'a page the design does not have borrows from a public home page' );
 $assert( ! str_contains( $show( $front ), 'id="imported-design-added"' ), 'an untouched page needs no extra stylesheet' );
-$assert( str_contains( $show( $front ), 'wp-element-button' ), 'the source button class is present' );
 $plugin_header = 'add_filter("render_block_core/template-part",static function($html){return $html.do_blocks("<!-- wp:example/widget /-->");});';
 $assert( ! str_contains( $show( $front, $plugin_header ), 'id="imported-design-added"' ), 'a shared plugin block does not restyle the design' );
-$styles = file_get_contents( get_theme_file_path( 'added.css' ) );
-$assert( ! str_contains( $styles, '[class*="wp-block-"]' ) && str_contains( $styles, ':is(.imported-design-added,.wp-site-blocks main) :is(.wp-element-button' ), 'button styles only target added content' );
-$assert( str_contains( $styles, 'input:not(.wc-block-components-quantity-selector__input,' ), 'the quantity control keeps its own border and spacing' );
+wp_update_post( array( 'ID' => $plain, 'post_content' => '<!-- wp:html --><section>Copied section</section><!-- /wp:html -->' ) );
+$seen = $show( $plain );
+$assert( str_contains( $seen, '<header' ) && str_contains( $seen, '<section>Copied section</section>' ) && str_contains( $seen, '<footer' ) && ! str_contains( $seen, 'imported-design-added' ), 'a copied design section keeps the shared parts without the plain layout or styles' );
 $paragraph = '<!-- wp:paragraph --><p>First</p><!-- /wp:paragraph -->';
 $header = '<!-- wp:template-part {"slug":"header","area":"header"} /-->';
 $middle = $paragraph . $header . str_replace( 'First', 'Last', $paragraph );

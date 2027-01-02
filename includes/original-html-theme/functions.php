@@ -511,7 +511,11 @@ function imported_design_body( WP_Post $post ): string {
 	$inside = array();
 	$after  = array();
 	$group  = null;
+	$plain  = $added;
 	foreach ( $blocks as $block ) {
+		if ( 'core/html' === $block['blockName'] || ! empty( $block['attrs']['className'] ) || 'full' === ( $block['attrs']['align'] ?? '' ) ) {
+			$plain = false;
+		}
 		$part    = 'core/template-part' === $block['blockName'];
 		$is_main = 'core/group' === $block['blockName'] && 'main' === ( $block['attrs']['tagName'] ?? '' );
 		if ( $is_main && null === $group && ! $inside ) {
@@ -539,7 +543,7 @@ function imported_design_body( WP_Post $post ): string {
 		}
 	}
 	$group = imported_design_filter_content( $group );
-	if ( $added ) {
+	if ( $plain ) {
 		add_action( 'wp_head', 'imported_design_added_styles', 101 );
 		$group = '<div class="imported-design-added">' . $group . '</div>';
 	}

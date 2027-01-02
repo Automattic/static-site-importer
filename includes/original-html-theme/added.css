@@ -1,7 +1,6 @@
 /* Added pages and the main content of block templates. */
 .imported-design-added,
-.wp-site-blocks main.is-layout-constrained,
-.wp-site-blocks > .is-layout-constrained{box-sizing:content-box;width:auto;max-width:1200px;margin-inline:auto;padding-inline:clamp(16px,4vw,32px);padding-block:clamp(32px,6vw,72px)}
+.wp-site-blocks main.is-layout-constrained{box-sizing:content-box;width:auto;max-width:1200px;margin-inline:auto;padding-inline:clamp(16px,4vw,32px);padding-block:clamp(32px,6vw,72px)}
 :where(.imported-design-added,.wp-site-blocks .entry-content) > :where(* + *){margin-block-start:1.2em}
 :is(.imported-design-added,.wp-site-blocks main) :is(.wp-element-button,[type=submit]):not(.is-style-outline *,.wc-block-components-notice-banner *){
 	background:transparent;color:inherit;border:1px solid currentColor;padding:.7em 1.4em;font:inherit;text-decoration:none
