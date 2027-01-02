@@ -105,13 +105,15 @@
 		return box;
 	}
 
-	// Puts our line at the end of a form. Where the fields stand side by side it would take their room, so there it hangs below the form, which keeps that much free.
+	// Puts our line at the end of a form. Where that is beside a field it takes the field's room, so there it hangs below the form, which keeps that much free.
 	function putBelow( line, form ) {
 		form.append( line );
-		const { display, flexDirection, position, marginBottom, overflowY } = getComputedStyle( form );
-		if ( ! /grid$/.test( display ) && ! ( /flex$/.test( display ) && flexDirection.startsWith( 'row' ) ) ) {
+		const { top } = line.getBoundingClientRect();
+		const fields = [ ...form.querySelectorAll( 'input,select,textarea,button' ) ].map( ( field ) => field.getBoundingClientRect() );
+		if ( ! fields.some( ( { height, bottom } ) => height && top < bottom - 1 ) ) {
 			return;
 		}
+		const { position, marginBottom, overflowY } = getComputedStyle( form );
 		Object.assign( line.style, { position: 'absolute', top: '100%', left: 0, right: 0, margin: 0, paddingTop: '.5em' } );
 		if ( position === 'static' ) {
 			form.style.position = 'relative';

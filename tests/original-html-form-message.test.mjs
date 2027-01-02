@@ -211,11 +211,12 @@ test( 'the words stand below the fields, and the form keeps its shape', async ()
 	const look = ( page ) => page.evaluate( () => [ 'h2', '[name=who]', 'button' ].map( ( one ) => { const { x, y, width, height } = document.querySelector( one ).getBoundingClientRect(); return [ x, width, height, one === 'h2' || y - document.querySelector( '#ask' ).getBoundingClientRect().y ]; } ) );
 	await all( pairs( Object.entries( {
 		'a row': '#ask{display:flex;gap:8px}#ask input{flex:1;min-width:0}',
-		'a grid': '#ask{display:grid;grid-template-columns:1fr auto;gap:8px}',
 		'a row beside words': `${ beside }#ask{display:flex;gap:8px}#ask input{flex:1;min-width:0}`,
 		'a row beside words, with a field that shrinks': `${ beside }#ask{display:flex;gap:8px}#ask input{width:100%;min-width:0}`,
 		'a pill': '#ask{display:flex;overflow:hidden;border-radius:99px}#ask input{flex:1;min-width:0}',
-		'lines below each other': '#ask input,#ask button{display:block;width:100%}',
+		'a stack of lines': '#ask input,#ask button{display:block;width:100%}',
+		'a stack in a grid': '#ask{display:grid;gap:8px;padding:20px;background:#fff}',
+		'a stack in a row that wraps': '#ask{display:flex;flex-wrap:wrap;gap:8px;padding:20px;background:#fff}#ask input,#ask button{width:100%}',
 	} ), [ 390, 1300 ], Object.entries( kinds ) ), async ( [ name, css ], width, [ kind, [ words ] ] ) => {
 		const where = `${ name }, ${ kind } at ${ width }`;
 		const design = { css: `.panel{overflow:hidden;padding:30px}${ css }`, isBack: true };
@@ -227,6 +228,7 @@ test( 'the words stand below the fields, and the form keeps its shape', async ()
 		assert.deepEqual( await look( page ), await look( before ), where );
 		assert.deepEqual( await seen( page ), [ plain( words ) ], where );
 		assert.ok( await page.evaluate( () => document.querySelector( '#ask [role=status]' ).getBoundingClientRect().top >= document.querySelector( 'button' ).getBoundingClientRect().bottom ), where );
+		assert.equal( await page.evaluate( () => document.querySelector( '#ask [role=status]' ).getBoundingClientRect().bottom <= document.querySelector( '#ask' ).getBoundingClientRect().bottom ), name.startsWith( 'a stack' ), `${ where }: inside the form` );
 		assert.equal( await page.locator( '[popover]' ).count(), isPill ? 1 : 0, where );
 		assert.ok( ! isPill || await page.evaluate( () => ! document.querySelector( '#ask' ).style.marginBottom ), `${ where }: no empty room` );
 		await before.close();
