@@ -1299,7 +1299,7 @@ and retain the evidence before adopting any explicit instability exception.
 
 Each site result also carries `metrics`, measured from the import by WordPress
 itself (`structure.php` through `wp eval-file`: `parse_blocks` over published
-pages, templates and template parts): `groups`, `single_child_groups`
+pages, templates, template parts and patterns): `groups`, `single_child_groups`
 (`core/group` with exactly one non-null inner block), `max_depth`, and theme CSS
 bytes per captured route (`css.max_route`, `css.max_route_bytes`,
 `css.total_bytes` over routes; theme stylesheet files and inline styles,
@@ -1325,7 +1325,22 @@ worsens them past their noise floor (`METRIC_NOISE` in `corpus-metrics.mjs`; 2%
 for instructions). A regressed instruction count is rechecked once per side, the
 head against its own base, as described under Corpus no-regression checks.
 
-Counting needs Linux `perf` and `kernel.perf_event_paranoid` at 2 or lower
+Stored block markup also supplies `palette` and `custom` counts for text and
+background color, gradient, border color, font size and font family. A palette
+loss must exceed 5% and remove at least three settings. A custom loss is only
+reported if the sum of palette and custom counts for that setting drops by the
+same thresholds. The corpus check re-records legacy baselines from the baseline
+engine before comparing these counts.
+
+To check captures without importing or rendering, place a `.palette-captures.json`
+object in the corpus directory. Keys are opaque site IDs and values are relative
+paths to retained capture directories containing `capture-receipt.json` and
+`website/`. The check compiles and composes each capture with both engines and
+applies the same loss rule to the resulting site plans. Missing captures are
+reported as not measured. The default budget is three minutes per comparison;
+`site-7c2620f574ba` has a 14-minute budget after a measured 9m20s compile.
+
+Counting instructions needs Linux `perf` and `kernel.perf_event_paranoid` at 2 or lower
 (`sysctl kernel.perf_event_paranoid=2`). Where it is unavailable (macOS, which
 counts one process and not its children, or a kernel that refuses) the import still runs, and the speed comparison is
 unmeasured with that reason, never passed and never judged on CPU time. A

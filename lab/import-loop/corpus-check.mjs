@@ -22,6 +22,7 @@ import { splitFlaky } from './flake.mjs';
 import { withAsyncLock } from './lock.mjs';
 import { corpusSites, publicReport } from './corpus-sites.mjs';
 import { publicId } from './public-text.mjs';
+import { compareCaptureSettings, compiledCaptureIdentity } from './corpus-palette.mjs';
 
 export const CORPUS_NOTE = '<!-- import-loop:corpus-refuted ';
 const NAMES_NOTE = '<!-- import-loop:names-site ';
@@ -54,7 +55,11 @@ export function corpusRefutation(comments, head, corpus) {
   const regressed = refutationNote(comments, CORPUS_NOTE, head)?.regressed ?? null;
   if (!corpus || !regressed) return regressed;
   const known = corpusSites(corpus);
-  const current = regressed.filter(({ site, capture }) => {
+  const current = regressed.filter(({ site, cells, capture }) => {
+    if (cells?.[0]?.startsWith('compile_')) {
+      try { return capture === compiledCaptureIdentity(corpus, site); }
+      catch { return false; } // A missing compile capture is not a current refusal.
+    }
     try { return !capture || capture === captureIdentity(path.join(corpus, site, 'capture'), known[site]?.routes); }
     catch { return true; } // An unreadable capture is not evidence of a recapture.
   });
@@ -377,6 +382,14 @@ export function prepareCorpusCheck({ corpus, sites, triage, here, log, summary, 
       Object.assign(outcome, recheckRegressions(outcome.regressed, ...recheckedCells(again, await baseRecheck(head.importerBase, sites, signal))));
       outcome.unmeasured = [...outcome.unmeasured.filter((u) => !sites.some((site) => u.startsWith(`${site}: `))), ...again.unmeasured];
     }
+    outcome.compiledSettings = await compareCaptureSettings(root, triage.transformer, head.transformer, signal);
+    for (const row of outcome.compiledSettings) {
+      if (row.unmeasured) {
+        log(head.key, `corpus compile ${row.site}: ${row.unmeasured}`);
+      } else if (row.cells.length) {
+        outcome.regressed.push({ site: row.site, capture: row.capture, cells: row.cells.map((cell) => `compile_${cell}`) });
+      }
+    }
     const seconds = (Date.now() - start) / 1000;
     log(head.key, `corpus: ${outcome.regressed.length} regressed, ${outcome.flaky.length} flaky, ${outcome.preexisting.length} pre-existing on ${baselineLabel}, ${outcome.improved.length} improved, ${outcome.rebaseline.length} to rebaseline, ${outcome.unmeasured.length} unmeasured in ${seconds}s`);
     head.verdict.structure = outcome.structure;
@@ -386,7 +399,7 @@ export function prepareCorpusCheck({ corpus, sites, triage, here, log, summary, 
       // Use the replay's baseline identity: the files may have since been replaced.
       const captures = new Map(result.sites.map((s) => [s.site, s.capture]));
       const corpus = outcome.regressed.map((r) => {
-        const capture = captures.get(r.site);
+        const capture = r.capture ?? captures.get(r.site);
         return capture ? { ...r, capture } : r;
       });
       head.verdict.failing.push({ corpus, baseline });

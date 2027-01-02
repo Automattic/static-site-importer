@@ -39,15 +39,31 @@ test('stored preset and custom settings are counted separately per block', () =>
 });
 
 test('palette and custom losses must exceed 5% and remove at least three settings', () => {
-  for (const kind of ['palette', 'custom']) {
-    const counts = (n) => n == null ? {} : { [kind]: { textColor: n } };
-    const key = `${kind}_textColor`;
-    for (const [before, after, fails] of [[154, 56, true], [60, 57, false], [59, 56, true], [3, 1, false], [3, 0, true], [10, 20, false], [null, 56, false], [56, null, false]]) {
-      assert.deepEqual(metricRegressions(counts(before), counts(after)), fails ? [key] : [], `${key} ${before}→${after}`);
-    }
-    const moved = metricChanges([{ site: 's', before: counts(154), after: counts(56) }]);
-    assert.equal(metricSummary(moved), `s ${key} 154→56`);
+  const counts = ([palette, custom = 0]) => palette == null ? {} : { palette: { textColor: palette }, custom: { textColor: custom } };
+  for (const [before, after, losses] of [
+    [[154], [56], ['palette']], [[60], [57], []], [[59], [56], ['palette']], [[3], [1], []], [[3], [0], ['palette']],
+    [[10], [20], []], [[null], [56], []], [[56], [null], []], [[10, 10], [20, 0], []],
+    [[9, 51], [10, 47], []], [[9, 50], [10, 46], ['custom']], [[10], [7, 3], ['palette']],
+  ]) {
+    assert.deepEqual(metricRegressions(counts(before), counts(after)), losses.map(kind => `${kind}_textColor`), `${before}→${after}`);
   }
+  assert.equal(metricSummary(metricChanges([{ site: 's', before: counts([154]), after: counts([56]) }])), 's palette_textColor 154→56');
+});
+
+test('compile-only corpus comparisons distinguish a missing capture from a measured zero', async (t) => {
+  const { compareCaptureSettings } = await import('../corpus-palette.mjs');
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ssi-compile-settings-'));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const engine = path.resolve('vendor/automattic/blocks-engine-php-transformer');
+  const site = 'site-000000000001';
+  fs.writeFileSync(path.join(root, '.palette-captures.json'), JSON.stringify({ [site]: 'capture' }));
+  assert.deepEqual(await compareCaptureSettings(root, engine, engine), [{ site, unmeasured: 'not measured: missing compile capture' }]);
+  const capture = path.join(root, 'capture');
+  fs.mkdirSync(path.join(capture, 'website'), { recursive: true });
+  fs.writeFileSync(path.join(capture, 'capture-receipt.json'), '{"schema":"blocks-engine-capture/capture-receipt/v1","reports":["capture-receipt.json"]}');
+  fs.writeFileSync(path.join(capture, 'website/index.html'), '<!doctype html><main><h1>Example</h1><p>Sample text.</p></main>');
+  const [row] = await compareCaptureSettings(root, engine, engine);
+  assert.deepEqual([row.before?.palette.textColor, row.after?.palette.textColor, row.cells], [0, 0, []]);
 });
 
 test('theme CSS per route counts theme files and the inline styles no plugin or core file explains', async () => {

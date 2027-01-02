@@ -116,9 +116,20 @@ export function mergeRuns(runs) {
 
 // A head's structure and weight against its baseline, per changed site:
 // `{ site, changes: { single_child_groups: [576, 540], ... } }`.
+const SETTINGS = ['textColor', 'backgroundColor', 'gradient', 'borderColor', 'fontSize', 'fontFamily'];
 const SETTING_KEYS = ['palette', 'custom'].flatMap((kind) =>
-  ['textColor', 'backgroundColor', 'gradient', 'borderColor', 'fontSize', 'fontFamily'].map((name) => [`${kind}_${name}`, (m) => m?.[kind]?.[name]]));
-const settingKeys = new Set(SETTING_KEYS.map(([key]) => key));
+  SETTINGS.map((name) => [`${kind}_${name}`, (m) => m?.[kind]?.[name]]));
+const settingLoss = (a, b) => a != null && b != null && a - b >= 3 && (a - b) * 20 > a;
+export function settingRegressions(before, after) {
+  const losses = [];
+  for (const name of SETTINGS) {
+    const a = before?.palette?.[name], b = after?.palette?.[name];
+    const c = before?.custom?.[name], d = after?.custom?.[name];
+    if (settingLoss(a, b)) losses.push(`palette_${name}`);
+    if ([a, b, c, d].every(Number.isFinite) && c > d && settingLoss(a + c, b + d)) losses.push(`custom_${name}`);
+  }
+  return losses;
+}
 export const METRIC_KEYS = [
   ['groups', (m) => m?.groups], ['single_child_groups', (m) => m?.single_child_groups], ['max_depth', (m) => m?.max_depth],
   ['css_max_route_bytes', (m) => m?.css?.max_route_bytes], ['css_total_bytes', (m) => m?.css?.total_bytes],
@@ -152,12 +163,8 @@ export function metricUnmeasured(sides) {
 // The gated metrics a head worsened beyond their noise floor, as regression
 // keys a replay lists beside its regressed cells (corpus-check.mjs rechecks both).
 export function metricRegressions(before, after) {
-  return METRIC_KEYS.filter(([key, get]) => {
-    const a = get(before), b = get(after);
-    if (a == null || b == null) return false;
-    if (settingKeys.has(key)) return a - b >= 3 && (a - b) * 20 > a;
-    return key in METRIC_NOISE && worsened(key, a, b);
-  }).map(([key]) => key);
+  const losses = METRIC_KEYS.filter(([key, get]) => key in METRIC_NOISE && get(before) != null && get(after) != null && worsened(key, get(before), get(after))).map(([key]) => key);
+  return [...losses, ...settingRegressions(before, after)];
 }
 export function metricChanges(sites) {
   const out = [];

@@ -72,10 +72,11 @@ function ssi_corpus_block_structure( array $blocks, int $depth = 0 ): array {
  *
  * @param array<string,string> $documents Markup keyed by source (`page:12`, `wp_template:index`).
  */
-function ssi_corpus_structure( array $documents ): array {
+function ssi_corpus_structure( array $documents, ?callable $parse = null ): array {
+	$parse ??= 'parse_blocks';
 	$total = ssi_corpus_block_structure( array() ) + array( 'documents' => count( $documents ) );
 	foreach ( $documents as $markup ) {
-		$one = ssi_corpus_block_structure( parse_blocks( (string) $markup ) );
+		$one = ssi_corpus_block_structure( $parse( (string) $markup ) );
 		foreach ( array( 'palette', 'custom' ) as $kind ) {
 			foreach ( $one[ $kind ] as $key => $count ) {
 				$total[ $kind ][ $key ] += $count;

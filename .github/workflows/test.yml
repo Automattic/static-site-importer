@@ -60,34 +60,16 @@ jobs:
     name: Editor Presentation Browser
     needs: changes
     runs-on: ubuntu-latest
-    # Matches package-lock.json; browser system libraries are part of this runtime.
-    container: mcr.microsoft.com/playwright:v1.62.1-noble@sha256:dcc5531e97840b9b5e794f2814476b21571c5124a3fca2267d73041f56e7580e
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v7
-      # The container runs as root over a checkout the runner user owns, so git
-      # refuses the repository as dubious ownership; loop code reads the tools
-      # head with git rev-parse.
-      - run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
       - uses: actions/setup-node@v7
         with:
           node-version: '24'
           cache: npm
       - run: npm ci
-      - run: npx playwright install chromium
-      # Its package download sometimes stalls in this container, until the job
-      # runs out of time. Give it four minutes, then start over once.
-      - uses: shivammathur/setup-php@v2
-        id: php
-        timeout-minutes: 4
-        continue-on-error: true
-        with:
-          php-version: '8.3'
-          extensions: zip
-          coverage: none
-      - uses: shivammathur/setup-php@v2
-        if: steps.php.outcome != 'success'
-        timeout-minutes: 6
+      - run: npx playwright install --with-deps chromium
+      - uses: shivammathur/setup-php@f3e473d116dcccaddc5834248c87452386958240 # 2.37.2
         with:
           php-version: '8.3'
           extensions: zip
@@ -107,15 +89,11 @@ jobs:
         if: needs.changes.outputs.import-loop == 'true'
         env:
           IMPORT_LOOP_EDITOR_SMOKE: require
-          # The Playwright container runs as root, which WP-CLI refuses by default.
-          WP_CLI_ALLOW_ROOT: 1
         run: |
           # Every loop site is a Studio site, made with the loop's Studio CLI (studio.sh).
           # Studio's trunk nightly (the standalone CLI every trunk build publishes), so a
           # Studio change that breaks the loop fails here before it ships in a release.
           # The Lab loop pins the nightly current when a pass starts (tools.sh).
-          # The loop's own tools (reimport.sh, its fixtures) need zip, unzip and jq.
-          apt-get update -qq && apt-get install -y -qq zip unzip jq > /dev/null
           mkdir -p .studio-cli/nightly
           curl -fsSL https://appscdn.wordpress.com/downloads/wordpress-com-studio-cli/linux-x64/nightly/full-install | tar xz -C .studio-cli/nightly
           IMPORT_LOOP_STUDIO="$PWD/.studio-cli/nightly/bin/studio" node --test lab/import-loop/tests/*.test.mjs lab/reduce-finding/*.test.mjs
