@@ -63,6 +63,30 @@ test('a class the table has not seen still gets its own stable subject', () => {
 const cell = (scores, extra = {}) => ({ route: '/', width: 1440, scores, pending: [], verified: scores.length > 0, ...extra });
 const score = (failures, pass = !failures.length) => ({ state: 'baseline', profile: 'desktop', failures, pass });
 
+test('a pixel region spanning both an export difference and an import text shift is not a second blocker', () => {
+  const region = 'pixel region 0,96 480x480 (38 tiles) in core/group';
+  const exported = [
+    'page height 1600px !== source 576px (Δ1024)',
+    'pixel region 48,336 192x240 (17 tiles) in main',
+  ];
+  const move = (from, to) => `text position differs for 1 matched text run(s): "Opening hours" source (72,${from}), copy (96,${to})`;
+  const moved = move(164, 226);
+  const reports = (failures) => parityCellReports(cell([{ ...score(failures), capture_failures: exported }], { width: 480 }));
+  const product = reports([moved]);
+  assert.deepEqual(product.map((r) => [r.stage, r.subject]), [[undefined, 'first_divergence:text_position']]);
+  assert.deepEqual(reports([moved, region]), product);
+
+  // A later import shift does not disprove the capture's first divergence.
+  const later = move(408, 462);
+  const capture = (region) => ['capture', 'first_divergence:core/group', [region]];
+  const materialization = (shift) => [undefined, 'first_divergence:text_position', [shift]];
+  const summary = (reports) => reports.map((r) => [r.stage, r.subject, r.evidence.failures]);
+  assert.deepEqual(summary(reports([region])), [capture(region)]);
+  assert.deepEqual(summary(reports([later, region])), [materialization(later), capture(region)]);
+  const repeated = 'pixel region 48,384 96x96 (4 tiles) in core/group';
+  assert.deepEqual(summary(reports([moved, repeated])), [materialization(moved), capture(repeated)]);
+});
+
 test('a failing cell splits into one report per class with deduplicated counts', () => {
   const reports = parityCellReports(cell([
     score([failures.title, failures.link, failures.motion]),
