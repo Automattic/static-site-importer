@@ -158,6 +158,33 @@ test('bottom-aligned text growth stays inside its section', () => {
   assert.throws(() => checkPublishedEdit(before, [...after.slice(0, -1), { ...outside, box: [0, 80, 100, 20] }], edit), /\[0, 100, 100, 20\] → \[0, 80, 100, 20\]/);
 });
 
+test('a wider label can grow its wrappers and push right within its section without overlapping or overflowing', () => {
+  const section = { key: 'body/section:1', tag: 'section', box: [0, 0, 400, 100] };
+  const wrap = { key: `${section.key}/div:1`, tag: 'div', box: [0, 0, 120, 40] };
+  const link = { key: `${wrap.key}/a:1`, tag: 'a', label: 'Hello', box: [0, 0, 100, 40] };
+  const sibling = { key: `${section.key}/p:1`, tag: 'p', text: 'Other', box: [105, 0, 80, 20] };
+  const outside = { key: 'body/section:2', tag: 'section', box: [0, 100, 400, 20] };
+  const before = [section, wrap, link, sibling, outside];
+  const edit = { tag: 'a', marker: 'edit', label: 'Hello' };
+  const after = [section, { ...wrap, box: [0, 0, 160, 40] }, { ...link, label: 'Hello edit', box: [0, 0, 140, 40] },
+    { ...sibling, box: [145, 0, 80, 20] }, outside];
+  assert.doesNotThrow(() => checkPublishedEdit(before, after, edit));
+  const stretched = { key: `${wrap.key}/div:1`, tag: 'div', box: [0, 60, 120, 20] };
+  assert.doesNotThrow(() => checkPublishedEdit([...before, stretched], [...after, { ...stretched, box: [0, 60, 160, 20] }], edit));
+  assert.throws(() => checkPublishedEdit(before, [...after.slice(0, 3), sibling, outside], edit), /overlap/);
+  assert.throws(() => checkPublishedEdit(before, [...after.slice(0, 3), { ...after[3], box: [150, 0, 80, 20] }, outside], edit), /moved or resized/);
+  assert.throws(() => checkPublishedEdit(before, [...after.slice(0, 4), { ...outside, box: [40, 100, 400, 20] }], edit), /moved or resized/);
+  assert.throws(() => checkPublishedEdit(before, [section, after[1], { ...after[2], box: [0, 0, 1290, 40] }, ...after.slice(3)], edit), /outside the page/);
+});
+
+test('a published picture replacement must preserve its box', () => {
+  const photo = { key: 'img', tag: 'img', src: '/original.jpg', loaded: true, box: [0, 0, 100, 80] };
+  const replaced = { ...photo, src: '/replacement.jpg' };
+  const edit = { key: photo.key, original: photo.src, path: replaced.src };
+  assert.doesNotThrow(() => checkPublishedEdit([photo], [replaced], edit));
+  assert.throws(() => checkPublishedEdit([photo], [{ ...replaced, box: [0, 0, 24, 24] }], edit), /24, 24/);
+});
+
 test('the combined table shows both worst scores, browser widths and counts for both modes', () => {
   const widths = [390, 768, 1024, 1280, 1920];
   const row = (site, width, mismatch, opened) => ({ site, width, mismatch, opened, status: mismatch === null ? 'error' : 'passed' });

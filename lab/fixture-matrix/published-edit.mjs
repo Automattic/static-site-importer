@@ -114,6 +114,7 @@ function readPublishedPage(page) {
         const address = el.getAttribute('href') || (tag === 'button' && el.getAttribute('formaction'));
         const urls = photoPaths(style);
         const box = [rect.left + scrollX, rect.top + scrollY, rect.width, rect.height];
+        const templatePart = Boolean(el.closest('.wp-block-template-part'));
         result.push({ key, tag, text, label, box,
           selectable: onPage(rect, 1) && Boolean(paintedLabel) && !el.closest('.screen-reader-text,.sr-only,[inert]'),
           lowPriority: Boolean(el.closest('[class*="skip" i]')) || /^skip\s+to\b/i.test(label) || !/\s/.test(label),
@@ -121,10 +122,13 @@ function readPublishedPage(page) {
           href: address && !/^javascript:/i.test(address.trim()) ? new URL(address, location.href).href : undefined,
           src: tag === 'img' ? path(el.currentSrc || el.src) : undefined,
           loaded: tag === 'img' ? el.naturalWidth > 0 : undefined,
-          photo: tag === 'img' && raster(el) && onPage(rect, 79.99) });
+          dimensions: tag === 'img' ? [el.naturalWidth, el.naturalHeight] : undefined,
+          photo: tag === 'img' && raster(el) && onPage(rect, 79.99), templatePart });
         urls.forEach((url, index) => {
+          const image = backgrounds.get(url);
           result.push({ key: `${key}/background:${index}`, tag: 'background', text: '', box, src: path(url),
-            loaded: backgrounds.get(url).naturalWidth > 0, photo: raster(backgrounds.get(url)) && onPage(rect, 79.99) });
+            dimensions: [image.naturalWidth, image.naturalHeight], loaded: image.naturalWidth > 0,
+            photo: raster(image) && onPage(rect, 79.99), templatePart });
         });
       }
       const counts = new Map();
@@ -155,6 +159,10 @@ const close = (a, b) => Math.abs(a - b) <= 1;
 const normalize = (text) => text?.replace(/\s+/g, ' ').trim();
 export const pictureFile = (path) => path?.replace(/-\d+x\d+(?=\.\w+$)/, '');
 const describe = ({ tag, text, src }) => `<${tag}>${text ? ` “${text.slice(0, 60)}”` : src ? ` (${src.split('/').pop()})` : ''}`;
+const right = ([x, , width]) => x + width;
+const bottom = ([, y, , height]) => y + height;
+const overlap = (a, b) => [Math.min(right(a), right(b)) - Math.max(a[0], b[0]), Math.min(bottom(a), bottom(b)) - Math.max(a[1], b[1])];
+const outside = ([x, , width]) => Math.max(0, -x, x + width - 1280);
 
 export function checkPublishedEdit(before, after, edit) {
   const old = new Map(before.map((el) => [el.key, el]));
@@ -190,6 +198,13 @@ export function checkPublishedEdit(before, after, edit) {
   const sectionAfter = container && next.get(container.key);
   const sectionGrowth = sectionAfter ? sectionAfter.box[1] + sectionAfter.box[3] - container.box[1] - container.box[3] : grew;
   const boxText = (box) => `[${box.map((n) => Number(n.toFixed(2))).join(', ')}]`;
+  if (edit?.path && !original.box.every((side, i) => close(side, target.box[i]))) {
+    throw new Error(`the published picture moved or resized (${boxText(original.box)} → ${boxText(target.box)})`);
+  }
+  const wider = target && !edit.path ? Math.max(0, target.box[2] - original.box[2]) : 0;
+  const parents = wider > 1 ? before.filter((el) => ancestor(el.key, target.key)) : [];
+  const row = parents.findLast((el) => /^(section|article|header|footer|nav|aside|main)$/.test(el.tag)) ?? parents[0];
+  const horizontal = wider > 1 ? [[original, target]] : [];
   for (const was of before) {
     if (was.key === target?.key) continue;
     const now = next.get(was.key);
@@ -208,10 +223,39 @@ export function checkPublishedEdit(before, after, edit) {
     // marker and allow its own geometry to change, not that of sibling runs.
     const editedRun = inside && edit.marker && now.text !== was.text && normalize(now.text) === normalize(`${was.text} ${edit.marker}`);
     if ((!editedRun && was.text !== now.text) || was.href !== now.href || was.src !== now.src || was.loaded !== now.loaded) throw new Error(`${describe(was)} changed on the published page`);
-    if (!editedRun && (!close(now.box[0], was.box[0]) || !close(now.box[2], was.box[2]) ||
+    const inRow = row && (was.key === row.key || ancestor(row.key, was.key));
+    const dx = now.box[0] - was.box[0];
+    const dw = now.box[2] - was.box[2];
+    // A stretched child wrapper can share both edges of a growing parent
+    // even when it is below the edit; its own content must still stay put.
+    const stretched = inRow && !was.text && !was.src && !was.selectable && parents.some((parent) => {
+      const expanded = next.get(parent.key);
+      return expanded && ancestor(parent.key, was.key) && close(parent.box[0], was.box[0]) &&
+        close(right(parent.box), right(was.box)) && close(expanded.box[0], now.box[0]) && close(right(expanded.box), right(now.box));
+    });
+    const widens = inRow && (wrapsTarget || stretched) && dw >= -1 && dw <= wider + 1;
+    const pushesRight = inRow && !inside && !wrapsTarget && was.box[0] >= right(original.box) - 1 &&
+      overlap(original.box, was.box)[1] > 1 && dx >= -1 && dx <= wider + 1;
+    if (wider > 1 && (editedRun || (pushesRight && dx > 1) || (widens && dw > 1))) horizontal.push([was, now]);
+    if (!editedRun && (!(close(dx, 0) || pushesRight) || !(close(dw, 0) || widens) ||
       !(close(shift, 0) || locallyAligned || downstream || (wrapsTarget && grew && shift >= topShift - 1 && shift <= 1)) ||
       !(close(now.box[3], was.box[3]) || (wrapsTarget && grew && close(now.box[3], was.box[3] + grew))))) {
       throw new Error(`${describe(was)} moved or resized on the published page (${boxText(was.box)} → ${boxText(now.box)}${target ? `; edited box ${boxText(original.box)} → ${boxText(target.box)}` : ''})`);
+    }
+  }
+  for (const [was, now] of horizontal) {
+    if (outside(now.box) > outside(was.box) + 1) throw new Error(`${describe(now)} extended outside the page`);
+    // Ignore intentional layering, such as a label on top of a photo, but
+    // never allow previously separate content to start intersecting.
+    for (const other of before) {
+      if (was.key === other.key || ancestor(was.key, other.key) || ancestor(other.key, was.key)) continue;
+      const painted = other.text || other.src || other.selectable;
+      if (!painted) continue;
+      const prior = overlap(was.box, other.box);
+      const later = overlap(now.box, next.get(other.key).box);
+      if (later.every((side) => side > 1) && prior.some((side) => side <= 1)) {
+        throw new Error(`${describe(now)} overlapped ${describe(other)} on the published page`);
+      }
     }
   }
   for (const now of after) if (!old.has(now.key)) throw new Error(`${describe(now)} became visible on the published page`);

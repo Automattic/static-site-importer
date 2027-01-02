@@ -293,9 +293,10 @@ export async function replaceImage(page, { image, looped = false }, base, frontP
   requireDifferent = looped, save = saveEdit,
   readSrc = () => image.locator('img').first().getAttribute('src'),
   openPicker = () => page.getByRole('button', { name: /replace/i }).first().click(),
+  choose = chooseLibraryImage, select = () => selectImage(page, image),
 } = {}) {
   const before = requireDifferent ? await frontPaths() : [];
-  await selectImage(page, image);
+  await select();
   const own = requireDifferent ? await readSrc() : null;
   // A notice of an earlier save can lie over the toolbar of a block near the
   // bottom of the canvas; an owner dismisses it or waits.
@@ -304,6 +305,17 @@ export async function replaceImage(page, { image, looped = false }, base, frontP
   await page.getByRole('menuitem', { name: /media library/i }).click();
   const dialog = page.getByRole('dialog');
   await dialog.waitFor();
+  await choose(dialog, own, base);
+  await dialog.getByRole('button', { name: /select|replace/i }).last().click();
+  await save(page);
+  const replaced = await readSrc();
+  const path = replaced && new URL(replaced, base).pathname;
+  const copies = (paths) => paths.filter((shown) => shown === path).length;
+  if (!path || copies(await frontPaths()) <= copies(before)) throw new Error('Replacement image absent from frontend');
+  return { path, original: own && new URL(own, base).pathname };
+}
+
+async function chooseLibraryImage(dialog, own, base) {
   // The modal can open on "Upload files"; choosing from the library is a tab away.
   await dialog.getByRole('tab', { name: /media library/i }).click();
   // Replace opens with the image's current attachment selected, and
@@ -320,13 +332,6 @@ export async function replaceImage(page, { image, looped = false }, base, frontP
   if (at < 0) throw unobserved('The Media Library has no other picture to replace the looped image with');
   await choices.nth(at).click();
   await dialog.locator('.attachment[aria-checked="true"]').first().waitFor();
-  await dialog.getByRole('button', { name: /select|replace/i }).last().click();
-  await save(page);
-  const replaced = await readSrc();
-  const path = replaced && new URL(replaced, base).pathname;
-  const copies = (paths) => paths.filter((shown) => shown === path).length;
-  if (!path || copies(await frontPaths()) <= copies(before)) throw new Error('Replacement image absent from frontend');
-  return { path, original: own && new URL(own, base).pathname };
 }
 // Runs on the front end: the probed blocks that do not show the text colour,
 // font size and top padding they were given. Text inside the block that has a

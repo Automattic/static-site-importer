@@ -2,7 +2,7 @@
 import { renameSync, writeFileSync } from 'node:fs';
 import { randomBytes } from 'node:crypto';
 import { chromium } from 'playwright';
-import { centreHit, loginEditor, openEditor, opensUnsaved, probedImages, reachable, replaceImage, saveEdit, seenText, typeIntoBlock, uncoveredPoint } from '../import-loop/editor.mjs';
+import { centreHit, inListView, loginEditor, openEditor, opensUnsaved, probedImages, reachable, replaceImage, saveEdit, seenText, typeIntoBlock, uncoveredPoint } from '../import-loop/editor.mjs';
 import { editorChromeTargetUrl } from './steps/editor-chrome-target.mjs';
 import { notMeasured, unmeasuredEditing } from './editing-results.mjs';
 import { checkPublishedEdit, pictureFile, playgroundAutoLoginCookie, publishedSnapshot } from './published-edit.mjs';
@@ -28,7 +28,9 @@ async function visibleTargets(frame, selector, published, kind) {
       const type = block?.dataset.type ?? tag;
       const button = type === 'core/button';
       const blockId = block?.dataset.block;
-      const urls = photo ? [el.currentSrc || el.src, ...[...getComputedStyle(el).backgroundImage.matchAll(/url\("([^"]+)"\)/g)].map(([, url]) => url)].filter(Boolean) : [];
+      const attrs = photo && blockId ? window.parent.wp.data.select('core/block-editor').getBlockAttributes(blockId) : null;
+      const urls = photo ? [el.currentSrc, el.src, ...[...getComputedStyle(el).backgroundImage.matchAll(/url\("([^"]+)"\)/g)].map(([, url]) => url),
+        ...(el === block ? [attrs?.url, attrs?.style?.background?.backgroundImage?.url] : [])].filter(Boolean) : [];
       const front = published.find((item) => photo ? file(item.src) && urls.some((url) => file(url) === file(item.src)) :
         item.label?.toLowerCase() === label?.toLowerCase() && (kind !== 'link' ? tag === item.tag :
           (item.tag === tag || (button && item.tag === 'a')) && (item.button || item.href)));
@@ -47,6 +49,74 @@ async function firstVisible(matches, photo = false) {
     await target.scrollIntoViewIfNeeded();
     if (await target.evaluate(photo ? uncoveredPoint : centreHit)) return match;
   }
+}
+
+async function pictureOwner(page, photo, content) {
+  return page.evaluate(({ src, templatePart, content }) => {
+    const file = (url) => url && new URL(url, location.href).pathname.replace(/-\d+x\d+(?=\.\w+$)/, '');
+    const matches = (url) => file(url) === file(src);
+    const find = (blocks, liveBlocks = [], parents = []) => {
+      for (const [index, { name, attributes, innerBlocks, originalContent }] of blocks.entries()) {
+        const live = liveBlocks[index]?.name === name ? liveBlocks[index] : null;
+        const chain = live ? [...parents, live.clientId] : null;
+        const inner = find(innerBlocks, live?.innerBlocks, chain ?? []);
+        if (inner) return inner;
+        const html = new DOMParser().parseFromString(originalContent ?? '', 'text/html');
+        if ([attributes?.url, attributes?.style?.background?.backgroundImage?.url].some(matches) ||
+            [...html.querySelectorAll('img, [style]')].some((el) => matches(el.getAttribute('src')) ||
+              [...el.style.backgroundImage.matchAll(/url\("([^"]+)"\)/g)].some(([, url]) => matches(url)))) return { name, chain };
+      }
+    };
+    const live = window.wp.data.select('core/block-editor').getBlocks();
+    return find(live, live) ?? find(window.wp.blocks.parse(content), live) ?? { name: templatePart ? 'template part' : 'not in the post' };
+  }, { src: photo.src, templatePart: photo.templatePart, content });
+}
+
+// An absolutely positioned or clipped picture can miss every canvas click
+// point but still have an Image or Cover row the owner can click in List View.
+async function selectListedPicture(page, chain) {
+  await inListView(page, async () => {
+    const tree = page.locator('.block-editor-list-view-tree');
+    for (const id of chain.slice(0, -1)) {
+      const row = tree.locator(`[data-block="${id}"]`);
+      if (await row.getAttribute('data-expanded') === 'false') await row.locator('.block-editor-list-view__expander').click();
+    }
+    await tree.locator(`[data-block="${chain.at(-1)}"] .block-editor-list-view-block-select-button`).click();
+  });
+}
+
+async function uploadMatchingPicture(page, dialog, [width, height]) {
+  // Use intrinsic dimensions, not the clipped or CSS-scaled picture box.
+  const png = await page.evaluate(([width, height]) => {
+    const canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = height;
+    const paint = canvas.getContext('2d');
+    paint.fillStyle = '#364258';
+    paint.fillRect(0, 0, width, height);
+    paint.fillStyle = '#e6a950';
+    paint.fillRect(0, 0, width / 2, height / 2);
+    return canvas.toDataURL('image/png').split(',')[1];
+  }, [width, height]);
+  if (!png) throw Object.assign(new Error('The browser could not make a replacement with the original dimensions'), { unmeasured: true });
+  await dialog.getByRole('tab', { name: /upload files/i }).click();
+  const [file] = await Promise.all([
+    page.waitForEvent('filechooser', { timeout: 7000 }),
+    dialog.getByRole('button', { name: /select files/i }).click(),
+  ]);
+  const title = `score-edit-${randomBytes(4).toString('hex')}`;
+  await file.setFiles({ name: `${title}.png`, mimeType: 'image/png', buffer: Buffer.from(png, 'base64') });
+  const uploaded = await page.waitForFunction(({ title }) => {
+    for (const item of document.querySelectorAll('.media-modal .attachment:not(.uploading)')) {
+      const media = window.wp.media.attachment(item.dataset.id);
+      if (media.get('title') === title) return { id: item.dataset.id, width: media.get('width'), height: media.get('height') };
+    }
+  }, { title }, { timeout: 15_000 }).then((handle) => handle.jsonValue());
+  if (uploaded.width !== width || uploaded.height !== height) {
+    throw Object.assign(new Error('The Media Library did not keep the replacement at the original dimensions'), { unmeasured: true });
+  }
+  const attachment = dialog.locator(`.attachment[data-id="${uploaded.id}"]`);
+  if (await attachment.getAttribute('aria-checked') !== 'true') await attachment.click();
 }
 
 async function groupPicker(page) {
@@ -201,27 +271,34 @@ async function score(url, results, record) {
     const triedPictures = new Set();
     for (let index = 0; index < 2; index++) await run('pictures', async (canvas, start) => {
       const remaining = photos.filter((el) => !triedPictures.has(el.key));
-      const match = await firstVisible(await visibleTargets(canvas, '.is-root-container :is(img, [data-block][data-type])', remaining, 'pictures'), true);
-      if (!match) {
-        const photo = remaining[0];
-        if (!photo) return none;
-        triedPictures.add(photo.key);
-        const type = photo.tag === 'background' ? 'background' : 'image';
-        start(type, photo.src.split('/').pop());
-        throw new Error(`WordPress did not expose this published ${type} for replacement in the editor`);
+      if (!remaining.length) return none;
+      let match = await firstVisible(await visibleTargets(canvas, '.is-root-container :is(img, [data-block][data-type])', remaining, 'pictures'), true);
+      let chain;
+      const frontPicture = remaining[0];
+      if (match?.front.key !== frontPicture.key) {
+        const owner = await pictureOwner(editor, frontPicture, original.content);
+        const label = frontPicture.src.split('/').pop();
+        if (owner.chain && ['core/image', 'core/cover'].includes(owner.name)) {
+          chain = owner.chain;
+          match = { type: owner.name, label, blockId: chain.at(-1), front: frontPicture };
+        } else if (!match) {
+          triedPictures.add(frontPicture.key);
+          const type = frontPicture.tag === 'background' ? 'background' : 'image';
+          start(type, label);
+          throw new Error(`WordPress did not expose this published ${type} for replacement in the editor (picture owner: ${owner.name})`);
+        }
       }
       const { type, label, blockId, front } = match;
       triedPictures.add(front.key);
       start(type, label);
       const block = blockId && canvas.locator(`[data-block="${blockId}"]:not([inert] *)`).first();
-      const probe = type === 'core/image' ? (await probedImages(canvas, Infinity)).find(({ id }) => id === blockId) : block && { image: block };
+      const probe = type === 'core/image' && !chain ? (await probedImages(canvas, Infinity)).find(({ id }) => id === blockId) : block && { image: block };
       if (!probe || !['core/image', 'core/cover', 'core/group'].includes(type)) throw new Error('WordPress did not offer a replacement control for the picture');
       const background = front.tag === 'background';
-      const readSrc = background ? () => block.evaluate((el) => {
-        const wp = el.ownerDocument.defaultView.parent.wp;
-        const attrs = wp.data.select('core/block-editor').getBlockAttributes(el.dataset.block);
+      const readSrc = background || chain ? () => editor.evaluate((id) => {
+        const attrs = window.wp.data.select('core/block-editor').getBlockAttributes(id);
         return attrs?.style?.background?.backgroundImage?.url || attrs?.url;
-      }) : undefined;
+      }, blockId) : undefined;
       if (background && pictureFile(new URL(await readSrc() || '/', url).pathname) !== pictureFile(front.src)) {
         throw new Error('WordPress did not expose this published background for replacement in the block');
       }
@@ -236,7 +313,9 @@ async function score(url, results, record) {
         const elements = first ? baseline : (after = await snapshot());
         first = false;
         return elements.filter((el) => el.loaded).map((el) => el.src);
-      }, { requireDifferent: true, save, readSrc, openPicker });
+      }, { requireDifferent: true, save, readSrc, openPicker,
+        select: chain ? () => selectListedPicture(editor, chain) : undefined,
+        choose: (dialog) => uploadMatchingPicture(editor, dialog, front.dimensions) });
       checkPublishedEdit(baseline, after, { ...edit, key: front.key });
       return { status: 'passed' };
     }, index);
