@@ -10,7 +10,7 @@ import { captureRoutes } from './checks.mjs';
 import { addCorpusSite, corpusSites, publicReport } from './corpus-sites.mjs';
 import { copyCorpusImport, corpusImportReceipt } from './corpus-import.mjs';
 import { WIDTHS, compareInvocation, visualCells } from './visual.mjs';
-import { assertClientBrowser, clientCommand, installClient } from './playwright.mjs';
+import { assertClientBrowser, clientCommand, forCapture, installClient } from './playwright.mjs';
 import { logSourceObservations, sourceObservationsFor } from './source-observations.mjs';
 import { classCounts, visualScoreRegressed } from './progress.mjs';
 import { mergeRuns, metricRegressions, metricUnmeasured, phpMatches, routeCss, siteStructure } from './corpus-metrics.mjs';
@@ -19,7 +19,7 @@ import { captureProvenance } from './provenance.mjs';
 import { STUDIO_WP, deleteSite, stopSite, useWordPress, wordpressVersion } from './studio.mjs';
 import { privateGateEnv } from './gate-env.mjs';
 import { isEntry } from './entry.mjs';
-import { UPLOAD_FILES, UPLOAD_MARKER } from './upload.mjs';
+import { hasUploadDate, importedUploadMode, isUploadCapture, UPLOAD_FILES, UPLOAD_REPLAY } from './upload.mjs';
 import { uploadId } from './public-text.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -87,10 +87,12 @@ async function checked(command, args, env, timeout) {
 // or refusal stops matching if either changes.
 export function captureIdentity(capture, routes) {
   const hash = crypto.createHash('sha256').update(fs.readFileSync(path.join(capture, 'capture-receipt.json')));
+  const upload = isUploadCapture(capture);
+  if (upload) hash.update(`\0${UPLOAD_REPLAY}`);
   if (routes) {
     hash.update('\0').update(JSON.stringify(routes));
     // A baseline of the old full import cannot measure a scoped import.
-    if (!fs.existsSync(path.join(capture, UPLOAD_MARKER))) hash.update('\0scoped-import-v1');
+    if (!upload) hash.update('\0scoped-import-v1');
   }
   return `sha256:${hash.digest('hex')}`;
 }
@@ -99,6 +101,7 @@ export function captureIdentity(capture, routes) {
 // `routes` are those the corpus compares of a site that is no public demo.
 export function baselineMatches(expected, capture, routes) {
   if (expected?.capture) return expected.capture === captureIdentity(capture, routes);
+  if (isUploadCapture(capture)) return false;
   if (expected?.client_package) return expected.client_package === captureProvenance(capture).package;
   return true;
 }
@@ -168,7 +171,10 @@ export async function replayCorpus(mode, args, evaluate) {
   if (keepFailures && !args.out) throw new Error('--keep-failures requires --out');
   const out = args.out ? path.resolve(args.out) : fs.mkdtempSync(path.join(os.tmpdir(), 'ssi-corpus-'));
   fs.mkdirSync(out, { recursive: true });
-  const work = fs.mkdtempSync(path.join(out, 'run-'));
+  // Watched replays reserve the scratch path in the parent for abort cleanup.
+  const reserved = args.out && process.env.IMPORT_LOOP_CORPUS_WORK;
+  const work = reserved && path.dirname(reserved) === out && path.basename(reserved).startsWith('run-')
+    ? reserved : fs.mkdtempSync(path.join(out, 'run-'));
   // The release zip: --ssi-zip or SSI_ZIP when given (no gh auth needed),
   // otherwise downloaded as the import step does. Its tag is read from the zip.
   const zip = path.join(work, 'static-site-importer.zip');
@@ -235,6 +241,7 @@ export async function replayCorpus(mode, args, evaluate) {
       const imported = await run('bash', [path.join(here, 'gates/reimport.sh'), transformer, input, wp], env, undefined, importLog);
       if (imported.status !== 0) throw new Error(known[site].id ? `import failed (${importLog})` : importFailure(imported.stderr, importLog));
       const url = imported.stdout.trim().split('\n').at(-1);
+      if (isUpload) result.opened = importedUploadMode(wp);
       if (evaluate) {
         result.evaluation = await evaluate({ site, capture, wp, url, sourceUrl: known[site].url, routes: selection, dir, env, clientEntry });
         return result;
@@ -257,7 +264,7 @@ export async function replayCorpus(mode, args, evaluate) {
       // A site with chosen routes compares only those (scoped-compare.mjs).
       const scopeFile = selection && path.join(dir, 'compare-scope.json');
       if (scopeFile) save(scopeFile, [{ cells: routes.flatMap(route => WIDTHS.map(width => ({ route, width }))) }]);
-      const [program, ...argv] = scopeFile ? clientCommand(clientEntry, '--scoped-compare', capture, url, scopeFile, ...[sourceObservationsFor(clientEntry)].filter(Boolean)) : command;
+      const [program, ...argv] = scopeFile ? forCapture(capture, clientCommand(clientEntry, '--scoped-compare', capture, url, scopeFile, ...[sourceObservationsFor(clientEntry)].filter(Boolean))) : command;
       fs.rmSync(reportPath, { force: true });
       const log = path.join(dir, 'compare.log');
       fs.writeFileSync(log, '');
@@ -393,7 +400,7 @@ async function recaptureSites(args, { corpus, known, sites, client, pkg, capture
     const result = { site, url: known[site].url, baseline, old_client: fs.existsSync(old) ? clientVersion(old) : null, new_client: null, before: baselineScore(before), after: null };
     results.push(result);
     // Already captured by this release with these options: nothing to refresh.
-    if (receipt?.producer?.package === pkg && Object.entries(client.capture_options).every(([k, v]) => receipt.captureOptions?.[k] === v)) {
+    if (receipt?.producer?.package === pkg && (!uploadId(known[site].url) || hasUploadDate(old)) && Object.entries(client.capture_options).every(([k, v]) => receipt.captureOptions?.[k] === v)) {
       Object.assign(result, { status: 'current', new_client: result.old_client, after: result.before });
       continue;
     }

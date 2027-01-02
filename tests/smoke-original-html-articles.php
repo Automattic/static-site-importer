@@ -89,8 +89,20 @@ update_post_meta( $about->ID, 'advanced_seo_description', 'Changed "here"' );
 $assert( array( 'Changed &quot;here&quot;' ) === $told( $show( 'page_id=' . $about->ID, $seo ) ), 'one changed in WordPress is used' );
 $assert( str_contains( $page, '.screen-reader-text{' ) && ! str_contains( $page, 'wp-block-library' ), 'words for screen readers are hidden without core\'s stylesheet' );
 $assert( array( 'Theirs' ) === $told( $show( 'page_id=' . $about->ID, 'add_action("wp_head",fn()=>print("<meta name=\"description\" content=\"Theirs\">"));' ) ), 'an SEO plugin\'s own is not doubled' );
-$off = $fresh( 'wp("p=' . $otters->ID . '"); $a=array(apply_filters("sharing_show",true),apply_filters("wpl_is_likes_visible",true)); wp("page_id=' . $about->ID . '"); echo wp_json_encode(array($a,apply_filters("sharing_show",true)));' );
-$assert( array( array( false, false ), true ) === $off, 'nothing is added below an article' );
+// What Jetpack asks before it adds something below the words of a page.
+$extras = static fn( int $id ) => $fresh( 'wp("' . ( 'page' === get_post_type( $id ) ? 'page_id' : 'p' ) . '=' . $id . '"); echo wp_json_encode(array_map(fn($name)=>apply_filters($name,true),array("sharing_show","wpl_is_likes_visible","jetpack_relatedposts_filter_enabled_for_request")));' );
+$none   = array( false, false, false );
+$assert( $none === $extras( $otters->ID ), 'nothing is added below an article' );
+$assert( $none === $extras( $about->ID ) && $none === $extras( (int) get_option( 'page_on_front' ) ), 'nor below a page of the design' );
+$words = $about->post_content;
+wp_update_post( wp_slash( array( 'ID' => $about->ID, 'post_content' => $words . '<!-- wp:paragraph --><p>Added later</p><!-- /wp:paragraph -->' ) ) );
+$assert( $none === $extras( $about->ID ), 'also once it was edited' );
+wp_update_post( wp_slash( array( 'ID' => $about->ID, 'post_content' => $words ) ) );
+foreach ( array( 'page', 'post' ) as $type ) {
+	$later = wp_insert_post( array( 'post_type' => $type, 'post_status' => 'publish', 'post_title' => 'Written later', 'post_content' => 'Words' ) );
+	$assert( array( true, true, true ) === $extras( $later ), 'a ' . $type . ' written later is as WordPress has it' );
+	wp_delete_post( $later, true );
+}
 
 // Again: the same posts. What the owner added stays.
 wp_set_object_terms( $otters->ID, array( 'Favourites' ), 'category', true );

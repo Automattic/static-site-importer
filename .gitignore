@@ -2,6 +2,7 @@ node_modules
 vendor/
 build/
 artifacts/
+outputs/
 assets/host-acceptance/
 .phpunit.result.cache
 

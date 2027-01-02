@@ -1,0 +1,13 @@
+/* Added pages and the main content of block templates. */
+.imported-design-added,
+.wp-site-blocks main.is-layout-constrained{box-sizing:content-box;width:auto;max-width:1200px;margin-inline:auto;padding-inline:clamp(16px,4vw,32px);padding-block:clamp(32px,6vw,72px)}
+:where(.imported-design-added,.wp-site-blocks .entry-content) > :where(* + *){margin-block-start:1.2em}
+:is(.imported-design-added,.wp-site-blocks main) :is(.wp-element-button,[type=submit]):not(.is-style-outline *,.wc-block-components-notice-banner *){
+	background:transparent;color:inherit;border:1px solid currentColor;padding:.7em 1.4em;font:inherit;text-decoration:none
+}
+:is(.imported-design-added,.wp-site-blocks main) :is(input:not(.wc-block-components-quantity-selector__input,[type=checkbox],[type=radio],[type=range],[type=color],[type=file],[type=image],[type=submit],[type=button],[type=reset]),textarea,select){
+	background:transparent;color:inherit;border:1px solid currentColor;font:inherit
+}
+/* WooCommerce uses white fields even on a dark page. */
+.wc-block-components-form .wc-block-components-text-input:not(.has-error) > :is(input,label),
+.wc-block-components-form .wc-blocks-components-select:not(.has-error) .wc-blocks-components-select__container > :is(select,label){color:#2b2d2f}

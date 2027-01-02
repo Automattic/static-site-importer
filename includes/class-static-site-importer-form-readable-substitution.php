@@ -1099,7 +1099,7 @@ class Static_Site_Importer_Form_Readable_Substitution {
 		$control = $form['controls'][ $index ] ?? array();
 		$placed  = 'submit' === ( $control['type'] ?? '' )
 			? ! empty( $control['control_carrier_classes'] )
-			: in_array( 'field_wrapper_item', array_column( $descriptors[ $index ]['destinations'] ?? array(), 'part' ), true );
+			: array() !== array_intersect( array( 'field_wrapper_item', 'select_wrapper_item' ), array_column( $descriptors[ $index ]['destinations'] ?? array(), 'part' ) );
 		return $placed ? $index : null;
 	}
 
@@ -2034,7 +2034,7 @@ class Static_Site_Importer_Form_Readable_Substitution {
 	private static function with_item_facts_on_control( array $destinations ): array {
 		$item = array();
 		foreach ( $destinations as $key => $destination ) {
-			if ( 'field_wrapper_item' === ( $destination['part'] ?? null ) ) {
+			if ( in_array( $destination['part'] ?? null, array( 'field_wrapper_item', 'select_wrapper_item' ), true ) ) {
 				$item = $destination['properties'];
 				unset( $destinations[ $key ] );
 			}
@@ -2363,6 +2363,14 @@ class Static_Site_Importer_Form_Readable_Substitution {
 				$keeps_box        = false;
 				continue;
 			}
+			$labelled = self::field_in_row_below( $source, $block['innerBlocks'][ $index ] ?? array(), $state );
+			if ( null !== $labelled ) {
+				$state->field_blocks[ $labelled ] = self::with_unseen_label( $state->field_blocks[ $labelled ] );
+
+				$children[] = $source;
+				$slots[]    = null;
+				continue;
+			}
 			$child            = self::substitute( $source, $state, (string) ( $block['blockName'] ?? '' ) );
 			$consumed_trigger = null === $child && self::holds_consumed_listbox_trigger( $source, $state );
 			if ( null !== $child ) {
@@ -2388,8 +2396,13 @@ class Static_Site_Importer_Form_Readable_Substitution {
 		}
 		$block['innerBlocks']  = $children;
 		$block['innerContent'] = $slots;
-		$row                   = self::radio_row_wrapper( $block, $state, $source_children );
-		$block                 = null === $row ? $block : self::with_saved_class( $block, self::radio_row_wrapper_class( $state->scope, $row ) );
+		if ( 0 < $index && array() === $children ) {
+			// The editor shows an empty group as a layout picker, which would push
+			// the fields below it down. The editor stylesheet hides it by this class.
+			$block = self::with_saved_class( $block, 'static-site-importer-empty-visual-group' );
+		}
+		$row   = self::radio_row_wrapper( $block, $state, $source_children );
+		$block = null === $row ? $block : self::with_saved_class( $block, self::radio_row_wrapper_class( $state->scope, $row ) );
 		return self::is_radio_fieldset_wrapper( $block, $state, $source_children ) ? self::without_saved_box( $block ) : $block;
 	}
 
@@ -3523,16 +3536,7 @@ class Static_Site_Importer_Form_Readable_Substitution {
 		if ( null !== self::captioned_choice_group( $block, $state ) ) {
 			return true;
 		}
-		$name = (string) ( $block['blockName'] ?? '' );
-		if ( str_ends_with( $name, '/authored-label' ) ) {
-			$for = trim( (string) ( $block['attrs']['htmlFor'] ?? '' ) );
-			$id  = trim( (string) ( $block['attrs']['id'] ?? '' ) );
-		} elseif ( 'core/paragraph' === $name && is_string( $block['attrs']['metadata'][ RenderMetadataVocabulary::LABEL_FOR ] ?? null ) ) {
-			$for = trim( $block['attrs']['metadata'][ RenderMetadataVocabulary::LABEL_FOR ] );
-			$id  = trim( (string) ( $block['attrs']['anchor'] ?? '' ) );
-		} else {
-			return false;
-		}
+		list( $for, $id ) = self::label_association( $block );
 		if ( '' === $for && '' === $id ) {
 			return false;
 		}
@@ -3548,6 +3552,66 @@ class Static_Site_Importer_Form_Readable_Substitution {
 			}
 		}
 		return false;
+	}
+
+	/**
+	 * The same source association on an authored label or its core paragraph projection.
+	 *
+	 * @param array<string,mixed> $block Readable block.
+	 * @return array{string,string} The control id and label id, respectively.
+	 */
+	private static function label_association( array $block ): array {
+		$name  = (string) ( $block['blockName'] ?? '' );
+		$attrs = $block['attrs'] ?? array();
+		if ( str_ends_with( $name, '/authored-label' ) ) {
+			return array( trim( (string) ( $attrs['htmlFor'] ?? '' ) ), trim( (string) ( $attrs['id'] ?? '' ) ) );
+		}
+		if ( 'core/paragraph' === $name && is_string( $attrs['metadata'][ RenderMetadataVocabulary::LABEL_FOR ] ?? null ) ) {
+			return array( trim( $attrs['metadata'][ RenderMetadataVocabulary::LABEL_FOR ] ), trim( (string) ( $attrs['anchor'] ?? '' ) ) );
+		}
+		return array( '', '' );
+	}
+
+	/**
+	 * The field a label names when the label stands above a row the field shares
+	 * with other controls (a search box with its button inside).
+	 *
+	 * The provider renders a field's label inside the field, which would put it
+	 * into that row. There the label stays at its source position.
+	 *
+	 * @param array<string,mixed> $label Readable block.
+	 * @param array<string,mixed> $row   The block after it.
+	 */
+	private static function field_in_row_below( array $label, array $row, Static_Site_Importer_Form_Plan_State $state ): ?int {
+		list( $for ) = self::label_association( $label );
+		if ( '' === $for || isset( $row['form_control_index'] ) || ! self::is_provider_field_label( $label, $state ) ) {
+			return null;
+		}
+		$shown = array_values( array_filter( self::control_indices( $row ), static fn( int $index ): bool => isset( $state->field_blocks[ $index ] ) && ! isset( $state->suppressed_controls[ $index ] ) ) );
+		if ( 2 > count( $shown ) ) {
+			return null;
+		}
+		foreach ( $shown as $index ) {
+			if ( (string) ( $state->form['controls'][ $index ]['id'] ?? '' ) === $for ) {
+				return $index;
+			}
+		}
+		return null;
+	}
+
+	/**
+	 * A provider field whose label names it without showing.
+	 *
+	 * @param array<string,mixed> $field Provider field.
+	 * @return array<string,mixed>
+	 */
+	private static function with_unseen_label( array $field ): array {
+		foreach ( $field['innerBlocks'] ?? array() as $key => $inner ) {
+			if ( self::provider_markup( 'label' ) === ( $inner['name'] ?? '' ) ) {
+				$field['innerBlocks'][ $key ]['attrs']['metadata']['blockVisibility'] = false;
+			}
+		}
+		return $field;
 	}
 
 	/**

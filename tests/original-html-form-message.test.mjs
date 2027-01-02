@@ -204,6 +204,38 @@ for ( const [ name, design ] of Object.entries( designs ) ) {
 	} );
 }
 
+test( 'the words stand below the fields, and the form keeps its shape', async () => {
+	// As the theme prints it: what it adds stands at the end of the form.
+	const signup = ( kind ) => `<section class="panel"><h2>Letters</h2><form id="ask"${ kind ? ' data-answered' : '' }><input name="who"><button>Sign me up</button>${ kind ? `<p data-message data-imported role="status">${ kinds[ kind ][ 0 ] }</p>` : '' }</form></section>`;
+	const beside = '.panel{display:flex;align-items:center;gap:20px}h2,#ask{flex:1;min-width:0}';
+	const look = ( page ) => page.evaluate( () => [ 'h2', '[name=who]', 'button' ].map( ( one ) => { const { x, y, width, height } = document.querySelector( one ).getBoundingClientRect(); return [ x, width, height, one === 'h2' || y - document.querySelector( '#ask' ).getBoundingClientRect().y ]; } ) );
+	await all( pairs( Object.entries( {
+		'a row': '#ask{display:flex;gap:8px}#ask input{flex:1;min-width:0}',
+		'a row beside words': `${ beside }#ask{display:flex;gap:8px}#ask input{flex:1;min-width:0}`,
+		'a row beside words, with a field that shrinks': `${ beside }#ask{display:flex;gap:8px}#ask input{width:100%;min-width:0}`,
+		'a pill': '#ask{display:flex;overflow:hidden;border-radius:99px}#ask input{flex:1;min-width:0}',
+		'a stack of lines': '#ask input,#ask button{display:block;width:100%}',
+		'a stack in a grid': '#ask{display:grid;gap:8px;padding:20px;background:#fff}',
+		'a stack in a row that wraps': '#ask{display:flex;flex-wrap:wrap;gap:8px;padding:20px;background:#fff}#ask input,#ask button{width:100%}',
+	} ), [ 390, 1300 ], Object.entries( kinds ) ), async ( [ name, css ], width, [ kind, [ words ] ] ) => {
+		const where = `${ name }, ${ kind } at ${ width }`;
+		const design = { css: `.panel{overflow:hidden;padding:30px}${ css }`, isBack: true };
+		const before = await visit( null, { ...design, body: () => signup() }, width );
+		const page = await visit( kind, { ...design, body: () => signup( kind ) }, width );
+		// A pill cuts off what stands below its fields, so there the words come over the page, a moment later.
+		const isPill = name === 'a pill';
+		await page.waitForTimeout( isPill ? 1700 : 350 );
+		assert.deepEqual( await look( page ), await look( before ), where );
+		assert.deepEqual( await seen( page ), [ plain( words ) ], where );
+		assert.ok( await page.evaluate( () => document.querySelector( '#ask [role=status]' ).getBoundingClientRect().top >= document.querySelector( 'button' ).getBoundingClientRect().bottom ), where );
+		assert.equal( await page.evaluate( () => document.querySelector( '#ask [role=status]' ).getBoundingClientRect().bottom <= document.querySelector( '#ask' ).getBoundingClientRect().bottom ), name.startsWith( 'a stack' ), `${ where }: inside the form` );
+		assert.equal( await page.locator( '[popover]' ).count(), isPill ? 1 : 0, where );
+		assert.ok( ! isPill || await page.evaluate( () => ! document.querySelector( '#ask' ).style.marginBottom ), `${ where }: no empty room` );
+		await before.close();
+		await page.close();
+	} );
+} );
+
 test( 'the message goes whatever the design\'s script does, with what it added and with the names of all that is not secret', async () => {
 	const fields = `<input name="who"><button type="submit" id="send">Send</button><span style="display:none" data-imported><input type="hidden" name="imported-design-form" value="f-who"><input type="hidden" name="imported-design-asked" disabled><input type="hidden" name="contact-form-id" value="1"></span>`;
 	for ( const [ name, script ] of Object.entries( {

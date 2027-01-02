@@ -17,25 +17,30 @@
 	const ROOM = '--imported-design-toolbar';
 	const moved = new Map();
 	const styles = ( node ) => getComputedStyle( node );
-	// The value as the design has it, such as `auto` or `50%`, not the pixels it comes to.
-	const set = ( node, name ) => String( node.computedStyleMap?.().get( name ) ?? styles( node )[ name ] );
+	const transition = ( node, name ) => node.getAnimations().find( ( { transitionProperty } ) => transitionProperty === name );
+	// The value as the design has it, such as `auto` or `50%`, not the pixels it comes to. On its way to a value, it is that value.
+	const set = ( node, name ) => String(
+		transition( node, name )?.effect.getKeyframes().at( -1 )[ name.replace( /-./g, ( [ , letter ] ) => letter.toUpperCase() ) ] ??
+		node.computedStyleMap?.().get( name ) ?? styles( node )[ name ]
+	);
 
+	const HOLDING = [ 'transform', 'translate', 'rotate', 'scale', 'perspective', 'filter', 'backdrop-filter' ];
 	// Whether what is placed by the window or the page is placed by this element instead.
 	const holds = ( style, fixed ) =>
 		( ! fixed && style.position !== 'static' ) ||
-		[ 'transform', 'translate', 'rotate', 'scale', 'perspective', 'filter', 'backdropFilter' ].some( ( name ) => style[ name ] && style[ name ] !== 'none' ) ||
+		HOLDING.some( ( name ) => style[ name ] && style[ name ] !== 'none' ) ||
 		/paint|layout|strict|content/.test( style.contain ) ||
 		/transform|translate|rotate|scale|perspective|filter/.test( style.willChange );
 
 	// How an element is placed by the top of the window ('fixed', 'sticky') or the page ('absolute'), if it is.
 	function placed( node ) {
-		const { position, zIndex } = styles( node );
+		const { position } = styles( node );
 		if ( ! [ 'absolute', 'fixed', 'sticky' ].includes( position ) || node.matches( ':modal,:popover-open' ) ) {
 			return null;
 		}
 		const top = set( node, 'top' );
 		// A backdrop behind the page has nothing to uncover; what stands in the middle of the window stays there.
-		if ( top === 'auto' || ( position === 'fixed' && ( +zIndex < 0 || ( top.endsWith( '%' ) && parseFloat( top ) ) ) ) ) {
+		if ( top === 'auto' || ( position === 'fixed' && ( +set( node, 'z-index' ) < 0 || ( top.endsWith( '%' ) && parseFloat( top ) ) ) ) ) {
 			return null;
 		}
 		for ( let parent = node.parentElement; parent; parent = parent.parentElement ) {
@@ -51,26 +56,21 @@
 		return position;
 	}
 
-	function restore( node ) {
-		for ( const [ name, value, priority ] of moved.get( node ) ?? [] ) {
+	function place( node ) {
+		const before = moved.get( node ) ?? [];
+		if ( bar.contains( node ) || ( ! before.length && ! placed( node ) ) ) {
+			return;
+		}
+		for ( const [ name, value, priority ] of before ) {
 			node.style.setProperty( name, value, priority );
 		}
 		moved.delete( node );
-	}
-
-	function place( node ) {
-		if ( bar.contains( node ) || ( ! moved.has( node ) && ! [ 'absolute', 'fixed', 'sticky' ].includes( styles( node ).position ) ) ) {
-			return;
-		}
-		// Measured and moved at once, not in the design's own time.
-		const wait = [ node.style.getPropertyValue( 'transition' ), node.style.getPropertyPriority( 'transition' ) ];
-		node.style.setProperty( 'transition', 'none', 'important' );
-		restore( node );
 		const position = placed( node );
 		const name = position === 'sticky' ? 'top' : 'margin-top';
 		const now = position && set( node, name );
+		const changes = {};
 		if ( position && now !== 'auto' ) {
-			const changes = { [ name ]: `calc(${ now } + ${ position === 'absolute' ? 'var(--wp-admin--admin-bar--height)' : `var(${ ROOM })` })` };
+			changes[ name ] = `calc(${ now } + ${ position === 'absolute' ? 'var(--wp-admin--admin-bar--height)' : `var(${ ROOM })` })`;
 			if ( position === 'fixed' && ( set( node, 'height' ) === '100%' || parseFloat( styles( node ).height ) >= window.innerHeight ) ) {
 				changes[ 'max-height' ] = `calc(100% - var(${ ROOM }))`;
 			}
@@ -78,9 +78,11 @@
 			for ( const key in changes ) {
 				node.style.setProperty( key, changes[ key ], 'important' );
 			}
-			void node.offsetTop;
 		}
-		node.style.setProperty( 'transition', ...wait );
+		// Moved at once, not in the design's own time. Its other transitions, such as a fade, go on.
+		for ( const key of new Set( [ ...before.map( ( [ old ] ) => old ), ...Object.keys( changes ) ] ) ) {
+			transition( node, key )?.cancel();
+		}
 	}
 
 	// On a phone the toolbar scrolls away with the page.
@@ -104,6 +106,14 @@
 		}
 	} );
 	window.addEventListener( 'load', () => all( document.body ) );
+	// Some things are known only at the end: the full height of what grows slowly, and what places the contents of a panel that slid in.
+	window.addEventListener( 'transitionend', ( { target, propertyName } ) => {
+		if ( HOLDING.includes( propertyName ) ) {
+			all( target );
+		} else if ( [ 'top', 'bottom', 'height', 'min-height', 'max-height' ].includes( propertyName ) ) {
+			place( target );
+		}
+	} );
 	// A menu may get its place only when it opens.
 	new MutationObserver( ( changes ) => {
 		const nodes = new Set( changes.flatMap( ( { type, target, addedNodes } ) => ( type === 'attributes' ? [ target === root ? document.body : target ] : [ ...addedNodes ].filter( ( node ) => node.nodeType === 1 ) ) ) );

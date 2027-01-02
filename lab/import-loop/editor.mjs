@@ -167,13 +167,28 @@ export function uncoveredPoint(figure) {
 // Selects an image block as an owner does, by clicking a part of it that is
 // in the open. The previous probe leaves its own image selected, and that
 // block's floating toolbar can lie over the next image and take the click, so
-// the selection is cleared first. An image other blocks cover completely is
-// still clicked at its centre, and fails.
+// the selection is cleared first. A picture that stays put while the page
+// scrolls (a scroll effect) shows only inside the section that clips it, and
+// moves in it with every scroll: the section is scrolled into view, and the
+// click goes to the point as found, without the scroll `click()` starts with.
+// An image other blocks cover completely is still clicked at its centre, and
+// fails.
 export async function selectImage(page, image) {
   await page.evaluate(() => window.wp.data.dispatch('core/block-editor').clearSelectedBlock());
   await image.scrollIntoViewIfNeeded();
-  const point = await image.evaluate(uncoveredPoint);
-  await image.click(point ? { position: point } : {});
+  let point = await image.evaluate(uncoveredPoint);
+  if (!point) {
+    await image.evaluate((element) => {
+      const clips = (node) => /hidden|clip/.test(getComputedStyle(node).overflowY) && node.getBoundingClientRect().height < element.getBoundingClientRect().height;
+      let section = element.parentElement;
+      while (section && !clips(section)) section = section.parentElement;
+      section?.scrollIntoView({ block: 'center', behavior: 'instant' });
+    });
+    point = await image.evaluate(uncoveredPoint);
+  }
+  const box = point && await image.boundingBox();
+  if (box) await page.mouse.click(box.x + point.x, box.y + point.y);
+  else await image.click();
 }
 
 // The image blocks to probe: visible, not inert, and in no transparent layer.

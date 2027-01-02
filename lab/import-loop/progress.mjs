@@ -143,6 +143,24 @@ const divergenceReport = (classes, width, scores) => {
 const captureOwner = JSON.parse(readFileSync(new URL('./compare-client.json', import.meta.url), 'utf8')).owner_repo;
 const rectangle = (failure) => failure.match(/^pixel region (-?\d+),(-?\d+) (\d+)x(\d+)\b/)?.slice(1).map(Number);
 const contains = ([x, y, w, h], [left, top, width, height]) => left >= x && top >= y && left + width <= x + w && top + height <= y + h;
+const intersects = ([x, y, w, h], [left, top, width, height]) => x < left + width && left < x + w && y < top + height && top < y + h;
+const textRunPair = new RegExp(`source \\((${COORD}),(${COORD})\\), copy \\((${COORD}),(${COORD})\\)(?=; |$)`, 'g');
+const hasPoint = ([left, top, width, height], x, y) => x >= left && x < left + width && y >= top && y < top + height;
+
+// One region against the frozen page can merge pixels moved by the import
+// with a later export difference. If a measured text shift is inside the
+// region and above any overlapping export region, the mixed rectangle is
+// not independent evidence of a capture-owned first divergence. Keep the
+// import's text-position finding and the raw pixels used for regression checks.
+function mixedPixelRegion(rect, score) {
+  const overlapping = score.capture_failures.map(rectangle).filter((outer) => outer && intersects(outer, rect));
+  if (!overlapping.length || overlapping.some((outer) => contains(outer, rect))) return false;
+  const firstExportY = Math.min(...overlapping.map((outer) => outer[1]));
+  const precedesExport = (x, y) => Number(y) < firstExportY && hasPoint(rect, Number(x), Number(y));
+  return score.failures.some((failure) => /^text position differs for /.test(failure)
+    && [...failure.matchAll(textRunPair)].some(([, sourceX, sourceY, copyX, copyY]) =>
+      precedesExport(sourceX, sourceY) && precedesExport(copyX, copyY)));
+}
 // Compare draws pixel regions against the frozen reference, so a region can
 // repeat a difference the export already has. It measures everything else (text,
 // images, page height, motion) against the export itself: the import made that
@@ -158,9 +176,14 @@ const fromCapture = (failure, exported) => {
   });
 };
 
-// Keep the original scores for regression checks; only partition their findings.
+// Keep the original scores for regression checks; only filter and partition findings.
 const parityScores = (scores, capture) => scores.map((score) => ({ ...score,
-  failures: (score.failures || []).filter((failure) => fromCapture(failure, score.capture_failures || []) === capture),
+  failures: (score.failures || []).filter((failure) => {
+    const captured = fromCapture(failure, score.capture_failures || []);
+    if (captured !== capture) return false;
+    const rect = captured && rectangle(failure);
+    return !rect || !mixedPixelRegion(rect, score);
+  }),
 }));
 
 // A cell's scores as findings, deduplicated within each owner across views.

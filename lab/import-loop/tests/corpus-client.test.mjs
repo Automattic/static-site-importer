@@ -179,6 +179,26 @@ test('corpus-pr shares one pinned install and reports retained diagnostics only 
   for (const passed of ['agency', 'bolt-lumen']) assert.equal(fs.existsSync(path.join(kept, passed)), false, result.stderr);
 });
 
+test('corpus replay refuses a baseline recorded from the raw upload', t => {
+  const { root, write, capture, script, run } = fixture(t);
+  const corpus = path.join(root, 'corpus'), id = 'site-0123456789ab', home = path.join(corpus, id);
+  const transformer = path.join(root, 'engine');
+  write(path.join(transformer, 'php-transformer.php'), '');
+  write(path.join(transformer, 'VERSION'), '1');
+  write(path.join(home, 'site.json'), { url: `https://${id}.upload.invalid/`, routes: ['/'], names: [] });
+  capture(path.join(home, 'capture'));
+  write(path.join(home, 'capture', '.loop-upload-input'), 'snapshot');
+  write(path.join(home, 'expected.json'), { client_package: pkg, cells: [] });
+  script('bash', `case "$1" in
+    */ssi-release.sh) touch "$2"; echo v1.0.0 ;;
+    */reimport.sh) echo unexpected-import >> "$CALLS"; exit 2 ;;
+    *) exec /bin/bash "$@" ;;
+  esac`);
+  const replay = run('corpus.mjs', ['replay', '--corpus', corpus, '--blocks-engine', transformer]);
+  assert.match(replay.stdout, /stale_baseline: .*record it again/);
+  assert.doesNotMatch(fs.readFileSync(path.join(root, 'calls'), 'utf8'), /unexpected-import/);
+});
+
 test('fresh client corpus fails new and missing cells, not shared or flaky cells, and reuses its base', async t => {
   const { clientCorpus, clientStatus } = await import('../client-corpus.mjs');
   const { root, write } = fixture(t);
@@ -217,53 +237,73 @@ test('fresh client corpus fails new and missing cells, not shared or flaky cells
   assert.equal(calls.filter(call => call.startsWith('base:')).length, 4);
 });
 
-test('fresh client corpus serves the fixtures, imports the export, and compares without resume', async t => {
-  const { root, env, script, write } = fixture(t);
+test('fresh client corpus captures and compares the scripted upload at the same hour without resume', async t => {
+  const { root, env, script } = fixture(t);
   const sites = path.join(root, 'sites');
-  write(path.join(sites, 'local', 'index.html'), 'fixture content');
+  fs.mkdirSync(path.join(sites, 'local'), { recursive: true });
+  fs.writeFileSync(path.join(sites, 'local', 'index.html'), `<main>fixture content</main><script>document.body.innerHTML += '<section>Hour ' + new Date().getUTCHours() + '</section>'</script>`);
   const base = path.join(root, 'base.tgz'), head = path.join(root, 'head.tgz');
   for (const pkg of [base, head]) fs.writeFileSync(pkg, 'stand-in package');
   script('npm', `modules="$3/node_modules"
     mkdir -p "$modules/.bin" "$modules/playwright" "$modules/playwright-core"
     cp "$CLIENT_FIXTURE" "$modules/.bin/data-liberation"
     echo '{}' > "$modules/playwright/package.json"
-    echo 'exports.chromium = { launch: async () => ({ close() {} }) };' > "$modules/playwright/index.js"
+    echo 'exports.chromium = { launch: async () => ({ close() {}, newContext: async () => ({ init: [], async addInitScript(fn, arg) { this.init.push([fn.toString(), arg]); } }) }) };' > "$modules/playwright/index.js"
     echo '{}' > "$modules/playwright-core/package.json"
     touch "$modules/playwright-core/cli.js"`);
   fs.writeFileSync(env.CLIENT_FIXTURE, `
     const fs = require('node:fs'), path = require('node:path');
     const [mode, capture, ...args] = process.argv.slice(2);
+    async function render(html, hour) {
+      const vm = require('node:vm');
+      const browser = await require('playwright').chromium.launch();
+      const context = await browser.newContext();
+      const document = { body: { innerHTML: html.split('<script>')[0] } };
+      const page = vm.createContext({ document });
+      vm.runInContext('Date = class extends Date { constructor(...args) { super(...(args.length ? args : ["2027-01-15T' + hour + ':00:00Z"])); } }', page);
+      for (const [fn, arg] of context.init) vm.runInContext('(' + fn + ')(' + JSON.stringify(arg) + ')', page);
+      vm.runInContext(html.split('<script>')[1].split('</script>')[0], page);
+      return document.body.innerHTML;
+    }
     (async () => {
       if (capture === '--help') return;
       if (mode !== 'compare') {
         const all = [capture, ...args], flag = key => all[all.indexOf(key) + 1];
         if (all.includes('--resume') || flag('--trusted-origin') !== mode || !(await (await fetch(mode)).text()).includes('fixture content')) throw Error('not a fresh local capture');
         const dir = path.join(flag('--output'), 'fixture');
-        fs.mkdirSync(dir, { recursive: true });
-        fs.writeFileSync(path.join(dir, 'capture-receipt.json'), JSON.stringify({ producer: { package: flag('--producer-package') }, routes: [{ path: 'website/index.html' }] }));
+        fs.mkdirSync(path.join(dir, 'website'), { recursive: true });
+        fs.writeFileSync(path.join(dir, 'website/index.html'), await render(await (await fetch(mode)).text(), '08'));
+        fs.writeFileSync(path.join(dir, 'capture-receipt.json'), JSON.stringify({ producer: { package: flag('--producer-package') }, source: { url: mode }, summary: { complete: true }, routes: [{ url: mode, path: 'website/index.html' }] }));
         fs.writeFileSync(path.join(dir, 'fidelity-reference.json'), '{}');
         return;
       }
       const stage = args.includes('--candidate') ? 'materialization' : 'capture';
+      const original = await render(fs.readFileSync(path.join(capture, '.loop-upload/index.html'), 'utf8'), '19');
+      if (!original.includes('<section>Hour 12</section>') || original !== fs.readFileSync(path.join(capture, 'website/index.html'), 'utf8')) throw Error('capture and comparison saw different hours');
       const report = path.join(capture, 'compare', stage);
       fs.mkdirSync(report, { recursive: true });
+      const candidate = args.includes('--candidate') ? await (await fetch(args[args.indexOf('--candidate') + 1])).text() : original;
       const head = capture.includes('/head-local/');
-      const scores = [390, 768, 1440].map(viewport => ({ viewport, route: '/', profile: 'desktop', state: 'baseline', pass: !head || stage === 'capture' || viewport !== 390 }));
+      const scores = [390, 768, 1440].map(viewport => {
+        const pass = candidate.includes('<section>Hour 12</section>') && (!head || stage === 'capture' || viewport !== 390);
+        return { viewport, route: '/', profile: 'desktop', state: 'baseline', pass };
+      });
       fs.writeFileSync(path.join(report, 'report.json'), JSON.stringify({ scores }));
     })().catch(error => { console.error(error); process.exitCode = 2; });`);
-  const server = createServer((_req, res) => res.end('<html></html>'));
+  const served = path.join(root, 'served.html');
+  const server = createServer((_req, res) => res.end(fs.readFileSync(served)));
   server.listen(0, '127.0.0.1');
   t.after(() => server.close());
   await once(server, 'listening');
   script('bash', `case "$1" in
-    */reimport.sh) test -z "$2"; test -f "$3/capture-receipt.json"; test ! -e "$3/.loop-upload-input"; echo "$3" >> "$CALLS"; echo http://127.0.0.1:${server.address().port} ;;
+    */reimport.sh) test -z "$2"; selected=$(node '${loop}/upload.mjs' import "$3"); jq -e '.opened == "captured"' <<< "$selected" >/dev/null; cp "$(jq -r .input <<< "$selected")/index.html" '${served}'; echo "$3" >> "$CALLS"; echo http://127.0.0.1:${server.address().port} ;;
     *) exec /bin/bash "$@" ;;
   esac`);
   const { stdout } = await promisify(execFile)(process.execPath, ['--input-type=module', '-e', `
     import { clientCorpus, clientStatus } from ${JSON.stringify(path.join(loop, 'client-corpus.mjs'))};
     const [out, sites, base, head] = process.argv.slice(1);
     const outcome = await clientCorpus({ sites, cache: out, out, base, head, baseCommit: 'base', release: 'v1' });
-    console.log(JSON.stringify(clientStatus(outcome)));`, root, sites, base, head], { env, timeout: 15_000 });
+    console.log(JSON.stringify(clientStatus(outcome)));`, root, sites, base, head], { env, timeout: 30_000 });
   assert.deepEqual(JSON.parse(stdout), { state: 'failure', description: 'client: worse on local (1); materialization:/@390' });
   assert.equal(fs.readFileSync(env.CALLS, 'utf8').trim().split('\n').length, 2);
 });
@@ -287,10 +327,10 @@ test('corpus-pr passes a trusted client PR without package changes unreplayed', 
   });
   assert.equal(result.pending, 0);
   assert.deepEqual(result.measured, []);
-  assert.deepEqual(status, [['api', `repos/${repo.github}/statuses/${pr.headRefOid}`, '-f', 'state=success', '-f', `context=${CONTEXT}`, '-f', 'description=client: changes no package files; nothing to replay']]);
+  assert.deepEqual(status, [['api', `repos/${repo.github}/statuses/${pr.headRefOid}`, '-f', 'state=success', '-f', `context=${CONTEXT}`, '-f', 'description=nothing to replay: changes no capture-client package path']]);
 });
 
-test('corpus-pr measures a waiting tools head before three transformer heads', t => {
+test('corpus-pr passes a waiting tools-only head without replaying it', t => {
   const { root, env, script, run } = fixture(t);
   const corpus = path.join(root, 'corpus'), runs = path.join(root, 'runs');
   fs.mkdirSync(corpus);
@@ -304,11 +344,15 @@ test('corpus-pr measures a waiting tools head before three transformer heads', t
     'api --hostname github.com user --jq .login') echo fixture ;;
     'pr list -R Automattic/blocks-engine '*) echo '${JSON.stringify(transformers)}' ;;
     'pr list -R Automattic/static-site-importer '*) echo '${JSON.stringify([tools])}' ;;
+    'pr view '*) echo '{"state":"OPEN"}' ;;
     'pr list -R Automattic/data-liberation-agent '*) echo '[]' ;;
+    'api repos/Automattic/blocks-engine/commits/${'e'.repeat(40)}/statuses?per_page=100')
+      if [[ -n "$RELEASE_REQUEST" ]]; then printf '[{"context":"import-loop/corpus","state":"pending","description":"release: %s"}]\\n' "$RELEASE_REQUEST"; else echo '[]'; fi ;;
     'api '*'/statuses?per_page=100') echo '[]' ;;
     'api repos/Automattic/blocks-engine/commits/'*) echo '{"commit":{"committer":{"date":"2026-01-01T00:00:00Z"}}}' ;;
     'api repos/Automattic/static-site-importer/commits/'*) echo '{"commit":{"committer":{"date":"2026-01-02T00:00:00Z"}}}' ;;
     'api '*'/statuses/'*'state=pending '*) echo "$2" >> "$CALLS" ;;
+    'api '*'/statuses/${tools.headRefOid} '*'description=nothing to replay:'*) echo "$2" >> '${root}/no-replay' ;;
     'api '*'/statuses/'*) exit 0 ;;
     *) exit 1 ;;
   esac`);
@@ -322,20 +366,22 @@ test('corpus-pr measures a waiting tools head before three transformer heads', t
     */ssi-release.sh) touch "$2"; echo v1.0.0 ;;
     *) exec /bin/bash "$@" ;;
   esac`);
-  script('homeboy', 'exit 1'); // Standalone run without Homeboy timing history.
-  // The empty corpus keeps the checks short; pending statuses record which
-  // measurement paths actually started, independent of the output's sort order.
-  for (const [budget, started, waiting] of [
-    [70, [tools, ...transformers], []], // The old 75-minute estimate defers tools.
-    [25, [tools], transformers],
+  for (const [budget, started, waiting, request = ''] of [
+    [70, transformers, []],
+    [25, [], transformers],
+    [70, [], transformers, 'measure this commit'],
+    [70, [], transformers, 'replaying the frozen capture corpus'],
   ]) {
+    env.RELEASE_REQUEST = request;
     fs.rmSync(env.CALLS, { force: true });
-    const result = run('corpus-pr.mjs', ['--corpus', corpus, '--runs', runs, '--budget-minutes', String(budget)]);
+    const result = run('corpus-pr.mjs', ['--corpus', corpus, '--runs', runs, '--measure', 'pull-requests', '--budget-minutes', String(budget)]);
     assert.equal(result.status, 0, result.error?.message || result.stderr);
     const { measured, deferred } = JSON.parse(fs.readFileSync(env.HOMEBOY_STEP_OUTPUT, 'utf8'));
     assert.deepEqual(deferred, waiting.map(({ url }) => url));
     assert.deepEqual(measured.map(({ pr }) => pr), started.map(({ url }) => url));
-    assert.deepEqual(fs.readFileSync(env.CALLS, 'utf8').trim().split('\n').map((line) => line.split('/').at(-1)), started.map(({ headRefOid }) => headRefOid));
+    const replayed = fs.readFileSync(env.CALLS, { encoding: 'utf8', flag: 'a+' }).trim().split('\n').filter(Boolean);
+    assert.deepEqual(replayed.map((line) => line.split('/').at(-1)), started.map(({ headRefOid }) => headRefOid));
+    assert.ok(fs.existsSync(path.join(root, 'no-replay')));
     for (const { url } of waiting) assert.ok(result.stderr.includes(`${url} deferred:`));
   }
 });

@@ -28,13 +28,14 @@ import { deadControlsFindings } from './dead-controls.mjs';
 import { sourcePlatformFindings } from './source-platform.mjs';
 import { remeasureTemplateEconomy } from './template-economy.mjs';
 
+import { importedUploadMode, isUploadCapture, UPLOAD_DATE } from './upload.mjs';
 import { SOURCE_UNOBSERVED, WIDTHS, compareInvocation, visualCells } from './visual.mjs';
 import { logSourceObservations, sourceObservationsDir, sourceObservationsFor } from './source-observations.mjs';
-import { assertClientBrowser, clientCommand, installChromium, installClient, rethrowMissingBrowser } from './playwright.mjs';
+import { assertClientBrowser, clientCommand, forCapture, installChromium, installClient, rethrowMissingBrowser } from './playwright.mjs';
 import { fixedViewports, servedCandidates, withCandidateRoutes } from './candidate-routes.mjs';
 import { loginFormRoutes } from './login-form.mjs';
 import { whileServed } from './studio.mjs';
-import { editorVisual, exactVisual, openStateVisual } from './exact-match.mjs';
+import { editorBreakageFindings, editorVisual, exactVisual, openStateVisual } from './exact-match.mjs';
 import { contentStoredPerDevice } from './per-device-content.mjs';
 import { solvedResult, solvedSummary } from './solved.mjs';
 import { liveSource } from './live-source.mjs';
@@ -56,9 +57,9 @@ const advisory = new Set(['restyle_coverage_low', 'quality_status', 'block_repea
 // scorecard routes it to. A failing check is a blocker, except these, whose
 // thresholds are provisional and noisy:
 export const SCORECARD_ADVISORY = {
-  // Counts provider form blocks (jetpack/*) as custom blocks (#3123); its block
-  // count, raw HTML and depth limits restate the loop's own editor checks.
-  content_quality: 'counts provider form blocks as custom (#3123) and restates the editor checks',
+  // Its block count, raw HTML and depth limits restate the loop's own editor
+  // checks.
+  content_quality: 'restates the editor checks',
   // A provisional 3x ratio of shipped theme CSS to source CSS; the loop's
   // calibrated per-route theme_css_weight measures the CSS a route loads.
   proportionate_assets: 'provisional shipped-CSS ratio; theme_css_weight measures loaded CSS',
@@ -665,7 +666,13 @@ export function observeCaptureParity(cells, { capture, clientEntry, out, timeout
     // Compare already prepared the installed client's browser. Do not run
     // browser setup again just to read observations on a cache hit.
     const script = fileURLToPath(new URL('./scoped-compare.mjs', import.meta.url));
-    const run = spawnSync(process.execPath, [script, fs.realpathSync(clientEntry), path.resolve(capture), '--capture', scopeFile, sourceObservationsDir()], { encoding: 'utf8', maxBuffer: 64 << 20, timeout: timeoutMs });
+    const entry = fs.realpathSync(clientEntry);
+    const date = isUploadCapture(capture) ? UPLOAD_DATE : '';
+    const preload = date ? ['--import', new URL('./upload-clock.mjs', import.meta.url).href] : [];
+    const run = spawnSync(process.execPath, [...preload, script, entry, path.resolve(capture), '--capture', scopeFile, sourceObservationsDir()], {
+      encoding: 'utf8', maxBuffer: 64 << 20, timeout: timeoutMs,
+      env: { ...process.env, IMPORT_LOOP_CLIENT_ENTRY: entry, IMPORT_LOOP_UPLOAD_DATE: date },
+    });
     fs.writeFileSync(path.join(out, 'capture-attribution.log'), `${run.stdout || ''}\n${run.stderr || ''}`);
     if (run.error || run.status !== 0) throw new Error(run.error?.code ?? `Capture stage exited with ${run.signal ?? run.status}`);
     const { results } = JSON.parse(fs.readFileSync(resultFile, 'utf8'));
@@ -720,7 +727,7 @@ async function measureImport(args, getClient, freezeReference, measureSolved) {
   // compare retries on its working copy using the same installed client.
   const stage = path.join(captureRoot, 'reference-stage.json');
   if (freezeReference && fs.existsSync(stage) && JSON.parse(fs.readFileSync(stage, 'utf8')).status === 'pending') {
-    const [program, ...argv] = clientCommand(getClient(clientPackage), 'reference', captureRoot);
+    const [program, ...argv] = forCapture(captureRoot, clientCommand(getClient(clientPackage), 'reference', captureRoot));
     const frozen = spawnSync(program, argv, { stdio: ['ignore', 2, 2], timeout: 60 * 60_000 });
     assertClientBrowser(frozen, null, captureRoot);
     if (frozen.status !== 0) console.error(`evaluate: freezing the deferred reference of ${captureRoot} failed (${frozen.error?.message || `exit ${frozen.status}`}); compare retries it`);
@@ -769,7 +776,7 @@ async function measureImport(args, getClient, freezeReference, measureSolved) {
     const signature = findingSignature(stage, check, owner_repo, subject);
     if (scope && !scope.some((s) => selects(s, [measurementOf({ check, measurement })]) && (!measured || s.signature == null || s.signature === signature)
       && (route == null || cellsFor(s, measurementOf({ check, measurement })).some((c) => matchesCell(c, route, source_route, width))))) return;
-    const finding = findings.get(signature) || { signature, severity: measured ? severity || severityOf(check) : 'blocker', stage, check, owner_repo, subject, evidence, occurrences: [] };
+    const finding = findings.get(signature) || { signature, severity: severity || (measured ? severityOf(check) : 'blocker'), stage, check, owner_repo, subject, evidence, occurrences: [] };
     if (attempts) finding.attempts = attempts;
     if (measurement !== check) finding.measurement = measurement;
     if (!measured) Object.assign(finding, { measured: false, owner_path: 'lab/import-loop' });
@@ -816,6 +823,12 @@ async function measureImport(args, getClient, freezeReference, measureSolved) {
     ? JSON.parse(fs.readFileSync(groupFile, 'utf8')) : null;
   const captureCoverage = captureCoverageFindings(receipt, templateReport);
   for (const finding of captureCoverage) report(finding);
+  const opened = importedUploadMode(args.site);
+  if (opened) {
+    const check = 'upload_capture';
+    coverage.push({ check, status: 'measured', opened });
+    if (['incomplete', 'failed'].includes(opened)) report({ stage: 'capture', check, owner_repo: compareClient.owner_repo, subject: opened, evidence: { opened, fallback: 'supplied files' } });
+  }
   for (const folded of foldedRoutes(captureRoot)) report({ stage: 'capture', check: 'route_folded', owner_repo: compareClient.owner_repo, subject: 'route_folded', evidence: folded, route: folded.route });
   for (const { route, severity, subject, evidence } of sourceDeviceDocuments(captureRoot)) report({ stage: 'capture', check: 'source_device_documents', owner_repo: compareClient.owner_repo, subject, evidence, route, severity });
 
@@ -919,7 +932,7 @@ async function measureImport(args, getClient, freezeReference, measureSolved) {
   if (visualScope && hasVisualScope) {
     const scopeFile = path.resolve(args.out, 'check-scope.json');
     fs.writeFileSync(scopeFile, JSON.stringify(visualScope));
-    compareCommand = clientCommand(clientEntry, '--scoped-compare', path.resolve(capture), args['wp-url'], scopeFile, ...[sourceObservationsFor(clientEntry)].filter(Boolean));
+    compareCommand = forCapture(capture, clientCommand(clientEntry, '--scoped-compare', path.resolve(capture), args['wp-url'], scopeFile, ...[sourceObservationsFor(clientEntry)].filter(Boolean)));
   }
   // Pages WordPress serves only at their permalink, not at the capture route
   // compare visits. The map stays in the findings: the capture route's 404 is
@@ -951,7 +964,7 @@ async function measureImport(args, getClient, freezeReference, measureSolved) {
     pending: [...(priorParity.pending ?? []), ...(compared.parity.pending ?? [])],
   } : compared.parity;
   assertClientBrowser(run, parity, compareLog);
-  if (runs('editor', 'block_duplicated_content', 'theme_checks', 'authoring_parity', LISTING_CHECK, 'commerce_scorecard_purchase_flow', 'tabs_do_not_switch', 'popup_does_not_open', 'control_does_nothing')) installChromium();
+  if (runs('editor', 'editor_breakage', 'block_duplicated_content', 'theme_checks', 'authoring_parity', LISTING_CHECK, 'commerce_scorecard_purchase_flow', 'tabs_do_not_switch', 'popup_does_not_open', 'control_does_nothing')) installChromium();
   if (compared.failure) report({ stage: 'materialization', check: 'visual_parity', measured: false, subject: 'compare', evidence: { command: compareCommand, ...compared.failure } });
   // The reference compare scored against is the copy's: a capture that
   // deferred its reference (Studio) has it frozen by evaluate.mjs or, failing
@@ -1042,7 +1055,7 @@ async function measureImport(args, getClient, freezeReference, measureSolved) {
     measuredCheck('import_wall');
     measuredCheck('compose_step');
     if (time.time.run.step_timings.materialize.length) measuredCheck('materialize_step');
-    if (time.time.page_compile) measuredCheck('page_compile');
+    if (time.time.page_compile && !time.findings.some((f) => f.check === 'page_compile' && f.measured === false)) measuredCheck('page_compile');
     if (time.time.peak_memory_bytes) measuredCheck('peak_memory');
   }
   timings.performance = Date.now() - mark; mark = Date.now();
@@ -1100,6 +1113,15 @@ async function measureImport(args, getClient, freezeReference, measureSolved) {
   }, { browser: true, measures: editorChecks });
 
   timings.editor = Date.now() - mark; mark = Date.now();
+  await runCheck({ stage: 'editability', check: 'editor_breakage', subject: 'editor_breakage' }, 'editor_breakage', async (report, cover) => {
+    const selected = routes.filter((route) => scopedCell(route, route, null, { check: 'editor_breakage' }));
+    if (!selected.length) return;
+    const { findings: broken, notJudged, withoutEditor } = await editorBreakageFindings({ wpUrl: args['wp-url'], site: args.site, wpCli: args['wp-cli'], routes: selected, importedRoutes });
+    for (const finding of broken) report(withSourceRoute({ stage: 'editability', measurement: 'editor_breakage', owner_repo: 'blocks-engine', ...finding }));
+    // `solved` counts `not_judged` as unmeasured (solved.mjs), and not the rest.
+    cover({ check: 'editor_breakage', status: 'measured', ...(notJudged.length ? { not_judged: notJudged } : {}), ...(withoutEditor.length ? { without_block_editor: withoutEditor } : {}) });
+  }, { browser: true });
+  timings.editor_breakage = Date.now() - mark; mark = Date.now();
   let authoring = [], authoringRoutes;
   await runCheck({ stage: 'editability', check: 'authoring_parity', subject: 'authoring_parity' }, 'authoring_parity', async (report, cover) => {
     // It compares pages of the import with each other, so it needs no
@@ -1228,7 +1250,7 @@ async function measureImport(args, getClient, freezeReference, measureSolved) {
 
   // `host`: pixel scores are comparable only between evaluations on one host;
   // an acceptance gate elsewhere re-measures its base beside the candidate.
-  let result = { timings_ms: timings, ...(retries.length ? { check_attempts: checkAttempts } : {}), authoring_parity_evidence: authoring, editor_not_applicable: editorNotApplicable, purchase_flow_evidence: purchase, schema: 'import-loop/findings/v2', capture_digest: captureDigest, rendered_digests: renderedDigests, host: os.hostname(), url: args.url, site: args.site, wp_url: args['wp-url'], routes: [...new Set([...routes, ...visualRoutes])], derived_routes: derivedPages, widths: WIDTHS, import_report: reportFile, performance, verdict: measuredList.some((f) => f.severity === 'blocker') ? 'findings' : 'accepted', solved: null, capture_losses: captureLosses, findings: measuredList, coverage, visual, parity_command: compareCommand, compare_routes: compareRoutes, served_digests: servedDigests };
+  let result = { ...(opened ? { opened } : {}), timings_ms: timings, ...(retries.length ? { check_attempts: checkAttempts } : {}), authoring_parity_evidence: authoring, editor_not_applicable: editorNotApplicable, purchase_flow_evidence: purchase, schema: 'import-loop/findings/v2', capture_digest: captureDigest, rendered_digests: renderedDigests, host: os.hostname(), url: args.url, site: args.site, wp_url: args['wp-url'], routes: [...new Set([...routes, ...visualRoutes])], derived_routes: derivedPages, widths: WIDTHS, import_report: reportFile, performance, verdict: measuredList.some((f) => f.severity === 'blocker') ? 'findings' : 'accepted', solved: null, capture_losses: captureLosses, findings: measuredList, coverage, visual, parity_command: compareCommand, compare_routes: compareRoutes, served_digests: servedDigests };
   // A scoped evaluation knows nothing of the pages and checks it left out.
   if (scope && !args.inherit) forSolved.unmeasured.push({ check: 'evaluation', evidence: 'only the selected routes and checks were measured' });
   result.solved = solvedResult(measuredList, { ...forSolved, coverage });

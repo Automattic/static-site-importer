@@ -10,8 +10,9 @@ import { cacheKey, readCached, treeDigest, writeCached } from './evaluation-cach
 import { privateGateEnv } from './gate-env.mjs';
 import { pooled, running } from './lib.mjs';
 import { siteImportTime } from './performance.mjs';
-import { assertClientBrowser, clientCommand } from './playwright.mjs';
+import { assertClientBrowser, clientCommand, forCapture, withUploadDate } from './playwright.mjs';
 import { deleteSite, useStudio, wordpressVersion } from './studio.mjs';
+import { UPLOAD_DATE, UPLOAD_FILES, UPLOAD_MARKER, UPLOAD_REPLAY } from './upload.mjs';
 import { visualCells, WIDTHS } from './visual.mjs';
 
 const here = import.meta.dirname;
@@ -21,11 +22,10 @@ export const clientRepo = config.owner_repo;
 export const CLIENT_HEAD_ESTIMATE_MS = 6 * 60_000;
 const CLIENT_HEAD_TIMEOUT_MS = 20 * 60_000;
 
-// DLA's published npm files plus the inputs to its package build.
+// Inputs to the installed capture client, not documentation or agent extensions.
 export const touchesClient = (files) => (files || []).some(({ path: file }) =>
-  /^(?:package(?:-lock)?\.json|tsconfig(?:\.build)?\.json|AGENTS\.md|gemini-extension\.json|\.mcp(?:\.codex)?\.json|provenance\.json|\.npmignore|\.gitattributes)$/.test(file)
-  || /^(?:readme|licen[cs]e|copying)(?:\.[^/]+)?$/i.test(file)
-  || /^(?:src|dist|scripts|skills|docs|\.claude-plugin|\.codex-plugin)\//.test(file));
+  /^(?:package(?:-lock)?\.json|tsconfig(?:\.[^/]+)?\.json|provenance\.json|\.npmignore|\.gitattributes)$/.test(file)
+  || /^(?:src|dist|scripts)\//.test(file));
 
 export function clientStatus(outcome) {
   const { sites, regressed, errors, flaky, preexisting } = outcome;
@@ -41,10 +41,12 @@ const lostPages = (base, head) => base.routes.filter((route) => !head.routes.inc
 
 // Stand-ins can substitute the two expensive steps, not the verdict or cache.
 export async function clientCorpus({ sites = path.join(here, 'client-sites'), cache, out, baseCommit, base, head, release, zip,
-  prepare = prepareClient, measure = measureSite, hold = (dir) => dir, log = () => {} }) {
+  prepare = prepareClient, measure = measureSite, hold = (dir) => dir, log = () => {}, signal: stop }) {
   const names = fs.readdirSync(sites, { withFileTypes: true }).filter((entry) => entry.isDirectory()).map(({ name }) => name).sort();
   if (!names.length) throw new Error('no local client sites');
-  const signal = AbortSignal.timeout(CLIENT_HEAD_TIMEOUT_MS);
+  const timeout = AbortSignal.timeout(CLIENT_HEAD_TIMEOUT_MS);
+  const signal = stop ? AbortSignal.any([stop, timeout]) : timeout;
+  signal.throwIfAborted();
   const work = fs.mkdtempSync(path.join(out, 'client-'));
   const inputs = { work, zip, signal };
   const results = new Map(), packages = new Map();
@@ -67,10 +69,13 @@ export async function clientCorpus({ sites = path.join(here, 'client-sites'), ca
   try {
     await pooled(ordered.map((site) => async () => {
       const folder = path.join(sites, site);
-      const key = cacheKey(['client-corpus-v1', baseCommit, release, wordpressVersion(), config.capture_args, WIDTHS, treeDigest(folder)]);
+      const key = cacheKey(['client-corpus-v1', UPLOAD_REPLAY, baseCommit, release, wordpressVersion(), config.capture_args, WIDTHS, treeDigest(folder)]);
       const dir = hold(path.join(cache, `client-base-${key}`));
       const file = path.join(dir, 'result.json');
-      const run = async (side) => measure({ ...inputs, side, site, folder, client: await client(side) });
+      const run = async (side) => {
+        signal.throwIfAborted();
+        return measure({ ...inputs, side, site, folder, client: await client(side) });
+      };
       let baseRun, after;
       try {
         let before = readCached(file);
@@ -126,7 +131,7 @@ export async function clientCorpus({ sites = path.join(here, 'client-sites'), ca
     await Promise.allSettled(packages.values());
     for (const side of packages.keys()) fs.rmSync(path.join(work, side), { recursive: true, force: true });
     // Diagnoses need the reports and logs, not an installed client or Studio site.
-    if (![...results.values()].some((r) => r.error || r.regressed?.length || r.flaky?.length)) fs.rmSync(work, { recursive: true, force: true });
+    if (stop?.aborted || ![...results.values()].some((r) => r.error || r.regressed?.length || r.flaky?.length)) fs.rmSync(work, { recursive: true, force: true });
   }
 }
 
@@ -158,10 +163,13 @@ async function measureSite({ side, site, folder, client: { entry, pkg }, work, z
   const env = privateGateEnv(dir, { ...process.env, SSI_ZIP: zip, SSI_SOURCE: '', IMPORT_LOOP_BASE_PLUGINS: '', IMPORT_LOOP_STUDIO: useStudio() });
   const run = (program, args, step, codes) => command(program, args, { env, signal, log: path.join(dir, `${step}.log`), codes });
   try {
-    const [node, ...captureArgs] = clientCommand(entry, '{origin}', '--output', source, '--producer-package', pkg, '--trusted-origin', '{origin}', ...config.capture_args);
+    const [node, ...captureArgs] = withUploadDate(clientCommand(entry, '{origin}', '--output', source, '--producer-package', pkg, '--trusted-origin', '{origin}', ...config.capture_args));
     await run(node, [path.join(here, 'upload.mjs'), 'serve', folder, node, ...captureArgs], 'capture');
     const capture = fs.readdirSync(source).map((name) => path.join(source, name)).find((candidate) => fs.existsSync(path.join(candidate, 'capture-receipt.json')));
     if (!capture) throw new Error('client kept no capture receipt');
+    fs.cpSync(folder, path.join(capture, UPLOAD_FILES), { recursive: true });
+    fs.writeFileSync(path.join(capture, UPLOAD_MARKER), '');
+    fs.writeFileSync(path.join(capture, '.loop-upload-date'), `${UPLOAD_DATE}\n`);
     const routes = captureRoutes(capture);
     if (!routes.length) return { routes, pages: 0, cells: [], capture };
     // No transformer override: these are both imports with the same release.
@@ -179,7 +187,7 @@ async function measureSite({ side, site, folder, client: { entry, pkg }, work, z
       const cells = [];
       for (const stage of ['capture', 'materialization']) {
         const report = path.join(capture, 'compare', stage, 'report.json');
-        const [program, ...args] = clientCommand(entry, 'compare', capture, ...(stage === 'materialization' ? ['--candidate', url] : []));
+        const [program, ...args] = forCapture(capture, clientCommand(entry, 'compare', capture, ...(stage === 'materialization' ? ['--candidate', url] : [])));
         fs.rmSync(report, { force: true });
         await run(program, args, `compare-${stage}`, [0, 1]);
         const parity = JSON.parse(fs.readFileSync(report, 'utf8'));

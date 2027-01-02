@@ -32,7 +32,7 @@
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
-import { args, cellsAtHead, checkHeads, clearLandings, collateralAtHead, cookHistory, CORPUS_CONTEXT, gh, importAtHead, linkedPullRequests, mergedHead, printedVerdict, pullRequestHeld, recordLandings, repoClone, treeAt, trustedAccounts, withPullRequestNotes } from './lib.mjs';
+import { args, cellsAtHead, checkHeads, clearLandings, collateralAtHead, containsCommit, cookHistory, CORPUS_CONTEXT, gh, importAtHead, linkedPullRequests, mergedHead, printedVerdict, pullRequestHeld, recordLandings, repoClone, treeAt, trustedAccounts, withPullRequestNotes } from './lib.mjs';
 import { triageNames } from './imported-names.mjs';
 import { declareSite, publicDiffNames, publicId, publicText } from './public-text.mjs';
 import { corpusCheck, corpusNote, corpusStatus, namesNote, warningsNote } from './corpus-check.mjs';
@@ -206,6 +206,24 @@ const CLIENT_SHIP_SECONDS = 105 * 60;
 const merge = [];
 const landing = [];
 const children = [];
+const batchNotice = '<!-- import-loop:release-batch -->';
+const batches = new Map();
+function releaseBatches(github) {
+  if (!batches.has(github)) {
+    try {
+      // Read all open PRs directly: search can lag and miss a newly opened batch.
+      const open = JSON.parse(gh('api', '--paginate', '--slurp', `repos/${github}/pulls?state=open&per_page=100`))
+        .flat().find(({ head }) => head.ref.startsWith('release/'));
+      const merged = JSON.parse(gh('pr', 'list', '-R', github, '--state', 'merged', '--search', 'head:release/',
+        '--json', 'url,headRefName,mergeCommit', '-L', '1000'));
+      if (merged.length >= 1000) throw new Error('merged batch search reached its limit');
+      batches.set(github, { open, merged: merged.filter(({ headRefName }) => headRefName.startsWith('release/')) });
+    } catch {
+      batches.set(github, null);
+    }
+  }
+  return batches.get(github);
+}
 for (const { pr, head } of confirmed) {
   const { github, number } = verdicts.get(pr);
   const outcome = { pr, head };
@@ -219,9 +237,11 @@ for (const { pr, head } of confirmed) {
   }
   // A hold may have arrived after triage, on the PR or any tracked issue it fixes.
   const issues = new Set([...linked].filter(([, pulls]) => pulls.some(({ url }) => url === pr)).map(([item]) => item.issue_url));
+  let notified = false;
   for (const [kind, url] of [['pr', pr], ...[...issues].map((issue) => ['issue', issue])]) {
     try {
       const comments = trustedComments(JSON.parse(gh(kind, 'view', url, '--json', 'comments')), allowlist);
+      if (kind === 'pr') notified = comments.some(({ body }) => body.startsWith(batchNotice));
       const held = kind === 'pr' ? pullRequestHeld(comments, triage.url) : cookHistory(withPullRequestNotes(comments, []), triage.url).held;
       if (held) Object.assign(outcome, { state: 'blocked', reason: `hold on ${url}` });
     } catch {
@@ -238,6 +258,30 @@ for (const { pr, head } of confirmed) {
     gh('api', '-X', 'PATCH', `repos/${github}/pulls/${number}`, '-f', `title=${review.title}`, '-f', `body=${review.body ?? ''}`);
   }
   if (review.isDraft) gh('pr', 'ready', pr);
+  if (args.merge) {
+    const batch = releaseBatches(github);
+    const repo = Object.keys(repos).find((name) => repos[name].github.toLowerCase() === github.toLowerCase());
+    let unreadable = !batch;
+    const containing = batch?.merged.find(({ mergeCommit }) => {
+      const contains = clones[repo] && mergeCommit?.oid ? containsCommit(clones[repo], mergeCommit.oid, head) : null;
+      if (contains === null) unreadable = true;
+      return contains === true;
+    });
+    if (containing) {
+      Object.assign(outcome, { state: 'merged', reason: `head contained in release batch ${containing.url}` });
+      continue;
+    }
+    if (unreadable) {
+      Object.assign(outcome, { state: 'blocked', reason: `could not read release batch state for ${github}` });
+      continue;
+    }
+    if (batch.open) {
+      const reason = `Confirmed and ready for the next batch; release batch ${batch.open.html_url} is open.`;
+      Object.assign(outcome, { state: 'waiting', reason });
+      if (!notified) gh('pr', 'comment', pr, '--body', `${batchNotice}\n${reason}\n\nAI disclosure: posted by the import loop (Franklin, Claude Opus via Pi).`);
+      continue;
+    }
+  }
   merge.push({ github, number, sha: head });
   if (!args.merge) continue;
   // PR history covers both this pass's Cook and an earlier Cook on an uncooked

@@ -7,6 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { aloneRecord, importTimeFindings, measurePage, pageWeight, pageWeightFindings, resourceProducer } from '../performance.mjs';
+import { compareImports } from '../progress.mjs';
 import { QUALITY } from '../quality.mjs';
 
 const fixture = path.join(path.dirname(fileURLToPath(import.meta.url)), 'fixtures', 'performance');
@@ -140,6 +141,8 @@ test('page_weight reports plugin runtime bytes without charging them to the budg
 // reimport.sh keeps, and the artifact run's final response with its sibling
 // run.json (step timings live only there).
 const GiB = 1024 ** 3;
+const limit = QUALITY.page_compile_ms;
+const pageMsAt = (ratio) => Math.round(limit * ratio);
 const step = (name, seconds, calls = 1) => ({ step: name, ms: seconds * 1000, calls });
 function importedSite(t, { pages, phases, pageMs, pageCpu, composeCpu, peak, compose = [], compile = [], materialize, receipt = true, sharedPlan = false }) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'import-budget-'));
@@ -173,8 +176,8 @@ test('import budgets report what the hosted importer would fail on', async (t) =
       site: () => importedSite(t, {
         pages: 130,
         phases: { freeze: 7, prepare_shared: 63, prepare_pages: 21, compile_pages: 781, compose: 2600, materialize: 207 },
-        pageMs: (i) => (i === 7 ? 95_000 : i === 9 ? 12_000 : 4_000),
-        pageCpu: (i) => (i === 7 ? 90_000 : i === 9 ? 11_000 : 3000),
+        pageMs: (i) => (i === 7 ? limit * 9.5 : i === 9 ? limit * 1.2 : limit * 0.4),
+        pageCpu: (i) => (i === 7 ? limit * 9 : i === 9 ? pageMsAt(1.1) : pageMsAt(0.3)),
         composeCpu: 35_000,
         peak: { freeze: 0.2 * GiB, compile_pages: 1.4 * GiB, compose: 6 * GiB, materialize: 2 * GiB, max: 6 * GiB },
         compose: [step('compose.receipt_validation', 3), step('compose.site_plan', 1700), step('compose.site_plan.pages', 1200), step('compose.site_plan.stylesheets', 420, 3), step('compose.artifact_assembly', 138, 2)],
@@ -182,27 +185,27 @@ test('import budgets report what the hosted importer would fail on', async (t) =
       }),
       findings: [
         { check: 'import_wall', owner_repo: 'blocks-engine', subject: 'import_wall', measure: { value: 3_679_000, limit: QUALITY.import_wall_ms } },
-        { check: 'page_compile', owner_repo: 'blocks-engine', subject: 'page_compile', route: '/p7/', measure: { value: 90_000, limit: QUALITY.page_compile_ms } },
+        { check: 'page_compile', owner_repo: 'blocks-engine', subject: 'page_compile', route: '/p7/', measure: { value: limit * 9, limit } },
         { check: 'peak_memory', owner_repo: 'blocks-engine', subject: 'peak_memory', measure: { value: 6 * GiB, limit: QUALITY.peak_memory_bytes } },
         // compose.site_plan's time is almost all in its two over-budget steps.
         { check: 'compose_step', owner_repo: 'blocks-engine', subject: 'compose_step:compose.site_plan.pages', measure: { value: 1_200_000, limit: QUALITY.compose_step_ms } },
         { check: 'compose_step', owner_repo: 'blocks-engine', subject: 'compose_step:compose.site_plan.stylesheets', measure: { value: 420_000, limit: QUALITY.compose_step_ms } },
       ],
-      time: (time) => assert.equal(time.cpu_ms_per_page, 4000),
+      time: (time) => assert.equal(time.cpu_ms_per_page, (35_000 + limit * 9 + pageMsAt(1.1) + 128 * pageMsAt(0.3)) / 130),
       evidence: (by) => {
         assert.deepEqual(by.import_wall.slowest_steps.compose.map((s) => s.step), ['compose.site_plan', 'compose.site_plan.pages', 'compose.site_plan.stylesheets', 'compose.artifact_assembly', 'compose.receipt_validation']);
         assert.deepEqual(by.import_wall.slowest_steps.compile[0], { step: 'transform.conversion', ms: 500_000, calls: 130 });
         assert.equal(by.import_wall.phase_ms.compose, 2_600_000);
         assert.equal(by.page_compile.page, 'website/p7/index.html');
         assert.equal(by.page_compile.pages_over, 2);
-        assert.deepEqual([by.page_compile.clock, by.page_compile.ms, by.page_compile.cpu_ms], ['cpu', 95_000, 90_000]);
+        assert.deepEqual([by.page_compile.clock, by.page_compile.ms, by.page_compile.cpu_ms], ['cpu', limit * 9.5, limit * 9]);
         assert.equal(by.peak_memory.phase, 'compose');
         assert.deepEqual(by['compose_step:compose.site_plan.stylesheets'], { step: 'compose.site_plan.stylesheets', ms: 420_000, calls: 3, measure: { value: 420_000, limit: QUALITY.compose_step_ms } });
       },
     },
     {
       name: 'a parent step with most of its time outside over-budget steps is the finding',
-      site: () => importedSite(t, { pages: 10, phases: fastPhases, pageMs: () => 9_000, peak: { materialize: 1.5 * GiB, max: 1.5 * GiB }, compose: [step('compose.site_plan', 1000), step('compose.site_plan.pages', 350), step('compose.site_plan.routes', 200)] }),
+      site: () => importedSite(t, { pages: 10, phases: fastPhases, pageMs: () => limit * 0.9, peak: { materialize: 1.5 * GiB, max: 1.5 * GiB }, compose: [step('compose.site_plan', 1000), step('compose.site_plan.pages', 350), step('compose.site_plan.routes', 200)] }),
       findings: [
         { check: 'peak_memory', owner_repo: 'static-site-importer', subject: 'peak_memory', measure: { value: 1.5 * GiB, limit: QUALITY.peak_memory_bytes } },
         { check: 'compose_step', owner_repo: 'blocks-engine', subject: 'compose_step:compose.site_plan', measure: { value: 1_000_000, limit: QUALITY.compose_step_ms } },
@@ -212,7 +215,7 @@ test('import budgets report what the hosted importer would fail on', async (t) =
     },
     {
       name: 'an over-budget materialize step is the importer\'s finding',
-      site: () => importedSite(t, { pages: 87, phases: { ...fastPhases, materialize: 3325 }, pageMs: () => 9_000, peak: { max: 0.5 * GiB }, compose: fastCompose, compile: fastCompile, materialize: [step('materialize.theme_files', 12, 40), step('materialize.pages', 2900, 87), step('materialize.media_uploads', 300, 210)] }),
+      site: () => importedSite(t, { pages: 87, phases: { ...fastPhases, materialize: 3325 }, pageMs: () => limit * 0.9, peak: { max: 0.5 * GiB }, compose: fastCompose, compile: fastCompile, materialize: [step('materialize.theme_files', 12, 40), step('materialize.pages', 2900, 87), step('materialize.media_uploads', 300, 210)] }),
       findings: [
         { check: 'import_wall', owner_repo: 'static-site-importer', subject: 'import_wall', measure: { value: 3_493_000, limit: QUALITY.import_wall_ms } },
         { check: 'materialize_step', owner_repo: 'static-site-importer', subject: 'materialize_step:materialize.pages', measure: { value: 2_900_000, limit: QUALITY.compose_step_ms } },
@@ -224,96 +227,42 @@ test('import budgets report what the hosted importer would fail on', async (t) =
     },
     {
       name: 'a fast import is clean, read from a by-hand import with no receipt',
-      site: () => importedSite(t, { pages: 10, phases: fastPhases, pageMs: () => 9_000, pageCpu: () => 5000, composeCpu: 30_000, peak: { compile_pages: 0.3 * GiB, compose: 0.5 * GiB, max: 0.5 * GiB }, compose: fastCompose, compile: fastCompile, receipt: false }),
+      site: () => importedSite(t, { pages: 10, phases: fastPhases, pageMs: () => limit * 0.9, pageCpu: () => limit * 0.5, composeCpu: 30_000, peak: { compile_pages: 0.3 * GiB, compose: 0.5 * GiB, max: 0.5 * GiB }, compose: fastCompose, compile: fastCompile, receipt: false }),
       findings: [],
       time: (time) => {
-        assert.deepEqual(time.page_compile.heaviest, { page: 'website/index.html', ms: 9_000, cpu_ms: 5_000, value: 5_000, route: '/' });
-        assert.equal(time.cpu_ms_per_page, 8000);
+        assert.deepEqual(time.page_compile.heaviest, { page: 'website/index.html', ms: limit * 0.9, cpu_ms: limit * 0.5, value: limit * 0.5, route: '/' });
+        assert.equal(time.cpu_ms_per_page, 3000 + limit * 0.5);
       },
     },
     {
       name: 'a loaded host slows every page without failing page_compile',
-      site: () => importedSite(t, { pages: 10, phases: fastPhases, pageMs: (i) => (i === 3 ? 25_000 : 17_000), pageCpu: (i) => (i === 5 ? 8_000 : 6_000), composeCpu: 30_000, peak: { max: 0.5 * GiB } }),
+      site: () => importedSite(t, { pages: 10, phases: fastPhases, pageMs: (i) => (i === 3 ? limit * 2.5 : limit * 1.7), pageCpu: (i) => (i === 5 ? limit * 0.8 : limit * 0.6), composeCpu: 30_000, peak: { max: 0.5 * GiB } }),
       findings: [],
-      time: (time) => assert.deepEqual(time.page_compile, { pages: 10, clock: 'cpu', heaviest: { page: 'website/p5/index.html', ms: 17_000, cpu_ms: 8_000, value: 8_000, route: '/p5/' } }),
+      time: (time) => assert.deepEqual(time.page_compile, { pages: 10, clock: 'cpu', heaviest: { page: 'website/p5/index.html', ms: limit * 1.7, cpu_ms: limit * 0.8, value: limit * 0.8, route: '/p5/' } }),
     },
     ...[
-      ['passes when each page is under the limit alone', { p5: 7_000, p3: 6_500 }],
-      ['fails on the page that is over the limit alone too', { p5: 7_000, p3: 10_500 }, { route: '/p3/', value: 10_500 }],
-      ['reports the slowest alone when both were timed and are over', { p5: 10_500, p3: 10_750 }, { route: '/p3/', value: 10_750 }],
-      ['keeps its recorded time when it was not timed alone', null, { route: '/p5/', value: 12_000 }],
+      ['passes when each page is under the limit alone', { p5: limit * 0.7, p3: limit * 0.65 }],
+      ['fails on the page that is over the limit alone too', { p5: limit * 0.7, p3: limit * 1.05 }, { route: '/p3/', value: limit * 1.05 }],
+      ['reports the slowest alone when both were timed and are over', { p5: limit * 1.05, p3: limit * 1.075 }, { route: '/p3/', value: limit * 1.075 }],
+      ['keeps its recorded time when it was not timed alone', null, { route: '/p5/', value: limit * 1.2 }],
     ].map(([name, alone, over]) => ({
       name: `a page over the limit during the import ${name}`,
       site: () => {
-        const site = importedSite(t, { pages: 10, phases: fastPhases, pageMs: () => 13_000, pageCpu: (i) => (i === 5 ? 12_000 : i === 3 ? 11_000 : 6_000), composeCpu: 30_000, peak: { max: 0.5 * GiB } });
+        const site = importedSite(t, { pages: 10, phases: fastPhases, pageMs: () => limit * 1.3, pageCpu: (i) => (i === 5 ? limit * 1.2 : i === 3 ? limit * 1.1 : limit * 0.6), composeCpu: 30_000, peak: { max: 0.5 * GiB } });
         if (alone) fs.writeFileSync(aloneRecord(site), JSON.stringify(Object.fromEntries(Object.entries(alone).map(([page, ms]) => [`website/${page}/index.html`, ms]))));
         return site;
       },
-      findings: over ? [{ check: 'page_compile', owner_repo: 'blocks-engine', subject: 'page_compile', route: over.route, measure: { value: over.value, limit: QUALITY.page_compile_ms } }] : [],
+      findings: over ? [{ check: 'page_compile', owner_repo: 'blocks-engine', subject: 'page_compile', route: over.route, measure: { value: over.value, limit } }] : [],
     })),
     ...[
-      ['stops when the first page is still over', [[10_500, 10_750, 10_800]], [{ cpu_ms: 10_500, instructions: 300, readings: 3 }], '/p5/'],
-      ['clears the first page and stops when the second is still over', [[9_000], [11_000, 10_750, 10_500]], [{ cpu_ms: 9_000, instructions: 300, readings: 1 }, { cpu_ms: 10_500, instructions: 1200, readings: 3 }], '/p3/'],
-      ['keeps going until all pages are cleared', [[9_000], [10_500, 10_000], [8_000]], [{ cpu_ms: 9_000, instructions: 300, readings: 1 }, { cpu_ms: 10_000, instructions: 900, readings: 2 }, { cpu_ms: 8_000, instructions: 1200, readings: 1 }]],
-      ['still takes three readings without perf and omits instructions', [[10_800, 10_500, 10_750]], [{ cpu_ms: 10_500, readings: 3 }], '/p5/', false],
-    ].map(([name, times, records, route, canCount = process.platform === 'linux']) => {
-      const expected = records.map(({ cpu_ms, instructions, readings }) => ({ cpu_ms, ...(canCount ? { instructions } : {}), readings }));
-      return {
-        name: `re-timing ${name}`,
-        site: () => {
-          const cpu = [6_000, 12_000, 6_000, 13_000, 6_000, 14_000];
-          const site = importedSite(t, { pages: cpu.length, phases: fastPhases, pageMs: (i) => 20_000 - i * 1000, pageCpu: (i) => cpu[i], peak: { max: 0.5 * GiB }, sharedPlan: true });
-          const pages = ['p5', 'p3', 'p1'].map((page) => `website/${page}/index.html`);
-          const studio = path.join(site, 'stub-studio');
-          const calls = path.join(site, 'wp-calls.log');
-          fs.writeFileSync(calls, '');
-          // Stand in for Studio's PHP discovery and the compile it launches.
-          fs.writeFileSync(studio, `#!/usr/bin/env node
-const fs = require('node:fs');
-const args = process.argv.slice(2);
-if (args[2] === 'eval') {
-  const dir = args[3].match(/file_put_contents\\( '([^']+)\\/'/)[1];
-  fs.writeFileSync(dir + '/cmdline', process.argv.join('\\0') + '\\0');
-  fs.writeFileSync(dir + '/environ', 'WP_CALLS=' + process.env.WP_CALLS + '\\0');
-  fs.writeFileSync(dir + '/version', 'stub PHP');
-} else {
-  const page = args.at(-1);
-  const previous = fs.readFileSync(process.env.WP_CALLS, 'utf8').split('\\n');
-  fs.appendFileSync(process.env.WP_CALLS, page + '\\n');
-  console.log(JSON.stringify({ cpu_ms: ${JSON.stringify(Object.fromEntries(times.map((ms, i) => [pages[i], ms])))}[page]?.[previous.filter((p) => p === page).length] }));
-}
-`, { mode: 0o755 });
-          fs.writeFileSync(path.join(site, 'perf'), `#!/usr/bin/env bash
-${canCount ? `if [ "$3" != -o ]; then echo '1,,instructions:u' >&2; exit; fi
-out=$4
-while [ "$1" != -- ]; do shift; done
-shift
-"$@" || exit $?
-printf '%s,,instructions:u\\n' "$((300 * $(wc -l < "$WP_CALLS")))" > "$out"` : 'exit 127'}
-`, { mode: 0o755 });
-          execFileSync(process.execPath, [fileURLToPath(new URL('../page-compile-alone.mjs', import.meta.url)), site], { env: { ...process.env, PATH: `${site}:${process.env.PATH}`, WP_CALLS: calls, IMPORT_LOOP_STUDIO: studio, IMPORT_LOOP_STUDIO_HOME: path.join(site, 'home'), IMPORT_LOOP_QUIET_WAIT_MS: '0' } });
-          assert.deepEqual(fs.readFileSync(calls, 'utf8').trim().split('\n'), times.flatMap((ms, i) => ms.map(() => pages[i])));
-          assert.deepEqual(JSON.parse(fs.readFileSync(aloneRecord(site), 'utf8')), Object.fromEntries(expected.map((record, i) => [pages[i], record])));
-          return site;
-        },
-        findings: route ? [{ check: 'page_compile', owner_repo: 'blocks-engine', subject: 'page_compile', route, measure: { value: expected.at(-1).cpu_ms, limit: QUALITY.page_compile_ms } }] : [],
-        evidence: (by) => {
-          if (!route) return;
-          const { cpu_ms, instructions, readings } = expected.at(-1);
-          assert.deepEqual([by.page_compile.alone_cpu_ms, by.page_compile.instructions, by.page_compile.readings, by.page_compile.pages_over], [cpu_ms, instructions, readings, 4 - records.length]);
-          assert.equal(Object.hasOwn(by.page_compile, 'instructions'), canCount);
-        },
-      };
-    }),
-    ...[
       ['no CPU times', undefined],
-      ['a CPU time missing for one page', (i) => (i === 4 ? null : 6_000)],
+      ['a CPU time missing for one page', (i) => (i === 4 ? null : limit * 0.6)],
       ['a CPU clock that is always zero', () => 0],
     ].map(([name, pageCpu]) => ({
       name: `page_compile compares wall time for a run with ${name}`,
-      site: () => importedSite(t, { pages: 10, phases: fastPhases, pageMs: (i) => (i === 3 ? 25_000 : 9_000), pageCpu, peak: { max: 0.5 * GiB } }),
-      findings: [{ check: 'page_compile', owner_repo: 'blocks-engine', subject: 'page_compile', route: '/p3/', measure: { value: 25_000, limit: QUALITY.page_compile_ms } }],
-      evidence: (by) => assert.deepEqual([by.page_compile.clock, by.page_compile.ms, by.page_compile.pages_over], ['wall', 25_000, 1]),
+      site: () => importedSite(t, { pages: 10, phases: fastPhases, pageMs: (i) => (i === 3 ? limit * 2.5 : limit * 0.9), pageCpu, peak: { max: 0.5 * GiB } }),
+      findings: [{ check: 'page_compile', owner_repo: 'blocks-engine', subject: 'page_compile', route: '/p3/', measure: { value: limit * 2.5, limit } }],
+      evidence: (by) => assert.deepEqual([by.page_compile.clock, by.page_compile.ms, by.page_compile.pages_over], ['wall', limit * 2.5, 1]),
     })),
     {
       name: 'a run from an importer before #3824 skips the page and memory budgets',
@@ -354,4 +303,116 @@ printf '%s,,instructions:u\\n' "$((300 * $(wc -l < "$WP_CALLS")))" > "$out"` : '
   // A site with no import record at all is a tools gap.
   const [missing] = importTimeFindings(path.join(fixture, 'capture')).findings;
   assert.deepEqual([missing.check, missing.measured], ['import_wall', false]);
+});
+
+// page-compile-alone.mjs on an imported site, with a stand-in for Studio's PHP
+// (what it runs and how long that takes) and for perf (what it counts). `stretch`
+// is what the host's load does to CPU time, and `load` what the host says of it.
+function timeAlone(t, { work, cpuRatios = [0.6, 1.2, 0.6, 1.3, 0.6, 1.4], stretch = [1], load = 0, canCount = true, platform = 'linux-x86_64', build = 1 }) {
+  const site = importedSite(t, { pages: cpuRatios.length, phases: fastPhases, pageMs: (i) => limit * (20 - i) / 10, pageCpu: (i) => limit * cpuRatios[i], peak: { max: 0.5 * GiB }, sharedPlan: true });
+  const at = (name) => path.join(site, name);
+  fs.writeFileSync(at('wp-calls.log'), '');
+  fs.writeFileSync(at('stub-studio'), `#!/usr/bin/env node
+const fs = require('node:fs');
+const args = process.argv.slice(2);
+if (args[2] === 'eval') {
+  const dir = args[3].match(/file_put_contents\\( '([^']+)\\/version'/)[1];
+  fs.writeFileSync(dir + '/cmdline', process.argv.join('\\0') + '\\0');
+  fs.writeFileSync(dir + '/environ', 'STUB=1\\0');
+  fs.writeFileSync(dir + '/version', 'stub PHP');
+  fs.writeFileSync(dir + '/platform', '${platform}');
+  process.exit();
+}
+const boot = 3e9, [script, ...rest] = args.slice(3);
+let instructions = boot, out;
+if (script.endsWith('reference-work.php')) {
+  const { reference, platforms } = ${JSON.stringify(rates)};
+  if (rest[0] !== '0') instructions += platforms['${platform}'].reference_instructions * ${build};
+  out = { cpu_ms: 1, sha256: reference.result_sha256 };
+} else if (rest[2] === 'prepare') {
+  instructions += 1e9;
+  out = { cpu_ms: 0 };
+} else {
+  const stretch = ${JSON.stringify(stretch)}, calls = fs.readFileSync('${at('wp-calls.log')}', 'utf8').split('\\n').length - 1;
+  fs.appendFileSync('${at('wp-calls.log')}', rest[1] + '\\n');
+  const { instructions: ran, ms } = ${JSON.stringify(Object.fromEntries(Object.entries(work).map(([page, w]) => [`website/${page}/index.html`, w])))}[rest[1]];
+  instructions += 1e9 + ran * ${build};
+  out = { cpu_ms: ms * stretch[Math.min(calls, stretch.length - 1)] };
+}
+fs.writeFileSync('${at('ran')}', String(instructions));
+console.log(JSON.stringify(out));
+`, { mode: 0o755 });
+  fs.writeFileSync(at('perf'), `#!/usr/bin/env bash
+${canCount ? `if [ "$3" != -o ]; then echo '1,,instructions:u' >&2; exit; fi
+out=$4
+while [ "$1" != -- ]; do shift; done
+shift
+"$@" || exit $?
+echo "$(< '${at('ran')}'),,instructions:u" > "$out"` : 'exit 127'}
+`, { mode: 0o755 });
+  // A host that can count nothing: neither perf nor macOS's time -l.
+  fs.writeFileSync(at('uname'), '#!/bin/sh\necho Linux\n', { mode: 0o755 });
+  fs.writeFileSync(at('load.cjs'), `require('node:os').loadavg = () => [${load}, 0, 0];\n`);
+  execFileSync(process.execPath, ['--require', at('load.cjs'), fileURLToPath(new URL('../page-compile-alone.mjs', import.meta.url)), site], { env: { ...process.env, PATH: `${site}:${process.env.PATH}`, IMPORT_LOOP_STUDIO: at('stub-studio'), IMPORT_LOOP_STUDIO_HOME: at('home'), IMPORT_LOOP_QUIET_WAIT_MS: '0' } });
+  return { calls: fs.readFileSync(at('wp-calls.log'), 'utf8').trim().split('\n').map((page) => page.split('/')[1]), finding: importTimeFindings(site).findings.find(({ check }) => check === 'page_compile') };
+}
+const rates = JSON.parse(fs.readFileSync(new URL('../reference-rate.json', import.meta.url), 'utf8'));
+// The instructions a page taking `ms` on the quiet host runs on a platform.
+const taking = (ms, platform = 'linux-x86_64') => ({ instructions: Math.round(rates.platforms[platform].instructions_per_second * ms / 1000), ms });
+const overLimitMs = Math.round(limit * 1.25);
+
+test('the slowest page takes the same time whatever the load, the machine or the PHP build', (t) => {
+  const cases = [
+    ['a quiet host', {}],
+    ['a busy host', { stretch: [2.4], load: 999 }],
+    ['a load that changes', { stretch: [2.4, 1.3], load: 999 }],
+    ['a machine twice as fast', { stretch: [0.5] }],
+    ['a PHP build that needs 2.8 times the instructions', { build: 2.8, stretch: [2] }],
+    ['the other platform', { platform: 'darwin-arm64', stretch: [1.8], load: 999 }],
+  ];
+  for (const [name, { platform, ...host }] of cases) {
+    const over = timeAlone(t, { work: { p5: taking(overLimitMs, platform) }, platform, ...host });
+    assert.deepEqual(over.calls, ['p5', 'p5'], name);
+    assert.equal(over.finding.measured, undefined, name);
+    assert.equal(over.finding.route, '/p5/', name);
+    assert.deepEqual(over.finding.evidence.measure, { value: overLimitMs, limit }, name);
+    const within = timeAlone(t, { work: { p5: taking(limit * 0.99, platform), p3: taking(limit * 0.9, platform), p1: taking(limit * 0.8, platform) }, platform, ...host });
+    assert.deepEqual([within.calls, within.finding], [['p5', 'p3', 'p1'], undefined], name);
+  }
+});
+
+test('the evidence names the instructions, the rate and where it came from', (t) => {
+  const { finding: { evidence } } = timeAlone(t, { work: { p5: taking(limit * 0.9), p3: taking(overLimitMs) }, stretch: [3, 2, 2.5], load: 999 });
+  const known = rates.platforms['linux-x86_64'];
+  assert.deepEqual(evidence, {
+    page: 'website/p3/index.html', route: '/p3/', ms: limit * 1.7, cpu_ms: limit * 1.3, alone_cpu_ms: 2 * overLimitMs,
+    time_ms: overLimitMs, instructions: taking(overLimitMs).instructions, readings: 2, clock: 'instructions', pages_over: 2, pages: 6,
+    rate: {
+      instructions_per_second: known.instructions_per_second, platform: 'linux-x86_64', php: 'stub PHP', reference_instructions: known.reference_instructions,
+      from: { record: 'reference-rate.json', host: rates.quiet_host.cpu, measured: rates.quiet_host.measured, php: known.php, instructions_per_second: known.instructions_per_second, reference_instructions: known.reference_instructions },
+    },
+    measure: { value: overLimitMs, limit },
+  });
+});
+
+test('a fast machine does not clear the slowest page by its import time', (t) => {
+  const { calls, finding } = timeAlone(t, { cpuRatios: [0.6, 0.5, 0.95], work: { p2: taking(overLimitMs) }, stretch: [0.7] });
+  assert.deepEqual([calls, finding.route, finding.evidence.measure.value], [['p2', 'p2'], '/p2/', overLimitMs]);
+});
+
+test('without a count, only a quiet host proves a page over the limit', (t) => {
+  const uncounted = { canCount: false };
+  const quiet = timeAlone(t, { ...uncounted, work: { p5: { ms: limit * 1.05 } }, stretch: [1.1, 1, 1.05] });
+  assert.deepEqual([quiet.calls, quiet.finding.route, quiet.finding.evidence.measure.value, quiet.finding.evidence.host, quiet.finding.evidence.clock], [['p5', 'p5', 'p5'], '/p5/', Math.round(limit * 1.05), 'quiet', 'cpu']);
+  const busy = timeAlone(t, { ...uncounted, work: { p5: { ms: limit * 1.5 } }, stretch: [2.5, 2.6, 2.7], load: 999 });
+  assert.deepEqual([busy.calls, busy.finding.measured, busy.finding.severity, busy.finding.route], [['p5', 'p5', 'p5'], false, 'advisory', undefined]);
+  assert.deepEqual([busy.finding.evidence.measure.value, busy.finding.evidence.host], [Math.round(limit * 3.75), 'busy']);
+  assert.match(busy.finding.evidence.uncounted, /not counted: perf stat/);
+  assert.match(busy.finding.evidence.reason, /host was busy at every reading/);
+  // An earlier blocker is neither fixed nor worse by it.
+  const state = (signature, finding) => ({ routes: ['/p5/'], visual: [], findings: [{ severity: 'blocker', ...finding, signature, occurrences: [{ route: finding.route ?? null, width: null, evidence: finding.evidence }] }] });
+  const { blockers } = compareImports(state('over', quiet.finding), state('busy', busy.finding));
+  assert.deepEqual([blockers.removed, blockers.regressed], [[], []]);
+  const cleared = timeAlone(t, { ...uncounted, work: { p5: { ms: limit * 0.7 }, p3: { ms: limit * 0.6 }, p1: { ms: limit * 0.5 } }, stretch: [1.3], load: 999 });
+  assert.deepEqual([cleared.calls, cleared.finding], [['p5', 'p3', 'p1'], undefined]);
 });

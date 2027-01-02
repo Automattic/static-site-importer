@@ -1542,6 +1542,11 @@ class Static_Site_Importer_Form_Seeder {
 				// The source legend's own padding stands for the provider's space under its legend.
 				$box['padding_top'] = '0';
 			}
+			$gap = null === $list || empty( $group['wrapper'] ) || null === $group['fieldset'] ? null : self::caption_gap( $state->form, $group['row'] );
+			if ( null !== $gap ) {
+				$list['styles']['margin_top']        = $gap;
+				$list['destination']['properties'][] = 'margin_top';
+			}
 			$container = array_merge( null === $list ? array() : $list['styles'], $box );
 			foreach ( null === $source || null === $list ? array() : $graph['variants'] ?? array() as $variant ) {
 				$patch = 'control_row' === ( $variant['role'] ?? null ) && $source['index'] === $variant['index'] ? array_intersect_key( $variant['style_patch'], array_flip( $list['destination']['properties'] ) ) : array();
@@ -1617,7 +1622,7 @@ class Static_Site_Importer_Form_Seeder {
 						'role'       => 'control_container',
 						'selector'   => '.' . $state->scope . ' .' . $wrapper,
 						'properties' => array(),
-						'resets'     => $fills ? $column : array( 'display' => 'block' ),
+						'resets'     => ( $fills ? $column : array( 'display' => 'block' ) ) + ( null === $gap ? array() : array( 'margin-top' => '0' ) ),
 						'priority'   => 'important',
 						'editor'     => array( 'selector' => '{scope} .' . $wrapper ),
 					);
@@ -1704,19 +1709,47 @@ class Static_Site_Importer_Form_Seeder {
 						'part'       => 'radio_option',
 						'role'       => 'label',
 						'selector'   => '.' . $state->scope . ' .' . $hook,
+						'checked'    => $option . ':has(> input:checked)',
 						'properties' => array_values( array_diff( $properties, Static_Site_Importer_Form_Presentation_Overlay::choice_paint_property_keys() ) ),
 						// The provider bolds every label; the source option inherits its weight.
 						'resets'     => array( 'font-weight' => 'inherit' ) + ( isset( $spaced[ $index ] ) || self::states_option_width( $row['label']['styles'] ) ? array_diff_key( $inline, array( 'margin-inline-end' => true ) ) : $inline ),
 						'priority'   => 'important',
 						// The editor option is the option block, which carries the same class. Its
 						// caption is a block, which only a flex box sets beside the input.
-						'editor'     => array( 'selector' => '{scope} .' . $hook ) + ( null === $editor_display ? array() : array( 'forced' => array( 'display' => $editor_display ) ) ),
+						'editor'     => array(
+							'selector' => '{scope} .' . $hook,
+							'checked'  => ! empty( $state->form['controls'][ $index ]['checked'] ),
+						) + ( null === $editor_display ? array() : array( 'forced' => array( 'display' => $editor_display ) ) ),
 					);
 				}
 				$out['controls'][] = $row;
 			}
 		}
 		return $out;
+	}
+
+	/**
+	 * The space a source row of choices keeps from the caption above it. The
+	 * row's own wrapper holds the provider's whole field, caption included, so
+	 * the space belongs on the option list. A width that changes it leaves it
+	 * with the source's own rules.
+	 *
+	 * @param array<string,mixed> $form Producer form.
+	 * @param string              $row  Layout node of the row.
+	 */
+	private static function caption_gap( array $form, string $row ): ?string {
+		foreach ( $form['layout_graph']['variants'] ?? array() as $variant ) {
+			if ( ( $variant['node'] ?? null ) === $row && array_intersect_key( $variant['layout_patch'] ?? array(), array( 'margin_top' => true ) ) ) {
+				return null;
+			}
+		}
+		foreach ( $form['layout_graph']['nodes'] ?? array() as $node ) {
+			$margin = ( $node['id'] ?? null ) === $row ? ( $node['layout']['margin_top'] ?? null ) : null;
+			if ( is_string( $margin ) && 1 === preg_match( '/^(?:\d+|\d*\.\d+)(?:px|r?em)$/D', $margin ) && 0.0 < (float) $margin ) {
+				return $margin;
+			}
+		}
+		return null;
 	}
 
 	/**

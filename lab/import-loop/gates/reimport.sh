@@ -16,10 +16,10 @@
 #      IMPORT_LOOP_STUDIO, IMPORT_LOOP_STUDIO_HOME, IMPORT_LOOP_WP_VERSION (studio.sh)
 # The user-space instructions the import's PHP ran are recorded in
 # <site>/.studio-import/instructions.json (`studio.sh count`).
-# Pages over the compile limit are compiled again one at a time, heaviest by
-# import CPU time first, until one is still over or all clear. A page over it on
-# a busy host is timed again once the host is quiet (quiet-host.mjs). Their CPU times
-# are recorded in <site>/.studio-import/page-compile-alone.json.
+# The slowest pages are compiled again one at a time, heaviest by import CPU time
+# first, until one is over the compile limit or all clear, and timed by their
+# instructions, or else by CPU time (page-compile-alone.mjs). The times are
+# recorded in <site>/.studio-import/page-compile-alone.json.
 # The plugins the import leaves on the site, with their versions, are recorded
 # in <site>/.studio-import/plugins.json ([{name, version}]). Given a base
 # import's record as IMPORT_LOOP_BASE_PLUGINS, those exact versions are
@@ -47,10 +47,11 @@ else
 fi
 
 # A gate input is a read-only snapshot: Studio imports a writable copy.
-input=$capture; name=
+input=$capture; name=; opened=
 if [ -f "$capture/.loop-upload-input" ]; then
-  input="$capture/.loop-upload"
-  [ -d "$input" ] || { echo 'reimport: upload snapshot missing' >&2; exit 1; }
+  decision=$(node "$here/../upload.mjs" import "$capture")
+  input=$(jq -r .input <<< "$decision")
+  opened=$(jq -r .opened <<< "$decision")
 elif [ -f "$capture/capture-receipt.json" ]; then
   name=$(jq -r 'if (.title | type) == "string" and .title != "" then .title else "Imported Site" end' "$capture/capture-receipt.json")
 fi
@@ -88,6 +89,7 @@ fi
 # Only quality refusals can still be measured; other failures refuse the head.
 imported=0
 mkdir -p "$site/.studio-import"
+if [ -n "$opened" ]; then printf '%s\n' "$opened" > "$site/.studio-import/upload-opened"; fi
 studio count "$site/.studio-import/instructions.json" --path="$site" static-site-importer import --request="$work/request.json" >> "$log" 2>&1 || imported=$?
 cp "$log" "$site/.studio-import/receipt.log"
 studio wp-version > "$site/.studio-import/wordpress-version"
@@ -109,8 +111,8 @@ refuse() {
   exit 1
 }
 [ -e "$site/.maintenance" ] && refuse "$site/.maintenance exists after import; every page would serve the Maintenance screen"
-# Re-time over-budget pages while the site still has the importer
-# (page-compile-alone.mjs). For pages not re-timed, the import's time stands.
+# Time the slowest pages alone while the site still has the importer
+# (page-compile-alone.mjs). If that fails, the import's times stand.
 node "$here/../page-compile-alone.mjs" "$site" >&2 ||
   echo 'page_compile: a page over the limit was not timed on its own' >&2
 if [ "$imported" = 0 ]; then

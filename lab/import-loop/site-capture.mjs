@@ -19,7 +19,7 @@ import { captureName } from './capture-dir.mjs';
 import { isEntry } from './entry.mjs';
 import { args, canonicalSiteUrl, gh, linksPull, owningPulls } from './lib.mjs';
 import { captureProvenance } from './provenance.mjs';
-import { UPLOAD_FILES, UPLOAD_MARKER } from './upload.mjs';
+import { hasUploadDate, UPLOAD_FILES, UPLOAD_MARKER } from './upload.mjs';
 import { uploadId } from './public-text.mjs';
 
 export const RECAPTURE = {
@@ -176,6 +176,8 @@ if (isEntry(import.meta.url)) {
     const saved = fs.existsSync(marker) ? fs.readFileSync(marker, 'utf8').trim() : null;
     if (saved !== revision || !fs.statSync(path.join(capture, UPLOAD_FILES), { throwIfNoEntry: false })?.isDirectory()) {
       Object.assign(decision, { reused: false, recapture_reason: saved && saved !== revision ? 'upload_files_changed' : RECAPTURE.none });
+    } else if (!hasUploadDate(capture)) {
+      Object.assign(decision, { reused: false, recapture_reason: RECAPTURE.options, recapture_detail: ['upload_date'] });
     }
   }
   // Retention (retain.mjs) expires a site's captures by their last use.

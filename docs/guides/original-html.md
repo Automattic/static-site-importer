@@ -14,7 +14,7 @@ wp static-site-importer import design.zip --conversion=original_html --slug=litt
 - **Photos** used in the pages go to the Media Library. Everything else stays a file of the theme.
 - **Styles and scripts** stay files, or stand in the page's head and foot. They are never in the page content, where WordPress changes characters such as `&&`.
 
-Plugins, shortcodes and `the_content` filters work inside `<main>`. A page made later gets the design's header, footer and styles. Header and footer links to a section of the home page, such as `#contact`, go to the home page there, and on articles, lists, searches and the not-found page.
+Plugins, shortcodes and `the_content` filters work inside `<main>`. Jetpack's sharing and like buttons and related posts are left off the pages and articles the design drew, also after an edit; what is written later gets them as usual. A page made later gets the design's header, footer and styles. Header and footer links to a section of the home page, such as `#contact`, go to the home page there, and on articles, lists, searches and the not-found page.
 
 In the editor a page looks as it does on the site, apart from what only a script shows. Photos have the size the design gives them, not the one core writes on them. For someone signed in, WordPress's toolbar stands above a header the design places at the top of the window (`toolbar.js`); visitors do not get that file.
 

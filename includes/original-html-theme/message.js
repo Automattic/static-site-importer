@@ -105,6 +105,27 @@
 		return box;
 	}
 
+	// Puts our line at the end of a form. Where that is beside a field it takes the field's room, so there it hangs below the form, which keeps that much free.
+	function putBelow( line, form ) {
+		form.append( line );
+		const { top } = line.getBoundingClientRect();
+		const fields = [ ...form.querySelectorAll( 'input,select,textarea,button' ) ].map( ( field ) => field.getBoundingClientRect() );
+		if ( ! fields.some( ( { height, bottom } ) => height && top < bottom - 1 ) ) {
+			return;
+		}
+		const { position, marginBottom, overflowY } = getComputedStyle( form );
+		Object.assign( line.style, { position: 'absolute', top: '100%', left: 0, right: 0, margin: 0, paddingTop: '.5em' } );
+		if ( position === 'static' ) {
+			form.style.position = 'relative';
+		}
+		if ( /hidden|clip/.test( overflowY ) ) {
+			// Cut off here, so shown over the page. Going to the line must not scroll the fields out of the form.
+			form.style.overflow = 'clip';
+			return;
+		}
+		new ResizeObserver( () => ( form.style.marginBottom = `${ parseFloat( marginBottom ) + line.offsetHeight }px` ) ).observe( line );
+	}
+
 	// Ends what was said before.
 	let stop = () => {};
 
@@ -126,6 +147,9 @@
 		let box;
 		// The theme marks the line when it writes the page.
 		let line = form.querySelector( '[data-message]' ) || find();
+		if ( line?.matches( '[data-imported]' ) ) {
+			putBelow( line, form );
+		}
 		const watch = new MutationObserver( () => keep() );
 
 		// Whether a line of the form can be seen once the form is.
@@ -151,7 +175,7 @@
 				own = document.createElement( 'p' );
 				own.setAttribute( 'role', 'status' );
 				own.textContent = words;
-				form.append( own );
+				putBelow( own, form );
 			}
 		}
 

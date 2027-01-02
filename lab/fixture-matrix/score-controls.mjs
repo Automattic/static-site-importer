@@ -8,6 +8,7 @@
 import { writeFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { chromium } from 'playwright';
+import { UPLOAD_DATE } from '../import-loop/upload.mjs';
 import { DEVICES } from '../import-loop/captured-popups.mjs';
 import { controlPage, pairControls, PATIENCE_MS, watchPage } from '../import-loop/dead-controls.mjs';
 
@@ -107,7 +108,7 @@ async function react(tab, page, control) {
 }
 
 /** One row per width: what reacts in the original, and which of it works in the import. */
-export async function scoreControls({ sourceUrl, importUrl, now = '2027-01-15T12:00:00Z' }) {
+export async function scoreControls({ sourceUrl, importUrl, now = UPLOAD_DATE }) {
   const browser = await chromium.launch();
   try {
     return await Promise.all(WIDTHS.map(async ({ width, context: options }) => {

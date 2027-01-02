@@ -253,6 +253,11 @@ try {
 	scorecard_assert( filesize( $root . '/good/style.css' ) === $good['checks']['proportionate_assets']['measured']['theme_css_bytes'], 'CSS bytes' );
 	$multi_route = Static_Site_Importer_Block_Theme_Scorecard::measure( $root . '/good', array_merge( $routes, array( array( 'route' => '/nested', 'post_content' => '<!-- wp:group --><div><!-- wp:paragraph --><p>Nested</p><!-- /wp:paragraph --></div><!-- /wp:group -->' ) ) ), $context );
 	scorecard_assert( 2 === $multi_route['checks']['content_quality']['measured']['totals']['max_nesting_depth'], 'Total nesting depth is the maximum across routes, not the sum' );
+	$provided = static fn( string $name ): array => Static_Site_Importer_Block_Theme_Scorecard::measure( $root . '/good', array( array( 'route' => '/form', 'post_content' => "<!-- wp:$name /-->" ) ), $context )['checks']['content_quality'];
+	foreach ( array( 'jetpack/contact-form' => true, 'woocommerce/product-price' => true, 'jetpackish/form' => false, 'example-theme/card' => false ) as $name => $allowed ) {
+		$quality = $provided( $name );
+		scorecard_assert( ( $allowed ? 'pass' : 'fail' ) === $quality['status'] && (int) ! $allowed === $quality['measured']['totals']['custom_block_count'] && (int) $allowed === $quality['measured']['totals']['provider_block_count'], "Jetpack and WooCommerce blocks are no custom blocks: $name" );
+	}
 	// Core editor-owned styles are not debt; unrelated group styles still are.
 	$native_styles = '<!-- wp:group --><div style="border:1px solid red"><!-- wp:image {"scale":"cover","width":"100%","height":"100%"} --><figure class="wp-block-image"><img src="photo.jpg" style="height:100%;object-fit:cover;width:100%" /></figure><!-- /wp:image --><!-- wp:paragraph --><p>A <mark style="background-color:#ff0" class="highlight has-inline-color">highlighted phrase</mark>.</p><!-- /wp:paragraph --></div><!-- /wp:group -->';
 	$quality = Static_Site_Importer_Block_Theme_Scorecard::measure( $root . '/good', array( array( 'route' => '/native-styles', 'post_content' => $native_styles ) ), $context )['checks']['content_quality'];

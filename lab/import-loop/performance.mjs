@@ -342,28 +342,38 @@ export function overBudgetSteps(list, limit) {
 // (page_compile's CPU time too). Peak memory and page weight are not.
 export const TIME_CHECKS = ['import_wall', 'page_compile', 'compose_step', 'materialize_step'];
 
-// CPU times reimport.sh measured with no other pages compiling alongside,
-// up to and including the first page still over budget (page-compile-alone.mjs).
+// Pages reimport.sh timed with no other pages compiling alongside, up to and
+// including the first page still over budget (page-compile-alone.mjs).
 export const aloneRecord = (site) => path.join(site, '.studio-import', 'page-compile-alone.json');
 
 // An import compiles a page on every CPU at once, which costs each page more
-// CPU time for the same work (#4468). Judge pages on their time alone when
-// recorded, and rank proven failures ahead of untested pages. Within each
-// group, report the heaviest first (including for older, complete records).
+// CPU time for the same work (#4468), and so does any other load (#4601). Judge
+// a page on its time alone when recorded: from its instructions, else its CPU
+// time. A CPU time over the limit that was never read on a quiet host proves
+// nothing (`unproven`), nor do the import times of the pages re-timing stopped
+// before. Without any time alone the import time stands, so a failed re-timing
+// cannot clear a page. Pages proven over come first, then pages not timed alone,
+// heaviest first within each group.
 function pagesOverBudget(pages, clock, alone) {
-  return pages.filter(({ value }) => value > QUALITY.page_compile_ms)
-    .map((page) => {
-      const reading = alone[page.page];
-      return clock === 'cpu' && reading?.cpu_ms > 0 ? { ...page, alone_cpu_ms: reading.cpu_ms, value: reading.cpu_ms, reading } : page;
-    })
-    .filter(({ value }) => value > QUALITY.page_compile_ms)
-    .sort((a, b) => Number(b.alone_cpu_ms !== undefined) - Number(a.alone_cpu_ms !== undefined) || b.value - a.value);
+  const limit = QUALITY.page_compile_ms;
+  const neverQuiet = Object.values(alone).some((reading) => reading?.host === 'busy' && reading.cpu_ms > limit);
+  const order = ({ reading, unproven }) => (unproven ? 2 : reading ? 0 : 1);
+  return pages.map((page) => {
+    const reading = clock === 'cpu' ? alone[page.page] : null;
+    if (reading?.time_ms > 0) return { ...page, value: reading.time_ms, reading, clock: 'instructions' };
+    // A record from before #4601 does not say what the host was doing.
+    if (reading?.cpu_ms > 0) return { ...page, value: reading.cpu_ms, reading, clock, unproven: reading.host === 'busy' };
+    return { ...page, clock, unproven: neverQuiet };
+  })
+    .filter(({ value }) => value > limit)
+    .sort((a, b) => order(a) - order(b) || Number(Boolean(b.reading)) - Number(Boolean(a.reading)) || b.value - a.value);
 }
 
 // The hosted importer's budgets for one imported site, as findings
 // checkImport reports: the whole import's wall time (import_wall), the
 // slowest proven page compile (page_compile, falling back to the heaviest
-// recorded compile when none is proven over alone), the run's peak memory (peak_memory)
+// page not timed alone; unmeasured, not a blocker, when all that is over the
+// limit is a CPU time alone on a busy host), the run's peak memory (peak_memory)
 // and each compose and materialize step (compose_step, materialize_step). A
 // run that records no page compile times or peak memory skips those budgets
 // and says so in the time's `skipped`.
@@ -384,16 +394,18 @@ export function importTimeFindings(site) {
   }
   const over = time.page_compile ? pagesOverBudget(time.run.page_compiles, time.page_compile.clock, alone) : [];
   if (over.length) {
-    const [{ page, ms, cpu_ms, alone_cpu_ms, reading, value }] = over;
-    const { instructions, readings } = reading ?? {};
+    const [{ page, ms, cpu_ms, reading, value, clock, unproven }] = over;
+    const { cpu_ms: alone_cpu_ms, ...timed } = reading ?? {};
     const route = receiptRoute(page);
-    finding('page_compile', 'blocks-engine', 'page_compile', {
+    const evidence = {
       page, route, ms, ...(cpu_ms === undefined ? {} : { cpu_ms }),
-      ...(alone_cpu_ms === undefined ? {} : { alone_cpu_ms }),
-      ...(instructions === undefined ? {} : { instructions }),
-      ...(readings === undefined ? {} : { readings }),
-      clock: time.page_compile.clock, pages_over: over.length, pages: time.page_compile.pages, measure: { value, limit: QUALITY.page_compile_ms },
-    }, route);
+      ...(alone_cpu_ms === undefined ? {} : { alone_cpu_ms }), ...timed,
+      clock, pages_over: over.length, pages: time.page_compile.pages, measure: { value, limit: QUALITY.page_compile_ms },
+    };
+    // No route: the gap covers whichever page an earlier import proved over, so
+    // that blocker reads as unmeasured here, neither fixed nor worse.
+    if (unproven) findings.push({ stage: 'performance', check: 'page_compile', measured: false, severity: 'advisory', subject: 'page_compile', evidence: { ...evidence, reason: 'The CPU time is over the limit, but the host was busy at every reading' } });
+    else finding('page_compile', 'blocks-engine', 'page_compile', evidence, route);
   }
   if (peak && peak.max > QUALITY.peak_memory_bytes) {
     finding('peak_memory', peak.phase ? phaseOwner(peak.phase) : 'static-site-importer', 'peak_memory', { phase: peak.phase, max_bytes: peak.max, by_phase: peak.by_phase, measure: { value: peak.max, limit: QUALITY.peak_memory_bytes } });
