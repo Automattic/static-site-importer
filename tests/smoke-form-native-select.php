@@ -79,6 +79,12 @@ foreach ( array( 'flex' => 'block', 'inline-flex' => 'inline-block', 'grid' => '
 	preg_match( '/__control-1\{([^}]*)\}/', $css, $match );
 	$checks[ $display . ' select box is ' . $box ] = 1 === preg_match( '/display:' . $box . '(?:!important)?(?:;|$)/', $match[1] ?? '' );
 }
+// The editor draws a dropdown field as an inline box: at the auto width its
+// source item gives it, it has to be a full line, as it is on the page.
+$sized = $seed( $fixture )[1]['provider_layout_overlay_css'];
+
+$checks['dropdown field fills its line in the editor'] = 1 === preg_match( '/__field-1\{display:flex\}/', $sized['editor_css'] );
+$checks['dropdown field keeps its display on the page'] = 1 !== preg_match( '/__field-1-wrap\{[^}]*display:flex/', $sized['css'] );
 if ( in_array( '--json', $argv, true ) ) {
 	echo json_encode( array( 'overlay' => $overlay, 'markup' => $row['block_markup'] ) );
 	exit;

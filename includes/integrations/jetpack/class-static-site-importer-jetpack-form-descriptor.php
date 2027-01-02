@@ -120,9 +120,9 @@ final class Static_Site_Importer_Jetpack_Form_Descriptor {
 	 *
 	 * @return array<string,mixed>
 	 */
-	private static function field_wrapper_item_destination( string $scope, int $index ): array {
+	private static function field_wrapper_item_destination( string $scope, int $index, string $type ): array {
 		return array(
-			'part'       => 'field_wrapper_item',
+			'part'       => 'select' === $type ? 'select_wrapper_item' : 'field_wrapper_item',
 			'role'       => 'control',
 			// The provider renders the field block's class on the wrapper with a `-wrap` suffix.
 			'selector'   => '.' . $scope . ' .' . Static_Site_Importer_Form_Presentation::layout_node_class( $scope, 'control-' . $index ) . '-wrap',
@@ -160,7 +160,7 @@ final class Static_Site_Importer_Jetpack_Form_Descriptor {
 		if ( '' !== $control_class ) {
 			if ( in_array( $type, array( 'phone', 'tel' ), true ) ) {
 				$phone_destinations = self::phone_presentation_destinations( $scope, $index );
-				$destinations       = array_merge( $phone_destinations, array( self::field_wrapper_item_destination( $scope, $index ) ) );
+				$destinations       = array_merge( $phone_destinations, array( self::field_wrapper_item_destination( $scope, $index, $type ) ) );
 			} else {
 				$properties   = array_keys( $core_button ? Static_Site_Importer_Form_Presentation_Overlay::positioned_control_presentation_property_keys() : Static_Site_Importer_Form_Presentation_Overlay::presentation_property_keys() );
 				$inner_suffix = $core_button ? ' > .wp-block-button__link' : ( 'select' === $type ? ' select' : '' );
@@ -309,7 +309,7 @@ final class Static_Site_Importer_Jetpack_Form_Descriptor {
 				}
 				$destinations[] = $destination;
 				if ( $field_wrapper ) {
-					$destinations[] = self::field_wrapper_item_destination( $scope, $index );
+					$destinations[] = self::field_wrapper_item_destination( $scope, $index, $type );
 				}
 				if ( $core_button && $has_caption ) {
 					// The caption span keeps its source classes, so a source rule
@@ -656,6 +656,12 @@ final class Static_Site_Importer_Jetpack_Form_Descriptor {
 					'transform' => 'none',
 				),
 				'checked_state' => true,
+			),
+			// The editor draws a dropdown field as an inline box, which an auto
+			// width would shrink to its text.
+			'select_wrapper_item'       => array(
+				'retarget' => array( '-wrap', '' ),
+				'forced'   => array( 'display' => 'flex' ),
 			),
 			// The submit button.
 			'submit_wrapper'            => array( 'placeholder' => $placeholder ),
