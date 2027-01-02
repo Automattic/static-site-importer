@@ -459,7 +459,8 @@ export async function authoringListing() { log('listing'); if (state().listing) 
 export const purchaseFlowFinding = () => null;`,
     'rendered-digests.mjs': 'export const renderedDigests = async () => ({});',
     'playwright.mjs': `export const installChromium = () => {}, assertClientBrowser = () => {}, installClient = () => 'client', rethrowMissingBrowser = () => {};
-export const clientCommand = (...args) => [process.execPath, ${JSON.stringify(client)}, ...args];`,
+export const clientCommand = (...args) => [process.execPath, ${JSON.stringify(client)}, ...args];
+export const forCapture = (_, command) => command;`,
   };
   const modules = Object.fromEntries(Object.entries(probes).map(([name, body]) => [`./${name}`, `data:text/javascript,${encodeURIComponent(prelude + body)}`]));
   const hooks = write('hooks.mjs', `import { registerHooks } from 'node:module';

@@ -10,8 +10,9 @@ import { cacheKey, readCached, treeDigest, writeCached } from './evaluation-cach
 import { privateGateEnv } from './gate-env.mjs';
 import { pooled, running } from './lib.mjs';
 import { siteImportTime } from './performance.mjs';
-import { assertClientBrowser, clientCommand } from './playwright.mjs';
+import { assertClientBrowser, clientCommand, forCapture, withUploadDate } from './playwright.mjs';
 import { deleteSite, useStudio, wordpressVersion } from './studio.mjs';
+import { UPLOAD_DATE, UPLOAD_FILES, UPLOAD_MARKER, UPLOAD_REPLAY } from './upload.mjs';
 import { visualCells, WIDTHS } from './visual.mjs';
 
 const here = import.meta.dirname;
@@ -67,7 +68,7 @@ export async function clientCorpus({ sites = path.join(here, 'client-sites'), ca
   try {
     await pooled(ordered.map((site) => async () => {
       const folder = path.join(sites, site);
-      const key = cacheKey(['client-corpus-v1', baseCommit, release, wordpressVersion(), config.capture_args, WIDTHS, treeDigest(folder)]);
+      const key = cacheKey(['client-corpus-v1', UPLOAD_REPLAY, baseCommit, release, wordpressVersion(), config.capture_args, WIDTHS, treeDigest(folder)]);
       const dir = hold(path.join(cache, `client-base-${key}`));
       const file = path.join(dir, 'result.json');
       const run = async (side) => measure({ ...inputs, side, site, folder, client: await client(side) });
@@ -158,10 +159,13 @@ async function measureSite({ side, site, folder, client: { entry, pkg }, work, z
   const env = privateGateEnv(dir, { ...process.env, SSI_ZIP: zip, SSI_SOURCE: '', IMPORT_LOOP_BASE_PLUGINS: '', IMPORT_LOOP_STUDIO: useStudio() });
   const run = (program, args, step, codes) => command(program, args, { env, signal, log: path.join(dir, `${step}.log`), codes });
   try {
-    const [node, ...captureArgs] = clientCommand(entry, '{origin}', '--output', source, '--producer-package', pkg, '--trusted-origin', '{origin}', ...config.capture_args);
+    const [node, ...captureArgs] = withUploadDate(clientCommand(entry, '{origin}', '--output', source, '--producer-package', pkg, '--trusted-origin', '{origin}', ...config.capture_args));
     await run(node, [path.join(here, 'upload.mjs'), 'serve', folder, node, ...captureArgs], 'capture');
     const capture = fs.readdirSync(source).map((name) => path.join(source, name)).find((candidate) => fs.existsSync(path.join(candidate, 'capture-receipt.json')));
     if (!capture) throw new Error('client kept no capture receipt');
+    fs.cpSync(folder, path.join(capture, UPLOAD_FILES), { recursive: true });
+    fs.writeFileSync(path.join(capture, UPLOAD_MARKER), '');
+    fs.writeFileSync(path.join(capture, '.loop-upload-date'), `${UPLOAD_DATE}\n`);
     const routes = captureRoutes(capture);
     if (!routes.length) return { routes, pages: 0, cells: [], capture };
     // No transformer override: these are both imports with the same release.
@@ -179,7 +183,7 @@ async function measureSite({ side, site, folder, client: { entry, pkg }, work, z
       const cells = [];
       for (const stage of ['capture', 'materialization']) {
         const report = path.join(capture, 'compare', stage, 'report.json');
-        const [program, ...args] = clientCommand(entry, 'compare', capture, ...(stage === 'materialization' ? ['--candidate', url] : []));
+        const [program, ...args] = forCapture(capture, clientCommand(entry, 'compare', capture, ...(stage === 'materialization' ? ['--candidate', url] : [])));
         fs.rmSync(report, { force: true });
         await run(program, args, `compare-${stage}`, [0, 1]);
         const parity = JSON.parse(fs.readFileSync(report, 'utf8'));

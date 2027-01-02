@@ -155,7 +155,7 @@ for (const route of ['/about', '/nested']) {
   routes.push({ url: page.url, path: 'website/nested/index.html' });
 }
 const receipt = path.join(output, 'export', 'capture-receipt.json');
-writeFileSync(receipt, JSON.stringify({ source: { url: origin }, routes }));
+writeFileSync(receipt, JSON.stringify({ source: { url: origin }, routes, summary: { complete: true } }));
 console.log(JSON.stringify({ websiteDir, receipt }));
 `);
   async function run(scripts, entry = client, date) {
