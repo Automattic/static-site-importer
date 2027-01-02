@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
-import test from 'node:test';
+import test, { describe } from 'node:test';
 import { PNG } from 'pngjs';
 import { showsAsLive } from '../exact-look.mjs';
 import { liveSource } from '../live-source.mjs';
@@ -38,6 +38,9 @@ async function site(t, imported, components = []) {
   return { captureRoot, routes, wpUrl: `http://127.0.0.1:${server.address().port}`, routeForUrl: (url) => new URL(url).pathname };
 }
 
+// These tests mostly wait for pages to come to rest, each with its own browser,
+// server and capture, so several run at once.
+describe('exact match', { concurrency: 6 }, () => {
 test('the front end is compared exactly, one entry per cause', async (t) => {
   const options = await site(t, { '/same/': page(), '/shifted/': page({ shift: 2 }), '/recolored/': page({ color: '#aa2222' }) });
   const { remaining, unmeasured } = await exactVisual({ ...options, widths: [390, 1440] });
@@ -349,4 +352,5 @@ test('the live source is visited one page at a time, for differences only, and n
   assert.deepEqual(pressed.remaining, []);
   assert.ok(pressed.unmeasured.some(({ route, reason }) => route === '/a/' && reason === 'live_source_refused'));
   assert.ok(!pressed.unmeasured.some(({ route }) => route === '/same/'));
+});
 });
