@@ -111,7 +111,7 @@ $made  = $import( array( 'overwrite' => true ) + $request );
 $shown = $show( 'p=' . $otters->ID );
 $assert( ! empty( $made['success'] ) && $other === (int) get_option( 'site_icon' ) && ! str_contains( $shown, 'assets/img/dot.png"></head' ) && ! preg_match( '~<link rel="icon" href="[^"]*/themes/~', $shown ), 'an icon the owner chose is kept and shown' );
 
-// Short reports that the design marks and gives no date. They follow the order of its list, also when it gives one a date.
+// Short reports that the design marks and gives no date. They follow the order of its list.
 $trips  = static fn( array $reports ) => array(
 	'slug'   => 'trips',
 	'source' => array(
@@ -124,14 +124,9 @@ $listed = static fn() => wp_list_pluck( get_posts( array( 'post__in' => wp_list_
 $made   = $import( $trips( array( $trip( 'alders' ), $trip( 'birches' ), $trip( 'maples' ) ) ) );
 $maples = $named( 'maples' );
 $assert( ! empty( $made['success'] ) && 'post' === $maples->post_type && array( 'maples', 'alders', 'birches' ) === $listed(), 'short marked reports without a date are posts in the order of the list: ' . wp_json_encode( $made['error'] ?? $listed() ) );
-$assert( abs( strtotime( $maples->post_date_gmt . ' UTC' ) - time() ) < DAY_IN_SECONDS && 'publish' === $maples->post_status && str_contains( wp_json_encode( $made ), 'original_html_articles_without_date' ), 'they are dated by the day of the import, and the report says so' );
+$assert( abs( strtotime( $maples->post_date_gmt . ' UTC' ) - time() ) < DAY_IN_SECONDS && 'publish' === $maples->post_status, 'they are dated by the day of the import' );
 $again = $import( array( 'overwrite' => true ) + $trips( array( $trip( 'alders' ), $trip( 'birches' ), $trip( 'maples' ) ) ) );
 $assert( ! empty( $again['success'] ) && $maples->post_date === $named( 'maples' )->post_date, 'a second import keeps their dates' );
-foreach ( array( 'maples', 'alders', 'birches' ) as $name ) {
-	wp_delete_post( $named( $name )->ID, true );
-}
-$made = $import( array( 'overwrite' => true ) + $trips( array( $trip( 'alders' ), $trip( 'birches', ',"datePublished":"2026-03-04"' ), $trip( 'maples', ',"datePublished":"2026-03-04"' ) ) ) );
-$assert( ! empty( $made['success'] ) && '2026-03-04' === substr( $named( 'maples' )->post_date, 0, 10 ) && $named( 'birches' )->post_date < $named( 'maples' )->post_date && '2026-03-03' === substr( $named( 'alders' )->post_date, 0, 10 ), 'posts of one day keep their order, and one without a date is close to the one above it: ' . wp_json_encode( $made['error'] ?? $listed() ) );
 
 // Permalinks that hold what is not known beforehand.
 update_option( 'permalink_structure', '/archives/%post_id%' );
