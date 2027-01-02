@@ -204,6 +204,8 @@ for ( const [ name, design ] of Object.entries( designs ) ) {
 	} );
 }
 
+// In these the words stand in the form itself, though it is beside something else.
+const inside = [ 'a row beside words', 'a row beside words in a grid', 'a row beside words that set its width', 'lines below each other, beside words' ];
 // As the theme prints them: what it adds stands at the end of the form.
 const signup = ( kind ) => `<form id="ask"${ kind ? ' data-answered' : '' } method="post" action="/#ask"><input type="email" name="who"><button id="send">Sign me up</button>${ kind ? `<p data-message data-imported role="status">${ kinds[ kind ][ 0 ] }</p>` : '' }<span style="display:none" data-imported><input type="hidden" name="contact-form-id" value="1"></span></form>`;
 const layouts = {
@@ -213,8 +215,12 @@ const layouts = {
 	'a grid as wide as its words': '#ask{display:grid;grid-template-columns:auto auto;justify-content:start;gap:8px}',
 	'a grid that flows in columns': '#ask{display:grid;grid-auto-flow:column;gap:8px}',
 	'a grid of one column': '#ask{display:grid;gap:8px}',
-	'a row in a row': '.panel{display:flex;gap:20px}h2{flex:1}#ask{display:flex;gap:8px;flex:1}#ask input{flex:1;min-width:0}',
-	'a row in a grid': '.panel{display:grid;grid-template-columns:1fr 1fr}#ask{display:flex;gap:8px}#ask input{flex:1;min-width:0}',
+	'a row beside words': '.panel{display:flex;align-items:center;gap:20px}h2{flex:1}#ask{display:flex;gap:8px;flex:1}#ask input{flex:1;min-width:0}',
+	'a row beside words, with fields as high as those': '.panel{display:flex;gap:20px}h2{flex:1}#ask{display:flex;gap:8px;flex:1}#ask input{flex:1;min-width:0}',
+	'a row beside words in a grid': '.panel{display:grid;align-items:center;grid-template-columns:1fr 1fr}#ask{display:flex;gap:8px}#ask input{flex:1;min-width:0}',
+	'a row beside words that set its width': '.panel{display:flex;gap:20px;align-items:center;justify-content:space-between}#ask{display:flex;gap:8px}#ask input{width:90px}',
+	'a row beside words, with fields that shrink': '.panel{display:flex;gap:20px}h2,#ask{flex:1;min-width:0}#ask{display:flex;gap:8px}#ask input{width:100%;min-width:0}',
+	'lines below each other, beside words': '.panel{display:flex;gap:20px}#ask input,#ask button{display:block}',
 	'lines below each other': '#ask input,#ask button{display:block;width:100%;box-sizing:border-box}',
 };
 for ( const [ name, css ] of Object.entries( layouts ) ) {
@@ -226,7 +232,7 @@ for ( const [ name, css ] of Object.entries( layouts ) ) {
 			const panel = document.querySelector( '.panel' );
 			const controls = [ ...ask.querySelectorAll( '[name=who],#send' ) ].map( box );
 			const said = [ ...document.querySelectorAll( '[role=status]' ) ].filter( ( node ) => node.textContent.trim() ).map( ( node ) => ( { ...box( node ), text: node.textContent } ) );
-			return { sizes: controls.map( ( { width, height } ) => [ width, height ] ), isApart: said.every( ( line ) => controls.every( ( one ) => line.top >= one.bottom - 1 || line.bottom <= one.top + 1 ) ), shift: [ panel.scrollTop, panel.scrollLeft ], said: said.map( ( { text } ) => text ), isInView: box( panel.querySelector( 'h2' ) ).top >= 0 };
+			return { sizes: [ ...controls, { ...box( panel.querySelector( 'h2' ) ), height: 0 } ].map( ( { width, height } ) => [ width, height ] ), isApart: said.every( ( line ) => controls.every( ( one ) => line.top >= one.bottom - 1 || line.bottom <= one.top + 1 ) ), shift: [ panel.scrollTop, panel.scrollLeft ], said: said.map( ( { text } ) => text ), isInView: box( panel.querySelector( 'h2' ) ).top >= 0 };
 		} );
 		for ( const width of [ 390, 1300 ] ) {
 			const before = await visit( null, { ...design, body: () => design.body( signup() ) }, width );
@@ -238,6 +244,7 @@ for ( const [ name, css ] of Object.entries( layouts ) ) {
 				await page.waitForTimeout( 500 );
 				assert.deepEqual( await look( page ), { sizes, isApart: true, shift: [ 0, 0 ], said: [ plain( words ) ], isInView: true }, `${ kind } at ${ width }` );
 				assert.deepEqual( await seen( page ), [ plain( words ) ], `${ kind } at ${ width }` );
+				assert.equal( await page.locator( '#ask [role=status]' ).count() > 0 || ! inside.includes( name ), true, 'in the form' );
 				assert.equal( await page.locator( '[popover]' ).count(), 0 );
 				assert.deepEqual( page.errors, [] );
 				await page.close();

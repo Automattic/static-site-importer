@@ -91,17 +91,72 @@
 		window.scrollBy( { top: putBack( node ), behavior: 'instant' } );
 	}
 
-	// Puts a line below the fields of a form. In a row it would take their room, so there it goes below the row.
+	const isGrid = ( { display } ) => display.endsWith( 'grid' );
+	const isRow = ( { display, flexDirection } ) => display.endsWith( 'flex' ) && flexDirection.startsWith( 'row' );
+	const isBesideOthers = ( part ) => part !== document.body && [ isRow, isGrid, ( { display } ) => display === 'contents' ].some( ( test ) => test( getComputedStyle( part.parentElement ) ) );
+	// As wide as what it stands in, which does not get wider for it.
+	const fill = ( line ) => Object.assign( line.style, { boxSizing: 'border-box', width: '0', minWidth: '100%' } );
+	// What a row of a form looked like before it got a line below it.
+	const rows = new WeakMap();
+
+	// Gives a line the full width below the fields, in a form that is a row. Not when that changes the fields or what stands beside the form.
+	function wrap( line, form ) {
+		const parts = [ ...form.children, ...form.parentElement.children ].filter( ( part ) => part !== line );
+		const measure = () => parts.map( ( part ) => {
+			const { x, width, height } = part.getBoundingClientRect();
+			return [ x, width, part.parentElement === form ? height : 0 ];
+		} );
+		const before = measure();
+		const { alignItems, columnGap, width } = getComputedStyle( form );
+		const own = form.getAttribute( 'style' );
+		form.append( line );
+		fill( line );
+		Object.assign( line.style, { flex: '0 0 100%', marginInlineEnd: `calc(-1 * ${ columnGap === 'normal' ? '0px' : columnGap })` } );
+		form.style.setProperty( 'flex-wrap', 'wrap', 'important' );
+		form.style.setProperty( 'align-content', /center|end/.test( alignItems ) ? alignItems : 'flex-start', 'important' );
+		rows.set( line, () => ( own === null ? form.removeAttribute( 'style' ) : form.setAttribute( 'style', own ) ) );
+		const isSame = () => {
+			const after = measure();
+			return form.offsetWidth && before.every( ( sizes, part ) => sizes.every( ( size, i ) => Math.abs( size - after[ part ][ i ] ) <= 1 ) );
+		};
+		if ( isSame() ) {
+			return true;
+		}
+		// A row that may wrap can also get narrower than its fields, which it could not before.
+		form.style.setProperty( 'min-width', width, 'important' );
+		if ( isSame() ) {
+			return true;
+		}
+		takeAway( line );
+		return false;
+	}
+
+	function takeAway( line ) {
+		line?.remove();
+		line?.removeAttribute( 'style' );
+		rows.get( line )?.();
+		rows.delete( line );
+	}
+
+	// Puts a line below the fields of a form. In a row it would take their room.
 	function putBelow( line, form ) {
+		takeAway( line );
+		const style = getComputedStyle( form );
+		if ( isRow( style ) && isBesideOthers( form ) && wrap( line, form ) ) {
+			return;
+		}
 		form.append( line );
 		for ( let part = form; part !== document.body; part = part.parentElement ) {
-			const { display, flexDirection, gridAutoFlow } = getComputedStyle( part );
-			if ( display.endsWith( 'grid' ) && ! gridAutoFlow.startsWith( 'column' ) ) {
-				// A row of its own, which does not make the columns wider.
-				Object.assign( line.style, { gridColumn: '1 / -1', width: '0', minWidth: '100%' } );
+			const around = getComputedStyle( part );
+			if ( isGrid( around ) && ! around.gridAutoFlow.startsWith( 'column' ) ) {
+				fill( line );
+				line.style.gridColumn = '1 / -1';
 				return;
 			}
-			if ( display !== 'contents' && ! display.endsWith( 'grid' ) && ! ( display.endsWith( 'flex' ) && flexDirection.startsWith( 'row' ) ) ) {
+			if ( around.display !== 'contents' && ! isGrid( around ) && ! isRow( around ) ) {
+				if ( part === form && isBesideOthers( form ) ) {
+					fill( line );
+				}
 				return;
 			}
 			part.after( line );
@@ -223,7 +278,7 @@
 				write( words );
 			}
 			if ( line && hasPlace( line ) ) {
-				own?.remove();
+				takeAway( own );
 			} else {
 				if ( line ) {
 					write( '' );
@@ -244,7 +299,7 @@
 			if ( own?.isConnected && line ) {
 				const next = new MutationObserver( () => {
 					if ( line.textContent.trim() && isShown( line ) ) {
-						own.remove();
+						takeAway( own );
 						next.disconnect();
 					}
 				} );
