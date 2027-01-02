@@ -58,6 +58,13 @@ test('a page the editor shows wrong is not exact, and getting there is worse', (
   assert.equal(compareScores(good, bad.map((row) => ({ ...row, site: 'a' }))).worse.length, 2);
 });
 
+test('buttons count at the widths they were pressed at', () => {
+  const [pressed, other] = scoreRows('a', [390, 768], summary(), {}, { status: 'passed', problems: [] });
+  const text = table([{ ...pressed, controls: { works: 2, reacts: 2, broken: [] } }, { ...other, controls: null }]);
+  assert.match(text, /works in the import: 1/);
+  assert.match(text, /\| ok \| 2\/2 \|/);
+});
+
 test('an editor that could not be compared says why', () => {
   const results = [{ fixture_id: 'a', status: 'passed', editor_presentation: { matched_rendering: { status: 'unavailable', equivalent_canvas_widths: false, diagnostic: 'it crashed' } } }];
   const { summary } = normalizeFixtureMatrixResult({ matrix: { fixtures: [{ id: 'a' }] }, results });
