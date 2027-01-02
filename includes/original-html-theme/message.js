@@ -66,103 +66,6 @@
 		} );
 	}
 
-	// The browser also scrolls parts that hide what does not fit, such as for an address with a `#`, and no visitor can scroll those back.
-	// Puts the parts around a node back, and gives how far that moved it down the page.
-	function putBack( node ) {
-		let shift = 0;
-		for ( let part = node.parentElement; part && part !== document.body; part = part.parentElement ) {
-			const { overflowX, overflowY, position } = getComputedStyle( part );
-			if ( overflowY === 'hidden' ) {
-				shift += part.scrollTop;
-				part.scrollTo( { top: 0, behavior: 'instant' } );
-			}
-			if ( overflowX === 'hidden' ) {
-				part.scrollTo( { left: 0, behavior: 'instant' } );
-			}
-			if ( position === 'fixed' ) {
-				return 0;
-			}
-		}
-		return shift;
-	}
-
-	function bring( node ) {
-		node.scrollIntoView( { block: 'center', behavior: 'instant' } );
-		window.scrollBy( { top: putBack( node ), behavior: 'instant' } );
-	}
-
-	const isGrid = ( { display } ) => display.endsWith( 'grid' );
-	const isRow = ( { display, flexDirection } ) => display.endsWith( 'flex' ) && flexDirection.startsWith( 'row' );
-	const isBesideOthers = ( part ) => part !== document.body && [ isRow, isGrid, ( { display } ) => display === 'contents' ].some( ( test ) => test( getComputedStyle( part.parentElement ) ) );
-	// As wide as what it stands in, which does not get wider for it.
-	const fill = ( line ) => Object.assign( line.style, { boxSizing: 'border-box', width: '0', minWidth: '100%' } );
-	// What a row of a form looked like before it got a line below it.
-	const rows = new WeakMap();
-
-	// Gives a line the full width below the fields, in a form that is a row. Not when that changes the fields or what stands beside the form.
-	function wrap( line, form ) {
-		const parts = [ ...form.children, ...form.parentElement.children ].filter( ( part ) => part !== line );
-		const measure = () => parts.map( ( part ) => {
-			const { x, width, height } = part.getBoundingClientRect();
-			return [ x, width, part.parentElement === form ? height : 0 ];
-		} );
-		const before = measure();
-		const { alignItems, columnGap, width } = getComputedStyle( form );
-		const own = form.getAttribute( 'style' );
-		form.append( line );
-		fill( line );
-		Object.assign( line.style, { flex: '0 0 100%', marginInlineEnd: `calc(-1 * ${ columnGap === 'normal' ? '0px' : columnGap })` } );
-		form.style.setProperty( 'flex-wrap', 'wrap', 'important' );
-		form.style.setProperty( 'align-content', /center|end/.test( alignItems ) ? alignItems : 'flex-start', 'important' );
-		rows.set( line, () => ( own === null ? form.removeAttribute( 'style' ) : form.setAttribute( 'style', own ) ) );
-		const isSame = () => {
-			const after = measure();
-			return form.offsetWidth && before.every( ( sizes, part ) => sizes.every( ( size, i ) => Math.abs( size - after[ part ][ i ] ) <= 1 ) );
-		};
-		if ( isSame() ) {
-			return true;
-		}
-		// A row that may wrap can also get narrower than its fields, which it could not before.
-		form.style.setProperty( 'min-width', width, 'important' );
-		if ( isSame() ) {
-			return true;
-		}
-		takeAway( line );
-		return false;
-	}
-
-	function takeAway( line ) {
-		line?.remove();
-		line?.removeAttribute( 'style' );
-		rows.get( line )?.();
-		rows.delete( line );
-	}
-
-	// Puts a line below the fields of a form. In a row it would take their room.
-	function putBelow( line, form ) {
-		takeAway( line );
-		const style = getComputedStyle( form );
-		if ( isRow( style ) && isBesideOthers( form ) && wrap( line, form ) ) {
-			return;
-		}
-		form.append( line );
-		for ( let part = form; part !== document.body; part = part.parentElement ) {
-			const around = getComputedStyle( part );
-			if ( isGrid( around ) && ! around.gridAutoFlow.startsWith( 'column' ) ) {
-				fill( line );
-				line.style.gridColumn = '1 / -1';
-				return;
-			}
-			if ( around.display !== 'contents' && ! isGrid( around ) && ! isRow( around ) ) {
-				if ( part === form && isBesideOthers( form ) ) {
-					fill( line );
-				}
-				return;
-			}
-			part.after( line );
-		}
-	}
-
 	// Whether the form is in view, or comes into it once it is scrolled to, as some designs have it.
 	async function reveal( form ) {
 		for ( let part = form.parentElement; part; part = part.parentElement ) {
@@ -171,7 +74,7 @@
 			}
 		}
 		if ( ! isShown( form ) && form.getBoundingClientRect().height > 1 ) {
-			bring( form );
+			form.scrollIntoView( { block: 'center', behavior: 'instant' } );
 			await until( () => isShown( form ), 500 );
 		}
 		return isShown( form );
@@ -202,8 +105,25 @@
 		return box;
 	}
 
-	// The line each form got from us.
-	const lines = new WeakMap();
+	// Puts our line at the end of a form. Where the fields stand side by side it would take their room, so there it hangs below the form, which keeps that much free.
+	function putBelow( line, form ) {
+		form.append( line );
+		const { display, flexDirection, position, marginBottom, overflowY } = getComputedStyle( form );
+		if ( ! /grid$/.test( display ) && ! ( /flex$/.test( display ) && flexDirection.startsWith( 'row' ) ) ) {
+			return;
+		}
+		Object.assign( line.style, { position: 'absolute', top: '100%', left: 0, right: 0, margin: 0, paddingTop: '.5em' } );
+		if ( position === 'static' ) {
+			form.style.position = 'relative';
+		}
+		if ( /hidden|clip/.test( overflowY ) ) {
+			// Cut off here, so shown over the page. Going to the line must not scroll the fields out of the form.
+			form.style.overflow = 'clip';
+			return;
+		}
+		new ResizeObserver( () => ( form.style.marginBottom = `${ parseFloat( marginBottom ) + line.offsetHeight }px` ) ).observe( line );
+	}
+
 	// Ends what was said before.
 	let stop = () => {};
 
@@ -221,14 +141,12 @@
 		let left = 1000;
 		let isOver = false;
 		let isShared = false;
-		let own = lines.get( form ) || form.querySelector( '[data-message][data-imported]' );
+		let own;
 		let box;
 		// The theme marks the line when it writes the page.
-		let line = form.querySelector( '[data-message]:not([data-imported])' ) || find();
-		if ( own ) {
-			own.textContent = words;
-			putBelow( own, form );
-			lines.set( form, own );
+		let line = form.querySelector( '[data-message]' ) || find();
+		if ( line?.matches( '[data-imported]' ) ) {
+			putBelow( line, form );
 		}
 		const watch = new MutationObserver( () => keep() );
 
@@ -256,7 +174,6 @@
 				own.setAttribute( 'role', 'status' );
 				own.textContent = words;
 				putBelow( own, form );
-				lines.set( form, own );
 			}
 		}
 
@@ -278,7 +195,7 @@
 				write( words );
 			}
 			if ( line && hasPlace( line ) ) {
-				takeAway( own );
+				own?.remove();
 			} else {
 				if ( line ) {
 					write( '' );
@@ -299,7 +216,7 @@
 			if ( own?.isConnected && line ) {
 				const next = new MutationObserver( () => {
 					if ( line.textContent.trim() && isShown( line ) ) {
-						takeAway( own );
+						own.remove();
 						next.disconnect();
 					}
 				} );
@@ -324,7 +241,7 @@
 					return true;
 				}
 				if ( ! isMoving ) {
-					bring( now() );
+					now().scrollIntoView( { block: 'center', behavior: 'instant' } );
 				}
 				return isRead( now() );
 			}, time );
@@ -333,11 +250,10 @@
 		async function show() {
 			await wait( 0 );
 			[ 'wheel', 'touchmove', 'keydown' ].forEach( ( name ) => window.addEventListener( name, move, { capture: true, passive: true } ) );
-			putBack( form );
 			const isInView = await reveal( form );
 			keep();
 			if ( isInView && ! isOver && ! isMoving ) {
-				bring( now() );
+				now().scrollIntoView( { block: 'center', behavior: 'instant' } );
 			}
 			if ( ! isInView || ! ( await isSeen( 1200 ) ) ) {
 				if ( ! isOver ) {
