@@ -42,13 +42,15 @@ async function visibleTargets(frame, selector, published, kind, contentIds) {
   return matches.map(({ index, ...match }) => ({ ...match, target: candidates.nth(index) }));
 }
 
-async function firstVisible(matches) {
+async function firstVisible(matches, prepare) {
   for (const match of matches) {
     const { target } = match;
     if (!await target.evaluate(reachable)) continue;
     if (!await target.evaluate(seenText)) continue;
     await target.scrollIntoViewIfNeeded();
-    if (await target.evaluate(centreHit)) return match;
+    if (!await target.evaluate(centreHit)) continue;
+    const prepared = await prepare(match);
+    if (prepared) return { ...match, ...prepared };
   }
 }
 
@@ -70,7 +72,7 @@ async function pageBlocks(page) {
   });
 }
 
-export async function selectPicture(page, target, id) {
+async function selectPicture(page, target, id) {
   const selection = () => page.evaluate(() => {
     const block = window.wp.data.select('core/block-editor').getSelectedBlock();
     return block && { id: block.clientId, type: block.name };
@@ -159,9 +161,8 @@ async function groupPicker(page) {
   await picker.click();
 }
 
-export async function clickFirstWord(page, target) {
-  await target.scrollIntoViewIfNeeded();
-  const caret = await target.evaluate((el) => {
+async function firstWordCaret(target) {
+  return target.evaluate((el) => {
     const doc = el.ownerDocument;
     const walker = doc.createTreeWalker(el, NodeFilter.SHOW_TEXT);
     const runs = [];
@@ -188,7 +189,9 @@ export async function clickFirstWord(page, target) {
       if (hit?.startContainer === node && hit.startOffset === offset) return { x: x - box.left, y: y - box.top, text: node.data, tag, offset, occurrence };
     }
   });
-  if (!caret) throw new Error('the first word of the longest text run had no clickable caret position');
+}
+
+async function clickCaret(page, target, caret) {
   const box = await target.boundingBox();
   if (!box) throw new Error('the text was no longer visible to click');
   await page.mouse.click(box.x + caret.x, box.y + caret.y);
@@ -198,15 +201,17 @@ export async function clickFirstWord(page, target) {
     return selection?.isCollapsed && el.contains(node) && node.data === text && node.parentElement.localName === tag && selection.focusOffset === offset;
   }, caret);
   if (!placed) throw new Error('the click did not put the caret after the first word');
-  return caret;
 }
 
-async function insertWord(page, target, marker, prepare) {
-  let caret;
-  let expected;
-  await typeIntoBlock(page, target, ` ${marker}`, false, async () => { expected = await prepare(caret); },
-    async () => { caret = await clickFirstWord(page, target); });
-  return expected;
+async function setAdministratorLocale(page, url) {
+  const nonce = await page.request.get(new URL('/wp-admin/admin-ajax.php?action=rest-nonce', url).href, { timeout: 7_000 });
+  if (!nonce.ok()) throw new Error('Could not get a WordPress REST nonce for the administrator');
+  const response = await page.request.post(new URL('/?rest_route=/wp/v2/users/me', url).href, {
+    headers: { 'X-WP-Nonce': await nonce.text() }, data: { locale: 'en_US' }, timeout: 7_000,
+  });
+  if (!response.ok() || (await response.json()).locale !== 'en_US') {
+    throw new Error(`Could not set the administrator locale to en_US (HTTP ${response.status()})`);
+  }
 }
 
 function linkContext(front, type = front.ownerType, parent = front.parentType) {
@@ -249,13 +254,23 @@ async function score(url, results, record) {
     await admin.addCookies([playgroundAutoLoginCookie(url)]);
     const editor = await admin.newPage();
     editor.setDefaultTimeout(7_000);
-    const snapshot = (edit) => publishedSnapshot(browser, url, edit);
-    const baseline = await snapshot();
+    const snapshot = (edit, options) => publishedSnapshot(browser, url, edit, options);
+    const baseline = await snapshot(undefined, { pictureTargets: true });
     // The default absolute admin redirect makes Codebox learn the proxy's own
     // authority as the upstream WordPress host, causing a canonical loop on /.
     // Use WordPress's normal, site-relative login return path instead.
     await loginEditor(editor, url, 'admin', 'password', { redirectTo: '/wp-admin/index.php' });
+    await setAdministratorLocale(editor, url);
     await openEditor(editor, new URL(editorChromeTargetUrl(), url).href, 30_000);
+    const language = await editor.evaluate(() => ({
+      html: document.documentElement.lang,
+      // Check the strings the probe actually uses, not the imported canvas language.
+      replace: window.wp.i18n.__('Replace'),
+      editLink: window.wp.i18n.__('Edit link'),
+    }));
+    if (language.replace !== 'Replace' || language.editLink !== 'Edit link') {
+      throw new Error(`The editor controls did not open in English (document language: ${language.html || 'unset'})`);
+    }
     const editorUrl = editor.url();
     // Use the real post's raw bytes when resetting, not Gutenberg's serialization.
     const original = await editor.evaluate(() => {
@@ -270,13 +285,22 @@ async function score(url, results, record) {
     // Use the same word (and width) on repeated scores unless it is already on the page.
     let marker = 'scoreedit';
     while (baseline.some(({ text }) => text?.toLowerCase().includes(marker))) marker += 'x';
-    const prepareText = (matches, match, href, postContentOnly = false) => (caret) => snapshot({
-      key: match.front.key, marker, href, caret, postContentOnly,
-      // Repeated canvas previews can share one block ID. Only independent
-      // editor blocks with the same label rule out treating the published labels as copies.
-      duplicateLabelInEditor: matches.some((candidate) => candidate.front.key === match.front.key && candidate.blockId && candidate.blockId !== match.blockId),
-    });
     const href = `https://example.com/edit-${randomBytes(4).toString('hex')}`;
+    const prepareText = (matches, address = false) => async (match) => {
+      if (!match.editable) return {};
+      const caret = await firstWordCaret(match.target);
+      if (!caret) return { inputError: 'the first word of the longest text run had no clickable caret position' };
+      const expected = await snapshot({
+        key: match.front.key, marker, href: address && match.front.href ? href : undefined, caret, postContentOnly: address,
+        // Repeated previews of one block are not independent labels.
+        duplicateLabelInEditor: matches.some((candidate) => candidate.front.key === match.front.key && candidate.blockId && candidate.blockId !== match.blockId),
+      });
+      return expected ? { caret, expected } : null;
+    };
+    const insertWord = ({ target, caret, inputError }) => {
+      if (inputError) throw new Error(inputError);
+      return typeIntoBlock(editor, target, ` ${marker}`, () => clickCaret(editor, target, caret));
+    };
     const frame = async () => {
       const iframe = editor.locator('iframe[name="editor-canvas"]');
       const canvas = await iframe.count() ? editor.frameLocator('iframe[name="editor-canvas"]') : editor;
@@ -324,12 +348,12 @@ async function score(url, results, record) {
     for (const kind of ['heading', 'paragraph']) await run(kind, async (canvas, start) => {
       const tags = kind === 'heading' ? 'h1,h2,h3,h4,h5,h6' : 'p';
       const matches = await visibleTargets(canvas, `.is-root-container :is(${tags}):not(.block-editor-default-block-appender *)`, baseline.filter((el) => el.selectable && (kind === 'heading' ? /^h[1-6]$/.test(el.tag) : el.tag === 'p')), kind);
-      const match = await firstVisible(matches);
+      const match = await firstVisible(matches, prepareText(matches));
       if (!match) return none;
-      const { target, front: { label }, editable, type } = match;
+      const { front: { label }, editable, type, expected } = match;
       start(type, label);
       if (!editable) throw new Error('the visible text was not directly editable');
-      const expected = await insertWord(editor, target, marker, prepareText(matches, match));
+      await insertWord(match);
       await save(editor);
       checkPublishedEdit(expected, await snapshot(), { marker });
       return { status: 'passed' };
@@ -338,20 +362,20 @@ async function score(url, results, record) {
       const controls = baseline.filter((el) => el.postContent && el.selectable && (el.button || (el.tag === 'a' && el.href)));
       const ids = (await pageBlocks(editor)).map(({ id }) => id);
       const matches = await visibleTargets(canvas, '.is-root-container :is(a, button, [data-type="core/button"] [contenteditable="true"]):not(.components-button, :has([contenteditable="true"]))', controls, 'link', ids);
-      const match = await firstVisible(matches.filter(({ front }) => front.href)) ?? await firstVisible(matches);
+      const match = await firstVisible(matches, prepareText(matches, true));
       if (!match) return none;
-      const { target, front, button, editable, type, parentType } = match;
+      const { front, button, editable, type, parentType, expected } = match;
       const { label } = front;
       start(type, label, front.href ? undefined : { address: 'none' });
       const context = linkContext(front, type, parentType);
       if (!editable) throw new Error(front.href ? `the published address had no visible editor control (${context})` : 'the visible label was not directly editable');
-      const expected = await insertWord(editor, target, marker, prepareText(matches, match, front.href ? href : undefined, true));
+      await insertWord(match);
       if (front.href) await changeAddress(editor, href, button, context);
       await save(editor);
       checkPublishedEdit(expected, await snapshot(), { marker });
       return { status: 'passed' };
     });
-    const photos = baseline.filter((el) => el.photo && !el.templatePart);
+    const photos = baseline.filter((el) => el.photo && !el.templatePart && !el.covered);
     const images = baseline.images.filter((el) => !el.templatePart);
     const triedPictures = new Set();
     for (let index = 0; index < 2; index++) await run('pictures', async (canvas, start) => {

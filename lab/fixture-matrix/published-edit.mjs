@@ -43,7 +43,7 @@ async function loadPublishedFront(page, url) {
   }
 }
 
-export async function publishedSnapshot(browser, url, edit) {
+export async function publishedSnapshot(browser, url, edit, { pictureTargets = false } = {}) {
   // Every view starts as a visitor, without cookies or cache from a prior view.
   const context = await browser.newContext({ viewport: { width: 1280, height: 900 }, reducedMotion: 'reduce' });
   try {
@@ -53,7 +53,7 @@ export async function publishedSnapshot(browser, url, edit) {
     if (await page.locator('#wpadminbar').count()) {
       throw Object.assign(new Error('The published page showed the WordPress admin bar instead of a visitor view'), { unmeasured: true });
     }
-    return await readPublishedPage(page, await response.text(), edit);
+    return await readPublishedPage(page, await response.text(), edit, pictureTargets);
   } finally {
     await context.close();
   }
@@ -61,8 +61,8 @@ export async function publishedSnapshot(browser, url, edit) {
 
 // Snapshot the whole published document, not just the viewport or post body.
 // Direct text avoids counting a changed heading again in each of its wrappers.
-function readPublishedPage(page, html, edit) {
-  return page.evaluate(async ({ html, edit }) => {
+function readPublishedPage(page, html, edit, pictureTargets) {
+  return page.evaluate(async ({ html, edit, pictureTargets }) => {
     const settle = async () => {
       for (const img of document.images) if (img.loading === 'lazy') img.loading = 'eager';
       // Include offscreen images and acquire fonts for the new glyphs before measuring.
@@ -90,6 +90,9 @@ function readPublishedPage(page, html, edit) {
     const servedImages = [...new DOMParser().parseFromString(html, 'text/html').images].map((img) => path(img.getAttribute('src')));
     const nodes = new Map();
     const visibleRuns = new Set();
+    const markerRanges = new Map();
+    const visibleMarkers = new Set();
+    const pictureBoxes = new Map();
     const result = [];
     const images = [];
     // Some generated templates unwrap the Post Content block into their main.
@@ -116,6 +119,8 @@ function readPublishedPage(page, html, edit) {
         const bounds = range.getBoundingClientRect();
         if (!onPage(bounds)) return '';
         visibleRuns.add(node);
+        const marker = markerRanges.get(node);
+        if (marker && Array.from(marker.getClientRects()).some((box) => onPage(box))) visibleMarkers.add(node);
         // A display:contents wrapper can paint text despite having no box.
         if (!rect.width && style.visibility === 'visible') {
           result.push({ key: `${key}/text:${Array.prototype.indexOf.call(el.childNodes, node)}`, tag, text: node.data.trim(),
@@ -163,6 +168,9 @@ function readPublishedPage(page, html, edit) {
           loaded: tag === 'img' ? el.naturalWidth > 0 : undefined,
           dimensions: tag === 'img' ? [el.naturalWidth, el.naturalHeight] : undefined,
           photo: tag === 'img' && raster(el) && onPage(rect, 79.99), templatePart });
+        if (pictureTargets && (tag === 'img' || urls.length)) {
+          pictureBoxes.set(key, [Math.max(rect.left, clip.left) + scrollX, Math.max(rect.top, clip.top) + scrollY, ...visibleSize(rect)]);
+        }
         urls.forEach((url, index) => {
           const image = backgrounds.get(url);
           result.push({ key: `${key}/background:${index}`, tag: 'background', text: '', box, src: path(url),
@@ -191,7 +199,42 @@ function readPublishedPage(page, html, edit) {
     };
     const scan = () => walk(document.body, 'body', { left: 0, right: innerWidth, top: 0, bottom: document.documentElement.scrollHeight });
     scan();
+    if (pictureTargets) {
+      // Only another published picture can disqualify a candidate; an editor
+      // overlay alone must not hide a click failure. Check paint order in the
+      // visitor view, not DOM order or the editor's block wrappers.
+      const photos = result.filter(({ photo }) => photo);
+      const elementKey = ({ key }) => key.split('/background:')[0];
+      const owner = (photo) => nodes.get(elementKey(photo));
+      for (const photo of photos) {
+        const [x, y, w, h] = pictureBoxes.get(elementKey(photo));
+        const others = photos.filter((other) => {
+          if (other === photo || owner(other) === owner(photo)) return false;
+          const [a, b, c, d] = other.box;
+          return x < a + c && a < x + w && y < b + d && b < y + h;
+        });
+        if (!others.length) continue;
+        const element = owner(photo);
+        // Sample the same grid used for canvas selection. If any point is
+        // exposed or ambiguous, still try the picture rather than assume.
+        const rows = Array.from({ length: 12 }, (_, i) => y + h * (i + 0.5) / 12);
+        photo.covered = rows.every((py) => {
+          if (py < scrollY || py >= scrollY + innerHeight) window.scrollTo({ top: py - innerHeight / 2, behavior: 'instant' });
+          return Array.from({ length: 12 }, (_, i) => x + w * (i + 0.5) / 12).every((px) => {
+            const stack = document.elementsFromPoint(px - scrollX, py - scrollY);
+            const at = stack.indexOf(element);
+            return at > 0 && others.some((other) => {
+              const above = owner(other);
+              const index = stack.indexOf(above);
+              return index >= 0 && index < at && !above.contains(element) && above.checkVisibility({ opacityProperty: true, visibilityProperty: true });
+            });
+          });
+        });
+      }
+    }
     let expectationError;
+    let hiddenText = false;
+
     if (edit?.picture) {
       const [key, layer] = edit.key.split('/background:');
       const el = nodes.get(key);
@@ -228,25 +271,31 @@ function readPublishedPage(page, html, edit) {
           const matching = runs.filter((node) => normalized(node.data) === normalized(caret.text));
           const run = matching.filter((node) => node.parentElement.localName === caret.tag)[caret.occurrence ?? 0] ?? matching[caret.occurrence ?? 0];
           if (!run) {
-            expectationError = 'the original label had no visible text run to edit on the expected page';
+            hiddenText = true;
             break;
           }
           const offset = run.data === caret.text ? caret.offset : run.data.match(/\S+/).index + run.data.match(/\S+/)[0].length;
           run.insertData(offset, ` ${edit.marker}`);
+          const marker = document.createRange();
+          marker.setStart(run, offset + 1);
+          marker.setEnd(run, offset + 1 + edit.marker.length);
+          markerRanges.set(run, marker);
           if (edit.href) el.setAttribute(el.localName === 'button' ? 'formaction' : 'href', edit.href);
         }
       }
     }
-    if (edit && !expectationError) {
+    if (edit && !expectationError && !hiddenText) {
       await settle();
       result.length = 0;
       images.length = 0;
+      visibleRuns.clear();
       scan();
+      if (edit.marker) hiddenText = !markerRanges.size || visibleMarkers.size !== markerRanges.size;
     }
-    return { elements: result, images, servedImages, expectationError };
-  }, { html, edit }).then(({ elements, images, servedImages, expectationError }) => {
+    return { elements: result, images, servedImages, expectationError, hiddenText };
+  }, { html, edit, pictureTargets }).then(({ elements, images, servedImages, expectationError, hiddenText }) => {
     if (expectationError) throw Object.assign(new Error(expectationError), { unmeasured: true });
-    return Object.assign(elements, { images, servedImages });
+    return hiddenText ? null : Object.assign(elements, { images, servedImages });
   });
 }
 
@@ -285,7 +334,9 @@ export function checkPublishedPicture(before, after, edit) {
 export function checkPublishedEdit(expected, after, edit) {
   const boxText = (box) => `[${box.map((n) => Number(n.toFixed(2))).join(', ')}]`;
   if (edit?.marker) {
-    const word = new RegExp(`\\b${edit.marker}\\b`, 'gi');
+    // The marker was absent from the baseline; adjacent direct text can
+    // concatenate across a <br> or an inline wrapper in the snapshot.
+    const word = new RegExp(edit.marker, 'gi');
     const locations = (page) => page.flatMap((el, index) => [...(el.text ?? '').matchAll(word)].map(() => ({ index, key: el.key })));
     const wanted = locations(expected);
     const found = locations(after);

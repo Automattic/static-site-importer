@@ -219,7 +219,7 @@ export async function probedImages(frame, limit = SAVED_IMAGE_PROBES) {
   });
   return probes.slice(0, limit).map(({ index, id, live, looped }) => {
     const block = frame.locator(`[data-block="${id}"]${live ? ':not([inert] *)' : ''}`);
-    return { index, id, looped, image: live ? block : visible(block).first() };
+    return { index, looped, image: live ? block : visible(block).first() };
   });
 }
 
@@ -429,13 +429,12 @@ export async function openEditor(page, url, timeout = 120_000) {
   await page.waitForFunction(() => window.wp?.data?.select('core/editor')?.__unstableIsEditorReady?.(), null, { timeout });
 }
 
-export async function typeIntoBlock(page, text, marker, selectAll = true, beforeTyping, placeCaret) {
+export async function typeIntoBlock(page, text, marker, placeCaret) {
   if (placeCaret) await placeCaret(text);
   else {
     await text.click();
-    await page.keyboard.press(selectAll ? 'ControlOrMeta+a' : 'ControlOrMeta+End');
+    await page.keyboard.press('ControlOrMeta+a');
   }
-  if (beforeTyping) await beforeTyping(text);
   await page.keyboard.insertText(marker);
 }
 

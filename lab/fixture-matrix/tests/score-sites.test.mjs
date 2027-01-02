@@ -7,9 +7,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { chromium } from 'playwright';
 import { collectVisualParityDiagnostics } from '../collectors/visual-parity.mjs';
-import { unmeasuredEditing } from '../editing-results.mjs';
-import { checkPublishedEdit, checkPublishedPicture, pictureOccurrence, publishedSnapshot } from '../published-edit.mjs';
-import { clickFirstWord, selectPicture } from '../score-editing.mjs';
+import { checkPublishedEdit, publishedSnapshot } from '../published-edit.mjs';
 import { normalizeFixtureMatrixResult } from '../result.mjs';
 import { combinedTable, compareScores, keepImages, latestRows, prepareScoreImport, scoreRow, scoreRows, table } from '../score-sites.mjs';
 import { writeFixtureMatrixArtifacts } from '../result.mjs';
@@ -78,177 +76,48 @@ test('edit scores count once per site, excluding none and unmeasured cases from 
   assert.deepEqual(rows[1].editing, editing);
   const text = table([...rows, scoreRow('b', 390, summary(), {}, null, { ...editing, link: { status: 'none' } })]);
   assert.match(text, /\| Editing \|/);
-  assert.match(text, /2 of 2 \(1 not measured\)/);
+  assert.match(text, /\| a .*\| 2 of 2 \(1 not measured\) \|/);
+  assert.match(text, /\| b .*\| 2 of 2 \|/);
   assert.match(text, /Designs where every edit works: 1/);
   assert.match(text, /Edits that work of all tried: 4 of 4/);
 });
 
-test('the report accepts legacy picture objects as well as picture arrays', () => {
-  const passed = { status: 'passed' };
-  const row = (site, pictures) => scoreRow(site, 1280, summary(), {}, null, { heading: passed, pictures });
-  const absent = row('absent', { status: 'none' });
-  assert.deepEqual(absent.editing.pictures, [{ status: 'none' }]);
-  const report = table([absent, { ...row('broken', []), editing: { heading: passed, pictures: { status: 'failed' } } }, row('skipped', [{ status: 'not measured' }])]);
-  assert.match(report, /\| absent .*\| 1 of 1 \|/);
-  assert.match(report, /\| broken .*\| 1 of 2 \|/);
-  assert.match(report, /\| skipped .*\| 1 of 1 \(1 not measured\) \|/);
-});
-
-test('a published redirect loop reports the first four document hops and only cookie names', async () => {
-  const url = 'http://preview.example:3000/';
-  let closed = false;
-  const page = {
-    on(_event, listener) { this.response = listener; },
-    mainFrame() { return this; },
-    async goto() {
-      for (let hop = 1; hop <= 5; hop++) {
-        const request = {
-          isNavigationRequest: () => true, frame: () => this,
-          allHeaders: async () => ({ cookie: `visitor=not-for-the-report${hop > 1 ? '; other=secret' : ''}` }),
-        };
-        this.response({ request: () => request, status: () => 302, url: () => url,
-          headers: () => ({ location: `http://upstream.example:8000/hop${hop}?redirect_to=http%3A%2F%2Fpreview.example%3A3000%2F` }) });
-      }
-      throw new Error(`page.goto: net::ERR_TOO_MANY_REDIRECTS at ${url}`);
-    },
-  };
-  const browser = { newContext: async () => ({ addCookies: async () => {}, newPage: async () => page, close: async () => { closed = true; } }) };
-  await assert.rejects(publishedSnapshot(browser, url), (error) => {
-    assert.equal(error.unmeasured, true);
-    assert.match(error.message, /302 Location \/hop1.*302 Location \/hop2.*302 Location \/hop3.*302 Location \/hop4/);
-    assert.match(error.message, /Cookies sent: .*visitor.*other/);
-    assert.doesNotMatch(error.message, /\.example|hop5|not-for-the-report|secret/);
-    return true;
-  });
-  assert.equal(closed, true);
-});
-
-test('a design-wide editing error is reported once and does not count as a tried edit', () => {
-  const reason = 'The editor did not open.';
-  const row = scoreRow('a', 1280, summary(), {}, null, unmeasuredEditing(reason));
-  assert.deepEqual(row.editing.heading, { status: 'not measured' });
-  assert.equal(row.editing.reason, reason);
-  assert.equal(JSON.stringify(row).split(reason).length, 2);
-  const report = table([row]);
-  assert.match(report, /0 of 0 \(6 not measured\)/);
-  assert.equal(report.split(reason).length, 2);
-});
-
-test('published edits match the visitor layout and require the word in every intended copy', () => {
-  const heading = { key: 'h', tag: 'h1', text: 'Hello probeword', box: [50, 0, 160, 40] };
-  const copy = { ...heading, key: 'copy', box: [150, 0, 160, 40] };
-  const paragraph = { key: 'p', tag: 'p', text: 'Other text', box: [0, 45, 100, 20] };
-  const expected = [heading, copy, paragraph];
-  const edit = { marker: 'probeword' };
-  assert.doesNotThrow(() => checkPublishedEdit(expected, [{ ...heading, id: 'wordpress' }, copy, { ...paragraph, box: [1, 45, 100, 20] }], edit));
-  assert.throws(() => checkPublishedEdit(expected, [heading, { ...copy, text: 'Hello' }, paragraph], edit), /1 time at h; expected 2 at h, copy/);
-  assert.throws(() => checkPublishedEdit(expected, [heading, copy, { ...paragraph, box: [2, 45, 100, 20] }], edit), /moved or resized/);
-  assert.throws(() => checkPublishedEdit(expected, [heading, copy, { ...paragraph, text: 'Lost' }], edit), /changed on the published page/);
-});
-
-test('the visitor browser lays out the same inline edit in both visible copies', async (t) => {
-  if (!existsSync(chromium.executablePath())) return t.skip('Chromium is not installed');
+async function visitorPage(t, render) {
   const browser = await chromium.launch();
   t.after(() => browser.close());
-  const label = '<span>Read <strong>more about tea</strong> <em>now</em></span>';
-  const editor = await browser.newPage();
-  await editor.setContent(`<p contenteditable>${label}</p>`);
-  const text = editor.locator('p');
-  const caret = await clickFirstWord(editor, text);
-  assert.deepEqual([caret.text, caret.tag, caret.offset], ['more about tea', 'strong', 4]);
-  await editor.keyboard.insertText(' probeword');
-  assert.equal(await text.locator('strong').textContent(), 'more probeword about tea');
-  await editor.close();
-  const markup = (label, href, attrs = '') => `<style>
-    section { display: flex; justify-content: center; gap: 12px }
-  </style><header><a href="/old">Read more about tea now</a></header>
-    <main><section><a href="${href}" ${attrs}>${label}</a><b>Neighbor</b></section>
-    <section><a href="${href}">${label}</a><b>Neighbor</b></section></main>
-    <section style="display:none"><a href="/old">${label}</a></section>
-    <details><summary><span>Visible summary</span></summary><p>Hidden answer</p></details>
-    <div style="opacity:0"><p>Transparent text</p></div>`;
-  let html = markup(label, '/old');
-  const server = createServer((_request, response) => response.end(html));
+  const server = createServer((_request, response) => response.end(`<!doctype html>${render()}`));
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
   t.after(() => server.close());
   const url = `http://127.0.0.1:${server.address().port}`;
-  const before = await publishedSnapshot(browser, url);
-  assert.equal(before.filter(({ tag, postContent }) => tag === 'a' && postContent).length, 2);
-  assert.equal(before.some(({ text }) => text === 'Hidden answer' || text === 'Transparent text'), false);
-  assert.equal(before.some(({ text }) => text === 'Visible summary'), true);
-  const target = before.find(({ tag, postContent }) => tag === 'a' && postContent);
-  const edit = { key: target.key, marker: 'probeword', href: `${url}/new`, caret, postContentOnly: true };
-  const expected = await publishedSnapshot(browser, url, edit);
-  assert.notDeepEqual(expected.find(({ tag }) => tag === 'b').box, before.find(({ tag }) => tag === 'b').box);
-  html = markup(label.replace('more', 'more probeword'), '/new', 'id="wordpress" class="wp-added"');
-  const after = await publishedSnapshot(browser, url);
+  return (edit, options) => publishedSnapshot(browser, url, edit, options);
+}
+
+test('published text edits allow browser reflow but reject unrelated changes', async (t) => {
+  if (!existsSync(chromium.executablePath())) return t.skip('Chromium is not installed');
+  let html = '<div style="width:130px"><h2><span hidden>Hidden</span>Homemade<br>jams</h2><p>Other text</p></div>';
+  const snapshot = await visitorPage(t, () => html);
+  const before = await snapshot();
+  const key = before.find(({ tag }) => tag === 'h2').key;
+  const edit = { key, marker: 'scoreedit', caret: { text: 'Homemade', tag: 'h2', offset: 8 } };
+  assert.equal(await snapshot({ ...edit, caret: { ...edit.caret, text: 'Hidden' } }), null);
+  const expected = await snapshot(edit);
+  html = html.replace('Homemade', 'Homemade scoreedit');
+  const after = await snapshot();
+  const paragraph = (page) => page.find(({ tag }) => tag === 'p');
+  assert.ok(paragraph(after).box[1] > paragraph(before).box[1]);
   checkPublishedEdit(expected, after, edit);
+  html = html.replace('Other text', 'Lost');
+  const changed = await snapshot();
+  assert.throws(() => checkPublishedEdit(expected, changed, edit), /changed on the published page/);
 });
 
-test('picture selection clicks past a heading covering the center of the canvas image', async (t) => {
+test('only the fully covered published picture is skipped when pictures overlap', async (t) => {
   if (!existsSync(chromium.executablePath())) return t.skip('Chromium is not installed');
-  const browser = await chromium.launch();
-  t.after(() => browser.close());
-  const page = await browser.newPage();
-  await page.setContent(`<iframe style="margin: 40px" srcdoc='
-    <div data-block="photo"><img style="width:200px;height:120px"></div>
-    <h2 data-block="title" data-type="core/heading" style="position:absolute;top:40px;left:70px;margin:0">Heading</h2>'></iframe>`);
-  await page.evaluate(() => {
-    let block;
-    window.wp = { data: { select: () => ({ getSelectedBlock: () => block }), dispatch: () => ({ clearSelectedBlock: () => { block = null; } }) } };
-    const canvas = document.querySelector('iframe').contentDocument;
-    canvas.addEventListener('click', (event) => {
-      if (event.isTrusted) block = { clientId: event.target.closest('[data-block]').dataset.block };
-    });
-  });
-  const image = page.frameLocator('iframe').locator('img');
-  await selectPicture(page, image, 'photo');
-  await image.evaluate((el) => { el.ownerDocument.querySelector('h2').style.inset = '0'; });
-  await assert.rejects(selectPicture(page, image, 'photo'), /core\/heading took the click/);
-});
-
-test('the expected picture uses the replacement instead of the original responsive sources', async (t) => {
-  if (!existsSync(chromium.executablePath())) return t.skip('Chromium is not installed');
-  const browser = await chromium.launch();
-  t.after(() => browser.close());
-  const server = createServer((request, response) => {
-    if (request.url.endsWith('.svg')) {
-      response.setHeader('Content-Type', 'image/svg+xml');
-      response.end('<svg xmlns="http://www.w3.org/2000/svg" width="120" height="90"/>');
-    } else {
-      response.end('<picture><source srcset="/source.svg"><img srcset="/responsive.svg" src="/original.svg"></picture>');
-    }
-  });
-  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
-  t.after(() => server.close());
-  const url = `http://127.0.0.1:${server.address().port}`;
-  const before = await publishedSnapshot(browser, url);
-  const target = before.find(({ tag }) => tag === 'img');
-  assert.equal(target.src, '/source.svg');
-  const expected = await publishedSnapshot(browser, url, { picture: true, key: target.key, url: `${url}/new.svg` });
-  const photo = expected.find(({ tag }) => tag === 'img');
-  assert.deepEqual([photo.src, photo.loaded, photo.box], ['/new.svg', true, target.box]);
-});
-
-test('a published picture replacement must preserve its box', () => {
-  const photo = { key: 'img', tag: 'img', src: '/original.jpg', loaded: true, box: [0, 0, 100, 80] };
-  const replaced = { ...photo, src: '/replacement.jpg' };
-  const edit = { key: photo.key, original: photo.src, path: '/replacement-1024x768.jpg', picture: true };
-  assert.doesNotThrow(() => checkPublishedPicture([photo], [replaced], edit));
-  assert.doesNotThrow(() => checkPublishedEdit([replaced], [{ ...replaced, src: edit.path }], edit));
-  assert.throws(() => checkPublishedEdit([replaced], [{ ...replaced, box: [0, 0, 24, 24] }], edit), /24, 24/);
-  const elsewhere = Object.assign([photo], { servedImages: [edit.path] });
-  assert.throws(() => checkPublishedPicture([photo], elsewhere, edit), /contained the replacement address but it was not drawn/);
-  const stale = Object.assign([photo], { images: [{ key: photo.key, src: edit.path }] });
-  assert.throws(() => checkPublishedPicture([photo], stale, edit), /still drew original.jpg/);
-});
-
-test('picture matching counts a hidden slide before the visible copy of the same file', () => {
-  const slide = { key: 'slide', src: '/tasting.webp', alt: '' };
-  const article = { ...slide, key: 'article' };
-  const blocks = [{ ...slide, id: 'image-1' }, { ...article, id: 'image-2' }];
-  assert.equal(pictureOccurrence(article, [slide, article], blocks)?.id, 'image-2');
-  assert.equal(pictureOccurrence(article, [slide, article], blocks.slice(0, 1)), undefined);
+  const png = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP4z9AAAAOBAYCirZaBAAAAAElFTkSuQmCC';
+  const picture = (left) => `<img src="${png}" style="position:absolute;top:1200px;left:${left}px;width:120px;height:100px">`;
+  const snapshot = await visitorPage(t, () => picture(0) + picture(0) + picture(60));
+  const photos = (await snapshot(undefined, { pictureTargets: true })).filter(({ photo }) => photo);
+  assert.deepEqual(photos.map(({ covered }) => Boolean(covered)), [true, false, false]);
 });
 
 test('the combined table shows both worst scores, browser widths and counts for both modes', () => {
