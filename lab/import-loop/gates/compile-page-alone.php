@@ -1,12 +1,18 @@
 <?php
 /**
  * Compile one page of a retained import by itself and print the CPU time it took.
- * Usage: wp eval-file compile-page-alone.php <retained run> <page id>
+ * With `prepare` it only reads the page's input, so that a caller counting
+ * instructions can take everything but the compile off.
+ * Usage: wp eval-file compile-page-alone.php <retained run> <page id> [prepare]
  */
 
 require __DIR__ . '/prepared-page.php';
 
 [ $shared, $pages, $reader ] = import_loop_prepared_page( $args[0], $args[1] );
+if ( 'prepare' === ( $args[2] ?? '' ) ) {
+	echo json_encode( array( 'cpu_ms' => 0 ) ), "\n";
+	return;
+}
 
 $cpu_ms = static function (): float {
 	$usage = getrusage();

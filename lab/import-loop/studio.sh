@@ -32,13 +32,17 @@
 # with it. Where systemd user units exist, studio.sh starts the daemon as one
 # before a `site` command, outside every job. Elsewhere Studio starts it.
 #
-# `studio.sh count <json> --path=<site> <wp-cli arguments>` runs that WP-CLI
-# command as `studio.sh wp` does, and writes the user-space instructions its PHP
-# processes ran to <json>: {"instructions": N, "php": "<version> <binary digest>"},
-# or {"unmeasured": "<why>"}. Studio starts PHP from Node, whose own work must
-# not be counted, so PHP is asked for the arguments and environment Studio gives
-# it (/proc/self) and perf starts it the same way. perf counts every child too:
-# the importer runs each step and page compile in its own PHP process.
+# `studio.sh count [--one-process] <json> --path=<site> <wp-cli arguments>` runs
+# that WP-CLI command as `studio.sh wp` does, and writes the user-space
+# instructions its PHP processes ran to <json>: {"instructions": N,
+# "php": "<version> <binary digest>", "platform": "<os>-<machine>"}, or
+# {"unmeasured": "<why>"}. Studio starts PHP from Node, whose own work must not be
+# counted, so PHP is asked for the arguments and environment Studio gives it
+# (/proc/self; process-args.pl on macOS) and the counter starts it the same way.
+# Linux perf counts every child too: the importer runs each step and page compile
+# in its own PHP process. macOS has /usr/bin/time -l, which needs no extra rights
+# but leaves every child out (and counts the kernel's work too, 0.1%), so it is
+# used only for a command the caller says runs in one process (--one-process).
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 wp_version() {
@@ -161,13 +165,28 @@ fi
 if [ "${1:-}" = site ]; then daemon || true; fi
 if [ "${1:-}" = site ] && { [ "${2:-}" = create ] || [ "${2:-}" = start ]; }; then reap || true; fi
 count() {
-  local json=$1 site=${2#--path=} dir php=() pair counted='' status=0 why
+  local json site dir php=() pair counted='' status=0 why one=0 counter=() arguments
+  if [ "$1" = --one-process ]; then one=1; shift; fi
+  json=$1 site=${2#--path=}
   shift
   dir=$(mktemp -d)
   why="perf stat -e instructions:u needs Linux perf and kernel.perf_event_paranoid at 2 or lower (here: $(cat /proc/sys/kernel/perf_event_paranoid 2> /dev/null || echo none))"
   if [[ $(perf stat -x, -e instructions:u -- true 2>&1) =~ (^|$'\n')[0-9]+, ]]; then
-    studio wp "$1" eval "foreach ( array( 'cmdline', 'environ' ) as \$f ) { file_put_contents( '$dir/' . \$f, file_get_contents( '/proc/self/' . \$f ) ); } file_put_contents( '$dir/version', PHP_VERSION . ' sha256:' . substr( hash_file( 'sha256', PHP_BINARY ), 0, 12 ) );" --skip-wordpress > /dev/null 2>&1 || true
-    why="Studio's PHP command could not be read from /proc/self"
+    counter=(perf stat -x, -o "$dir/perf" -e instructions:u --)
+  elif [ "$(uname)" = Darwin ]; then
+    if [ "$one" = 0 ]; then
+      why='macOS counts only the process it starts, and this command starts others'
+    elif [[ $(/usr/bin/time -l true 2>&1) =~ [1-9][0-9]*\ +instructions\ retired ]]; then
+      counter=(/usr/bin/time -l -o "$dir/time")
+    else
+      why='/usr/bin/time -l reports no instructions on this Mac'
+    fi
+  fi
+  if [ -n "${counter[*]}" ]; then
+    arguments="foreach ( array( 'cmdline', 'environ' ) as \$f ) { file_put_contents( '$dir/' . \$f, file_get_contents( '/proc/self/' . \$f ) ); }"
+    [ -e /proc/self/cmdline ] || arguments="exec( 'perl ' . escapeshellarg( '$here/process-args.pl' ) . ' ' . getmypid() . ' $dir' );"
+    studio wp "$1" eval "$arguments file_put_contents( '$dir/version', PHP_VERSION . ' sha256:' . substr( hash_file( 'sha256', PHP_BINARY ), 0, 12 ) ); file_put_contents( '$dir/platform', strtolower( PHP_OS_FAMILY ) . '-' . php_uname( 'm' ) );" --skip-wordpress > /dev/null 2>&1 || true
+    why="Studio's PHP command could not be read"
   fi
   if [ -s "$dir/cmdline" ] && [ -s "$dir/environ" ] && [ -s "$dir/version" ]; then
     mapfile -d '' -t php < "$dir/cmdline"
@@ -175,15 +194,16 @@ count() {
       while IFS= read -r -d '' pair; do export "${pair?}" 2> /dev/null || true; done < "$dir/environ"
       cd "$site"
       # Everything before `eval <code> --skip-wordpress` is Studio's.
-      exec perf stat -x, -o "$dir/perf" -e instructions:u -- "${php[@]:0:${#php[@]}-3}" "${@:2}"
+      exec "${counter[@]}" "${php[@]:0:${#php[@]}-3}" "${@:2}"
     ) || status=$?
   else
     studio wp "$@" || status=$?
   fi
   # A CPU with two kinds of core reports one line for each.
   [ ! -s "$dir/perf" ] || counted=$(awk -F, '/^[0-9]/ { n += $1 } END { if (n) printf "%.0f", n }' "$dir/perf")
+  [ ! -s "$dir/time" ] || counted=$(awk '/instructions retired/ { print $1 }' "$dir/time")
   if [ -n "$counted" ]; then
-    printf '{"instructions":%s,"php":"%s"}\n' "$counted" "$(< "$dir/version")"
+    printf '{"instructions":%s,"php":"%s","platform":"%s"}\n' "$counted" "$(< "$dir/version")" "$(cat "$dir/platform" 2> /dev/null || true)"
   else
     printf '{"unmeasured":"user-space instructions were not counted: %s"}\n' "$why"
   fi > "$json"

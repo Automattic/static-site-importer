@@ -769,7 +769,7 @@ async function measureImport(args, getClient, freezeReference, measureSolved) {
     const signature = findingSignature(stage, check, owner_repo, subject);
     if (scope && !scope.some((s) => selects(s, [measurementOf({ check, measurement })]) && (!measured || s.signature == null || s.signature === signature)
       && (route == null || cellsFor(s, measurementOf({ check, measurement })).some((c) => matchesCell(c, route, source_route, width))))) return;
-    const finding = findings.get(signature) || { signature, severity: measured ? severity || severityOf(check) : 'blocker', stage, check, owner_repo, subject, evidence, occurrences: [] };
+    const finding = findings.get(signature) || { signature, severity: severity || (measured ? severityOf(check) : 'blocker'), stage, check, owner_repo, subject, evidence, occurrences: [] };
     if (attempts) finding.attempts = attempts;
     if (measurement !== check) finding.measurement = measurement;
     if (!measured) Object.assign(finding, { measured: false, owner_path: 'lab/import-loop' });
@@ -1042,7 +1042,7 @@ async function measureImport(args, getClient, freezeReference, measureSolved) {
     measuredCheck('import_wall');
     measuredCheck('compose_step');
     if (time.time.run.step_timings.materialize.length) measuredCheck('materialize_step');
-    if (time.time.page_compile) measuredCheck('page_compile');
+    if (time.time.page_compile && !time.findings.some((f) => f.check === 'page_compile' && f.measured === false)) measuredCheck('page_compile');
     if (time.time.peak_memory_bytes) measuredCheck('peak_memory');
   }
   timings.performance = Date.now() - mark; mark = Date.now();
