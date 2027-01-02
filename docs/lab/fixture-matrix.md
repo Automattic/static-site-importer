@@ -135,6 +135,14 @@ is not imported. When the capture client supports `--static-files`, it captures 
 per supplied HTML file instead of relying on link discovery. A run that stops continues
 with the missing rows.
 
+After the screenshots and button checks, the scorer uses the live preview to edit
+and save the front page in WordPress. It checks a heading, a paragraph, a link or
+button, up to two pictures, and a save with no edit. It compares the published
+page at 1280 px before and after each case. The Editing column counts passes out
+of measured attempts: missing elements (`none`) and tool interruptions
+(`not measured`) are not attempts. The JSON rows include the individual results
+and reasons, including when the five-minute editing budget runs out.
+
 The [Generated Site Scores](../../.github/workflows/generated-site-scores.yml) workflow
 runs it on GitHub Actions for Blocks Engine's `fixtures/generated-sites`, every night at
 22:00 UTC and on demand for any importer and engine ref, including `refs/pull/<n>/head`:

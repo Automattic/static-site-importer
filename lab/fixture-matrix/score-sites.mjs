@@ -9,21 +9,36 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { prepareUploadImport, UPLOAD_DATE, withStaticServer } from '../import-loop/upload.mjs';
+import { describeEditing, editingCounts, unmeasuredEditing } from './editing-results.mjs';
+
+function editingSummary(sites, browser) {
+  const totals = (groups) => {
+    const counts = [...groups.values()].map(([row]) => editingCounts(row.editing));
+    const total = (key) => counts.reduce((sum, count) => sum + Number(count[key]), 0);
+    return [total('all'), `${total('passed')} of ${total('tried')}`];
+  };
+  const [designs, attempts] = totals(sites);
+  const [browserDesigns, browserAttempts] = browser ? totals(browser) : [];
+  return [
+    `- Designs where every edit works: ${designs}${browser ? ` removed; ${browserDesigns} browser` : ''}`,
+    `- Edits that work of all tried: ${attempts}${browser ? ` removed; ${browserAttempts} browser` : ''}`,
+  ];
+}
 
 const runClient = promisify(execFile);
 
 const matrix = path.join(path.dirname(fileURLToPath(import.meta.url)), 'run-fixture-matrix.mjs');
 
 /** One row per width from the operator summary the matrix prints for a single site. */
-export const scoreRows = (site, widths, summary, editor, rendering) => widths.map((width, index) => {
+export const scoreRows = (site, widths, summary, editor, rendering, editing) => widths.map((width, index) => {
   const extra = (reason) => reason.surface_id?.match(/-w(\d+)$/)?.[1];
   const gate_failure_reasons = (summary?.gate_failure_reasons ?? []).filter((reason) => reason.category !== 'visual_mismatch' || (extra(reason) ? Number(extra(reason)) === width : index === 0));
   // The other width can fail alone, so this one passes when it has no reason left.
   const alone = summary?.gate_failure_reasons?.length > 0 && !gate_failure_reasons.length;
-  return scoreRow(site, width, summary && { ...summary, gate_failure_reasons, ...(alone ? { passed_fixture_count: 1 } : {}) }, editor, rendering);
+  return scoreRow(site, width, summary && { ...summary, gate_failure_reasons, ...(alone ? { passed_fixture_count: 1 } : {}) }, editor, rendering, editing);
 });
 
-export function scoreRow(site, width, summary, editor = {}, rendering = null) {
+export function scoreRow(site, width, summary, editor = {}, rendering = null, editing) {
   const reasons = summary?.gate_failure_reasons ?? [];
   const visual = reasons.find((reason) => reason.category === 'visual_mismatch');
   const pixels = visual?.reason.match(/(\d+)\/(\d+) pixels/);
@@ -39,6 +54,7 @@ export function scoreRow(site, width, summary, editor = {}, rendering = null) {
     native_rate: editor.native_conversion_rate ?? null,
     // The editor's canvas next to the published page, once per site.
     editor: rendering && { status: rendering.status, mismatch: rendering.mismatch_ratio ?? null, problems: rendering.problems ?? [] },
+    ...(editing && { editing }),
     reasons: reasons.map((reason) => `${reason.category}: ${reason.reason}`.slice(0, reason.category === 'runtime_execution_failed' ? 1200 : 300)),
   };
 }
@@ -105,6 +121,7 @@ export function table(rows) {
   const sites = Map.groupBy(rows, (row) => row.site);
   const showOpened = rows.some((row) => row.opened);
   const all = [...sites.values()];
+  const showEditing = rows.some((row) => row.editing);
   const count = (test) => all.filter(test).length;
   return [
     `${sites.size} sites, importer ${rows[0]?.importer}, engine ${rows[0]?.engine}.`,
@@ -114,13 +131,14 @@ export function table(rows) {
     `- Front page within 1% at every width: ${count((of) => of.every((row) => row.status !== 'error' && row.mismatch < 0.01))}`,
     `- Editor shows the page right: ${count((of) => of[0].editor?.status === 'passed')}`,
     ...(rows.some((row) => row.controls) ? [`- Every button that works in the original works in the import: ${count((of) => of.some((row) => row.controls) && of.every((row) => !row.controls || (row.controls.reacts !== undefined && row.controls.works === row.controls.reacts)))}`, `- Script errors the original does not have: ${count((of) => of.some((row) => row.controls?.script_errors?.length))}`] : []),
+    ...(showEditing ? editingSummary(sites) : []),
     `- Did not run: ${count((of) => of.some((row) => row.status === 'error'))}`,
     '',
     'The widths and the editor compare the page at rest. Buttons: how many of those that do something in the original also do it in the import. The editor check only finds large differences from the published page.',
     '',
-    `| Site | ${widths.map((width) => `${width} px`).join(' | ')} | Editor | Buttons |${showOpened ? ' Opened |' : ''}`,
-    `| --- |${' ---: |'.repeat(widths.length)} --- | --- |${showOpened ? ' --- |' : ''}`,
-    ...[...sites].sort(([, a], [, b]) => worst(b) - worst(a)).map(([site, of]) => `| ${site} | ${widths.map((width) => percent(of.find((row) => row.width === width))).join(' | ')} | ${describeEditor(of[0])} | ${describeButtons(of)} |${showOpened ? ` ${of[0].opened ?? ''} |` : ''}`),
+    `| Site | ${widths.map((width) => `${width} px`).join(' | ')} | Editor | Buttons |${showEditing ? ' Editing |' : ''}${showOpened ? ' Opened |' : ''}`,
+    `| --- |${' ---: |'.repeat(widths.length)} --- | --- |${showEditing ? ' --- |' : ''}${showOpened ? ' --- |' : ''}`,
+    ...[...sites].sort(([, a], [, b]) => worst(b) - worst(a)).map(([site, of]) => `| ${site} | ${widths.map((width) => percent(of.find((row) => row.width === width))).join(' | ')} | ${describeEditor(of[0])} | ${describeButtons(of)} |${showEditing ? ` ${describeEditing(of[0].editing)} |` : ''}${showOpened ? ` ${of[0].opened ?? ''} |` : ''}`),
   ].join('\n');
 }
 
@@ -137,17 +155,19 @@ export function combinedTable(removed, browser) {
   })).length;
   const counts = (test) => `${count(raw, test)} removed, ${count(opened, test)} browser`;
   const columns = ['Removed worst', 'Browser worst', ...widths.map((width) => `${width} px`)];
+  const showEditing = [...removed, ...browser].some((row) => row.editing);
   return [
     `${sites.length} sites, importer ${(browser[0] ?? removed[0])?.importer}, engine ${(browser[0] ?? removed[0])?.engine}.`,
     '',
     `- Front page within 1% at every width: ${counts((mismatch) => mismatch < 0.01)}`,
     `- Front page exact at every width: ${counts((mismatch) => mismatch === 0)}`,
     '',
+    ...(showEditing ? editingSummary(raw, opened) : []),
     'Mismatch against the original site. The width columns are browser scores. Blank cells have no score row.',
     '',
-    `| Site | ${columns.join(' | ')} | Opened |`,
-    `| --- |${' ---: |'.repeat(columns.length)} --- |`,
-    ...sites.map((site) => `| ${site} | ${percent(worstRow(raw.get(site)))} | ${percent(worstRow(opened.get(site)))} | ${cells(opened.get(site))} | ${opened.get(site)?.[0].opened ?? ''} |`),
+    `| Site | ${columns.join(' | ')} | Opened |${showEditing ? ' Editing (removed; browser) |' : ''}`,
+    `| --- |${' ---: |'.repeat(columns.length)} --- |${showEditing ? ' --- |' : ''}`,
+    ...sites.map((site) => `| ${site} | ${percent(worstRow(raw.get(site)))} | ${percent(worstRow(opened.get(site)))} | ${cells(opened.get(site))} | ${opened.get(site)?.[0].opened ?? ''} |${showEditing ? ` ${describeEditing(raw.get(site)?.[0].editing)}; ${describeEditing(opened.get(site)?.[0].editing)} |` : ''}`),
   ].join('\n');
 }
 
@@ -277,7 +297,7 @@ async function main(argv) {
   const versions = { scripts: options.scripts, importer: head(options.importer), engine: head(options.engine) };
   mkdirSync(options.out, { recursive: true });
   const file = path.join(options.out, `${versions.importer}+${versions.engine}${suffix}.jsonl`);
-  const done = new Set(existsSync(file) ? readScores(file).filter((row) => row.status !== 'error').map((row) => `${row.site}@${row.width}`) : []);
+  const done = new Set(existsSync(file) ? readScores(file).filter((row) => row.status !== 'error' && row.editing).map((row) => `${row.site}@${row.width}`) : []);
   const deadline = Date.now() + Number(options.hours) * 3_600_000;
   const busy = () => options['pause-while'] && spawnSync('pgrep', ['-f', options['pause-while']]).status === 0;
   const only = options.only?.split(',').filter(Boolean);
@@ -297,15 +317,16 @@ async function main(argv) {
       if (opened) console.log(`${site}: opened ${opened}`);
       const output = path.join(work, 'workload.json');
       const runId = `score-${site}-${Date.now()}`;
-      // Press the controls while the import of this run is still up.
-      const controls = path.join(work, 'controls.json'), wpCodebox = path.join(work, 'wp-codebox');
-      writeFileSync(wpCodebox, `#!/bin/sh\nexec ${[process.execPath, path.join(path.dirname(matrix), 'wp-codebox/press-controls.mjs'), options['wp-codebox-bin'], path.join(work, 'sites', site), controls].map((part) => `'${part.replaceAll("'", `'\\''`)}'`).join(' ')} "$@"\n`);
+      // Press the controls, then edit while the import of this run is still up.
+      const controls = path.join(work, 'controls.json'), editingFile = path.join(work, 'editing.json'), wpCodebox = path.join(work, 'wp-codebox');
+      writeFileSync(wpCodebox, `#!/bin/sh\nexec ${[process.execPath, path.join(path.dirname(matrix), 'wp-codebox/press-controls.mjs'), options['wp-codebox-bin'], path.join(work, 'sites', site), controls, editingFile].map((part) => `'${part.replaceAll("'", `'\\''`)}'`).join(' ')} "$@"\n`);
       chmodSync(wpCodebox, 0o755);
-      const run = spawnSync(process.execPath, [matrix, '--local', '--static-site-importer', options.importer, '--blocks-engine', options.engine, '--fixture-root', path.join(work, 'sites'), ...(importFixtureRoot ? ['--import-fixture-root', importFixtureRoot] : []), '--wp-codebox-bin', wpCodebox, '--batch-size', '1', '--concurrency', '1', '--visual-parity-viewport-width', String(widths[0]), ...(widths.length > 1 ? ['--visual-parity-extra-widths', widths.slice(1).join(',')] : []), '--visual-parity-frozen-time', options.date, '--client-script-policy', options.scripts === 'kept' ? 'isolated_preview' : 'inert', '--allow-stale-override', '--output', output, '--artifact-root', path.join(work, 'artifacts'), '--run-id', runId], { encoding: 'utf8', maxBuffer: Infinity, timeout: 1_200_000 });
+      const run = spawnSync(process.execPath, [matrix, '--local', '--static-site-importer', options.importer, '--blocks-engine', options.engine, '--fixture-root', path.join(work, 'sites'), ...(importFixtureRoot ? ['--import-fixture-root', importFixtureRoot] : []), '--wp-codebox-bin', wpCodebox, '--batch-size', '1', '--concurrency', '1', '--visual-parity-viewport-width', String(widths[0]), ...(widths.length > 1 ? ['--visual-parity-extra-widths', widths.slice(1).join(',')] : []), '--visual-parity-frozen-time', options.date, '--client-script-policy', options.scripts === 'kept' ? 'isolated_preview' : 'inert', '--allow-stale-override', '--output', output, '--artifact-root', path.join(work, 'artifacts'), '--run-id', runId], { encoding: 'utf8', maxBuffer: Infinity, timeout: 1_800_000 });
       const result = existsSync(output) ? JSON.parse(readFileSync(output, 'utf8')).data?.result?.payload?.scenarios?.[0]?.metadata?.result_summary : undefined;
       const pressed = existsSync(controls) ? JSON.parse(readFileSync(controls, 'utf8')) : null;
+      const editing = existsSync(editingFile) ? JSON.parse(readFileSync(editingFile, 'utf8')) : unmeasuredEditing('The import did not reach the editing check.');
       if (options.images) keepImages(site, path.join(work, 'artifacts'), options.images);
-      for (const scored of scoreRows(site, widths, lastJson(run.stdout), result?.editor_quality, result?.editor_rendering?.[0])) {
+      for (const scored of scoreRows(site, widths, lastJson(run.stdout), result?.editor_quality, result?.editor_rendering?.[0], editing)) {
         const row = { ...scored, controls: Array.isArray(pressed) ? pressed.find(({ width }) => width === scored.width) ?? null : pressed, ...versions, ...(opened ? { opened } : {}), at: new Date().toISOString() };
         if (row.status === 'error' && !row.reasons.length) row.reasons = [run.stderr.trim().split('\n').slice(-3).join(' ').slice(0, 300)];
         appendFileSync(file, `${JSON.stringify(row)}\n`);

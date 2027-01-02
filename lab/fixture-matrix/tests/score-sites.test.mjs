@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { collectVisualParityDiagnostics } from '../collectors/visual-parity.mjs';
+import { checkPublishedEdit } from '../published-edit.mjs';
 import { normalizeFixtureMatrixResult } from '../result.mjs';
 import { combinedTable, compareScores, keepImages, latestRows, prepareScoreImport, scoreRow, scoreRows, table } from '../score-sites.mjs';
 import { writeFixtureMatrixArtifacts } from '../result.mjs';
@@ -67,6 +68,28 @@ test('buttons count at the widths they were pressed at', () => {
   assert.match(text, /\| ok \| 2\/2 \|/);
 });
 
+test('edit scores count once per site, excluding none and unmeasured cases from attempts', () => {
+  const editing = { heading: { status: 'passed' }, paragraph: { status: 'none' }, link: { status: 'not measured', reason: 'Browser closed.' }, pictures: [{ status: 'none' }], unchanged_save: { status: 'passed' } };
+  const rows = scoreRows('a', [390, 1280], summary(), {}, null, editing);
+  assert.deepEqual(rows[1].editing, editing);
+  const text = table([...rows, scoreRow('b', 390, summary(), {}, null, { ...editing, link: { status: 'none' } })]);
+  assert.match(text, /\| Editing \|/);
+  assert.match(text, /2 of 2 \(1 not measured\)/);
+  assert.match(text, /Designs where every edit works: 1/);
+  assert.match(text, /Edits that work of all tried: 4 of 4/);
+});
+
+test('published edits allow text growth but not unrelated movement or changes', () => {
+  const heading = { key: 'h', tag: 'h1', text: 'Hello', label: 'Hello', box: [0, 0, 100, 20] };
+  const paragraph = { key: 'p', tag: 'p', text: 'Other text', box: [0, 25, 100, 20] };
+  const edit = { tag: 'h1', marker: 'Edit', label: 'Hello' };
+  const changed = { ...heading, label: 'Hello Edit', box: [0, 0, 100, 40] };
+  const moved = { ...paragraph, box: [1, 45, 100, 20] };
+  assert.doesNotThrow(() => checkPublishedEdit([heading, paragraph], [changed, moved], edit));
+  assert.throws(() => checkPublishedEdit([heading, paragraph], [changed, { ...moved, box: [2, 45, 100, 20] }], edit), /moved or resized/);
+  assert.throws(() => checkPublishedEdit([heading, paragraph], [changed, { ...moved, text: 'Lost' }], edit), /changed on the published page/);
+});
+
 test('the combined table shows both worst scores, browser widths and counts for both modes', () => {
   const widths = [390, 768, 1024, 1280, 1920];
   const row = (site, width, mismatch, opened) => ({ site, width, mismatch, opened, status: mismatch === null ? 'error' : 'passed' });
@@ -91,7 +114,7 @@ test('the combined table shows both worst scores, browser widths and counts for 
 test('the report CLI renders single and combined tables without installed packages', (t) => {
   const work = mkdtempSync(path.join(tmpdir(), 'score-report-'));
   t.after(() => rmSync(work, { recursive: true, force: true }));
-  for (const file of ['fixture-matrix/score-sites.mjs', 'import-loop/upload.mjs', 'import-loop/entry.mjs']) {
+  for (const file of ['fixture-matrix/score-sites.mjs', 'fixture-matrix/editing-results.mjs', 'import-loop/upload.mjs', 'import-loop/entry.mjs']) {
     const copy = path.join(work, file);
     mkdirSync(path.dirname(copy), { recursive: true });
     cpSync(new URL(`../../${file}`, import.meta.url), copy);

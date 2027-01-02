@@ -219,7 +219,7 @@ export async function probedImages(frame, limit = SAVED_IMAGE_PROBES) {
   });
   return probes.slice(0, limit).map(({ index, id, live, looped }) => {
     const block = frame.locator(`[data-block="${id}"]${live ? ':not([inert] *)' : ''}`);
-    return { index, looped, image: live ? block : visible(block).first() };
+    return { index, id, looped, image: live ? block : visible(block).first() };
   });
 }
 
@@ -289,10 +289,10 @@ export async function withoutHiddenImages(page, probes, openFront, limit = SAVED
 // of the picture, which must then differ from the one it holds: an imported
 // image can have no attachment ID, and the library does not mark its own
 // picture as selected.
-export async function replaceImage(page, { image, looped = false }, base, frontPaths) {
-  const before = looped ? await frontPaths() : [];
+export async function replaceImage(page, { image, looped = false }, base, frontPaths, { requireDifferent = looped, save = saveEdit } = {}) {
+  const before = requireDifferent ? await frontPaths() : [];
   await selectImage(page, image);
-  const own = looped ? await image.locator('img').first().getAttribute('src') : null;
+  const own = requireDifferent ? await image.locator('img').first().getAttribute('src') : null;
   // A notice of an earlier save can lie over the toolbar of a block near the
   // bottom of the canvas; an owner dismisses it or waits.
   await page.evaluate(() => window.wp.data.dispatch('core/notices').removeAllNotices('snackbar'));
@@ -317,11 +317,12 @@ export async function replaceImage(page, { image, looped = false }, base, frontP
   await choices.nth(at).click();
   await dialog.locator('.attachment[aria-checked="true"]').first().waitFor();
   await dialog.getByRole('button', { name: /select|replace/i }).last().click();
-  await saveEdit(page);
+  await save(page);
   const replaced = await image.locator('img').first().getAttribute('src');
   const path = replaced && new URL(replaced, base).pathname;
   const copies = (paths) => paths.filter((shown) => shown === path).length;
   if (!path || copies(await frontPaths()) <= copies(before)) throw new Error('Replacement image absent from frontend');
+  return { path, original: own && new URL(own, base).pathname };
 }
 // Runs on the front end: the probed blocks that do not show the text colour,
 // font size and top padding they were given. Text inside the block that has a
@@ -374,7 +375,7 @@ const TRIED_TWICE = 'Tried twice, the second time alone on a freshly loaded edit
 const triedTwice = (evidence) => typeof evidence === 'string' ? `${TRIED_TWICE} ${evidence}` : { ...evidence, tried_twice: TRIED_TWICE };
 
 const unobserved = (message) => Object.assign(new Error(message), { unmeasured: true });
-async function loadFront(page, url) {
+export async function loadFront(page, url) {
   const response = await page.goto(url, { waitUntil: 'load', timeout: NAVIGATION_TIMEOUT_MS }).catch((error) => { throw unobserved(error.message); });
   if (!response?.ok()) throw unobserved(`Navigation ${response ? `HTTP ${response.status()}` : 'did not respond'}: ${url}`);
 }
@@ -389,6 +390,35 @@ export const submitLogin = (page, user, pass) => page.evaluate(([user, pass]) =>
   document.querySelector('#wp-submit').click();
 }, [user, pass]);
 
+export async function loginEditor(page, wpUrl, user, pass) {
+  await page.goto(new URL('/wp-login.php', wpUrl).href, { timeout: NAVIGATION_TIMEOUT_MS });
+  // Commit the redirect without waiting for wp-admin's one-time setup work.
+  try {
+    await Promise.all([
+      page.waitForURL((url) => url.pathname.includes('/wp-admin'), { waitUntil: 'commit', timeout: NAVIGATION_TIMEOUT_MS }),
+      submitLogin(page, user, pass),
+    ]);
+  } catch (error) {
+    if (new URL(page.url()).pathname.includes('wp-login.php')) {
+      const message = await page.locator('#login_error').textContent({ timeout: 1_000 }).catch(() => null);
+      throw new Error(`Login as ${user} failed: still on wp-login.php${message ? ` (${message.trim()})` : ''}`);
+    }
+    throw error;
+  }
+}
+
+export async function openEditor(page, url, timeout = 120_000) {
+  await loadFront(page, url);
+  // Ready, not non-empty: the page's post may have zero blocks.
+  await page.waitForFunction(() => window.wp?.data?.select('core/editor')?.__unstableIsEditorReady?.(), null, { timeout });
+}
+
+export async function typeIntoBlock(page, text, marker, selectAll = true) {
+  await text.click();
+  await page.keyboard.press(selectAll ? 'ControlOrMeta+a' : 'ControlOrMeta+End');
+  await page.keyboard.insertText(marker);
+}
+
 // Saves the post as its owner's Save button does. Gutenberg's savePost returns
 // without a request or an error while another save is in flight, and the editor
 // autosaves a changed post every 60 seconds, which a slow page's probes
@@ -396,8 +426,8 @@ export const submitLogin = (page, user, pass) => page.evaluate(([user, pass]) =>
 // autosave can start in between. savePost also resolves when the REST write
 // fails. Never score the old frontend as ignoring the edit after an
 // unsuccessful save, and say why it did not save.
-export async function saveEdit(page, timeout = 120_000) {
-  const failure = await page.evaluate(async (timeout) => {
+export async function saveEdit(page, timeout = 120_000, { requireSaveable = false } = {}) {
+  const failure = await page.evaluate(async ({ timeout, requireSaveable }) => {
     const { select, dispatch } = window.wp.data;
     const editor = select('core/editor');
     const deadline = Date.now() + timeout;
@@ -405,14 +435,15 @@ export async function saveEdit(page, timeout = 120_000) {
       if (Date.now() >= deadline) return `another save was still in flight after ${timeout} ms`;
       await new Promise((resolve) => setTimeout(resolve, 50));
     }
+    if (requireSaveable && !editor.isEditedPostSaveable()) return 'the editor did not allow the post to be saved';
     await dispatch('core/editor').savePost();
     if (editor.didPostSaveRequestFail()) {
       const error = select('core').getLastEntitySaveError('postType', editor.getCurrentPostType(), editor.getCurrentPostId());
       return `the save request failed: ${error?.message || error?.code || 'no error message'}`;
     }
     return editor.isEditedPostDirty() ? 'the post still has unsaved changes after the save' : null;
-  }, timeout);
-  if (failure) throw unobserved(`Editor did not save the probe edit: ${failure}`);
+  }, { timeout, requireSaveable });
+  if (failure) throw Object.assign(unobserved(`Editor did not save the probe edit: ${failure}`), { saveRejected: !failure.startsWith('another save') });
 }
 
 // Runs in the editor: how many blocks of the open post differ from its saved
@@ -605,23 +636,7 @@ export async function editorPages(wpUrl, site, wpCli, report = () => {}, cells, 
     const context = await browser.newContext({ viewport: { width: 1440, height: 900 } });
     const page = await context.newPage();
     page.setDefaultTimeout(10_000);
-    await page.goto(new URL('/wp-login.php', wpUrl).href, { timeout: NAVIGATION_TIMEOUT_MS });
-    // Logging in lands on the first wp-admin load of a fresh import, which runs
-    // one-time admin work that can outlast even an editor-boot budget on a
-    // loaded host. Wait only for the redirect to wp-admin to commit, not for
-    // that page's load event: the editor checks navigate on their own.
-    try {
-      await Promise.all([
-        page.waitForURL((url) => url.pathname.includes('/wp-admin'), { waitUntil: 'commit', timeout: NAVIGATION_TIMEOUT_MS }),
-        submitLogin(page, user, pass),
-      ]);
-    } catch (error) {
-      if (new URL(page.url()).pathname.includes('wp-login.php')) {
-        const message = await page.locator('#login_error').textContent({ timeout: 1_000 }).catch(() => null);
-        throw new Error(`Login as ${user} failed: still on wp-login.php${message ? ` (${message.trim()})` : ''}`);
-      }
-      throw error;
-    }
+    await loginEditor(page, wpUrl, user, pass);
     if (themeOnlyRoutes) return await themeChecks(page, wpUrl, themeOnlyRoutes, report, captureRoot, site, sourceRoutes);
     // Each page's checks run in their own tab, a few pages at once: an editor
     // boot dominates and the site serves several requests in parallel
@@ -658,13 +673,7 @@ export async function editorPages(wpUrl, site, wpCli, report = () => {}, cells, 
       // restored the post, but a save still in flight could have landed since.
       if (retry) restore(ID, retry.original);
       try {
-        await loadFront(page, new URL(`/wp-admin/post.php?post=${ID}&action=edit`, wpUrl).href);
-        // Ready, not non-empty: a page with no content (WooCommerce's Shop page)
-        // opens with zero blocks, and that is what an editor gets. The wait
-        // shares the navigation's budget: on a loaded runner an editor takes
-        // over 30s to boot, and a shorter wait reports a working editor as
-        // an unmeasured editor finding and refutes the fix under test.
-        await page.waitForFunction(() => window.wp?.data?.select('core/editor')?.__unstableIsEditorReady?.(), null, { timeout: 120_000 });
+        await openEditor(page, new URL(`/wp-admin/post.php?post=${ID}&action=edit`, wpUrl).href);
       } catch (error) { throw Object.assign(error, { loadingEditor: true }); }
       const blocks = await page.evaluate(() => {
         const all = [];
@@ -799,9 +808,7 @@ export async function editorPages(wpUrl, site, wpCli, report = () => {}, cells, 
           // on pages that start with an image-only paragraph. Skip blocks
           // with no text to replace and edit through the focused canvas.
           const text = await reachableText(frame);
-          await text.click();
-          await page.keyboard.press('ControlOrMeta+a');
-          await page.keyboard.insertText(marker);
+          await typeIntoBlock(page, text, marker);
           await saveEdit(page);
           const front = await browser.newPage();
           try {
