@@ -26,7 +26,76 @@ const withoutVersion = (constant) => (bytes) => Buffer.from(bytes.toString('lati
   .replace(/^(\s*\*\s*Version:\s*)[\w.+-]+/m, '$1<version>')
   .replace(new RegExp(`(define\\(\\s*'${constant}'\\s*,\\s*')[\\w.+-]+('\\s*\\))`), '$1<version>$2'), 'latin1');
 
-function treeHash(root, entries, { exclude, bootstrap, constant }) {
+const figmaPackage = 'automattic/blocks-engine-figma-transformer';
+const enginePackages = new Set(['automattic/blocks-engine-php-transformer', figmaPackage]);
+const engineVendorPaths = new Set([...enginePackages].map((name) => `vendor/${name}`));
+
+function normalizeInstalledPhp(text) {
+  // Composer emits root and versions entries at these indentation levels. Keep
+  // the generated PHP as text: fingerprinting must not execute package code.
+  const rootBlock = /^ {4}'root' => array\(\r?\n[\s\S]*?^ {4}\),\r?\n/m;
+  const rootPackage = text.match(rootBlock)?.[0].match(/^ {8}'name' => '([^']+)',\r?$/m)?.[1];
+  return text.replace(rootBlock, (block) => block.replace(/^ {8}'(?:pretty_version|version|reference)' => [^\r\n]*\r?\n/gm, ''))
+    .replace(/^ {8}'([^'\r\n]+)' => array\(\r?\n[\s\S]*?^ {8}\),\r?\n/gm, (block, name) => {
+      if (enginePackages.has(name)) return '';
+      if (name === rootPackage) return block.replace(/^ {12}'(?:pretty_version|version|reference)' => [^\r\n]*\r?\n/gm, '');
+      return block;
+    });
+}
+
+function normalizeImporterMetadata(file, bytes, contentHash) {
+  if (file === 'composer.json') {
+    // The Figma archive is pinned inline (scripts/release/refresh-blocks-engine.sh).
+    // Keep constraints and source metadata other than the release coordinates.
+    const manifest = JSON.parse(bytes);
+    for (const { type, package: pkg } of Object.values(manifest.repositories ?? {})) {
+      if (type !== 'package' || pkg?.name !== figmaPackage || typeof pkg.version !== 'string') continue;
+      if (manifest.require?.[figmaPackage] === pkg.version) manifest.require[figmaPackage] = '<version>';
+      if (pkg.dist?.url === `https://github.com/Automattic/blocks-engine/archive/refs/tags/figma-transformer-v${pkg.version}.zip`) {
+        pkg.dist.url = 'https://github.com/Automattic/blocks-engine/archive/refs/tags/figma-transformer-v<version>.zip';
+      }
+      delete pkg.version;
+      if (pkg.source) delete pkg.source.reference;
+      if (pkg.dist) delete pkg.dist.reference;
+    }
+    return JSON.stringify(manifest);
+  }
+  if (file === 'composer.lock' || file === 'vendor/composer/installed.json') {
+    const metadata = JSON.parse(bytes);
+    const withoutEngine = (packages) => packages.filter(({ name }) => !enginePackages.has(name));
+    // Only installed.php contains the root package in Composer's current formats.
+    if (Array.isArray(metadata)) return JSON.stringify(withoutEngine(metadata));
+    for (const key of ['packages', 'packages-dev']) {
+      if (Array.isArray(metadata[key])) metadata[key] = withoutEngine(metadata[key]);
+    }
+    // Composer derives this from composer.json, which we hash separately.
+    if (file === 'composer.lock' && contentHash) delete metadata['content-hash'];
+    return JSON.stringify(metadata);
+  }
+  if (file === 'vendor/composer/installed.php') return Buffer.from(normalizeInstalledPhp(bytes.toString('latin1')), 'latin1');
+  const autoload = /^vendor\/composer\/autoload_[^/]+\.php$/.test(file);
+  if (autoload || file === 'vendor/autoload.php') {
+    let text = bytes.toString('latin1');
+    if (autoload) {
+      const belongsToEngine = (line) => /^\s*'Automattic\\\\BlocksEngine\\\\(?:Php|Figma)Transformer\\\\/.test(line)
+        || /=>.*'\/(?:\.\.\/|vendor\/)*automattic\/blocks-engine-(?:php|figma)-transformer(?:\/|')/.test(line);
+      text = text.split('\n').filter((line) => !belongsToEngine(line)).join('\n');
+    }
+    // Composer uses the lock's content hash as the default autoloader suffix.
+    if (contentHash) text = text.replace(new RegExp(`(Composer(?:AutoloaderInit|StaticInit))${contentHash}\\b`, 'g'), '$1<content-hash>');
+    return Buffer.from(text, 'latin1');
+  }
+  if (file === 'assets/host-acceptance/manifest.json') {
+    // tools/build-host-acceptance.mjs copies the plugin header version; sha256
+    // describes the bundled JS entry, not the engine pin, and stays in the hash.
+    const manifest = JSON.parse(bytes);
+    delete manifest.version;
+    return JSON.stringify(manifest);
+  }
+  return bytes;
+}
+
+function treeHash(root, entries, { exclude, bootstrap, constant, normalizeMetadata = (_file, bytes) => bytes }) {
   const hash = digest(), normalize = withoutVersion(constant);
   const add = (file) => {
     if (exclude(file)) return;
@@ -36,7 +105,8 @@ function treeHash(root, entries, { exclude, bootstrap, constant }) {
     } else {
       if (!stat.isFile()) throw new Error(`unsupported package entry: ${file}`);
       const bytes = fs.readFileSync(full);
-      hash.update(JSON.stringify([file, digest().update(file === bootstrap ? normalize(bytes) : bytes).digest('hex')]));
+      const normalized = file === bootstrap ? normalize(bytes) : normalizeMetadata(file, bytes);
+      hash.update(JSON.stringify([file, digest().update(normalized).digest('hex')]));
     }
   };
   entries.sort().forEach(add);
@@ -69,8 +139,13 @@ export function corpusMeasurements({ corpus, sites, replayOut, log = () => {} })
       const env = privateGateEnv(scratch, { ...process.env, SSI_ZIP: triage.reimport.ssi_zip, SSI_SOURCE: head.importer || '' });
       execFileSync('bash', [staging, head.transformer, scratch], { env, timeout: 60_000, stdio: 'pipe' });
       const plugin = path.join(scratch, 'static-site-importer');
+      const lock = path.join(plugin, 'composer.lock');
+      const lockHash = fs.existsSync(path.join(plugin, 'composer.json')) && fs.existsSync(lock)
+        ? JSON.parse(fs.readFileSync(lock))['content-hash'] : null;
+      const contentHash = /^[a-f0-9]{32}$/.test(lockHash) ? lockHash : null;
       return treeHash(plugin, fs.readdirSync(plugin), {
-        exclude: (file) => file === 'vendor/automattic/blocks-engine-php-transformer',
+        exclude: (file) => engineVendorPaths.has(file),
+        normalizeMetadata: (file, bytes) => normalizeImporterMetadata(file, bytes, contentHash),
         bootstrap: 'static-site-importer.php', constant: 'STATIC_SITE_IMPORTER_VERSION',
       });
     } finally { fs.rmSync(scratch, { recursive: true, force: true }); }
