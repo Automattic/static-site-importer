@@ -32,7 +32,7 @@ async function loadPublishedFront(page, url) {
     hops.push({ status: response.status(), location: locationWithoutHosts(location, response.url()), names });
   });
   try {
-    await loadFront(page, url);
+    return await loadFront(page, url);
   } catch (error) {
     if (!error.message.includes('net::ERR_TOO_MANY_REDIRECTS')) throw error;
     const trace = await Promise.all(hops.map(async ({ status, location, names }) => {
@@ -49,11 +49,11 @@ export async function publishedSnapshot(browser, url) {
   try {
     await context.addCookies([playgroundAutoLoginCookie(url)]);
     const page = await context.newPage();
-    await loadPublishedFront(page, url);
+    const response = await loadPublishedFront(page, url);
     if (await page.locator('#wpadminbar').count()) {
       throw Object.assign(new Error('The published page showed the WordPress admin bar instead of a visitor view'), { unmeasured: true });
     }
-    return await readPublishedPage(page);
+    return await readPublishedPage(page, await response.text());
   } finally {
     await context.close();
   }
@@ -61,8 +61,8 @@ export async function publishedSnapshot(browser, url) {
 
 // Snapshot the whole published document, not just the viewport or post body.
 // Direct text avoids counting a changed heading again in each of its wrappers.
-function readPublishedPage(page) {
-  return page.evaluate(async () => {
+function readPublishedPage(page, html) {
+  return page.evaluate(async (html) => {
     for (const img of document.images) if (img.loading === 'lazy') img.loading = 'eager';
     await Promise.all([document.fonts.ready, ...Array.from(document.images, (img) => img.decode().catch(() => {}))]);
     const result = [];
@@ -79,19 +79,24 @@ function readPublishedPage(page) {
     await Promise.all([...backgrounds.values()].map((img) => img.decode().catch(() => {})));
     const path = (src) => src && new URL(src, location.href).pathname;
     const raster = (img) => img?.naturalWidth > 0 && !/\.svgz?(?:[?#]|$)|^data:image\/svg/i.test(img.currentSrc || img.src);
-    const walk = (el, key, clip) => {
+    // Keep image occurrences even in a hidden slide, for matching editor
+    // blocks to their published copies. They are not layout comparison boxes.
+    const servedImages = [...new DOMParser().parseFromString(html, 'text/html').images].map((img) => path(img.getAttribute('src')));
+    const images = [];
+    const walk = (el, key, clip, hidden = false) => {
       const tag = el.localName;
       if (['script', 'style', 'noscript', 'template'].includes(tag)) return;
       const style = getComputedStyle(el);
-      if (style.display === 'none' || style.contentVisibility === 'hidden') return;
-      if (style.opacity === '0') return;
+      hidden ||= style.display === 'none' || style.contentVisibility === 'hidden' || style.opacity === '0';
+      if (tag === 'img') images.push({ key, src: path(el.src), alt: el.alt,
+        templatePart: Boolean(el.closest('.wp-block-template-part')) });
       const rect = el.getBoundingClientRect();
       const visibleSize = (box) => [Math.min(box.right, clip.right) - Math.max(box.left, clip.left),
         Math.min(box.bottom, clip.bottom) - Math.max(box.top, clip.top)];
       const onPage = (box, min = 0) => visibleSize(box).every((side) => side > min);
       const clipped = style.clipPath === 'inset(50%)' || /^rect\(0px, 0px, 0px, 0px\)$/.test(style.clip);
-      if (clipped) return;
-      const text = Array.from(el.childNodes).filter((node) => node.nodeType === Node.TEXT_NODE && /\S/.test(node.data)).map((node) => {
+      hidden ||= clipped;
+      const text = hidden ? '' : Array.from(el.childNodes).filter((node) => node.nodeType === Node.TEXT_NODE && /\S/.test(node.data)).map((node) => {
         const range = document.createRange();
         range.selectNodeContents(node);
         const bounds = range.getBoundingClientRect();
@@ -103,7 +108,7 @@ function readPublishedPage(page) {
         }
         return node.data;
       }).join('').replace(/\s+/g, ' ').trim();
-      if (style.visibility === 'visible' && onPage(rect)) {
+      if (!hidden && style.visibility === 'visible' && onPage(rect)) {
         const label = el.innerText?.replace(/\s+/g, ' ').trim();
         let paintedLabel = false;
         if (label && /^(h[1-6]|p|a|button)$/.test(tag)) {
@@ -146,18 +151,30 @@ function readPublishedPage(page) {
           right: limit('overflowX') ? Math.min(clip.right, rect.right) : clip.right,
           top: limit('overflowY') ? Math.max(clip.top, rect.top) : clip.top,
           bottom: limit('overflowY') ? Math.min(clip.bottom, rect.bottom) : clip.bottom,
-        });
+        }, hidden);
       }
     };
     walk(document.body, 'body', { left: 0, right: innerWidth, top: 0, bottom: document.documentElement.scrollHeight });
-    return result;
-  });
+    return { elements: result, images, servedImages };
+  }, html).then(({ elements, images, servedImages }) => Object.assign(elements, { images, servedImages }));
 }
 
 const ancestor = (parent, child) => child.startsWith(`${parent}/`);
 const close = (a, b) => Math.abs(a - b) <= 1;
 const normalize = (text) => text?.replace(/\s+/g, ' ').trim();
 export const pictureFile = (path) => path?.replace(/-\d+x\d+(?=\.\w+$)/, '');
+
+// A filename can be shared by a hidden slide and a visible article image.
+// Match the occurrence before filtering out any hidden or inert copies.
+export function pictureOccurrence(picture, originals, candidates) {
+  const sameFile = (image) => pictureFile(image.src) === pictureFile(picture.src);
+  const old = originals.filter(sameFile);
+  const next = candidates.filter(sameFile);
+  const sameAlt = (image) => image.alt === picture.alt;
+  const named = next.filter(sameAlt);
+  if (named.length === 1 && old.filter(sameAlt).length === 1) return named[0];
+  if (old.length === next.length) return next[old.indexOf(picture)];
+}
 const describe = ({ tag, text, src }) => `<${tag}>${text ? ` “${text.slice(0, 60)}”` : src ? ` (${src.split('/').pop()})` : ''}`;
 const right = ([x, , width]) => x + width;
 const bottom = ([, y, , height]) => y + height;
@@ -168,18 +185,34 @@ export function checkPublishedEdit(before, after, edit) {
   const old = new Map(before.map((el) => [el.key, el]));
   const next = new Map(after.map((el) => [el.key, el]));
   let target;
-  if (edit) {
+  if (edit?.picture) {
+    const was = old.get(edit.key);
+    const now = next.get(edit.key);
+    const matches = (src) => Boolean(edit.path) && pictureFile(src) === pictureFile(edit.path);
+    if (!edit.path || pictureFile(edit.path) === pictureFile(edit.original)) throw new Error('the saved block did not acquire a new picture address');
+    if (!was || pictureFile(was.src) !== pictureFile(edit.original) && pictureFile(before.images?.find((el) => el.key === edit.key)?.src) !== pictureFile(edit.original)) {
+      throw new Error('the editor block did not match the original published picture');
+    }
+    if (!now?.loaded || !matches(now.src)) {
+      const image = after.images?.find((el) => el.key === edit.key);
+      if (matches(image?.src)) throw new Error(now?.loaded
+        ? `the selected image element had the new address but the browser still drew ${now.src.split('/').pop()}`
+        : 'the selected image element had the new address but the picture was no longer drawn in its original location');
+      if (after.servedImages?.some(matches)) throw new Error('the published HTML contained the replacement address but it was not drawn at the selected picture');
+      throw new Error('the published markup did not contain the saved replacement address at the selected picture');
+    }
+    target = now;
+  } else if (edit) {
     const candidates = after.filter((el) => {
       const was = old.get(el.key);
       if (!was || (edit.key && edit.key !== el.key)) return false;
-      if (edit.path) return el.loaded && pictureFile(was.src) === pictureFile(edit.original) && pictureFile(el.src) === pictureFile(edit.path) && pictureFile(el.src) !== pictureFile(was.src);
       const suffixLength = edit.marker.length + 1;
       return el.tag === edit.tag && el.label?.slice(0, -suffixLength) === was.label &&
         el.label?.slice(-suffixLength).toLowerCase() === ` ${edit.marker.toLowerCase()}` &&
         was.label === normalize(edit.label) &&
         (edit.href ? el.href === edit.href && was.href !== el.href : el.href === was.href);
     });
-    if (candidates.length !== 1) throw new Error(`the published page did not show exactly one intended ${edit.path ? 'picture replacement' : edit.href ? 'label and address change' : 'text edit'}`);
+    if (candidates.length !== 1) throw new Error(`the published page did not show exactly one intended ${edit.href ? 'label and address change' : 'text edit'}`);
     [target] = candidates;
   }
   const original = target && old.get(target.key);

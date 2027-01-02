@@ -6,7 +6,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { collectVisualParityDiagnostics } from '../collectors/visual-parity.mjs';
 import { unmeasuredEditing } from '../editing-results.mjs';
-import { checkPublishedEdit, publishedSnapshot } from '../published-edit.mjs';
+import { checkPublishedEdit, pictureOccurrence, publishedSnapshot } from '../published-edit.mjs';
 import { normalizeFixtureMatrixResult } from '../result.mjs';
 import { combinedTable, compareScores, keepImages, latestRows, prepareScoreImport, scoreRow, scoreRows, table } from '../score-sites.mjs';
 import { writeFixtureMatrixArtifacts } from '../result.mjs';
@@ -180,9 +180,21 @@ test('a wider label can grow its wrappers and push right within its section with
 test('a published picture replacement must preserve its box', () => {
   const photo = { key: 'img', tag: 'img', src: '/original.jpg', loaded: true, box: [0, 0, 100, 80] };
   const replaced = { ...photo, src: '/replacement.jpg' };
-  const edit = { key: photo.key, original: photo.src, path: replaced.src };
+  const edit = { key: photo.key, original: photo.src, path: '/replacement-1024x768.jpg', picture: true };
   assert.doesNotThrow(() => checkPublishedEdit([photo], [replaced], edit));
   assert.throws(() => checkPublishedEdit([photo], [{ ...replaced, box: [0, 0, 24, 24] }], edit), /24, 24/);
+  const elsewhere = Object.assign([photo], { servedImages: [edit.path] });
+  assert.throws(() => checkPublishedEdit([photo], elsewhere, edit), /contained the replacement address but it was not drawn/);
+  const stale = Object.assign([photo], { images: [{ key: photo.key, src: edit.path }] });
+  assert.throws(() => checkPublishedEdit([photo], stale, edit), /still drew original.jpg/);
+});
+
+test('picture matching counts a hidden slide before the visible copy of the same file', () => {
+  const slide = { key: 'slide', src: '/tasting.webp', alt: '' };
+  const article = { ...slide, key: 'article' };
+  const blocks = [{ ...slide, id: 'image-1' }, { ...article, id: 'image-2' }];
+  assert.equal(pictureOccurrence(article, [slide, article], blocks)?.id, 'image-2');
+  assert.equal(pictureOccurrence(article, [slide, article], blocks.slice(0, 1)), undefined);
 });
 
 test('the combined table shows both worst scores, browser widths and counts for both modes', () => {

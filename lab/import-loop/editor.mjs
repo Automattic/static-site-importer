@@ -293,9 +293,9 @@ export async function replaceImage(page, { image, looped = false }, base, frontP
   requireDifferent = looped, save = saveEdit,
   readSrc = () => image.locator('img').first().getAttribute('src'),
   openPicker = () => page.getByRole('button', { name: /replace/i }).first().click(),
-  choose = chooseLibraryImage, select = () => selectImage(page, image),
+  choose = chooseLibraryImage, select = () => selectImage(page, image), verify,
 } = {}) {
-  const before = requireDifferent ? await frontPaths() : [];
+  const before = requireDifferent && !verify ? await frontPaths() : [];
   await select();
   const own = requireDifferent ? await readSrc() : null;
   // A notice of an earlier save can lie over the toolbar of a block near the
@@ -311,8 +311,10 @@ export async function replaceImage(page, { image, looped = false }, base, frontP
   const replaced = await readSrc();
   const path = replaced && new URL(replaced, base).pathname;
   const copies = (paths) => paths.filter((shown) => shown === path).length;
-  if (!path || copies(await frontPaths()) <= copies(before)) throw new Error('Replacement image absent from frontend');
-  return { path, original: own && new URL(own, base).pathname };
+  const edit = { path, original: own && new URL(own, base).pathname };
+  if (verify) await verify(edit);
+  else if (!path || copies(await frontPaths()) <= copies(before)) throw new Error('Replacement image absent from frontend');
+  return edit;
 }
 
 async function chooseLibraryImage(dialog, own, base) {
@@ -387,6 +389,7 @@ const unobserved = (message) => Object.assign(new Error(message), { unmeasured: 
 export async function loadFront(page, url) {
   const response = await page.goto(url, { waitUntil: 'load', timeout: NAVIGATION_TIMEOUT_MS }).catch((error) => { throw unobserved(error.message); });
   if (!response?.ok()) throw unobserved(`Navigation ${response ? `HTTP ${response.status()}` : 'did not respond'}: ${url}`);
+  return response;
 }
 
 // Fills and submits the login form in one task. wp-login.php focuses and

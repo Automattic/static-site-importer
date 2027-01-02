@@ -2,10 +2,10 @@
 import { renameSync, writeFileSync } from 'node:fs';
 import { randomBytes } from 'node:crypto';
 import { chromium } from 'playwright';
-import { centreHit, inListView, loginEditor, openEditor, opensUnsaved, probedImages, reachable, replaceImage, saveEdit, seenText, typeIntoBlock, uncoveredPoint } from '../import-loop/editor.mjs';
+import { centreHit, inListView, loginEditor, openEditor, opensUnsaved, probedImages, reachable, replaceImage, saveEdit, seenText, selectImage, typeIntoBlock, uncoveredPoint } from '../import-loop/editor.mjs';
 import { editorChromeTargetUrl } from './steps/editor-chrome-target.mjs';
 import { notMeasured, unmeasuredEditing } from './editing-results.mjs';
-import { checkPublishedEdit, pictureFile, playgroundAutoLoginCookie, publishedSnapshot } from './published-edit.mjs';
+import { checkPublishedEdit, pictureFile, pictureOccurrence, playgroundAutoLoginCookie, publishedSnapshot } from './published-edit.mjs';
 
 const none = { status: 'none' };
 const clean = (text) => text?.replace(/\s+/g, ' ').trim();
@@ -51,6 +51,62 @@ async function firstVisible(matches, photo = false) {
   }
 }
 
+async function liveImages(page) {
+  return page.evaluate(() => {
+    const blocks = window.wp.data.select('core/block-editor');
+    return blocks.getClientIdsWithDescendants().flatMap((id) => {
+      const attrs = blocks.getBlockAttributes(id);
+      return blocks.getBlockName(id) === 'core/image' && attrs?.url ? [{
+        id, src: new URL(attrs.url, location.href).pathname, alt: attrs.alt ?? '',
+        chain: [...blocks.getBlockParents(id), id],
+      }] : [];
+    });
+  });
+}
+
+async function selectNativePicture(page, frame, image, chain) {
+  const img = image.locator('img').first();
+  let obstruction;
+  if (await img.isVisible()) {
+    await img.scrollIntoViewIfNeeded();
+    const hit = await img.evaluate((el) => {
+      const box = el.getBoundingClientRect();
+      const hit = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2);
+      return hit?.closest('[data-block]')?.dataset.block === el.closest('[data-block]')?.dataset.block;
+    });
+    try {
+      if (hit) await img.click({ timeout: 2_000 });
+      else if (await image.evaluate(uncoveredPoint)) await selectImage(page, image);
+      else obstruction = await img.evaluate((el) => {
+        const box = el.getBoundingClientRect();
+        const hit = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2);
+        return hit?.closest('[data-type]')?.dataset.type ?? hit?.localName;
+      });
+    } catch (error) {
+      // A usable point inside the iframe can still be covered by editor chrome.
+      // Try the owner’s List View route before treating a canvas timeout as unmeasured.
+      if (error.name !== 'TimeoutError') throw error;
+      obstruction = error;
+    }
+  }
+  const replace = page.getByRole('button', { name: /^replace$/i }).filter({ visible: true }).first();
+  const selected = () => page.evaluate(() => window.wp.data.select('core/block-editor').getSelectedBlockClientId());
+  const id = chain.at(-1);
+  if (await selected() === id && await replace.isVisible()) return;
+  const lock = await page.evaluate((id) => {
+    const blocks = window.wp.data.select('core/block-editor');
+    const parent = [...blocks.getBlockParents(id)].reverse().find((parent) => blocks.getTemplateLock(parent) === 'contentOnly');
+    return { disabled: blocks.getBlockEditingMode(id) === 'disabled', parent: parent && blocks.getBlockName(parent) };
+  }, id);
+  if (lock.disabled) throw new Error(lock.parent ? `the ${lock.parent} parent’s content-only template lock disabled the image block` : 'the editor disabled the image block');
+  const listed = await selectListedPicture(page, chain);
+  if (await selected() === id && await replace.isVisible()) return;
+  if (obstruction instanceof Error) throw obstruction;
+  if (!listed && lock.parent) throw new Error(`the image was under a content-only ${lock.parent} lock, had no selectable List View row, and did not offer Replace on the canvas`);
+  if (await frame.locator(`[data-block="${id}"]:is([inert], [inert] *)`).count()) throw new Error('the image was inside an inert editor preview and List View offered no Replace control');
+  throw new Error(obstruction ? `a ${obstruction} intercepted the canvas click and List View offered no Replace control` : 'selecting the image did not expose the Replace control');
+}
+
 async function pictureOwner(page, photo, content) {
   return page.evaluate(({ src, templatePart, content }) => {
     const file = (url) => url && new URL(url, location.href).pathname.replace(/-\d+x\d+(?=\.\w+$)/, '');
@@ -75,13 +131,18 @@ async function pictureOwner(page, photo, content) {
 // An absolutely positioned or clipped picture can miss every canvas click
 // point but still have an Image or Cover row the owner can click in List View.
 async function selectListedPicture(page, chain) {
-  await inListView(page, async () => {
+  return inListView(page, async () => {
     const tree = page.locator('.block-editor-list-view-tree');
     for (const id of chain.slice(0, -1)) {
-      const row = tree.locator(`[data-block="${id}"]`);
-      if (await row.getAttribute('data-expanded') === 'false') await row.locator('.block-editor-list-view__expander').click();
+      // Content-only List View can omit structural ancestors or render an
+      // expander that is not offered as a visible control.
+      const expander = tree.locator(`[data-block="${id}"][data-expanded="false"] .block-editor-list-view__expander`);
+      if (await expander.isVisible()) await expander.click();
     }
-    await tree.locator(`[data-block="${chain.at(-1)}"] .block-editor-list-view-block-select-button`).click();
+    const button = tree.locator(`[data-block="${chain.at(-1)}"] .block-editor-list-view-block-select-button`);
+    if (!await button.isVisible()) return false;
+    await button.click();
+    return true;
   });
 }
 
@@ -272,14 +333,37 @@ async function score(url, results, record) {
     for (let index = 0; index < 2; index++) await run('pictures', async (canvas, start) => {
       const remaining = photos.filter((el) => !triedPictures.has(el.key));
       if (!remaining.length) return none;
-      let match = await firstVisible(await visibleTargets(canvas, '.is-root-container :is(img, [data-block][data-type])', remaining, 'pictures'), true);
-      let chain;
+      const images = baseline.images.filter((el) => !el.templatePart);
+      const native = await liveImages(editor);
       const frontPicture = remaining[0];
+      const nativeOwner = (front) => {
+        const occurrence = images.find((el) => el.key === front.key);
+        return occurrence && pictureOccurrence(occurrence, images, native);
+      };
+      let chain;
+      let nativeMatch = nativeOwner(frontPicture);
+      let match = nativeMatch && { type: 'core/image', label: frontPicture.src.split('/').pop(), blockId: nativeMatch.id, front: frontPicture };
+      if (!match) {
+        const matches = await visibleTargets(canvas, '.is-root-container :is(img, [data-block][data-type])', remaining, 'pictures');
+        for (const candidate of matches.filter(({ type }) => type === 'core/image')) {
+          const front = remaining.find((el) => nativeOwner(el)?.id === candidate.blockId);
+          if (!front) continue;
+          const image = canvas.locator(`[data-block="${candidate.blockId}"]:not([inert], [inert] *) img`).first();
+          if (!await image.isVisible() || !await image.evaluate((el) => el.checkVisibility({ opacityProperty: true, visibilityProperty: true }))) continue;
+          await image.scrollIntoViewIfNeeded();
+          if (!await image.evaluate(uncoveredPoint)) continue;
+          match = { ...candidate, front };
+          nativeMatch = nativeOwner(front);
+          break;
+        }
+        match ??= await firstVisible(matches.filter(({ type }) => type !== 'core/image'), true);
+      }
       if (match?.front.key !== frontPicture.key) {
         const owner = await pictureOwner(editor, frontPicture, original.content);
         const label = frontPicture.src.split('/').pop();
         if (owner.chain && ['core/image', 'core/cover'].includes(owner.name)) {
           chain = owner.chain;
+          nativeMatch = undefined;
           match = { type: owner.name, label, blockId: chain.at(-1), front: frontPicture };
         } else if (!match) {
           triedPictures.add(frontPicture.key);
@@ -291,32 +375,29 @@ async function score(url, results, record) {
       const { type, label, blockId, front } = match;
       triedPictures.add(front.key);
       start(type, label);
-      const block = blockId && canvas.locator(`[data-block="${blockId}"]:not([inert] *)`).first();
-      const probe = type === 'core/image' && !chain ? (await probedImages(canvas, Infinity)).find(({ id }) => id === blockId) : block && { image: block };
+      const block = blockId && canvas.locator(`[data-block="${blockId}"]:not([inert], [inert] *)`).first();
+      const probe = nativeMatch ? { image: block } : type === 'core/image' && !chain ? (await probedImages(canvas, Infinity)).find(({ id }) => id === blockId) : block && { image: block };
       if (!probe || !['core/image', 'core/cover', 'core/group'].includes(type)) throw new Error('WordPress did not offer a replacement control for the picture');
       const background = front.tag === 'background';
-      const readSrc = background || chain ? () => editor.evaluate((id) => {
+      const readSrc = background || chain || nativeMatch ? () => editor.evaluate((id) => {
         const attrs = window.wp.data.select('core/block-editor').getBlockAttributes(id);
         return attrs?.style?.background?.backgroundImage?.url || attrs?.url;
       }, blockId) : undefined;
       if (background && pictureFile(new URL(await readSrc() || '/', url).pathname) !== pictureFile(front.src)) {
         throw new Error('WordPress did not expose this published background for replacement in the block');
       }
-      let after;
-      let first = true;
       const openPicker = type === 'core/group' ? () => groupPicker(editor) : type === 'core/cover' ? async () => {
         const replace = editor.getByRole('button', { name: /^replace$/i }).filter({ visible: true }).first();
         if (!await replace.isVisible()) throw new Error('WordPress did not offer a Cover replacement control');
         await replace.click();
       } : undefined;
-      const edit = await replaceImage(editor, probe, url, async () => {
-        const elements = first ? baseline : (after = await snapshot());
-        first = false;
-        return elements.filter((el) => el.loaded).map((el) => el.src);
-      }, { requireDifferent: true, save, readSrc, openPicker,
-        select: chain ? () => selectListedPicture(editor, chain) : undefined,
-        choose: (dialog) => uploadMatchingPicture(editor, dialog, front.dimensions) });
-      checkPublishedEdit(baseline, after, { ...edit, key: front.key });
+      await replaceImage(editor, probe, url, undefined, { requireDifferent: true, save, readSrc, openPicker,
+        select: nativeMatch ? () => selectNativePicture(editor, canvas, block, nativeMatch.chain) : chain ? async () => {
+          if (!await selectListedPicture(editor, chain)) throw new Error('the picture had no selectable row in List View');
+        } : undefined,
+        choose: (dialog) => uploadMatchingPicture(editor, dialog, front.dimensions),
+        verify: async (edit) => checkPublishedEdit(baseline, await snapshot(), { ...edit, key: front.key, picture: true }),
+      });
       return { status: 'passed' };
     }, index);
   } finally { await browser.close().catch(() => {}); }
