@@ -2,7 +2,8 @@
 // with nothing known to be wrong. `verdict` answers a smaller question (is any
 // finding a blocker) and stays the gate for landing fixes. What is measured
 // only for `solved` is kept here and never in `findings`, so it changes neither
-// the verdict nor a comparison between imports.
+// the verdict nor a comparison between imports. Of content_stored_per_device,
+// text is a finding, and pictures alone are kept here.
 //
 // The fixture matrix's `solved_candidate` (lab/solved-site/) is about a fixture
 // of our own and has no source site to compare with. It is not this result.
